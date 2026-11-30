@@ -292,6 +292,7 @@ export function makeScriptedDaemon(opts?: {
             { id: "core", title: "Core", description: "Always-on core pack", packages: [] },
             { id: "swe", title: "Software Engineering", description: "SWE tools", packages: [] },
           ],
+          syncInProgress: false,
         });
         return;
       }
@@ -316,7 +317,15 @@ export function makeScriptedDaemon(opts?: {
           selected: packs ?? ["swe"],
           packs: [],
           ok: true,
-          report: { at: new Date().toISOString(), outcome: "ok", installed: [], failures: [] },
+          syncInProgress: false,
+          report: {
+            at: new Date().toISOString(),
+            outcome: "ok",
+            installed: [],
+            removed: [],
+            kept: [],
+            failures: [],
+          },
         });
         return;
       }

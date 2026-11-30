@@ -11,6 +11,11 @@
 //! dialogs and on the owner thread). A switch is the page command's own path
 //! ([`crate::daemons::switch_window`]); "Manage Daemons…" shows the window and tells the page;
 //! "Check for Updates…" runs `update.check` and answers with a dialog ([`Runner::menu_check`]).
+//!
+//! "Show the Welcome Tour" (O8) closes Help on every system: after "Check for Updates…" on Linux and
+//! Windows, alone in a Help menu after Window on macOS, which has none otherwise. A click shows the window
+//! and emits [`TOUR_EVENT`]. It, and every Daemons item, is disabled until the first-run onboarding is
+//! finished (O7): [`OnboardingGate`] says, and the bar is drawn again when it opens.
 
 use std::sync::Arc;
 
@@ -20,13 +25,23 @@ use serde_json::Value;
 use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Emitter as _, Manager as _, Runtime};
 
-use crate::bridge::Bridge;
+use crate::bridge::{Bridge, OnboardingGate};
 use crate::daemons::switch_window;
 use crate::services::{MAIN_WINDOW, bring_forward};
 use crate::update::{Runner, check_menu_entry};
 
 /// The event the page is told to show the Daemons screen with.
 pub const MANAGE_EVENT: &str = "daemons_manage";
+/// The event the page is told to show the Welcome Tour with (no payload).
+pub const TOUR_EVENT: &str = "onboarding_tour";
+/// The label of the tour's item: the model's (`menus::model`; a test compares them).
+const TOUR_LABEL: &str = "Show the Welcome Tour";
+
+/// Whether the first-run onboarding is over, as the owner thread last said ([`OnboardingGate`]). Locked
+/// where there is no gate: the app manages one before its first menu is drawn.
+fn onboarding_done<R: Runtime>(handle: &AppHandle<R>) -> bool {
+    handle.try_state::<Arc<OnboardingGate>>().is_some_and(|gate| gate.is_done())
+}
 
 /// "Check for Updates…", enabled as the update's state allows.
 fn check_item<R: Runtime>(handle: &AppHandle<R>) -> tauri::Result<MenuItem<R>> {
@@ -35,10 +50,17 @@ fn check_item<R: Runtime>(handle: &AppHandle<R>) -> tauri::Result<MenuItem<R>> {
     MenuItem::with_id(handle, menus::UPDATE_CHECK_ID, label, enabled, None::<&str>)
 }
 
-/// The whole bar around the daemons menu.
-fn bar<R: Runtime>(handle: &AppHandle<R>, daemons: &Model) -> tauri::Result<Menu<R>> {
+/// "Show the Welcome Tour", enabled once the onboarding is over.
+fn tour_item<R: Runtime>(handle: &AppHandle<R>, unlocked: bool) -> tauri::Result<MenuItem<R>> {
+    MenuItem::with_id(handle, menus::TOUR_ID, TOUR_LABEL, unlocked, None::<&str>)
+}
+
+/// The whole bar around the daemons menu. `unlocked` is false while the onboarding is open: the tour is disabled
+/// (`daemons` is the model drawn with the same gate).
+fn bar<R: Runtime>(handle: &AppHandle<R>, daemons: &Model, unlocked: bool) -> tauri::Result<Menu<R>> {
     let menu = Menu::new(handle)?;
     let check = check_item(handle)?;
+    let tour = tour_item(handle, unlocked)?;
     if cfg!(target_os = "macos") {
         let name = handle.package_info().name.clone();
         let app = Submenu::with_items(
@@ -77,8 +99,8 @@ fn bar<R: Runtime>(handle: &AppHandle<R>, daemons: &Model) -> tauri::Result<Menu
     }
     menu.append(&submenu(handle, daemons)?)?;
     if !menus::in_application_menu(menus::UPDATE_CHECK_ID) {
-        let help = check_menu_entry().map_or("Help", |(menu, _)| menu);
-        menu.append(&Submenu::with_items(handle, help, true, &[&check])?)?;
+        let help = check_menu_entry().map_or(menus::HELP_MENU, |(menu, _)| menu);
+        menu.append(&Submenu::with_items(handle, help, true, &[&check, &tour])?)?;
     }
     if cfg!(target_os = "macos") {
         let window = Submenu::with_items(
@@ -88,6 +110,10 @@ fn bar<R: Runtime>(handle: &AppHandle<R>, daemons: &Model) -> tauri::Result<Menu
             &[&PredefinedMenuItem::minimize(handle, None)?, &PredefinedMenuItem::maximize(handle, None)?, &PredefinedMenuItem::close_window(handle, None)?],
         )?;
         menu.append(&window)?;
+        // macOS has no Help menu otherwise (the check is in the application menu): it holds the tour alone.
+        if menus::in_application_menu(menus::UPDATE_CHECK_ID) {
+            menu.append(&Submenu::with_items(handle, menus::HELP_MENU, true, &[&tour])?)?;
+        }
     }
     Ok(menu)
 }
@@ -109,9 +135,10 @@ fn submenu<R: Runtime>(handle: &AppHandle<R>, model: &Model) -> tauri::Result<Su
 /// Draw the bar for the registry `view` (`daemon.list`'s answer, or the `daemons_changed` event's).
 /// Hops to the main thread, which owns the menus.
 pub fn rebuild<R: Runtime>(handle: &AppHandle<R>, view: &Value) {
-    let model = menus::daemons_menu(view);
+    let unlocked = onboarding_done(handle);
+    let model = menus::daemons_menu_gated(view, unlocked);
     let on_main = handle.clone();
-    if let Err(e) = handle.run_on_main_thread(move || match bar(&on_main, &model).and_then(|menu| on_main.set_menu(menu)) {
+    if let Err(e) = handle.run_on_main_thread(move || match bar(&on_main, &model, unlocked).and_then(|menu| on_main.set_menu(menu)) {
         Ok(_) => {}
         Err(e) => log::warn!("the native menu could not be drawn: {e}"),
     }) {
@@ -141,8 +168,24 @@ pub fn on_event<R: Runtime>(handle: &AppHandle<R>, event: MenuEvent) {
         });
         return;
     }
+    if event.id().as_ref() == menus::TOUR_ID {
+        std::thread::spawn(move || tour(&handle));
+        return;
+    }
     let Some(click) = menus::click_of(event.id().as_ref()) else { return };
     std::thread::spawn(move || run(&handle, &click));
+}
+
+/// A click on "Show the Welcome Tour": show the window and tell the page. Nothing happens while the onboarding
+/// is open (the item is disabled, but a menu drawn a moment ago may still be on screen).
+fn tour<R: Runtime>(handle: &AppHandle<R>) {
+    if !onboarding_done(handle) {
+        return;
+    }
+    bring_forward(handle);
+    if let Err(e) = handle.emit(TOUR_EVENT, ()) {
+        log::warn!("the page could not be told to show the welcome tour: {e}");
+    }
 }
 
 fn run<R: Runtime>(handle: &AppHandle<R>, click: &Click) {
@@ -161,4 +204,66 @@ fn run<R: Runtime>(handle: &AppHandle<R>, click: &Click) {
         }
     };
     menus::handle_click(&services, &bridge.access(), click, switch, manage);
+}
+
+#[cfg(test)]
+mod tests {
+    use pistudiodesktop_engine::Session;
+    use pistudiodesktop_shell::AppShell;
+    use serde_json::json;
+    use tauri::menu::MenuItemKind;
+    use tauri::test::{MockRuntime, mock_app};
+
+    use super::*;
+
+    /// The ids and enabled states of the items of the submenu called `label`, in order.
+    fn items_of(menu: &Menu<MockRuntime>, label: &str) -> Option<Vec<(String, bool)>> {
+        let items = menu.items().unwrap();
+        let submenu = items.iter().find_map(|item| match item {
+            MenuItemKind::Submenu(submenu) if submenu.text().is_ok_and(|text| text == label) => Some(submenu),
+            _ => None,
+        })?;
+        Some(
+            submenu
+                .items()
+                .unwrap()
+                .iter()
+                .filter_map(|item| match item {
+                    MenuItemKind::MenuItem(item) => Some((item.id().as_ref().to_owned(), item.is_enabled().unwrap())),
+                    _ => None,
+                })
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn the_tour_item_is_the_shell_models_and_the_registry_names_help() {
+        let mut app = AppShell::new(Session::new(), Services::default());
+        let bar = menus::model(&mut app);
+        let help = bar.iter().find(|menu| menu.label == menus::HELP_MENU).unwrap();
+        let tour = help.items.iter().find(|item| item.id == menus::TOUR_ID).unwrap();
+        assert_eq!(tour.label, TOUR_LABEL);
+        assert_eq!(check_menu_entry().map(|(menu, _)| menu), Some(menus::HELP_MENU));
+    }
+
+    #[test]
+    fn the_bar_draws_the_tour_in_help_after_the_check_and_enables_it_with_the_gate() {
+        let app = mock_app();
+        let view = json!({"currentId": "local", "local": {"state": "running"}, "entries": [{"id": "local", "kind": "local", "name": "This machine"}]});
+        for unlocked in [false, true] {
+            let menu = bar(app.handle(), &menus::daemons_menu_gated(&view, unlocked), unlocked).unwrap();
+            let help = items_of(&menu, menus::HELP_MENU).unwrap();
+            let tour = (menus::TOUR_ID.to_owned(), unlocked);
+            if menus::in_application_menu(menus::UPDATE_CHECK_ID) {
+                // macOS: the check is in the application menu, and Help holds the tour alone, after Window.
+                assert_eq!(help, [tour]);
+                assert!(matches!(menu.items().unwrap().last(), Some(MenuItemKind::Submenu(last)) if last.text().is_ok_and(|text| text == menus::HELP_MENU)));
+            } else {
+                assert_eq!(help.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), [menus::UPDATE_CHECK_ID, menus::TOUR_ID]);
+                assert_eq!(help[1], tour);
+            }
+            let daemons = items_of(&menu, menus::DAEMONS_MENU).unwrap();
+            assert!(daemons.iter().filter(|(id, _)| id == menus::MANAGE_ID).all(|(_, enabled)| *enabled == unlocked), "{daemons:?}");
+        }
+    }
 }

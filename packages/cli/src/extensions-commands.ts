@@ -10,6 +10,7 @@ import {
 import {
   attachLastErrors,
   CURATED_PACKS,
+  describeUnselected,
   effectivePiHomeKey,
   loadConfig,
   loadExtensionsState,
@@ -60,17 +61,29 @@ function truncateFirstLine(message: string, max = 100): string {
   return firstLine.length > max ? `${firstLine.slice(0, max - 1)}…` : firstLine;
 }
 
+/** Words for the two statuses of an entry whose pack is off (features/extension-packs-settings.md
+ *  § 3); every other status prints as the wire carries it, including a newer daemon's. */
+const OFF_STATUS_WORDS: Readonly<Record<string, string>> = {
+  not_selected: "off",
+  left_installed: "still installed",
+};
+
 /** One row per curated entry, flattened out of the wire's pack-grouped shape — pure, so it's
  *  unit-testable without a client. `attempts` is shown only when > 1 (a single attempt is the
- *  ordinary case, not worth a column). */
-export function buildEntryRows(packs: readonly ExtensionPackInfo[]): EntryRow[] {
+ *  ordinary case, not worth a column). A pack that is neither `core` nor in `selected` is marked
+ *  "(off)" in the `pack` column. */
+export function buildEntryRows(
+  packs: readonly ExtensionPackInfo[],
+  selected: readonly string[],
+): EntryRow[] {
   const rows: EntryRow[] = [];
   for (const pack of packs) {
+    const off = pack.id !== "core" && !selected.includes(pack.id);
     for (const entry of pack.packages) {
       rows.push({
-        pack: pack.id,
+        pack: off ? `${pack.id} (off)` : pack.id,
         source: entry.source,
-        status: entry.status,
+        status: OFF_STATUS_WORDS[entry.status] ?? entry.status,
         reason: entry.lastError?.reason,
         message: entry.lastError ? truncateFirstLine(entry.lastError.message) : undefined,
         attempts:
@@ -83,27 +96,43 @@ export function buildEntryRows(packs: readonly ExtensionPackInfo[]): EntryRow[] 
 
 /** Renders a `list`-response table (used by both the daemon path and `--local`). */
 export function renderExtensionsList(payload: ExtensionPacksListResponse): string {
-  return renderTable(buildEntryRows(payload.packs), ENTRY_ROW_COLUMNS);
+  return renderTable(buildEntryRows(payload.packs, payload.selected), ENTRY_ROW_COLUMNS);
 }
 
 interface SyncReportLike {
   installed: string[];
-  failures: { source: string; pack: string; reason: string; message: string }[];
+  removed?: string[];
+  kept?: { source: string; pack: string }[];
+  failures: { source: string; pack: string; reason: string; message: string; action?: string }[];
 }
 
 /**
- * Renders a triggered sync's report (features/preinstalled-extensions.md § CLI commands):
- * installed count, one line per failure, then the retry footer when any failed. Pure and
- * unit-testable without a client.
+ * Renders a triggered sync's report (features/preinstalled-extensions.md § CLI commands,
+ * features/extension-packs-settings.md § 5): the installed count (omitted when the run only
+ * removed or kept), `removed N`, one `kept` line per entry the person changed, one line per
+ * failure (a failed remove is prefixed `remove`), then the retry footer when an install failed.
+ * Pure and unit-testable without a client.
  */
 export function renderSyncReport(report: SyncReportLike): string[] {
-  const lines: string[] = [
-    `installed ${report.installed.length} of ${report.installed.length + report.failures.length} recommended extensions`,
-  ];
-  for (const f of report.failures) {
-    lines.push(`✗ ${f.source} (${f.pack}): ${f.reason} — ${truncateFirstLine(f.message)}`);
+  const removed = report.removed ?? [];
+  const kept = report.kept ?? [];
+  const installFailures = report.failures.filter((f) => f.action !== "remove");
+  const installTotal = report.installed.length + installFailures.length;
+
+  const lines: string[] = [];
+  if (
+    installTotal > 0 ||
+    (removed.length === 0 && kept.length === 0 && report.failures.length === 0)
+  ) {
+    lines.push(`installed ${report.installed.length} of ${installTotal} recommended extensions`);
   }
-  if (report.failures.length > 0) {
+  if (removed.length > 0) lines.push(`removed ${removed.length}`);
+  for (const k of kept) lines.push(`kept ${k.source} (${k.pack}): changed by you`);
+  for (const f of report.failures) {
+    const prefix = f.action === "remove" ? "remove " : "";
+    lines.push(`✗ ${prefix}${f.source} (${f.pack}): ${f.reason} — ${truncateFirstLine(f.message)}`);
+  }
+  if (installFailures.length > 0) {
     lines.push(
       "these will be retried automatically on the next daemon start; run `pi-studio extensions sync` to retry now",
     );
@@ -169,7 +198,15 @@ export async function listExtensionsLocal(ctx: CliContext, opts: GlobalOptions):
     state: piHomeState,
     settingsPackages: settings.packages,
   });
-  const described = attachLastErrors(entries, piHomeState);
+  // Catalog packs that are off ride along (not_selected / left_installed by presence in
+  // settings.json), exactly as the daemon's `describe()` adds them; the wire mapper regroups by
+  // catalog order.
+  const unselected = describeUnselected({
+    catalog: CURATED_PACKS,
+    packs,
+    settingsPackages: settings.packages,
+  });
+  const described = attachLastErrors([...entries, ...unselected], piHomeState);
   const lastSync = state === "unreadable" ? undefined : state.piHomes[piHomeKey]?.lastSync;
 
   const payload: ExtensionPacksListResponse = {

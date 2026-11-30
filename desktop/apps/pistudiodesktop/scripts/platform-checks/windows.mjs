@@ -33,6 +33,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { SECRET_STORE_ARG } from "./app-process.mjs";
+import { connectControl } from "./bridge.mjs";
+import { freePort } from "./net.mjs";
+import { assertChoiceDisabled, assertForcedOnboarding, assertTourItem, ONBOARDING_ARG, readLocalChoice, stepToDaemon, waitForStep } from "./onboarding-checks.mjs";
 import { bodyText, chooseInSwitcher, closeDialogs, dialogButtonTexts, showDaemonsScreen } from "./page-ui.mjs";
 import { interpretProbe, PROBE_HTML, RUN_PROBE_SCRIPT } from "./probe.mjs";
 import { countProcesses, killProcesses } from "./processes.mjs";
@@ -350,6 +353,60 @@ async function nativeHostChecks(run) {
   }
 }
 
+// --- onboarding ----------------------------------------------------------------------------
+
+/**
+ * O13/O14/P8: a launch on a new folder with `--onboarding` (and `--control`, for `ui.inspect`) shows the first welcome screen,
+ * the Help menu holds the disabled welcome tour item, and after the welcome screens and the persona the daemon step's
+ * "This machine" card is disabled (Windows has no local daemon). The rehearsal on Linux skips the last part: there the card is enabled.
+ */
+async function onboardingCheck(run) {
+  const configDir = run.scratch("config-onboarding");
+  const tokenFile = path.join(run.scratch("control-onboarding"), "token");
+  const port = await freePort();
+  const first = { id: "onboarding.windows.welcome", title: "--onboarding on a new folder shows the first welcome screen; ui.inspect says stage new and forced" };
+  const menu = { id: "onboarding.windows.help-item", title: "the Help menu holds the disabled welcome tour item" };
+  const local = { id: "onboarding.windows.local-disabled", title: "after the welcome screens and the persona, the daemon step's \"This machine\" card is disabled" };
+  let opened;
+  let control;
+  try {
+    opened = await run.openApp(configDir, { args: [ONBOARDING_ARG, `--control=${port}`, `--control-token-file=${tokenFile}`] });
+    control = await connectControl({ port, read: () => readFileSync(tokenFile, "utf8") });
+  } catch (error) {
+    await run.report.run(first.id, first.title, async () => {
+      throw error;
+    });
+    run.report.skipAll([menu, local], "the app did not start with --onboarding");
+    if (opened) await run.closeApp(opened.session);
+    return;
+  }
+  const { session } = opened;
+  try {
+    await run.report.run(first.id, first.title, ({ note }) => withFailureShot(run, session, "onboarding-welcome-failed", async () => {
+      await waitForStep(session, "welcome-1");
+      await session.screenshot(run.shot("05-onboarding-welcome-1"));
+      const onboarding = assertForcedOnboarding((await control.inspect()).onboarding);
+      note(`welcome-1 is on show; onboarding ${JSON.stringify(onboarding)}`);
+    }));
+    await run.report.run(menu.id, menu.title, async ({ note }) => {
+      const item = assertTourItem((await control.inspect()).menus);
+      note(`"${item.label}" (${item.id}) is disabled`);
+    });
+    await run.report.run(local.id, local.title, async ({ note }) => {
+      if (run.flavor !== "windows") throw new Skip("the Linux rehearsal has a local daemon, so the card is enabled there");
+      await withFailureShot(run, session, "onboarding-local-failed", async () => {
+      await stepToDaemon(session);
+      const card = assertChoiceDisabled(await readLocalChoice(session), '"This machine"');
+      await session.screenshot(run.shot("06-onboarding-daemon-step"));
+      note(`disabled=${card.disabled}, aria-disabled=${JSON.stringify(card.ariaDisabled)}`);
+      });
+    });
+  } finally {
+    control.close();
+    await run.closeApp(session);
+  }
+}
+
 // --- daemon registry -----------------------------------------------------------------------
 
 /** The page's boot answer for the entry now current, once the page has reloaded (`marker` is gone). */
@@ -474,6 +531,7 @@ export async function runWindowsChecks(run) {
   try {
     await run.startDriver();
     await nativeHostChecks(run);
+    await onboardingCheck(run);
     await switchingChecks(run);
     await bridgeChecks(run);
     await keychainCheck(run);

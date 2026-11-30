@@ -26,10 +26,13 @@ other machines. A CLI and a browser client talk to the same daemon.
    [latest release](https://github.com/avatsaev/pi-studio/releases/latest). The builds are not signed with a
    real identity, so the system warns before the first open: on macOS allow the app in System Settings →
    Privacy & Security; on Windows choose "More info", then "Run anyway" in the SmartScreen dialog.
-2. **Open it.** On macOS and Linux the app downloads its own `pi-studio` daemon the first time it needs one
-   (one executable, checked against the SHA-256 the app was built with) and starts it. There is no Node, npm
-   or CLI to install. Windows has no local daemon: add a daemon on another machine or in WSL2 instead
-   (see [Connect to any daemon](#connect-to-any-daemon)).
+2. **Open it.** The first launch shows a short welcome and asks what kind of work you do (Coding or
+   Scientist, changeable later in Settings → Extensions), then where the daemon runs: this machine, an SSH
+   host, an address or a pairing link. Nothing is downloaded before you choose. On macOS and Linux,
+   "This machine" downloads the app's own `pi-studio` daemon (one executable, checked against the SHA-256 the
+   app was built with) and starts it; there is no Node, npm or CLI to install. Windows has no local daemon:
+   choose another machine or WSL2 instead (see [Connect to any daemon](#connect-to-any-daemon)). Help → Show
+   the Welcome Tour replays the welcome.
 3. **Log in to a model provider.** Settings (the gear) → Model Providers. The credential is written on the
    daemon's machine, where the agents read it.
 4. **Open a workspace**, a project folder on the daemon's machine, and start a session.

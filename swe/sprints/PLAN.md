@@ -184,8 +184,13 @@ Each sprint ends in a buildable, testable state. Tests run per-file with Vitest
 | 156 | `sprint-156-small-fixes-and-close-m5` | server: **Daemon audit M5, part 4.** Symlink delete; `file_read_request` on regular files only; no credentials in extension error text; an update check when a client connects (owner addition); live check and close of M5. | 5 |
 | 157 | `sprint-157-desktop-usage-data` | desktop + workbench + CI: **Desktop usage data, part 1.** `shareUsageData`/`usageId` settings; the shell's usage state, event and view; Settings → Privacy; the PostHog sender and its moments; the desktop host member; the token in published builds only. | 6 |
 | 158 | `sprint-158-usage-data-close` | desktop + docs: **Desktop usage data, part 2 — close.** Live check against a local endpoint; the public "Usage data" page and corrected statements; the first release's check in PostHog. | 3 |
+| 159 | `sprint-159-extension-packs-daemon` | protocol + client + server + cli: **Onboarding, part 1 — packs on the daemon.** The wire's new pack fields and `extension_packs_changed`; `molagent` becomes `science`; every pack listed with off statuses and `syncInProgress`; an explicit deselection uninstalls what Pi Studio installed; the broadcast; the CLI's output. | 6 |
+| 160 | `sprint-160-extensions-panel-viewer-default` | workbench + docs: **Onboarding, part 2.** The molecule viewer off by default; the Extensions presentation module; Settings → Extensions; live check against a real daemon and the documents. | 4 |
+| 161 | `sprint-161-onboarding-foundations` | workbench + desktop: **Onboarding, part 3 — foundations.** The `onboarding` host member and `DaemonForm` props; the `onboarding` setting, classification and attempt cleanup; the shell's stage, `boot`/`ui.inspect` parts, requests and menu model; `--onboarding`, the launch-probe gate, commands and the Help item; the desktop host member. | 5 |
+| 162 | `sprint-162-onboarding-ui` | workbench: **Onboarding, part 4 — the screens.** The flow as pure TypeScript; welcome screens, images and the tour; the onboarding in place of the shell with the persona; the daemon step; finish, persona, provider step, summary and the pack toast. | 5 |
+| 163 | `sprint-163-onboarding-close` | versions + desktop + docs: **Onboarding, part 5 — close.** The version floor and `MIN_CLI_VERSION`; the Linux live check; macOS and Windows runners; documents and spec close. | 4 |
 
-Total: **152 sprints, 768 tasks** (bumped by 157–158, +2/+9, 2026-11-25; by 151–156, +6/+30, 2026-11-25), recomputed from the table above when sprints 082–087 were added
+Total: **157 sprints, 792 tasks** (bumped by 159–163, +5/+24, 2026-11-30; by 157–158, +2/+9, 2026-11-25; by 151–156, +6/+30, 2026-11-25), recomputed from the table above when sprints 082–087 were added
 (2026-11-13), bumped by 088–090 (+3/+15, 2026-11-14), by 091–096 (+6/+30, 2026-11-14), by 097–098 (+2/+11, 2026-11-15), by 099–101 (+3/+15, 2026-11-15), by 102–106 (+5/+25, 2026-11-20), by 107–111 (+5/+26, 2026-11-20), by two CI tasks in 106 and 111 (+0/+2, 2026-11-20), by 112–117 (+6/+32, 2026-11-21), by the design task 112/t008 (+0/+1, 2026-11-22), by 118–123 (+6/+27, 2026-11-22), by dropping 123/t002–t003 (+0/−2, 2026-11-22), by adding 123/t005 (+0/+1, 2026-11-22), by 124–130 (+7/+27, 2026-11-22), by 131–134 (+4/+14, 2026-11-23), by 135–138 (+4/+19, 2026-11-23), by 139–145 (+7/+29, 2026-11-24) and by 146–150 (+5/+27, 2026-11-24), less 140/t002 (dropped: pi-background-tasks left the baseline, +0/−1, 2026-11-24; the table sums to 144/729). The previous hand-maintained figure (79/420) had drifted. Numbers 028, 031, 033 and
 034 were never used (no folder exists), and 048/049 exist on disk but have no rows (gap below).
 Recompute from the table rather than trusting a hand-maintained figure.
@@ -4011,6 +4016,78 @@ t001, t003 and t006 in parallel; t002 after t001; then t004 beside t005 (t005 al
 t001 beside t002; t003 after the owner's merge and the first publishing run. The repository variable
 `POSTHOG_PROJECT_TOKEN` was set by the owner on 2026-11-25; the PostHog project's IP and location filter are the owner's step 1 of t003.
 
+### sprint-159-extension-packs-daemon
+> **Desktop onboarding, the daemon half of its packs** (`features/extension-packs-settings.md`, grill
+> `grills/desktop-onboarding.md` D8, D9, D11, D14, D22, P11–P15; E1–E8). **What it ships.** The daemon offers
+> `science` instead of `molagent`, lists every pack, uninstalls what it installed when a pack is dropped, and
+> tells every client when packs change.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Protocol and SDK: pack list fields, report fields, `extension_packs_changed` | feature | none | § Public contract 2, E7, E8 |
+| task-002 | Catalog: `molagent` becomes `science` | feature | none | E1, § Public contract 1 |
+| task-003 | Describe: every pack, off statuses, `syncInProgress` | feature | task-001, task-002 | E2, E3, E8 |
+| task-004 | Removal: an explicit deselection uninstalls what Pi Studio installed | feature | task-003 | E4–E7, D22, P14 |
+| task-005 | Daemon: broadcast `extension_packs_changed` | feature | task-004 | E8, P15 |
+| task-006 | CLI: off packs, removed and kept lines | feature | task-001, task-003, task-004 | § Public contract 5 |
+
+t001 beside t002; then t003 → t004 → t005 (one service file); t006 beside t005.
+
+### sprint-160-extensions-panel-viewer-default
+> **What it ships.** The molecule viewer is off unless turned on (`features/molecule-viewer-default.md`), and
+> Settings → Extensions shows and switches packs in both clients (`features/extension-packs-settings.md` E9–E11).
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | The molecule viewer is off by default | feature | none | molecule-viewer-default V1–V5, D10, P1, P2 |
+| task-002 | Extensions presentation: statuses and report lines | feature | sprint-159/task-001 | § Public contract 3–4; desktop-onboarding "pack state" |
+| task-003 | Settings → Extensions panel | feature | task-002, sprint-159/task-001 | E9–E11, D14, P13 |
+| task-004 | Live check of packs and viewer default; documents | test | task-001, task-003, sprint-159/task-005, sprint-159/task-006 | both specs' § Acceptance |
+
+t001 beside t002 (t001 may start with sprint 159); t003 after t002; t004 last.
+
+### sprint-161-onboarding-foundations
+> **Desktop onboarding** (`features/desktop-onboarding.md`, grill `grills/desktop-onboarding.md` D1–D27,
+> P1–P18; O1–O16, C1). **What it ships.** Everything the screens stand on: the app-written `onboarding`
+> setting, the stage of a run, no download before a choice, the page commands, the Help item, both hosts' types.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Workbench: the `onboarding` host member and `DaemonForm` props | feature | none | § Public contract 3, O9, P10 |
+| task-002 | Model and engine: the `onboarding` setting, classification, attempt cleanup, select | feature | none | O1, O2, O4, O5, § Public contract 1 |
+| task-003 | Shell: effective stage, `boot` and `ui.inspect` parts, requests, menu model | feature | task-002 | O3, O4, O6, O7, O13–O15, § Public contract 2 |
+| task-004 | App binary: `--onboarding`, launch probe gate, commands, Help menu item | feature | task-003 | O3, O7, O8, O13, O14 |
+| task-005 | Desktop host: the `onboarding` member | feature | task-001, task-004 | § Public contract 2–3, O4 |
+
+t001 beside t002; t003 → t004 → t005.
+
+### sprint-162-onboarding-ui
+> **What it ships.** The onboarding itself: welcome screens, persona, the daemon step with its failures, the
+> provider step and the summary; "Scientist" applied in the background; the Help-menu tour.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | The onboarding's flow, as pure TypeScript | feature | sprint-161/task-001 | § Behavior, O10–O12, D16, D20, D21, D26, D27, P4, P5 |
+| task-002 | Welcome screens, placeholder images, the tour replay | feature | sprint-161/task-001, sprint-161/task-005 | § 4, § 5, O16, D2, D4, D18, D23, D24, P16, P17 |
+| task-003 | The onboarding in place of the shell; persona screen; idle connection boot | feature | task-001, task-002 | O9, O10, D7, D17, P16 |
+| task-004 | The daemon step: four choices, progress, failures | feature | task-001, task-003, sprint-161/task-001, sprint-161/task-005 | D3, D21, D27, P3, P4, P8, P10, O4, O5, O11 |
+| task-005 | Finish at connection, the persona applied, provider step, summary, the pack toast | feature | task-001, task-003, task-004, sprint-160/task-001, sprint-160/task-002, sprint-159/task-002 | O6, O12, C1, D5, D11, D13, D16, D26, P5–P7 |
+
+t001 beside t002; t003 → t004 → t005.
+
+### sprint-163-onboarding-close
+> **What it ships.** The release pins a daemon with `science`; the onboarding proven on Linux and on the
+> macOS and Windows runners; the documents.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Version floor and the app's minimum daemon version | chore | sprint-159/task-005, sprint-159/task-006 | E12, P11, P12 |
+| task-002 | Live check of the onboarding on Linux | test | task-001, sprint-162/task-002, sprint-162/task-004, sprint-162/task-005, sprint-160/task-004 | § Acceptance (Live) |
+| task-003 | macOS and Windows runners: unchanged checks, onboarding shown when forced | test | sprint-161/task-004, sprint-162/task-003 | O8, O13, O14, P8 |
+| task-004 | Documents and spec close | docs | task-002, task-003 | § Acceptance (docs) |
+
+t001 and t003 in parallel; t002 after t001; t004 last. Owner gates recorded in t002: C1 and pi-molagent public (D9).
+
 ## Coverage check
 
 Every feature and architecture scope is covered by at least one task, with **two deliberate
@@ -4194,6 +4271,10 @@ and is planned by sprints 107–111; see its row at the end of the table.
 | features/desktop-app.md (addendum) | **superseded 2026-11-14** — no further Electron work is planned; desktop is a Tauri app in a separate repository (`docs/desktop-client-handoff.md`). The row above keeps the historical task mapping |
 | `docs/daemon-audit-handoff.md` (daemon audit and owner decisions, 2026-11-24) | M1: s146/t001-006; M2: s147/t001-006, s148/t001-005; M3: s149/t001-005, s150/t001-005; `architecture/agent-timeline-persistence.md` written by s150/t002 and **not adopted** (owner, 2026-11-25). M4: s151/t001-004, s152/t001-005; M5: s153/t001-006, s154/t001-005, s155/t001-005, s156/t001-005 (**planned 2026-11-25**; s156/t004, an update check on connect, is an owner addition of the same day, not an audit finding; scope in the handoff's "M4 and M5: what was fixed while planning"; folded fixes F1 → s156/t001, F3 → s156/t002, F4 → s154/t004 and s153/t004, extension error text → s156/t003). Not turned into tasks yet, by decision: M6–M9 (planned when each comes up; M8 needs a design first); the parked desktop viewer bytes; the git, stash and GitHub hardening (before the desktop client first uses them); the rest of T5 (the PID file as a lock, `server_info.hostname`), T7 and T8; the rest of F4 (binary terminal output), F5 and F6; the rest of § 7 (install queue waits, the skills watcher window). T6 was fixed by sprint-142/task-002 |
 | features/desktop-usage-data.md (grill `grills/desktop-usage-telemetry.md`) | s157/t001-006 (settings; shell state and view; Privacy panel; sender and wiring; desktop host; release token), s158/t001-003 (live check; documents; first-release check in PostHog). **Planned 2026-11-25.** Not turned into tasks, by decision: the grill's Deferred list (feature usage, system version, theme and zoom, a first-launch message, retries, a pass-through domain, self-hosting) |
+| features/extension-packs-settings.md (grill `grills/desktop-onboarding.md`) | s159/t001-006 (wire + SDK; `science`; every pack + `syncInProgress`; removal; broadcast; CLI), s160/t002-004 (presentation; Settings → Extensions; live check + documents), s163/t001 (floor + `MIN_CLI_VERSION`). **Built 2026-11-30.** Not turned into tasks, by decision: installing arbitrary packages, changing `autoSync` from a client, more `science` packages |
+| features/molecule-viewer-default.md | s160/t001 (default table, `setConfig`, tests), s160/t004 (`MOLVIEWER_DECOUPLING.md` § 4.4 and AGENTS texts). **Built 2026-11-30** |
+| features/desktop-onboarding.md (grill `grills/desktop-onboarding.md`) | s161/t001-005 (host types + form; setting + classification + cleanup + select; shell stage, parts, requests, menu; app flag, probe gate, commands, Help item; desktop host), s162/t001-005 (flow model; welcome + tour; shell gate + persona; daemon step; finish, persona, provider, summary, toast), s163/t002-004 (Linux live — **blocked** on the SSH choice, the Help item and a credentialed provider step, the rest seen 2026-11-30; runners — **blocked** on a pull-request run; documents). **Built 2026-11-30.** Not turned into tasks, by decision: the grill's Deferred list (an "open a folder" step, theme choice, resume, video, usage data, stored persona, background download, re-running the whole onboarding, "Choose another" while waiting) |
+| architecture/workbench-host-adapter.md § `onboarding` (2026-11-30) | s161/t001 (types), s161/t005 (desktop host), s163/t004 (folded into the main contract) |
 
 ## Open questions — TODO(verify)
 Carried from the scope; resolve against the live source while implementing the owning task.
@@ -4452,3 +4533,8 @@ Carried from the scope; resolve against the live source while implementing the o
       oldest glibc (s140/t004); the Intel macOS runner label (s141/t002); an exec channel carrying a
       file on OpenSSH and a `ForceCommand` host (s145/t001); a macOS binary never started on a real
       Mac (owner's choice of proof, D16).
+- [ ] Desktop onboarding: C1 — direct and relay daemons older than the minimum keep connecting with a
+      toast; owner to confirm (s163/t002). `Storage::switch` without a reload during the onboarding
+      (s161/t003); whether direct and relay failures reach the page with codes (s162/t004); `pi remove`
+      for an absent git source and whether a removal fires `skills_changed` (s159/t004); whether anything
+      calls `setConfig("molviewer", …)` (s160/t001); pi-molagent's repository public before the release (owner, D9).

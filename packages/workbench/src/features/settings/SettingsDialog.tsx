@@ -46,7 +46,12 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
   });
   const categories = SETTINGS_CATEGORIES.filter((c) => c.available(caps));
 
-  const [selectedId, setSelectedId] = useState<string | undefined>(categories[0]?.id);
+  const requestedId = useUiStore((s) => s.settingsCategory);
+  const [selectedId, setSelectedId] = useState<string | undefined>(
+    requestedId !== null && categories.some((c) => c.id === requestedId)
+      ? requestedId
+      : categories[0]?.id,
+  );
   useEffect(() => {
     if (!categories.some((c) => c.id === selectedId)) {
       setSelectedId(categories[0]?.id);
@@ -54,6 +59,13 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
     // Re-run only when the available category set changes, not on every selection.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [categories.map((c) => c.id).join(",")]);
+  // `openSettingsAt(category)` while the dialog is mounted: the category asked for, when offered.
+  useEffect(() => {
+    if (requestedId !== null && categories.some((c) => c.id === requestedId)) {
+      setSelectedId(requestedId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requestedId]);
 
   const selected = categories.find((c) => c.id === selectedId) ?? categories[0];
   const Content = selected?.component;

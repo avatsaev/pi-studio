@@ -27,6 +27,8 @@ export interface UiStoreState {
   cwdPickerOpen: boolean;
   /** Settings dialog (gear at the ConnectionBar's top-right, sprint-065). */
   settingsOpen: boolean;
+  /** The category the dialog was asked to open on (`openSettings(category)`); `null`: the first available. */
+  settingsCategory: string | null;
   /** The daemon update dialog, opened by the connection bar's daemon update pill. */
   daemonUpdateDialogOpen: boolean;
   sessionMenu: { sessionId: string; x: number; y: number } | null;
@@ -60,6 +62,8 @@ export interface UiStoreState {
   openCwdPicker(): void;
   closeCwdPicker(): void;
   openSettings(): void;
+  /** Opens the dialog on the `SETTINGS_CATEGORIES` entry `category` (the first available one when the daemon does not offer it). */
+  openSettingsAt(category: string): void;
   closeSettings(): void;
   openDaemonUpdateDialog(): void;
   closeDaemonUpdateDialog(): void;
@@ -96,6 +100,7 @@ export const useUiStore = create<UiStoreState>()((set) => ({
 
   cwdPickerOpen: false,
   settingsOpen: false,
+  settingsCategory: null,
   daemonUpdateDialogOpen: false,
   sessionMenu: null,
   workspaceMenu: null,
@@ -112,8 +117,9 @@ export const useUiStore = create<UiStoreState>()((set) => ({
   setCwd: (cwd) => set({ cwd }),
   openCwdPicker: () => set({ cwdPickerOpen: true }),
   closeCwdPicker: () => set({ cwdPickerOpen: false }),
-  openSettings: () => set({ settingsOpen: true }),
-  closeSettings: () => set({ settingsOpen: false }),
+  openSettings: () => set({ settingsOpen: true, settingsCategory: null }),
+  openSettingsAt: (category) => set({ settingsOpen: true, settingsCategory: category }),
+  closeSettings: () => set({ settingsOpen: false, settingsCategory: null }),
   openDaemonUpdateDialog: () => set({ daemonUpdateDialogOpen: true }),
   closeDaemonUpdateDialog: () => set({ daemonUpdateDialogOpen: false }),
   openSessionMenu: (sessionId, x, y) => set({ sessionMenu: { sessionId, x, y } }),

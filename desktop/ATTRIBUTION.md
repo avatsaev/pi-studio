@@ -10,6 +10,7 @@ permissive licence: `ISC`, `MIT`, `BSD-2-Clause`, `BSD-3-Clause`, `Apache-2.0`, 
 | `apps/pistudiodesktop/src-tauri/icons/` | Placeholder application icon (a check mark on a rounded square) | The project template | Generated for the template | CC0-1.0 |
 | built frontend, `assets/CascadiaMono*.woff2` | Cascadia Mono and Cascadia Mono NF (the terminal font) | Microsoft Corporation | Bundled by the workbench: `packages/workbench/src/fonts/` (licence text beside the files) | OFL-1.1 |
 | built frontend, `assets/KaTeX_*` | KaTeX fonts (math in messages) | Khan Academy and contributors | npm `katex`, through the workbench | MIT |
+| built frontend, `assets/welcome-*.webp` | Welcome screen images (placeholder stills: a title on a token-coloured field) | The project | Generated for the project: `packages/workbench/src/features/onboarding/assets/` | The project's own; same licence as the workbench (AGPL-3.0, see below) |
 | built frontend, `pdfjs/cmaps/` | Adobe CMap resources | Adobe Systems | npm `pdfjs-dist`, copied by the workbench's Vite plugin with its `LICENSE` | BSD-3-Clause |
 | built frontend, `pdfjs/standard_fonts/Foxit*` | Foxit fonts (the PDF standard 14) | PDFium Authors | npm `pdfjs-dist`, with `LICENSE_FOXIT` | BSD-3-Clause |
 | built frontend, `pdfjs/standard_fonts/LiberationSans*` | Liberation Sans | Red Hat | npm `pdfjs-dist`, with `LICENSE_LIBERATION` | GPL-2.0 with the Liberation font exception: **not on the list above; unresolved** |

@@ -5,7 +5,7 @@
 use pistudiodesktop_engine::Notice;
 use serde_json::{Value, json};
 
-use crate::{AppShell, daemons, preview, usage};
+use crate::{AppShell, daemons, onboarding, preview, usage};
 
 /// The platform the page is told it runs on.
 pub const PLATFORM: &str = "desktop";
@@ -42,6 +42,10 @@ impl Default for AppInfo {
 ///   usage: { enabled, sending, blocked?: "build" | "do_not_track" | "ci" | "scripted", id? }
 ///                                                     the usage-data switch and why this run sends nothing
 ///                                                     ([`crate::usage::UsageView`]); `id` once one was made
+///   onboarding: { stage: "new" | "existing" | "done", forced: boolean, localDownloadBytes?: number }
+///                                                     this run's effective stage ([`crate::onboarding`]: a scripted run is
+///                                                     `done` unless forced); the pinned archive's size for this system,
+///                                                     absent where "This machine" is unsupported
 /// ```
 ///
 /// The notices are handed out once: this call clears them, so a page reload does not show them
@@ -58,6 +62,7 @@ pub fn boot(app: &mut AppShell) -> Value {
         "transfers": app.transfers.as_str(),
         "update": app.update.state_json(),
         "usage": usage::boot_view(app),
+        "onboarding": onboarding::boot_view(app),
     })
 }
 
@@ -149,7 +154,7 @@ mod tests {
         app.info = AppInfo { title: "Pi Studio".into(), version: "1.2.3".into() };
         let expected_preview = preview::kind().as_str();
         let snapshot = boot(&mut app);
-        assert_eq!(snapshot["app"], json!({"title": "Pi Studio", "version": "1.2.3", "platform": "desktop", "minDaemonVersion": "0.0.127"}));
+        assert_eq!(snapshot["app"], json!({"title": "Pi Studio", "version": "1.2.3", "platform": "desktop", "minDaemonVersion": "0.0.137"}));
         assert_eq!((&snapshot["storage"], &snapshot["notices"], &snapshot["preview"]), (&json!({}), &json!([]), &json!(expected_preview)));
         assert_eq!(snapshot["transfers"], "engine");
         app.transfers = crate::transfer_mode::TransfersMode::Page;
@@ -204,9 +209,11 @@ mod tests {
         assert_eq!(first["notices"].as_array().map(Vec::len), Some(1));
         assert_eq!(boot(&mut app)["notices"], json!([]));
 
+        let settings = dir.path().join("settings.json");
+        let before = std::fs::read(&settings).unwrap();
         assert!(storage_set(&mut app, "pi-studio-appearance", &"a".repeat(MAX_VALUE_BYTES + 1)).is_err());
         assert!(!app.session.storage_unwritten(), "a refused write marks nothing for the next flush");
         flush(&mut app).unwrap();
-        assert!(!dir.path().join("settings.json").exists(), "and the file is not touched");
+        assert_eq!(std::fs::read(&settings).unwrap(), before, "and the file is not touched");
     }
 }

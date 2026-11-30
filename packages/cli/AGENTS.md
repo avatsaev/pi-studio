@@ -370,8 +370,8 @@ the new pair on boot and the new QR is printed. Deliberately touches nothing in
 
 | Command                          | RPC                                                          | Description                                                                                     |
 | --------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `extensions list`                 | `extension_packs_list_request`                                | Table of curated packs/entries/statuses (`--json` for the raw payload); exit `0` always          |
-| `extensions list --local`         | _(none — no daemon)_                                          | Same table, computed in-process against `$PI_STUDIO_HOME`/`--pi-home`; read-only, no daemon      |
+| `extensions list`                 | `extension_packs_list_request`                                | Table of every catalog pack's entries/statuses, packs that are off marked `(off)` (`--json` for the raw payload); exit `0` always |
+| `extensions list --local`         | _(none — no daemon)_                                          | Same table, computed in-process against `$PI_STUDIO_HOME`/`--pi-home`, including off packs; read-only, no daemon (no `syncInProgress`) |
 | `extensions select [packs...]`    | `extension_packs_set_request` (with `packs`)                  | Replace the selection (`core` always implicit), then sync                                        |
 | `extensions sync`                 | `extension_packs_set_request` (no `packs` key)                | Sync now without changing the selection — the ungated manual path, works with `autoSync: false`  |
 
@@ -383,14 +383,20 @@ five packages. Report rendering
 (`renderSyncReport`) and exit-code mapping (`exitCodeForSetResponse`) are pure, unit-tested
 functions: `ok`/`noop` ⇒ `EXIT_OK`; `partial`/`failed`/`skipped`, or a rejected `ok: false`
 response, ⇒ `EXIT_ERROR` — no carve-out for "expected" failures, successful installs are always
-kept and reported. A daemon not advertising `serverFeatures.extensionPacks` prints "this daemon
+kept and reported (a failed `pi remove` is a failure like a failed install). `renderSyncReport`
+prints `installed N of M` (omitted when the run only removed/kept), `removed N`, one
+`kept <source> (<pack>): changed by you` line per `report.kept` entry, then one `✗` line per
+failure (`✗ remove <source> …` when `action` is `remove`), and the retry footer only when an
+install failed. `buildEntryRows(packs, selected)` marks a pack that is neither `core` nor selected
+`<id> (off)` and words `not_selected`/`left_installed` as `off`/`still installed`. A daemon not
+advertising `serverFeatures.extensionPacks` prints "this daemon
 does not support extension packs; update the host" and exits `EXIT_ERROR` **before** sending any
 request.
 
 `extensions list --local` mirrors the `auth` group's daemon-free precedent (see Invariants below
 for the module-boundary rationale): it resolves the effective pi-home through the SAME
 `effectivePiHomeKey`/`loadConfig` derivation the daemon uses (never a hand-rolled `<dir>/agent`
-join), then calls the identical `planSync`/`attachLastErrors` and renders through the identical
+join), then calls the identical `planSync`/`describeUnselected`/`attachLastErrors` and renders through the identical
 `renderExtensionsList` the daemon path calls — the wire-shape mapping (`toExtensionPackInfoList`,
 `packages/server/src/extensions/wire.ts`) is shared code, not a parallel reimplementation, so the
 two paths cannot drift for the same on-disk state. Requires `--pi-home <dir>` **before** the

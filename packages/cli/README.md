@@ -222,6 +222,29 @@ come before `pi` on the command line) redirects the bundled CLI's `.pi` config d
 does for a locally-spawned daemon. Falls back to a global `pi` on `$PATH` if the bundled
 dependency isn't installed. Never touches the daemon or the wire protocol.
 
+### `extensions`
+
+| Command                        | Description                                                                                         |
+| ------------------------------ | --------------------------------------------------------------------------------------------------- |
+| `extensions list [--local]`    | Table of every extension pack with its entries and statuses; a pack that is off is marked `(off)`   |
+| `extensions select [packs...]` | Replace the selected packs (`core` is always on), then sync: installs the new ones, removes dropped ones |
+| `extensions sync`              | Sync now without changing the selection; removes nothing (only a deselection removes)              |
+
+```bash
+pi-studio extensions list
+pi-studio extensions select science     # switch the Science pack on and install it
+pi-studio extensions select             # switch it off again: Pi Studio removes what it installed
+```
+
+`list` shows `science (off)` for a pack that is not selected, with its entries as `off` (package absent) or
+`still installed` (package still in Pi's `settings.json`). `list --local` reads the same data in-process
+without a daemon (`pi-studio --pi-home <dir> extensions list --local`).
+
+`select` and `sync` print what the run did: `installed N of M recommended extensions`, `removed N`, one
+`kept <source> (<pack>): changed by you` line per package you changed by hand (it is left installed), and one
+`✗` line per failure (a failed removal reads `✗ remove <source> (<pack>): <reason> — <message>`). Exit code
+`0` on `ok`/`noop`; non-zero otherwise, including a failed removal.
+
 ### `update`
 
 | Command            | Description                                                            |

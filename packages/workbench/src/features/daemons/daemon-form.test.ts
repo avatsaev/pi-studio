@@ -13,6 +13,9 @@ import {
   buildNewDaemon,
   buildPatch,
   chooseSshHost,
+  addressHost,
+  initialPrefillName,
+  withAddress,
   sshPlaceholders,
   formView,
   initialAddFields,
@@ -326,7 +329,35 @@ describe("needsReconnect", () => {
   });
 });
 
+describe("embedded form", () => {
+  it("a fixed kind hides the kind selector", () => {
+    const f = initialAddFields("relay");
+    expect(formView({ type: "add" }, f, true).showKind).toBe(false);
+    expect(formView({ type: "add" }, f).showKind).toBe(true);
+  });
+
+  it("the address prefill follows the address until the name is edited", () => {
+    const first = withAddress(initialAddFields("direct"), "ws://10.0.0.9:6767/x", false);
+    expect(first.name).toBe("10.0.0.9");
+    expect(withAddress(first, "box.local:6767", false).name).toBe("box.local");
+    expect(withAddress({ ...first, name: "Mine" }, "other:1", true).name).toBe("Mine");
+    expect(addressHost("")).toBe("");
+  });
+
+  it("a link starts as Paired daemon unless a name is given", () => {
+    expect(initialPrefillName("relay", undefined)).toBe("Paired daemon");
+    expect(initialPrefillName("relay", "X")).toBe("X");
+    expect(initialPrefillName("direct", undefined)).toBe("");
+  });
+});
+
 describe("submitAdd", () => {
+  it("returns the added entry", async () => {
+    const daemons = registry();
+    const outcome = await submitAdd(daemons, fields({ name: "New", address: "ws://h:1" }));
+    expect(outcome).toMatchObject({ status: "saved", added: { name: "New" } });
+  });
+
   it("does not call the host when the form is refused", async () => {
     const daemons = registry();
     let calls = 0;
@@ -352,7 +383,7 @@ describe("submitAdd", () => {
       daemons,
       fields({ name: "New", address: "ws://10.0.0.9:6767" }),
     );
-    expect(outcome).toEqual({ status: "saved", reconnect: false });
+    expect(outcome).toMatchObject({ status: "saved", reconnect: false });
     const snapshot = daemons.snapshot();
     expect(snapshot.entries.map((e) => e.name)).toContain("New");
     expect(snapshot.currentId).toBe("b");

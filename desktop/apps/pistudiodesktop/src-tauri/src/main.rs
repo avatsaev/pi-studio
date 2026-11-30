@@ -9,6 +9,11 @@
 //! `--control <port>` (or `PISTUDIODESKTOP_CONTROL_PORT`) starts a loopback JSON-lines control server:
 //! the first line authenticates, then each request line gets one reply line. The methods are
 //! in `pistudiodesktop_shell::control`.
+//!
+//! `--onboarding` (or `PISTUDIODESKTOP_ONBOARDING`) shows the first-run onboarding in a scripted run too, whatever
+//! the folder stored: a run with `--control` or `--config-dir` otherwise behaves as if it was over
+//! (`swe/features/desktop-onboarding.md` O13, O14). While the stage is `new` the launch does not probe the
+//! local daemon, because the probe installs the pinned binary.
 
 // Release builds on Windows are GUI-subsystem apps: no console window from the Start menu.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
@@ -42,6 +47,7 @@ use clap::Parser;
 use pistudiodesktop_secrets::SecretStore;
 use pistudiodesktop_shell::AppInfo;
 use pistudiodesktop_shell::navigation;
+use pistudiodesktop_shell::onboarding;
 use pistudiodesktop_shell::owner::FLUSH_DELAY;
 use pistudiodesktop_shell::owner_access::OwnerAccess;
 use pistudiodesktop_shell::picked::Picked;
@@ -93,6 +99,20 @@ struct Args {
     /// where it came from, never an address.
     #[arg(long, value_name = "FILE")]
     daemon_pin: Option<PathBuf>,
+    /// Show the first-run onboarding whatever the stored stage, also in a run started with `--control` or
+    /// `--config-dir` (which otherwise show none). A folder with no prior use starts from the first screen, one
+    /// with prior use as an existing user; finishing stores `done` as usual. For the owner's own look at it:
+    /// `--onboarding --config-dir <new folder>` is the new path.
+    #[arg(long, env = "PISTUDIODESKTOP_ONBOARDING")]
+    onboarding: bool,
+}
+
+impl Args {
+    /// Whether this is a scripted run: `--control`, `--config-dir` or their environment forms. A scripted run
+    /// shows no onboarding (unless forced) and sends no usage data.
+    fn scripted(&self) -> bool {
+        self.control.is_some() || self.config_dir.is_some()
+    }
 }
 
 /// A startup error: say what, and leave.
@@ -126,6 +146,8 @@ fn main() {
         Err(e) => fail(2, e),
     };
     log::info!("daemon pin: {} ({})", pin.version, pin_source.name());
+    // What the onboarding tells before "This machine" downloads: the pinned archive's size, where a binary is published.
+    let local_download_bytes = if daemons::LOCAL_SUPPORTED { onboarding::download_bytes(&pin) } else { None };
     // Bind before the window opens: a port in use is a startup error, not a silent no-op.
     let control = match args.control.map(|port| control_server::bind(port, args.control_token_file.as_deref())) {
         Some(Ok(bound)) => Some(bound),
@@ -189,7 +211,10 @@ fn main() {
             commands::window_set_zoom,
             commands::transfer_upload,
             commands::transfer_save,
-            commands::transfer_cancel
+            commands::transfer_cancel,
+            commands::onboarding_attempt,
+            commands::onboarding_select,
+            commands::onboarding_finish
         ])
         .build(tauri::generate_context!())
     {
@@ -233,7 +258,7 @@ fn main() {
         requests.clone(),
         services.usage.clone(),
         // A scripted run (`--control`, `--config-dir` or their environment forms) sends nothing (D13).
-        args.control.is_some() || args.config_dir.is_some(),
+        args.scripted(),
         usage::facts(env.kind),
     ));
     services.updater = Some(Arc::new(update::PluginUpdater::new(app.handle().clone(), env)));
@@ -311,6 +336,9 @@ fn main() {
     // known, because the file backend needs the configuration directory.
     app.manage(bridge::Bridge::new(requests, Arc::clone(&store)));
     let wake = daemons::start_runner(runner_requests, Arc::clone(&store), supervisor, remote, owner);
+    // The native menu's gate: the owner thread sets it from the effective stage, `onboarding_finish` opens it.
+    let onboarding_gate = Arc::new(bridge::OnboardingGate::default());
+    app.manage(Arc::clone(&onboarding_gate));
     let launch = bridge::Launch {
         notify: Box::new(daemons::Events::to_page(app.handle().clone(), wake).closing(ssh).updating(Arc::clone(&update_runner))),
         local_supported: daemons::LOCAL_SUPPORTED,
@@ -318,6 +346,10 @@ fn main() {
         resume: Arc::clone(&resume_signals),
         transfers: args.transfers,
         update: updater,
+        onboarding: bridge::OnboardingLaunch {
+            run: onboarding::Launch { scripted: args.scripted(), forced: args.onboarding, state_files: false, local_download_bytes },
+            gate: onboarding_gate,
+        },
     };
     bridge::spawn_owner(AppInfo { title, version: package.version.to_string() }, config_dir, services, store, inbox, FLUSH_DELAY, launch);
     // The ticker tells the page after a sleep (`connection_resume`); it ends with the app.
@@ -384,5 +416,22 @@ mod tests {
         let given = Args::try_parse_from(["pistudiodesktop", "--daemon-pin", "/tmp/pin.json"]).unwrap();
         assert_eq!(given.daemon_pin.as_deref(), Some(std::path::Path::new("/tmp/pin.json")));
         assert!(Args::try_parse_from(["pistudiodesktop", "--daemon-pin"]).is_err());
+    }
+
+    #[test]
+    fn onboarding_is_off_by_default_and_forces_the_onboarding_when_given() {
+        assert!(!Args::try_parse_from(["pistudiodesktop"]).unwrap().onboarding);
+        assert!(Args::try_parse_from(["pistudiodesktop", "--onboarding"]).unwrap().onboarding);
+        assert!(Args::try_parse_from(["pistudiodesktop", "--onboarding", "--config-dir", "/tmp/new"]).unwrap().onboarding);
+        assert!(Args::try_parse_from(["pistudiodesktop", "--onboarding=yes"]).is_err(), "a flag takes no value");
+    }
+
+    #[test]
+    fn a_run_is_scripted_with_a_control_port_or_a_configuration_directory_and_forcing_does_not_change_that() {
+        assert!(!Args::try_parse_from(["pistudiodesktop"]).unwrap().scripted());
+        assert!(!Args::try_parse_from(["pistudiodesktop", "--onboarding"]).unwrap().scripted());
+        assert!(Args::try_parse_from(["pistudiodesktop", "--control", "0"]).unwrap().scripted());
+        assert!(Args::try_parse_from(["pistudiodesktop", "--config-dir", "/tmp/x"]).unwrap().scripted());
+        assert!(Args::try_parse_from(["pistudiodesktop", "--onboarding", "--config-dir", "/tmp/x"]).unwrap().scripted());
     }
 }

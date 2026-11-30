@@ -131,6 +131,31 @@ export function chooseSshHost(fields: FormFields, alias: string): FormFields {
   return { ...fields, host: alias, name: fields.name.trim() === "" ? alias : fields.name };
 }
 
+/** The name a pairing-link form starts with when it is embedded with a fixed kind. */
+export const PAIRED_DAEMON_NAME = "Paired daemon";
+
+/** The host part of a typed address (`ws://10.0.0.9:6767/x` gives `10.0.0.9`); "" when none. */
+export function addressHost(address: string): string {
+  const text = address.trim();
+  if (text === "") return "";
+  try {
+    return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `ws://${text}`).hostname;
+  } catch {
+    return "";
+  }
+}
+
+/** The name an embedded form starts with: the given one, else "Paired daemon" for a link. */
+export function initialPrefillName(kind: FormKind, initialName: string | undefined): string {
+  if (initialName !== undefined) return initialName;
+  return kind === "relay" ? PAIRED_DAEMON_NAME : "";
+}
+
+/** The address was typed: the name follows its host part until the user has edited the name. */
+export function withAddress(fields: FormFields, address: string, nameTouched: boolean): FormFields {
+  return nameTouched ? { ...fields, address } : { ...fields, address, name: addressHost(address) };
+}
+
 export interface SshPlaceholders {
   user: string;
   port: string;
@@ -214,14 +239,15 @@ function secretView(stored: boolean, clearing: boolean): PasswordFieldView {
   };
 }
 
-export function formView(mode: FormMode, fields: FormFields): FormView {
+/** `fixedKind`: the form is embedded with its kind given, so the kind choice is not shown. */
+export function formView(mode: FormMode, fields: FormFields, fixedKind = false): FormView {
   const kind = mode.type === "edit" ? mode.entry.kind : fields.kind;
   const editing = mode.type === "edit";
   const entry = mode.type === "edit" ? mode.entry : undefined;
   return {
     title: editing ? `Edit ${mode.entry.name}` : "Add daemon",
     submitLabel: editing ? "Save" : "Add",
-    showKind: !editing,
+    showKind: !editing && !fixedKind,
     showAddress: kind === "direct",
     showPassword: kind !== "relay",
     showLink: kind === "relay",

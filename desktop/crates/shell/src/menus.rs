@@ -25,6 +25,14 @@ pub const LOCAL_RESTART: &str = "daemon.local.restart";
 /// the application menu, after About, instead ([`in_application_menu`]).
 pub const UPDATE_CHECK_ID: &str = "update.check";
 
+/// The id of "Show the Welcome Tour" in the Help menu. The app draws it and, on a click, tells the
+/// page (`onboarding_tour`); it is disabled while the onboarding is open (O7).
+pub const TOUR_ID: &str = "onboarding.tour";
+/// The label of the Help menu, where [`TOUR_ID`] goes.
+pub const HELP_MENU: &str = "Help";
+/// Why the daemon items and the tour are disabled until the onboarding ends: their tooltip.
+pub const ONBOARDING_REASON: &str = "not available until the first-run setup is finished";
+
 /// The id of the item that switches to the entry `entry_id`.
 pub fn entry_item_id(entry_id: &str) -> String {
     format!("{ENTRY_PREFIX}{entry_id}")
@@ -66,13 +74,21 @@ pub struct Menu {
     pub items: Vec<MenuItem>,
 }
 
+/// The "Daemons" menu for a registry view (`{currentId, entries, local, …}`) with the onboarding
+/// over: [`daemons_menu_gated`] with every item allowed.
+pub fn daemons_menu(view: &Value) -> Menu {
+    daemons_menu_gated(view, true)
+}
+
 /// The "Daemons" menu for a registry view (`{currentId, entries, local, …}`): one item per entry
 /// in registry order, checked on the current one, the local entry's label carrying its state when
 /// it is not `running`; then "Manage Daemons…"; then the local daemon's start, stop and restart,
-/// each enabled only where it applies.
-pub fn daemons_menu(view: &Value) -> Menu {
+/// each enabled only where it applies. While `unlocked` is false (the onboarding is open, O7)
+/// every entry, "Manage Daemons…" and the local actions are disabled, with [`ONBOARDING_REASON`].
+pub fn daemons_menu_gated(view: &Value, unlocked: bool) -> Menu {
     let current = view["currentId"].as_str().unwrap_or_default();
     let state = view["local"]["state"].as_str().unwrap_or("checking");
+    let locked_reason = || (!unlocked).then(|| ONBOARDING_REASON.to_owned());
     let mut items: Vec<MenuItem> = view["entries"]
         .as_array()
         .map(|entries| entries.as_slice())
@@ -82,19 +98,25 @@ pub fn daemons_menu(view: &Value) -> Menu {
             let id = entry["id"].as_str()?;
             let name = entry["name"].as_str().unwrap_or(id);
             let label = if entry["kind"] == "local" && state != "running" { format!("{name} ({})", state.replace('_', " ")) } else { name.to_owned() };
-            Some(MenuItem::plain(entry_item_id(id), label, true, id == current))
+            let mut item = MenuItem::plain(entry_item_id(id), label, unlocked, id == current);
+            item.reason = locked_reason();
+            Some(item)
         })
         .collect();
     items.push(MenuItem::separator());
-    items.push(MenuItem::plain(MANAGE_ID, "Manage Daemons…", true, false));
+    let mut manage = MenuItem::plain(MANAGE_ID, "Manage Daemons…", unlocked, false);
+    manage.reason = locked_reason();
+    items.push(manage);
     items.push(MenuItem::separator());
     let can_start = matches!(state, "stopped" | "failed");
     let can_stop = state == "running";
-    for (id, label, enabled) in
+    for (id, label, applies) in
         [(LOCAL_START, "Start Local Daemon", can_start), (LOCAL_STOP, "Stop Local Daemon", can_stop), (LOCAL_RESTART, "Restart Local Daemon", can_stop)]
     {
-        let mut item = MenuItem::plain(id, label, enabled, false);
-        if !enabled {
+        let mut item = MenuItem::plain(id, label, applies && unlocked, false);
+        if !unlocked {
+            item.reason = locked_reason();
+        } else if !applies {
             item.reason = Some(format!("not available while the local daemon is {}", state.replace('_', " ")));
         }
         items.push(item);
@@ -103,10 +125,13 @@ pub fn daemons_menu(view: &Value) -> Menu {
 }
 
 /// The whole menu bar for the current state: the daemons menu, then one menu per first path
-/// element in the registry, in the order the registry first names them.
+/// element in the registry, in the order the registry first names them, and "Show the Welcome
+/// Tour" at the end of Help. The daemons menu and the tour are disabled while this run's onboarding
+/// is open ([`crate::onboarding::OnboardingRun::is_done`]).
 pub fn model(app: &mut AppShell) -> Vec<Menu> {
     app.sync_update_gate();
-    let mut bar: Vec<Menu> = vec![daemons_menu(&daemons::view(app))];
+    let unlocked = app.onboarding.is_done();
+    let mut bar: Vec<Menu> = vec![daemons_menu_gated(&daemons::view(app), unlocked)];
     for spec in command_specs() {
         let Some(&top) = spec.menu.first() else { continue };
         let enabled = (spec.enabled)(&app.session);
@@ -123,6 +148,12 @@ pub fn model(app: &mut AppShell) -> Vec<Menu> {
             Some(menu) => menu.items.push(item),
             None => bar.push(Menu { label: top.to_owned(), items: vec![item] }),
         }
+    }
+    let mut tour = MenuItem::plain(TOUR_ID, "Show the Welcome Tour", unlocked, false);
+    tour.reason = (!unlocked).then(|| ONBOARDING_REASON.to_owned());
+    match bar.iter_mut().find(|menu| menu.label == HELP_MENU) {
+        Some(menu) => menu.items.push(tour),
+        None => bar.push(Menu { label: HELP_MENU.to_owned(), items: vec![tour] }),
     }
     bar
 }

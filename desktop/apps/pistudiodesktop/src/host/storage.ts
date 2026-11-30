@@ -4,6 +4,8 @@ import { type KeyValueStore } from "@av-pi-studio/ui-library";
 export interface DesktopStorage extends KeyValueStore {
   /** Resolves when every `storage_set` sent so far has been answered. Never rejects. */
   settled(): Promise<void>;
+  /** Replaces every key held in memory with `keys`: the stored keys of another daemon entry. Sends nothing. */
+  adopt(keys: Readonly<Record<string, string>>): void;
 }
 
 /**
@@ -32,6 +34,10 @@ export function createDesktopStorage(
         (error: unknown) => log(`storage_set failed for "${key}"`, error),
       ).finally(() => pending.delete(done));
       pending.add(done);
+    },
+    adopt(keys) {
+      values.clear();
+      for (const [key, value] of Object.entries(keys)) values.set(key, value);
     },
     async settled() {
       await Promise.all(pending);

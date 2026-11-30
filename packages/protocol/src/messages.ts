@@ -1014,6 +1014,8 @@ export const extensionSyncFailureSchema = z
     pack: z.string(),
     /** `ExtensionFailureReason` today; plain string, same forward-compat reason as above. */
     reason: z.string(),
+    /** `"install" | "remove"` today; plain string for forward-compat. */
+    action: z.string().optional(),
     message: z.string(),
   })
   .passthrough();
@@ -1026,6 +1028,12 @@ export const extensionSyncReportSchema = z
     /** {@link SyncOutcome} today; plain string on the wire. */
     outcome: z.string(),
     installed: z.array(z.string()),
+    /** Identities uninstalled by this run (deselected packs' exclusive entries). */
+    removed: z.array(z.string()).optional(),
+    /** Entries left alone because they are not as Pi Studio installed them (changed by hand). */
+    kept: z
+      .array(z.object({ identity: z.string(), source: z.string(), pack: z.string() }).passthrough())
+      .optional(),
     failures: z.array(extensionSyncFailureSchema),
   })
   .passthrough();
@@ -1060,6 +1068,8 @@ export const extensionPacksListResponseSchema = z
     selected: z.array(z.string()),
     packs: z.array(extensionPackInfoSchema),
     lastSync: extensionsLastSyncSummarySchema.optional(),
+    /** A sync run is executing right now (any client's). */
+    syncInProgress: z.boolean().optional(),
   })
   .passthrough();
 export type ExtensionPacksListResponse = z.infer<typeof extensionPacksListResponseSchema>;
@@ -1092,6 +1102,7 @@ export const extensionPacksSetResponseSchema = z
     selected: z.array(z.string()),
     packs: z.array(extensionPackInfoSchema),
     lastSync: extensionsLastSyncSummarySchema.optional(),
+    syncInProgress: z.boolean().optional(),
     ok: z.boolean(),
     error: z.string().optional(),
     report: extensionSyncReportSchema.optional(),
@@ -1791,6 +1802,18 @@ export const skillsChangedSchema = z
 export type SkillsChanged = z.infer<typeof skillsChangedSchema>;
 
 /**
+ * Broadcast, no `requestId` — every connected client re-lists extension packs. `reason` is a plain
+ * string so a future reason stays append-only (same idiom as `skills_changed`).
+ */
+export const extensionPacksChangedSchema = z
+  .object({
+    type: z.literal("extension_packs_changed"),
+    reason: z.string(),
+  })
+  .passthrough();
+export type ExtensionPacksChanged = z.infer<typeof extensionPacksChangedSchema>;
+
+/**
  * Base wire shape — used as the `sessionMessageSchema` union member (a `discriminatedUnion` entry
  * must stay a `ZodObject`, so the xor-refine below wraps this one instead of replacing it).
  */
@@ -2330,6 +2353,7 @@ export const sessionMessageSchema = z.discriminatedUnion("type", [
   skillsSetEnabledRequestSchema,
   skillsSetEnabledResponseSchema,
   skillsChangedSchema,
+  extensionPacksChangedSchema,
   skillsRemoveRequestShapeSchema,
   skillsRemoveResponseSchema,
   skillsUpdateAllRequestSchema,

@@ -39,4 +39,14 @@ describe("desktop storage", () => {
     await s.settled();
     expect(settled).toBe(true);
   });
+
+  it("adopts another set of keys without sending", () => {
+    const send = vi.fn<(key: string, value: string) => Promise<unknown>>(async () => undefined);
+    const s = createDesktopStorage({ a: "1", b: "2" }, send, () => undefined);
+    s.adopt({ b: "3", c: "4" });
+    expect(s.get("a")).toBeNull();
+    expect(s.get("b")).toBe("3");
+    expect(s.get("c")).toBe("4");
+    expect(send).not.toHaveBeenCalled();
+  });
 });

@@ -1,0 +1,21 @@
+.intro {
+  margin: 0;
+  max-width: 640px;
+  font-size: var(--pi-font-size-sm);
+  line-height: 1.5;
+  text-align: center;
+  color: var(--pi-color-foregroundMuted);
+}
+
+.panel {
+  width: 100%;
+  max-width: 640px;
+}
+
+.checking {
+  display: flex;
+  align-items: center;
+  gap: var(--pi-spacing-8);
+  font-size: var(--pi-font-size-sm);
+  color: var(--pi-color-foregroundMuted);
+}

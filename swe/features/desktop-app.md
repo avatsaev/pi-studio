@@ -6,6 +6,9 @@
 > [../../docs/desktop-client-handoff.md](../../docs/desktop-client-handoff.md) and
 > [../architecture/workbench-package.md](../architecture/workbench-package.md). This file is kept
 > for its list of native capabilities; do not plan from it.
+>
+> **Onboarding replaced (2026-11-30):** "Use this computer" and `desktopDaemonMode` below are replaced by
+> [desktop-onboarding.md](desktop-onboarding.md).
 
 > Part of: [MAIN-SCOPE.md](../MAIN-SCOPE.md)
 > Related scopes: [../architecture/daemon-bootstrap.md](../architecture/daemon-bootstrap.md),

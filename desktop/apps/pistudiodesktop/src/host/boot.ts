@@ -1,6 +1,7 @@
-import { type AppUpdateState, type UsageDataView } from "@av-pi-studio/workbench";
+import { type AppUpdateState, type OnboardingView, type UsageDataView } from "@av-pi-studio/workbench";
 
 import { isRecord, parseDaemonsView, type DaemonsView } from "./daemons-view.js";
+import { parseOnboardingView } from "./onboarding.js";
 import { parseUpdateState } from "./updates.js";
 import { parseUsageDataView } from "./usage-data.js";
 
@@ -41,6 +42,8 @@ export interface BootSnapshot {
   update: AppUpdateState;
   /** The usage-data switch and whether this run sends. */
   usage: UsageDataView;
+  /** The first-run onboarding's stage for this run (`forced` by `--onboarding`) and the local daemon's download size. */
+  onboarding: OnboardingView;
 }
 
 function isNotice(value: unknown): value is BootNotice {
@@ -78,6 +81,8 @@ export function parseBootSnapshot(value: unknown): BootSnapshot | null {
   if (!daemons) return null;
   const usage = parseUsageDataView(value.usage);
   if (!usage) return null;
+  const onboarding = parseOnboardingView(value.onboarding);
+  if (!onboarding) return null;
   return {
     app: { title: app.title, version: app.version, platform: "desktop", minDaemonVersion: app.minDaemonVersion },
     storage: storage as Record<string, string>,
@@ -87,6 +92,7 @@ export function parseBootSnapshot(value: unknown): BootSnapshot | null {
     daemons,
     update: parseUpdateState(value.update),
     usage,
+    onboarding,
   };
 }
 

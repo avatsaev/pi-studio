@@ -10,6 +10,7 @@ import {
   type HostDaemons,
   type HostPreview,
   type HostUpdates,
+  type HostOnboarding,
   type HostUsageData,
   type TransferOptions,
   type TransferState,
@@ -58,6 +59,8 @@ export interface TestHostOptions {
   zoom?: boolean;
   /** The host's `usageData`, e.g. from `createTestUsageData`. Absent by default. */
   usageData?: HostUsageData;
+  /** The host's `onboarding`. Absent by default. */
+  onboarding?: HostOnboarding;
 }
 
 /** One `files.upload` or `files.saveToDisk` call, with the options it was given. */
@@ -257,6 +260,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     ...(options.daemons ? { daemons: options.daemons } : {}),
     ...(options.updates ? { updates: options.updates } : {}),
     ...(options.usageData ? { usageData: options.usageData } : {}),
+    ...(options.onboarding ? { onboarding: options.onboarding } : {}),
     ...(options.zoom ? { zoom: { set: (factor: number) => record("zoom.set", factor) } } : {}),
   };
 }

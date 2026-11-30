@@ -25,7 +25,9 @@ export type EntryStatus =
   | "failed"
   | "user_removed"
   | "user_modified"
-  | "deprecated";
+  | "deprecated"
+  | "not_selected"
+  | "left_installed";
 
 export interface PlannedEntry {
   identity: string;
@@ -106,6 +108,29 @@ function findByIdentity(
   return undefined;
 }
 
+/** Whether `identity` is in pi's `settings.json` under any form (string, object, pinned). */
+export function settingsHasIdentity(
+  settingsPackages: readonly unknown[],
+  identity: string,
+): boolean {
+  return findByIdentity(settingsPackages, identity) !== undefined;
+}
+
+/** The status of an identity Pi Studio has offered, read against pi's live `settings.json`: the
+ *  one rule both {@link planSync} and {@link planRemovals} apply. */
+function offeredStatus(
+  offered: PiHomeState["offered"][string],
+  settingsPackages: readonly unknown[],
+  identity: string,
+): "installed" | "user_removed" | "user_modified" {
+  const match = findByIdentity(settingsPackages, identity);
+  if (!match) return "user_removed"; // Offered, absent from settings — a `pi remove` sticks forever.
+  if (match.isObjectForm || match.sourceString !== offered.installedSpec) {
+    return "user_modified"; // Any edit — repin, object-filter form — permanently theirs.
+  }
+  return "installed";
+}
+
 export function planSync(input: {
   catalog: CuratedPackCatalog;
   /** Selected slugs; `core` is implicit (added by `selectEntries`). */
@@ -157,17 +182,99 @@ export function planSync(input: {
       continue;
     }
 
-    const match = findByIdentity(settingsPackages, identity);
-    let status: EntryStatus;
-    if (!match) {
-      status = "user_removed"; // Offered, absent from settings — a `pi remove` sticks forever.
-    } else if (match.isObjectForm || match.sourceString !== offered.installedSpec) {
-      status = "user_modified"; // Any edit — repin, object-filter form — permanently theirs.
-    } else {
-      status = "installed";
-    }
+    const status = offeredStatus(offered, settingsPackages, identity);
     entries.push({ ...base, status });
   }
 
   return { actions, entries };
+}
+
+/** Entries of every catalog pack that is neither selected nor `core`, in catalog order: no plan,
+ *  no action — only whether the identity is still in Pi's `settings.json` (`left_installed`) or
+ *  not (`not_selected`). Read-only by construction; removal is the sync's business. */
+export function describeUnselected(input: {
+  catalog: CuratedPackCatalog;
+  packs: readonly string[];
+  settingsPackages: readonly unknown[];
+}): PlannedEntry[] {
+  const { catalog, packs, settingsPackages } = input;
+  const selectedSlugs = new Set(["core", ...packs]);
+  const entries: PlannedEntry[] = [];
+  for (const [pack, { packages: curated }] of Object.entries(catalog)) {
+    if (selectedSlugs.has(pack)) continue;
+    for (const entry of curated) {
+      const identity = identityOf(entry.source);
+      entries.push({
+        identity,
+        pack,
+        source: entry.source,
+        addedIn: entry.addedIn,
+        ...(entry.deprecated ? { deprecated: true } : {}),
+        status: findByIdentity(settingsPackages, identity) ? "left_installed" : "not_selected",
+      });
+    }
+  }
+  return entries;
+}
+
+/** What a sync has to do for the packs an explicit selection dropped (E4/E5 of
+ *  features/extension-packs-settings.md). Pure data: the executor spawns and persists. */
+export interface RemovalPlan {
+  /** Entries Pi Studio installed and the person left unchanged: `pi remove <spec>`, in catalog
+   *  order. `spec` is the `installedSpec` pi was given, byte for byte. */
+  removals: { identity: string; pack: string; source: string; spec: string }[];
+  /** Entries present but not as Pi Studio installed them: left alone and named in the report. */
+  kept: { identity: string; pack: string; source: string }[];
+  /** Every dropped identity that is not in `removals` (kept, never offered, already removed by
+   *  hand, ...): its `offered`/`failures` records are deleted, so selecting the pack again
+   *  installs anew (a kept entry is then the person's own, as one they installed themselves). A
+   *  `removals` identity is never here: a successful remove deletes its own records, a failed one
+   *  keeps `offered`. */
+  forget: string[];
+}
+
+/**
+ * The removal half of a selection sync. For every non-deprecated entry of a dropped pack, with the
+ * status {@link planSync} gives an offered identity: `installed` → remove; `user_modified` (or
+ * present but never offered) → kept; every entry that is not removed → forget. `core` and unknown slugs have no
+ * dropped entries here, and a deprecated entry is a tombstone — its install is left untouched
+ * (`CuratedEntry.deprecated`), records included.
+ */
+export function planRemovals(input: {
+  catalog: CuratedPackCatalog;
+  /** Slugs dropped by the selection; `core` and unknown slugs are ignored. */
+  dropped: readonly string[];
+  state: PiHomeState;
+  settingsPackages: readonly unknown[];
+}): RemovalPlan {
+  const { catalog, dropped, state, settingsPackages } = input;
+  const plan: RemovalPlan = { removals: [], kept: [], forget: [] };
+  for (const slug of new Set(dropped)) {
+    if (slug === "core" || !Object.hasOwn(catalog, slug)) continue;
+    for (const entry of catalog[slug]?.packages ?? []) {
+      if (entry.deprecated) continue;
+      const identity = identityOf(entry.source);
+      const offered = state.offered[identity];
+      // `planSync`'s own statuses: an offered identity is read against its `installedSpec`; one
+      // never offered but present in settings.json is the person's own (`user_modified`).
+      const status = offered ? offeredStatus(offered, settingsPackages, identity) : undefined;
+      if (offered && status === "installed") {
+        plan.removals.push({
+          identity,
+          pack: slug,
+          source: entry.source,
+          spec: offered.installedSpec,
+        });
+        continue; // its records go with a successful remove; a failed one keeps `offered`
+      }
+      if (
+        status === "user_modified" ||
+        (!offered && settingsHasIdentity(settingsPackages, identity))
+      ) {
+        plan.kept.push({ identity, pack: slug, source: entry.source });
+      }
+      plan.forget.push(identity);
+    }
+  }
+  return plan;
 }

@@ -829,6 +829,53 @@ describe("extension packs (sprint-057)", () => {
     expect(setResult.success).toBe(true);
   });
 
+  it("parses syncInProgress, report removed/kept, failure action and extension_packs_changed", () => {
+    const set = {
+      type: "extension_packs_set_response",
+      requestId: "r1",
+      autoSync: true,
+      selected: ["core"],
+      packs: [pack],
+      ok: true,
+      syncInProgress: false,
+      report: {
+        at: "2026-08-13T00:00:00.000Z",
+        outcome: "partial",
+        installed: [],
+        removed: ["npm:old"],
+        kept: [{ identity: "npm:shared", source: "npm:shared", pack: "core" }],
+        failures: [
+          {
+            identity: "npm:x",
+            source: "npm:x",
+            pack: "core",
+            reason: "r",
+            message: "m",
+            action: "remove",
+          },
+        ],
+      },
+    };
+    const parsed = extensionPacksSetResponseSchema.safeParse(set);
+    expect(parsed.success).toBe(true);
+    if (parsed.success) expect(parsed.data.report?.removed).toEqual(["npm:old"]);
+    expect(
+      extensionPacksListResponseSchema.safeParse({
+        type: "extension_packs_list_response",
+        requestId: "r1",
+        autoSync: true,
+        selected: [],
+        packs: [],
+        syncInProgress: true,
+      }).success,
+    ).toBe(true);
+    expect(
+      sessionMessageSchema.safeParse({ type: "extension_packs_changed", reason: "sync_started" })
+        .success,
+    ).toBe(true);
+    expect(sessionMessageSchema.safeParse({ type: "extension_packs_changed" }).success).toBe(false);
+  });
+
   it("extension_packs_set_request validates with and without packs (manual-sync trigger)", () => {
     expect(
       extensionPacksSetRequestSchema.safeParse({

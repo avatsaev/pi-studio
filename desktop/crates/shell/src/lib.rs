@@ -48,6 +48,10 @@
 //! The anonymous usage data ([`usage`]) is the same kind of thing again: why a run sends nothing, when an
 //! event is due, the event's body and the usage ID are decided here, and the HTTP request is the app's, behind
 //! [`Services::usage`]. The run's state is [`AppShell::usage`]; `usage` is a part of `boot` and of `ui.inspect`.
+//!
+//! The first-run onboarding ([`onboarding`]): this run's effective stage (a scripted run has none unless
+//! `--onboarding` forces it), its parts of `boot` and `ui.inspect`, the page's three requests and the
+//! Daemons menu's gate are decided here. The run's state is [`AppShell::onboarding`].
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
@@ -62,6 +66,7 @@ pub mod dialogs;
 pub mod links;
 pub mod menus;
 pub mod navigation;
+pub mod onboarding;
 pub mod owner;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod owner_access;
@@ -126,6 +131,10 @@ pub struct AppShell {
     /// This run's usage-data state ([`usage::UsageRun`]): only the thread that owns the shell reads or
     /// changes it. Until [`usage::on_launch`] it is a run that sends nothing.
     pub usage: usage::UsageRun,
+    /// This run's onboarding state ([`onboarding::OnboardingRun`]): only the thread that owns the shell
+    /// reads or changes it. The app replaces it with [`onboarding::OnboardingRun::at_launch`]; until then it
+    /// is a run with no onboarding.
+    pub onboarding: onboarding::OnboardingRun,
     /// `daemon.add/update/remove` whose store step is running on a worker thread (`deferred`).
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) deferred: deferred::Deferred,
@@ -146,6 +155,7 @@ impl AppShell {
             transfers: transfer_mode::TransfersMode::default(),
             update,
             usage: usage::UsageRun::default(),
+            onboarding: onboarding::OnboardingRun::default(),
             #[cfg(not(target_arch = "wasm32"))]
             deferred: deferred::Deferred::default(),
         }
@@ -191,6 +201,7 @@ impl AppShell {
             Request::Engine { id, params } => control::reply(daemons::page_command(self, id, params.clone())),
             Request::Local(op) => daemons::local_op(self, op),
             Request::Usage(op) => usage::answer(self, op),
+            Request::Onboarding(op) => onboarding::answer(self, op),
         }
     }
 }
