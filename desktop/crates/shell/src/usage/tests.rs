@@ -465,6 +465,7 @@ mod id {
         let dir = tempfile::tempdir().unwrap();
         let mut app = app_on(dir.path(), true);
         let file = dir.path().join("settings.json");
+        std::fs::remove_file(&file).unwrap();
         std::fs::create_dir_all(&file).unwrap();
         std::fs::write(file.join("keep"), b"k").unwrap();
         assert!(on_launch(&mut app, &launch_at(T0)).is_none());

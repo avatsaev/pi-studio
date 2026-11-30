@@ -40,4 +40,7 @@ export const rpcKeys = {
   /** sprint-075: `listSkills()` result — invalidated by `onSkillsChanged` and by a successful
    *  toggle's post-mutation response. */
   skillsList: () => ["skills", "list"] as const,
+  /** sprint-160: `listExtensionPacks()` result — invalidated by `onExtensionPacksChanged` and
+   *  replaced by a set/sync answer. */
+  extensionPacks: () => ["extensionPacks", "list"] as const,
 };

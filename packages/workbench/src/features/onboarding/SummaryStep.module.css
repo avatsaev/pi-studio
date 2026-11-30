@@ -1,0 +1,67 @@
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pi-spacing-6);
+  width: 100%;
+  max-width: 640px;
+  margin: 0;
+}
+
+.row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--pi-spacing-12);
+  min-width: 0;
+  padding: var(--pi-spacing-6) var(--pi-spacing-10);
+  border: var(--pi-border-width-1) solid var(--pi-color-border);
+  border-radius: var(--pi-radius-base);
+  font-size: var(--pi-font-size-sm);
+}
+
+.label {
+  flex: 0 0 8rem;
+  color: var(--pi-color-foregroundMuted);
+}
+
+.value,
+.success,
+.warning,
+.danger,
+.muted {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.value {
+  color: var(--pi-color-foreground);
+}
+
+.success {
+  color: var(--pi-color-statusSuccess);
+}
+
+.warning {
+  color: var(--pi-color-statusWarning);
+}
+
+.danger {
+  color: var(--pi-color-statusDanger);
+}
+
+.muted {
+  color: var(--pi-color-foregroundMuted);
+}
+
+.notice {
+  width: 100%;
+  max-width: 640px;
+  margin: 0;
+  padding: var(--pi-spacing-8) var(--pi-spacing-10);
+  border: var(--pi-border-width-1) solid
+    color-mix(in srgb, var(--pi-color-statusWarning) 45%, transparent);
+  border-radius: var(--pi-radius-base);
+  background: color-mix(in srgb, var(--pi-color-statusWarning) 12%, transparent);
+  font-size: var(--pi-font-size-sm);
+  color: var(--pi-color-foreground);
+}

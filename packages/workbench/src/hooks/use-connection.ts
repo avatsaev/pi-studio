@@ -59,6 +59,8 @@ export function useConnectionBoot(): void {
   useEffect(() => {
     if (ranRef.current) return;
     ranRef.current = true;
+    // The onboarding connected before the shell mounted (its hand-over); dialing again would drop it.
+    if (useConnectionStore.getState().status === "open") return;
     const ui = useUiStore.getState();
     bootConnection(getHost(), {
       setHost: ui.setHost,

@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { CURATED_PACKS, type CuratedPackCatalog } from "./curated-packs.js";
 import type { PiHomeState } from "./extensions-state.js";
-import { planSync } from "./sync-planner.js";
+import { planRemovals, planSync, type RemovalPlan } from "./sync-planner.js";
 
 // Table-driven coverage of every branch of § Planner's `planEntry` — no I/O, fixture objects only.
 
@@ -296,5 +296,104 @@ describe("planSync — no I/O", () => {
         settingsPackages,
       }),
     ).not.toThrow();
+  });
+});
+
+describe("planRemovals", () => {
+  const catalog: CuratedPackCatalog = {
+    ...FIXTURE_CATALOG,
+    extra: {
+      title: "Extra",
+      description: "",
+      packages: [
+        { source: "npm:x", addedIn: "0.0.1" },
+        { source: "git:github.com/o/y", addedIn: "0.0.1" },
+        { source: "npm:old", addedIn: "0.0.1", deprecated: true },
+      ],
+    },
+  };
+  const offeredX = { installedSpec: "npm:x", atVersion: "0.0.1", at: "t" };
+  const offeredY = { installedSpec: "git:github.com/o/y", atVersion: "0.0.1", at: "t" };
+
+  function remove(
+    state: PiHomeState,
+    settingsPackages: unknown[],
+    dropped: string[] = ["extra"],
+  ): RemovalPlan {
+    return planRemovals({ catalog, dropped, state, settingsPackages });
+  }
+
+  it("an offered entry that settings.json still holds byte for byte is removed with its installed spec", () => {
+    const plan = remove({ offered: { x: offeredX, "github.com/o/y": offeredY }, failures: {} }, [
+      "npm:x",
+      "git:github.com/o/y",
+    ]);
+    expect(plan.removals).toEqual([
+      { identity: "x", pack: "extra", source: "npm:x", spec: "npm:x" },
+      {
+        identity: "github.com/o/y",
+        pack: "extra",
+        source: "git:github.com/o/y",
+        spec: "git:github.com/o/y",
+      },
+    ]);
+    expect(plan.kept).toEqual([]);
+    expect(plan.forget).toEqual([]);
+  });
+
+  it("a repinned or object-form entry is kept and its records forgotten, never removed", () => {
+    const plan = remove({ offered: { x: offeredX, "github.com/o/y": offeredY }, failures: {} }, [
+      "npm:x@1.2.3",
+      { source: "git:github.com/o/y", extensions: ["e"] },
+    ]);
+    expect(plan.removals).toEqual([]);
+    expect(plan.kept.map((k) => k.identity)).toEqual(["x", "github.com/o/y"]);
+    expect(plan.forget).toEqual(["x", "github.com/o/y"]);
+  });
+
+  it("an entry the person installed before Pi Studio offered it is kept: theirs, so not removed", () => {
+    const plan = remove({ offered: {}, failures: {} }, ["npm:x"]);
+    expect(plan.removals).toEqual([]);
+    expect(plan.kept).toEqual([{ identity: "x", pack: "extra", source: "npm:x" }]);
+  });
+
+  it("user_removed, pending and failed entries have nothing to remove: forgotten, not kept", () => {
+    const plan = remove(
+      {
+        offered: { x: offeredX }, // offered, absent from settings: the person removed it
+        failures: {
+          "github.com/o/y": {
+            source: "git:github.com/o/y",
+            reason: "x",
+            message: "",
+            attempts: 1,
+            at: "t",
+          },
+        },
+      },
+      [],
+    );
+    expect(plan.removals).toEqual([]);
+    expect(plan.kept).toEqual([]);
+    expect(plan.forget).toEqual(["x", "github.com/o/y"]);
+  });
+
+  it("a deprecated entry is a tombstone: untouched, never removed, kept or forgotten", () => {
+    const plan = remove(
+      { offered: { old: { installedSpec: "npm:old", atVersion: "0.0.1", at: "t" } }, failures: {} },
+      ["npm:old"],
+    );
+    expect(plan.removals.map((r) => r.identity)).not.toContain("old");
+    expect(plan.kept.map((r) => r.identity)).not.toContain("old");
+    expect(plan.forget).not.toContain("old");
+  });
+
+  it("core, unknown slugs and prototype names plan nothing", () => {
+    const state: PiHomeState = {
+      offered: { a: { installedSpec: "npm:a", atVersion: "0.0.1", at: "t" } },
+      failures: {},
+    };
+    const plan = remove(state, ["npm:a"], ["core", "molagent", "constructor"]);
+    expect(plan).toEqual({ removals: [], kept: [], forget: [] });
   });
 });

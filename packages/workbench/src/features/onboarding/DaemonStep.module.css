@@ -1,0 +1,121 @@
+/* The four cards are a radio group like the persona's; a disabled one shows its reason. */
+
+.cards {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--pi-spacing-12);
+  width: 100%;
+  max-width: 640px;
+}
+
+.card,
+.cardChosen,
+.cardDisabled {
+  position: relative;
+  display: flex;
+  flex: 1 1 240px;
+  flex-direction: column;
+  gap: var(--pi-spacing-6);
+  min-width: 0;
+  padding: var(--pi-spacing-12);
+  border: var(--pi-border-width-1) solid var(--pi-color-border);
+  border-radius: var(--pi-radius-md);
+  background: var(--pi-color-surface1);
+  cursor: pointer;
+}
+
+.card:hover {
+  border-color: var(--pi-color-foregroundMuted);
+}
+
+.cardChosen {
+  border-color: var(--pi-color-accent);
+  background: var(--pi-color-surface2);
+}
+
+.cardDisabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+/* The native radio stays in the tab order and answers the arrow keys; the card is what is seen. */
+.radio {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+
+.card:has(.radio:focus-visible),
+.cardChosen:has(.radio:focus-visible) {
+  outline: 2px solid var(--pi-color-accentBright);
+  outline-offset: 2px;
+}
+
+.cardTitle {
+  font-size: var(--pi-font-size-sm);
+  font-weight: 600;
+  color: var(--pi-color-foreground);
+}
+
+.cardText {
+  font-size: var(--pi-font-size-xs);
+  line-height: 1.5;
+  color: var(--pi-color-foregroundMuted);
+}
+
+.form {
+  width: 100%;
+  max-width: 640px;
+}
+
+/* Progress and failure. */
+
+.progress {
+  display: flex;
+  align-items: center;
+  gap: var(--pi-spacing-8);
+  min-width: 0;
+  font-size: var(--pi-font-size-sm);
+  color: var(--pi-color-foregroundMuted);
+}
+
+.progressText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.failure {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pi-spacing-6);
+  width: 100%;
+  max-width: 640px;
+  padding: var(--pi-spacing-8) var(--pi-spacing-10);
+  border: var(--pi-border-width-1) solid
+    color-mix(in srgb, var(--pi-color-statusDanger) 45%, transparent);
+  border-radius: var(--pi-radius-base);
+  background: color-mix(in srgb, var(--pi-color-statusDanger) 12%, transparent);
+  font-size: var(--pi-font-size-sm);
+}
+
+.failureReason {
+  font-weight: 600;
+  color: var(--pi-color-foreground);
+}
+
+.failureDetail {
+  max-height: 8rem;
+  margin: 0;
+  overflow: auto;
+  font-family: var(--pi-font-mono);
+  font-size: var(--pi-font-size-xs);
+  white-space: pre-wrap;
+  color: var(--pi-color-foregroundMuted);
+}

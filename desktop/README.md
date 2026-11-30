@@ -4,6 +4,14 @@ Pi Studio Desktop is the native client for a Pi-Studio daemon: a [Tauri](https:/
 whose webview runs the workbench (`@av-pi-studio/workbench`, the same UI as the browser client),
 and a Rust side for what a browser does badly: sockets, files on disk, secrets and OS integration.
 
+The first launch on a new configuration folder shows an onboarding before anything is downloaded or started:
+five welcome screens, the choice of work (Coding or Scientist, which sets the extension packs; Settings →
+Extensions changes it later), then where the daemon runs: this machine (the app downloads its pinned
+`pi-studio` binary only after that choice), an SSH host, an address or a pairing link, and an optional
+model-provider step. A folder with earlier use sees only the welcome and the choice of work. Help → "Show
+the Welcome Tour" replays the tour. A scripted run (`--control`, `--config-dir`) shows no onboarding unless
+`--onboarding` forces it (`docs/control-protocol.md`, `docs/architecture.md` § The onboarding in the app).
+
 The window draws the workbench with a desktop host: settings, per-daemon layouts, dialogs, links,
 saving files and the HTML preview go through Rust, and a daemon registry (this machine, a direct
 address, a relay pairing link, an SSH host) opens on the daemon used last and starts this machine's daemon

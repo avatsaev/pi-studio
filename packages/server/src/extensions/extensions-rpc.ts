@@ -29,6 +29,7 @@ function toListFields(
     autoSync: described.autoSync,
     selected: described.selected,
     packs: toExtensionPackInfoList(CURATED_PACKS, described.entries),
+    syncInProgress: described.syncInProgress,
     ...(described.lastSync ? { lastSync: described.lastSync } : {}),
   };
 }
@@ -102,8 +103,9 @@ export function registerExtensionsHandlers(
         };
       }
 
+      let dropped: string[];
       try {
-        await service.setSelectedPacks(packs);
+        dropped = await service.setSelectedPacks(packs);
       } catch (err) {
         if (!(err instanceof ConfigUnreadableError)) throw err;
         // The selection was not kept (the damaged file is left alone): a domain failure, no sync.
@@ -116,7 +118,7 @@ export function registerExtensionsHandlers(
           error: err.message,
         };
       }
-      const report = await service.sync("selection");
+      const report = await service.sync("selection", dropped);
       const described = await service.describe();
       return {
         type: "extension_packs_set_response",

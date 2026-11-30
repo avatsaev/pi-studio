@@ -26,7 +26,7 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
 use super::transport_tests::{Daemon, Page, capture_logs, connect_page, logged, wait_until};
 use super::{built_app_stored, invoke};
-use crate::bridge::{Bridge, Launch, idle_update};
+use crate::bridge::{Bridge, Launch, idle_update, scripted_onboarding};
 use crate::transport::origin_of;
 
 /// The secret key of the daemon half of the stand-in, and another one: a link made of the other's
@@ -154,6 +154,7 @@ impl Fixture {
             resume: Arc::default(),
             transfers: TransfersMode::Engine,
             update: idle_update(),
+            onboarding: scripted_onboarding(),
         };
         let store = Arc::new(MemoryStore::new());
         let as_store: Arc<dyn SecretStore> = Arc::clone(&store) as Arc<dyn SecretStore>;

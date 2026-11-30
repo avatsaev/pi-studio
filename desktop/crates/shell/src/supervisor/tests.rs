@@ -17,7 +17,7 @@ use crate::{Services, process};
 const SCRIPT: &str = include_str!("../../tests/fixtures/fake-pi-studio.sh");
 
 /// The version the fake installer's archive holds, and the pin it states.
-const PIN: &str = "0.0.131";
+const PIN: &str = "0.0.137";
 
 struct Fixture {
     dir: tempfile::TempDir,
@@ -541,9 +541,9 @@ fn a_running_daemon_below_the_minimum_is_outdated() {
     place(f.dir.path());
     f.daemon_is_up();
     let sup = |reported: &'static str| Supervisor::with_env(services_reporting(reported), Limits::default(), f.env("", "0.0.140", &[]));
-    assert_eq!(sup("0.0.126").carry_out(LocalRequest::Probe, false), LocalState::Outdated { version: "0.0.126".into() });
-    assert_eq!(sup("0.0.126").carry_out(LocalRequest::Start, false), LocalState::Outdated { version: "0.0.126".into() });
-    assert_eq!(sup("0.0.127").carry_out(LocalRequest::Probe, false), running());
+    assert_eq!(sup("0.0.136").carry_out(LocalRequest::Probe, false), LocalState::Outdated { version: "0.0.136".into() });
+    assert_eq!(sup("0.0.136").carry_out(LocalRequest::Start, false), LocalState::Outdated { version: "0.0.136".into() });
+    assert_eq!(sup("0.0.137").carry_out(LocalRequest::Probe, false), running());
     assert_eq!(sup("not a version").carry_out(LocalRequest::Probe, false), running());
     // No hook, no answer: not turned away.
     assert_eq!(f.ok().carry_out(LocalRequest::Probe, false), running());

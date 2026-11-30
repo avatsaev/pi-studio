@@ -12,6 +12,7 @@ const snapshotWith = (transfers: "engine" | "page", kind: "local" | "direct" | "
     preview: "inert",
     transfers,
     usage: { enabled: true, sending: true },
+    onboarding: { stage: "done", forced: false },
     daemons: {
       currentId: "e1",
       entries: [{ id: "e1", kind, name: "n", hasPassword: false }],
@@ -62,5 +63,16 @@ describe("desktop host usageData", () => {
   it("is present and reads the boot view", () => {
     const { host } = build(snapshotWith("page", "local"));
     expect(host.usageData?.current()).toEqual({ enabled: true, sending: true });
+  });
+});
+
+describe("desktop host onboarding", () => {
+  it("is present, reads the boot view and shares the host's storage", async () => {
+    const snapshot = { ...snapshotWith("page", "local"), onboarding: { stage: "new", forced: true } } as BootSnapshot;
+    const { host, invoke } = build(snapshot);
+    expect(host.onboarding?.current()).toEqual({ stage: "new", forced: true });
+    invoke.mockResolvedValueOnce({ storage: { k: "v" } });
+    await host.onboarding?.select("d1");
+    expect(host.storage.get("k")).toBe("v");
   });
 });

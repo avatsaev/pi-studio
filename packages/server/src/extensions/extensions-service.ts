@@ -16,7 +16,13 @@ import {
   type PiHomeState,
 } from "./extensions-state.js";
 import { InstallProcesses, shuttingDownError } from "./install-processes.js";
-import { attachLastErrors, planSync, type DescribedEntry } from "./sync-planner.js";
+import {
+  attachLastErrors,
+  describeUnselected,
+  planRemovals,
+  planSync,
+  type DescribedEntry,
+} from "./sync-planner.js";
 import { executePlan, type InstallSpawn, type SyncReport } from "./sync-executor.js";
 
 /**
@@ -29,12 +35,19 @@ import { executePlan, type InstallSpawn, type SyncReport } from "./sync-executor
 
 export type SyncReason = "bootstrap" | "manual" | "selection";
 
+/** Why `extension_packs_changed` is pushed: a selection was persisted, or a sync ended. */
+export type ExtensionPacksChangeReason = "selection" | "sync";
+
 export type { DescribedEntry };
 
 export interface ExtensionsDescribe {
   autoSync: boolean;
   selected: string[];
+  /** Every catalog pack's entries, catalog order: selected packs and `core` carry the planner's
+   *  statuses, the rest `not_selected` / `left_installed`. */
   entries: DescribedEntry[];
+  /** A sync holds the mutex or waits for it. */
+  syncInProgress: boolean;
   /** `outcome` is read back as a plain `string`, not the narrow `SyncReport["outcome"]` union —
    *  the persisted field is forward-compat (a future daemon's new outcome value must round-trip
    *  through an older one without a type mismatch). */
@@ -58,6 +71,7 @@ export class ExtensionsService {
   private readonly mutex = createLimiter(1);
   /** Aborted by {@link close}: queued syncs reject and the running one stops after its package. */
   private readonly stopping = new AbortController();
+  private readonly onChanged?: (reason: ExtensionPacksChangeReason) => void;
 
   constructor(deps: {
     home: string;
@@ -65,17 +79,44 @@ export class ExtensionsService {
     logger: Logger;
     spawn?: InstallSpawn;
     configPath?: string;
+    /** Called after a selection is persisted and after every sync ends (any trigger), outside the
+     *  sync mutex so a re-list it prompts sees `syncInProgress` as it really is. The daemon wires
+     *  it to the `extension_packs_changed` broadcast; a throw is logged, never propagated. */
+    onChanged?: (reason: ExtensionPacksChangeReason) => void;
   }) {
     this.home = deps.home;
     this.config = deps.config;
     this.logger = deps.logger;
+    this.onChanged = deps.onChanged;
     this.processes = new InstallProcesses({ logger: deps.logger });
     this.installSpawn = deps.spawn ?? this.processes.spawn;
     this.configPath = deps.configPath ?? join(deps.home, "config.json");
   }
 
-  sync(reason: SyncReason): Promise<SyncReport> {
-    return this.mutex(() => this.runSync(reason));
+  private notifyChanged(reason: ExtensionPacksChangeReason): void {
+    try {
+      this.onChanged?.(reason);
+    } catch (err) {
+      this.logger.warn(
+        { err: (err as Error)?.message ?? String(err), reason },
+        "extension_packs_changed broadcast failed",
+      );
+    }
+  }
+
+  /**
+   * Runs one sync under the mutex. `dropped` is read only for `selection` (from
+   * {@link setSelectedPacks}): those packs' entries that Pi Studio installed unchanged are
+   * removed first, then the selected packs are installed. `bootstrap` and `manual` never remove.
+   * Whatever the outcome (`noop` and `skipped` included), `onChanged("sync")` fires once the sync
+   * has ended and released the mutex; a sync refused because the daemon is stopping does not.
+   */
+  async sync(reason: SyncReason, dropped: readonly string[] = []): Promise<SyncReport> {
+    try {
+      return await this.mutex(() => this.runSync(reason, dropped));
+    } finally {
+      if (!this.stopping.signal.aborted) this.notifyChanged("sync");
+    }
   }
 
   /**
@@ -94,11 +135,15 @@ export class ExtensionsService {
    * daemon keeps serving the new selection even if the write failed). `core` is never stored (it
    * is implicit); dedupes and preserves caller order otherwise.
    *
+   * Resolves to the packs this call dropped (`previous − packs − core`): what the caller hands to
+   * `sync("selection", dropped)`, the only trigger that removes anything. Unknown slugs a stale
+   * config held are in it too; they have no entries, so nothing comes of them.
+   *
    * The one exception is a `config.json` that cannot be read ({@link ConfigUnreadableError}): it is
    * not written over, the previous selection is restored and the error is thrown, so the caller can
    * tell the user the choice was not kept.
    */
-  async setSelectedPacks(packs: readonly string[]): Promise<void> {
+  async setSelectedPacks(packs: readonly string[]): Promise<string[]> {
     const deduped = [...new Set(packs.filter((p) => p !== "core"))];
     const previous = this.config.daemon.extensions.packs;
     this.config.daemon.extensions.packs = deduped;
@@ -114,6 +159,8 @@ export class ExtensionsService {
         "failed to persist extension pack selection to config.json",
       );
     }
+    this.notifyChanged("selection");
+    return [...new Set(previous)].filter((slug) => slug !== "core" && !deduped.includes(slug));
   }
 
   /** Dry-run: the same planner, no writes. One code path for "what we'd do" and "what we
@@ -133,10 +180,20 @@ export class ExtensionsService {
       state: piHomeState,
       settingsPackages: settings.packages,
     });
+    const unselected = describeUnselected({
+      catalog: CURATED_PACKS,
+      packs,
+      settingsPackages: settings.packages,
+    });
+    const order = Object.keys(CURATED_PACKS);
+    const all = [...entries, ...unselected].toSorted(
+      (a, b) => order.indexOf(a.pack) - order.indexOf(b.pack),
+    );
     return {
       autoSync: this.config.daemon.extensions.autoSync,
       selected: [...packs],
-      entries: attachLastErrors(entries, piHomeState),
+      entries: attachLastErrors(all, piHomeState),
+      syncInProgress: this.mutex.activeCount > 0 || this.mutex.pendingCount > 0,
       lastSync: state === "unreadable" ? undefined : state.piHomes[piHomeKey]?.lastSync,
     };
   }
@@ -157,7 +214,7 @@ export class ExtensionsService {
     await saveExtensionsState(this.home, loaded);
   }
 
-  private async runSync(reason: SyncReason): Promise<SyncReport> {
+  private async runSync(reason: SyncReason, dropped: readonly string[]): Promise<SyncReport> {
     this.stopping.signal.throwIfAborted();
     // `autoSync: false` gates bootstrap/selection entirely — Pi-Studio never touches pi's settings.
     // `manual` is the deliberate escape hatch (`extensions sync` must work even with the switch
@@ -211,6 +268,18 @@ export class ExtensionsService {
       settingsPackages: settings.packages,
     });
 
+    // Only an explicit selection removes anything, and only the packs it dropped that are not
+    // selected again by a later request that queued behind this one.
+    const removals =
+      reason === "selection"
+        ? planRemovals({
+            catalog: CURATED_PACKS,
+            dropped: dropped.filter((slug) => !packs.includes(slug)),
+            state: piHomeState,
+            settingsPackages: settings.packages,
+          })
+        : undefined;
+
     const report = await executePlan(plan, {
       home: this.home,
       piHomeKey,
@@ -218,16 +287,27 @@ export class ExtensionsService {
       spawn: this.installSpawn,
       signal: this.stopping.signal,
       logger: this.logger,
+      removals,
     });
 
+    const installFailures = report.failures.filter((f) => f.action === "install");
     if (plan.actions.length > 0) {
-      const failedSources = report.failures.map((f) => f.source).join(", ");
+      const failedSources = installFailures.map((f) => f.source).join(", ");
       const summary =
         `installed ${report.installed.length} of ${plan.actions.length} recommended extensions ` +
-        `into ${piHomeKey}; ${report.failures.length} failed` +
-        (report.failures.length > 0 ? `: ${failedSources} (will retry on next start)` : "") +
+        `into ${piHomeKey}; ${installFailures.length} failed` +
+        (installFailures.length > 0 ? `: ${failedSources} (will retry on next start)` : "") +
         " — disable via daemon.extensions.autoSync=false / PI_STUDIO_EXTENSIONS_AUTOSYNC=false";
-      if (report.outcome === "partial" || report.outcome === "failed") this.logger.warn(summary);
+      if (installFailures.length > 0) this.logger.warn(summary);
+      else this.logger.info(summary);
+    }
+    if (removals && removals.removals.length > 0) {
+      const removeFailures = report.failures.filter((f) => f.action === "remove");
+      const summary =
+        `removed ${report.removed?.length ?? 0} of ${removals.removals.length} extensions of ` +
+        `deselected packs from ${piHomeKey}; ${removeFailures.length} failed` +
+        (removeFailures.length > 0 ? `: ${removeFailures.map((f) => f.source).join(", ")}` : "");
+      if (removeFailures.length > 0) this.logger.warn(summary);
       else this.logger.info(summary);
     }
 

@@ -38,6 +38,7 @@ import { stopAndContinue, waitForOpenTransport } from "./bridge.mjs";
 import { ControlClient, parseConfigDir } from "./control-client.mjs";
 import { keychainCheck } from "./macos-keychain.mjs";
 import { freePort, healthStatus } from "./net.mjs";
+import { assertForcedOnboarding, assertTourItem, ONBOARDING_ARG } from "./onboarding-checks.mjs";
 import { Skip } from "./report.mjs";
 import { cliWrapperText, displayVariables, dockEnvironment, profileText, SHELLS } from "./shell-profile.mjs";
 import { continuePosix, stopPosix } from "./suspend.mjs";
@@ -45,7 +46,7 @@ import { Abort, sleep, waitFor } from "./wait.mjs";
 
 const execFileAsync = promisify(execFile);
 
-/** The oldest daemon the app accepts is 0.0.127; a running daemon of this version is older, and the check's health endpoint answers it. */
+/** The oldest daemon the app accepts is 0.0.137; a running daemon of this version is older, and the check's health endpoint answers it. */
 const OUTDATED_VERSION = "0.0.118";
 
 /** The per-user directory of the app on `platform`, relative to the home directory. */
@@ -126,10 +127,10 @@ export class MacosRun {
   }
 
   /** Start the app with `env` (nothing else) and connect to its control socket. */
-  async start(name, { env, configDir }) {
+  async start(name, { env, configDir, extraArgs = [] }) {
     const dir = this.scratch("control", name);
     const tokenFile = path.join(dir, "token");
-    const args = ["--control", "0", "--control-token-file", tokenFile, SECRET_STORE_ARG, ...(configDir ? ["--config-dir", configDir] : [])];
+    const args = ["--control", "0", "--control-token-file", tokenFile, SECRET_STORE_ARG, ...(configDir ? ["--config-dir", configDir] : []), ...extraArgs];
     const app = launch(this.app, args, { ...displayVariables(process.env), ...env }, path.join(this.outDir, `app-${name}.log`));
     this.apps.push(app);
     const port = await waitForControlPort(app);
@@ -287,6 +288,28 @@ async function controlChecks(run) {
     const log = session.app.log();
     if (log.includes(secret)) throw new Error("the app's log contains the password");
     note(`${log.split("\n").length} log lines`);
+  });
+}
+
+/**
+ * O13/O14: the scripted launches above show no onboarding; one more, on a new folder with `--onboarding`, does. WKWebView has
+ * no WebDriver, so the first welcome screen itself is not read: `ui.inspect.onboarding` says the stage is `new` and forced, and the
+ * Help menu holds "Show the Welcome Tour", disabled while the onboarding is open. Windows (`windows.mjs`) reads the page.
+ */
+async function onboardingCheck(run) {
+  const home = run.scratch("home-onboarding");
+  const env = dockEnvironment({ home, shell: "zsh", tmpdir: tmpdir(), user: userInfo().username });
+  const configDir = run.scratch("config-onboarding");
+  await run.report.run("onboarding.macos.forced", "--onboarding on a new folder: ui.inspect says stage new and forced; the Help menu holds the disabled welcome tour item", async ({ note }) => {
+    const session = await run.start("onboarding", { env, configDir, extraArgs: [ONBOARDING_ARG] });
+    try {
+      const view = await session.control.inspect();
+      const onboarding = assertForcedOnboarding(view.onboarding);
+      const item = assertTourItem(view.menus);
+      note(`onboarding ${JSON.stringify(onboarding)}; Help menu item "${item.label}" (${item.id}) disabled`);
+    } finally {
+      await run.quitApp(session).catch(() => {});
+    }
   });
 }
 
@@ -497,6 +520,7 @@ export async function runMacosChecks(run) {
   try {
     await configDirCheck(run);
     await controlChecks(run);
+    await onboardingCheck(run);
     await daemonOutdatedCheck(run);
     for (const [index, shell] of run.shells.entries()) await shellChecks(run, shell, index === 0);
     await keychainCheck(run);

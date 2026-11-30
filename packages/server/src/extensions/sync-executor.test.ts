@@ -1,18 +1,20 @@
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { persistedConfigSchema } from "../config/daemon-config.js";
+import { persistedConfigSchema, type PersistedConfig } from "../config/daemon-config.js";
 import { silentLogger } from "../logging/logger.js";
 import { recordingLogger } from "../test-support/recording-logger.js";
 import {
   effectivePiHomeKey,
   extensionsStatePath,
   loadExtensionsState,
+  saveExtensionsState,
+  type PiHomeState,
 } from "./extensions-state.js";
-import type { SyncPlan } from "./sync-planner.js";
+import type { RemovalPlan, SyncPlan } from "./sync-planner.js";
 
 // `resolveBundledPiCli` always resolves successfully in this dev environment (the real dependency
 // is installed) — every test below relies on that for realistic behavior, EXCEPT the "skipped"
@@ -558,5 +560,254 @@ describe("updateInstalledExtensions", () => {
     } finally {
       forceNoBundledCli = false;
     }
+  });
+});
+
+const removalOf = (identity: string): RemovalPlan["removals"][number] => ({
+  identity,
+  pack: "science",
+  source: `npm:${identity}`,
+  spec: `npm:${identity}`,
+});
+
+const offeredOf = (identity: string): { installedSpec: string; atVersion: string; at: string } => ({
+  installedSpec: `npm:${identity}`,
+  atVersion: "0.0.1",
+  at: "t",
+});
+
+const NO_REMOVALS: RemovalPlan = { removals: [], kept: [], forget: [] };
+
+/** A state file offering `offered` (the first one also carrying a failure record) and a pi-home
+ *  whose settings.json holds `settingsPackages`. */
+async function seed(
+  offered: string[],
+  settingsPackages: unknown[],
+): Promise<{ home: string; config: PersistedConfig; key: string }> {
+  const home = await tempHome();
+  const config = persistedConfigSchema.parse({ daemon: { piHome: join(home, "pihome") } });
+  const key = effectivePiHomeKey(config);
+  await mkdir(key, { recursive: true });
+  await writeFile(join(key, "settings.json"), JSON.stringify({ packages: settingsPackages }));
+  await saveExtensionsState(home, {
+    version: 1,
+    piHomes: {
+      [key]: {
+        offered: Object.fromEntries(offered.map((id) => [id, offeredOf(id)])),
+        failures: {
+          [offered[0] ?? "none"]: {
+            source: "npm:p",
+            reason: "x",
+            message: "m",
+            attempts: 1,
+            at: "t",
+          },
+        },
+      },
+    },
+  });
+  return { home, config, key };
+}
+
+async function stateOf(home: string, key: string): Promise<PiHomeState | undefined> {
+  const state = await loadExtensionsState(home);
+  if (state === "unreadable") throw new Error("state unreadable");
+  return state.piHomes[key];
+}
+
+const failRemove: InstallSpawn = async ({ command }) =>
+  command.includes("remove")
+    ? { exitCode: 1, stderr: "EACCES: permission denied" }
+    : { exitCode: 0, stderr: "" };
+
+const timeoutThenThrow: InstallSpawn = async ({ command }) => {
+  if (command.at(-1) === "npm:q") throw new Error("spawn exploded");
+  return { exitCode: null, stderr: "", timedOut: true };
+};
+
+const alreadyAbsent: InstallSpawn = async () => ({
+  exitCode: 1,
+  stderr: "No matching package found for npm:p",
+});
+
+describe("executePlan — removals of a dropped pack", () => {
+  it("spawns `pi remove <installedSpec>` with the install env and limit, before any install, and forgets the records", async () => {
+    const { home, config, key } = await seed(["p"], ["npm:p"]);
+    const calls: { command: string[]; env: Record<string, string>; timeoutMs: number }[] = [];
+    const spawn: InstallSpawn = async (args) => {
+      calls.push(args);
+      return { exitCode: 0, stderr: "" };
+    };
+
+    const report = await executePlan(planOf([action("n")]), {
+      home,
+      piHomeKey: key,
+      config,
+      spawn,
+      logger: silentLogger(),
+      removals: { removals: [removalOf("p")], kept: [], forget: [] },
+    });
+
+    expect(calls.map((c) => c.command.slice(-2))).toEqual([
+      ["remove", "npm:p"],
+      ["install", "npm:n"],
+    ]);
+    expect(calls[0]?.timeoutMs).toBe(180_000);
+    expect(calls[0]?.env.PI_CODING_AGENT_DIR).toBe(key);
+    expect(calls[0]?.env.GIT_TERMINAL_PROMPT).toBe("0");
+    expect(report).toMatchObject({ outcome: "ok", installed: ["n"], removed: ["npm:p"] });
+    expect(report.failures).toEqual([]);
+    const slice = await stateOf(home, key);
+    expect(slice?.offered.p).toBeUndefined();
+    expect(slice?.failures.p).toBeUndefined();
+    expect(slice?.offered.n).toBeDefined();
+  });
+
+  it("a failed remove keeps `offered`, records the failure with action remove and reason remove_failed, and still runs the installs", async () => {
+    const { home, config, key } = await seed(["p"], ["npm:p"]);
+    const report = await executePlan(planOf([action("n")]), {
+      home,
+      piHomeKey: key,
+      config,
+      spawn: failRemove,
+      logger: silentLogger(),
+      removals: { removals: [removalOf("p")], kept: [], forget: [] },
+    });
+
+    expect(report.outcome).toBe("partial");
+    expect(report.removed).toBeUndefined();
+    expect(report.installed).toEqual(["n"]);
+    expect(report.failures).toEqual([
+      {
+        identity: "p",
+        source: "npm:p",
+        pack: "science",
+        reason: "remove_failed",
+        action: "remove",
+        message: "EACCES: permission denied",
+      },
+    ]);
+    const slice = await stateOf(home, key);
+    expect(slice?.offered.p).toEqual(offeredOf("p"));
+    expect(slice?.failures.p).toMatchObject({ reason: "remove_failed", attempts: 2 });
+  });
+
+  it("a timeout is reported as `timeout`, a throwing seam as `spawn_failed`; neither reads settings.json for absence", async () => {
+    const { home, config, key } = await seed(["p", "q"], []);
+    const report = await executePlan(planOf([]), {
+      home,
+      piHomeKey: key,
+      config,
+      spawn: timeoutThenThrow,
+      logger: silentLogger(),
+      removals: { removals: [removalOf("p"), removalOf("q")], kept: [], forget: [] },
+    });
+
+    expect(report.outcome).toBe("failed");
+    expect(report.failures.map((f) => [f.identity, f.action, f.reason])).toEqual([
+      ["p", "remove", "timeout"],
+      ["q", "remove", "spawn_failed"],
+    ]);
+    const slice = await stateOf(home, key);
+    expect(Object.keys(slice?.offered ?? {}).toSorted()).toEqual(["p", "q"]);
+  });
+
+  it("a non-zero exit with the package already absent from settings.json is a success (pi exits 1: no matching package)", async () => {
+    const { home, config, key } = await seed(["p"], []); // settings.json holds nothing
+    const report = await executePlan(planOf([]), {
+      home,
+      piHomeKey: key,
+      config,
+      spawn: alreadyAbsent,
+      logger: silentLogger(),
+      removals: { removals: [removalOf("p")], kept: [], forget: [] },
+    });
+
+    expect(report).toMatchObject({ outcome: "ok", removed: ["npm:p"], failures: [] });
+    expect((await stateOf(home, key))?.offered.p).toBeUndefined();
+  });
+
+  it("a non-zero exit with the package still in settings.json stays a failure", async () => {
+    const { home, config, key } = await seed(["p"], ["npm:p"]);
+
+    const report = await executePlan(planOf([]), {
+      home,
+      piHomeKey: key,
+      config,
+      spawn: async () => ({ exitCode: 1, stderr: "boom" }),
+      logger: silentLogger(),
+      removals: { removals: [removalOf("p")], kept: [], forget: [] },
+    });
+
+    expect(report.outcome).toBe("failed");
+    expect(report.failures[0]).toMatchObject({ action: "remove", reason: "remove_failed" });
+  });
+
+  it("kept entries are named in the report (redacted) and forget deletes records, with nothing spawned", async () => {
+    const { home, config, key } = await seed(["p"], ["npm:p@1.0.0"]);
+    const spawn = vi.fn<InstallSpawn>();
+
+    const report = await executePlan(planOf([]), {
+      home,
+      piHomeKey: key,
+      config,
+      spawn,
+      logger: silentLogger(),
+      removals: {
+        removals: [],
+        kept: [
+          { identity: "p", pack: "science", source: "git:https://tok:secret@example.com/o/p" },
+        ],
+        forget: ["p"],
+      },
+    });
+
+    expect(spawn).not.toHaveBeenCalled();
+    expect(report.outcome).toBe("noop");
+    expect(report.kept).toHaveLength(1);
+    expect(JSON.stringify(report.kept)).not.toContain("secret");
+    const slice = await stateOf(home, key);
+    expect(slice?.offered.p).toBeUndefined();
+    expect(slice?.failures.p).toBeUndefined();
+  });
+
+  it("an empty removal plan changes nothing: noop, no state read", async () => {
+    const home = await tempHome();
+    const report = await executePlan(planOf([]), {
+      home,
+      piHomeKey: PI_HOME_KEY,
+      config: CONFIG,
+      spawn: vi.fn<InstallSpawn>(),
+      logger: silentLogger(),
+      removals: NO_REMOVALS,
+    });
+    expect(report).toMatchObject({ outcome: "noop", installed: [], failures: [] });
+  });
+
+  it("a stop aborts the run after the remove in flight: not recorded as a failure, executePlan rejects", async () => {
+    const { home, config, key } = await seed(["p", "q"], ["npm:p", "npm:q"]);
+    const controller = new AbortController();
+    const calls: string[] = [];
+    const spawn: InstallSpawn = async ({ command }) => {
+      calls.push(command.at(-1) as string);
+      controller.abort(new Error("stopping"));
+      return { exitCode: null, stderr: "", timedOut: false };
+    };
+
+    await expect(
+      executePlan(planOf([action("n")]), {
+        home,
+        piHomeKey: key,
+        config,
+        spawn,
+        signal: controller.signal,
+        logger: silentLogger(),
+        removals: { removals: [removalOf("p"), removalOf("q")], kept: [], forget: [] },
+      }),
+    ).rejects.toThrow("stopping");
+    expect(calls).toEqual(["npm:p"]);
+    const slice = await stateOf(home, key);
+    expect(slice?.offered.p).toBeDefined();
+    expect(slice?.failures.p).toMatchObject({ attempts: 1 }); // the seeded one, no new failure
   });
 });

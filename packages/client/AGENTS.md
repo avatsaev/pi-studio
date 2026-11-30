@@ -241,7 +241,7 @@ const client = new PiStudioClient(daemonClient);
 | `getViewerSettings()`         | `Promise<ViewerSettings>`        | `viewer_settings_get_request` RPC (sprint-073)                                                                  |
 | `setViewerSettings(patch)`    | `Promise<ViewerSettings>`        | `viewer_settings_set_request` RPC — resolves to the EFFECTIVE post-merge document, never an echo of `patch`     |
 | `onViewerSettingsUpdate(h)`   | unsubscribe fn                   | Subscribe to `viewer_settings_update` broadcasts                                                                |
-| `hasViewerSettingsCapability()` | `boolean`                       | Whether the daemon advertised `viewerSettings` — `false` means "treat every viewer as enabled", never "no viewers" |
+| `hasViewerSettingsCapability()` | `boolean`                       | Whether the daemon advertised `viewerSettings` — `false` means "every viewer takes its client default" (molecule off, others on), never "no viewers" |
 | `hasDaemonUpdateCapability()`   | `boolean`                        | Whether the daemon advertised `daemonUpdate` |
 | `getDaemonUpdateStatus()`       | `Promise<DaemonUpdateStatus>`    | `daemon_update_status_request` RPC |
 | `checkDaemonUpdate()`           | `Promise<DaemonUpdateStatus>`    | `daemon_update_check_request` RPC, 30 s timeout (registry call) |
@@ -263,6 +263,8 @@ const client = new PiStudioClient(daemonClient);
 | `hasAgentTodosCapability()`   | `boolean`                        | Whether the daemon advertised `agentTodos` (sprint-079)                                                         |
 | `listAgentTodos(agentId)`     | `Promise<AgentTodosSnapshot>`    | `agent_todos_list_request` RPC, default RPC timeout — throws `AgentTodosError` on `{ok:false}` or a malformed success (no `snapshot`, no `ok:false`); `code` carries the daemon's open-string `error` |
 | `onAgentTodosUpdate(handler)` | unsubscribe fn                   | Subscribe to `agent_todos_update` broadcasts (any agent) — raw pushes, feed through `agent-todos-state.ts`     |
+| `listExtensionPacks()` / `setExtensionPacks(slugs)` / `syncExtensionPacks()` | `Promise<…Response>` | `extension_packs_list_request` (every catalog pack, `syncInProgress`) / `extension_packs_set_request` (`sync` is the same request with no `packs` key); the last two answer after the sync (`EXTENSION_PACKS_SYNC_TIMEOUT_MS`); a pack dropped from the selection is uninstalled and reported under `removed` |
+| `onExtensionPacksChanged(handler)` | unsubscribe fn                | Subscribe to `extension_packs_changed` broadcasts (`reason`: `selection` when a selection was persisted, `sync` when a sync ended; from this client or another) — re-list to pick it up |
 | `connection`                  | `DaemonClient`                   | Escape hatch to the underlying driver                                                                           |
 
 ### `PiStudioAgentActions` (from `agent(id)`)

@@ -9,7 +9,8 @@ import { silentLogger } from "../logging/logger.js";
 import { isAlive, killQuietly, readPid } from "../test-support/process-probe.js";
 import { effectivePiHomeKey, loadExtensionsState } from "./extensions-state.js";
 import { ExtensionsService } from "./extensions-service.js";
-import type { InstallSpawn } from "./sync-executor.js";
+import { identityOf } from "./pi-source.js";
+import type { InstallSpawn, SyncReport } from "./sync-executor.js";
 
 /** Every core entry always succeeds — mirrors a healthy first boot, offline. */
 const succeedAlways: InstallSpawn = async () => ({ exitCode: 0, stderr: "" });
@@ -230,8 +231,14 @@ describe("ExtensionsService.describe", () => {
     const described = await service.describe();
     expect(described.autoSync).toBe(true);
     expect(described.selected).toEqual([]);
-    expect(described.entries).toHaveLength(3);
-    expect(described.entries.every((e) => e.status === "pending")).toBe(true);
+    expect(described.entries).toHaveLength(4);
+    expect(
+      described.entries.filter((e) => e.pack === "core").every((e) => e.status === "pending"),
+    ).toBe(true);
+    expect(described.entries.filter((e) => e.pack === "science").map((e) => e.status)).toEqual([
+      "not_selected",
+    ]);
+    expect(described.syncInProgress).toBe(false);
     expect(await loadExtensionsState(home)).toEqual({ version: 1, piHomes: {} });
   });
 
@@ -243,7 +250,7 @@ describe("ExtensionsService.describe", () => {
     const service = new ExtensionsService({ home, config, logger: silentLogger() });
     const described = await service.describe();
     expect(described.autoSync).toBe(false);
-    expect(described.entries).toHaveLength(3);
+    expect(described.entries).toHaveLength(4);
   });
 });
 
@@ -329,5 +336,357 @@ describe("ExtensionsService.close", () => {
 
     expect(isAlive(pid)).toBe(false);
     await expect(running).resolves.toMatchObject({ exitCode: null });
+  });
+});
+
+const MOLAGENT = "git:github.com/avatsaev/pi-molagent";
+
+/** Pi's own rule for a `settings.json` package entry: the string itself or its `.source`. */
+function sourceOf(entry: unknown): string {
+  if (typeof entry === "string") return entry;
+  if (entry && typeof entry === "object" && "source" in entry && typeof entry.source === "string") {
+    return entry.source;
+  }
+  return "";
+}
+
+/** A `pi` over a real `settings.json`: `install` adds the spec (rewriting an entry of the same
+ *  identity), `remove` drops every entry of the spec's identity and exits 1 when none matched —
+ *  what the bundled pi does (probed: `pi remove` of an absent package prints "No matching package
+ *  found" and exits 1). Every call is recorded as its `[verb, spec]`. */
+function fakePi(
+  piHomeKey: string,
+  calls: string[][],
+  options: { failRemove?: boolean } = {},
+): InstallSpawn {
+  return async ({ command }) => {
+    const [verb, spec] = command.slice(-2) as [string, string];
+    calls.push([verb, spec]);
+    const path = join(piHomeKey, "settings.json");
+    let packages: unknown[] = [];
+    try {
+      packages =
+        (JSON.parse(await readFile(path, "utf8")) as { packages?: unknown[] }).packages ?? [];
+    } catch {
+      // no settings.json yet
+    }
+    const same = (entry: unknown): boolean => identityOf(sourceOf(entry)) === identityOf(spec);
+    let next = packages;
+    if (verb === "install") {
+      next = packages.some(same) ? packages.map((p) => (same(p) ? spec : p)) : [...packages, spec];
+    } else if (verb === "remove") {
+      if (options.failRemove) return { exitCode: 1, stderr: "EACCES: permission denied" };
+      next = packages.filter((p) => !same(p));
+      if (next.length === packages.length) {
+        return { exitCode: 1, stderr: `No matching package found for ${spec}` };
+      }
+    }
+    await mkdir(piHomeKey, { recursive: true });
+    await writeFile(path, JSON.stringify({ packages: next }), "utf8");
+    return { exitCode: 0, stderr: "" };
+  };
+}
+
+async function settingsOf(piHomeKey: string): Promise<unknown[]> {
+  const raw = await readFile(join(piHomeKey, "settings.json"), "utf8");
+  return (JSON.parse(raw) as { packages: unknown[] }).packages;
+}
+
+/** What `extension_packs_set_request` does: persist the selection, then sync with what it dropped. */
+async function select(service: ExtensionsService, packs: string[]): Promise<SyncReport> {
+  const dropped = await service.setSelectedPacks(packs);
+  return service.sync("selection", dropped);
+}
+
+async function offeredIdentities(home: string, piHomeKey: string): Promise<string[]> {
+  const state = await loadExtensionsState(home);
+  if (state === "unreadable") throw new Error("state unreadable");
+  return Object.keys(state.piHomes[piHomeKey]?.offered ?? {});
+}
+
+describe("ExtensionsService — removal on deselect", () => {
+  /** A daemon with core and science installed by the fake pi. */
+  async function installedScience(
+    options: { autoSync?: boolean; failRemove?: boolean } = {},
+  ): Promise<{
+    service: ExtensionsService;
+    config: PersistedConfig;
+    home: string;
+    piHomeKey: string;
+    calls: string[][];
+  }> {
+    const home = await tempHome();
+    const config = persistedConfigSchema.parse({
+      daemon: { piHome: join(home, "pihome"), extensions: { autoSync: true } },
+    });
+    const piHomeKey = effectivePiHomeKey(config);
+    const calls: string[][] = [];
+    const service = new ExtensionsService({
+      home,
+      config,
+      logger: silentLogger(),
+      spawn: fakePi(piHomeKey, calls, options),
+    });
+    await service.sync("bootstrap");
+    const report = await select(service, ["science"]);
+    expect(report.installed).toEqual(["github.com/avatsaev/pi-molagent"]);
+    config.daemon.extensions.autoSync = options.autoSync ?? true;
+    calls.length = 0;
+    return { service, config, home, piHomeKey, calls };
+  }
+
+  it("dropping science removes pi-molagent with its installed spec, forgets the record, reports it and lists not_selected", async () => {
+    const { service, home, piHomeKey, calls } = await installedScience();
+
+    const report = await select(service, []);
+
+    expect(calls).toEqual([["remove", MOLAGENT]]);
+    expect(report).toMatchObject({
+      outcome: "ok",
+      installed: [],
+      removed: [MOLAGENT],
+      failures: [],
+    });
+    expect(report.kept).toBeUndefined();
+    expect(await settingsOf(piHomeKey)).not.toContain(MOLAGENT);
+    expect(await offeredIdentities(home, piHomeKey)).not.toContain(
+      "github.com/avatsaev/pi-molagent",
+    );
+    const described = await service.describe();
+    const entry = described.entries.find((e) => e.pack === "science");
+    expect(entry?.status).toBe("not_selected");
+    // `core` is never touched: its three entries stay offered and installed.
+    expect(described.entries.filter((e) => e.pack === "core").map((e) => e.status)).toEqual([
+      "installed",
+      "installed",
+      "installed",
+    ]);
+  });
+
+  it("an entry the person changed by hand is not removed and is named under kept; its record is forgotten", async () => {
+    const { service, home, piHomeKey, calls } = await installedScience();
+    const settings = await settingsOf(piHomeKey);
+    await seedSettings(
+      piHomeKey,
+      settings.map((p) => (p === MOLAGENT ? `${MOLAGENT}@v1` : p)),
+    );
+
+    const report = await select(service, []);
+
+    expect(calls).toEqual([]);
+    expect(report.removed).toBeUndefined();
+    expect(report.kept).toEqual([
+      { identity: "github.com/avatsaev/pi-molagent", source: MOLAGENT, pack: "science" },
+    ]);
+    expect(await settingsOf(piHomeKey)).toContain(`${MOLAGENT}@v1`);
+    expect(await offeredIdentities(home, piHomeKey)).not.toContain(
+      "github.com/avatsaev/pi-molagent",
+    );
+    const entry = (await service.describe()).entries.find((e) => e.pack === "science");
+    expect(entry?.status).toBe("left_installed");
+  });
+
+  it("a failing remove is reported with action remove, keeps the record and the entry reads left_installed", async () => {
+    const { service, home, piHomeKey, calls } = await installedScience({ failRemove: true });
+
+    const report = await select(service, []);
+
+    expect(calls).toEqual([["remove", MOLAGENT]]);
+    expect(report.outcome).toBe("failed");
+    expect(report.removed).toBeUndefined();
+    expect(report.failures).toEqual([
+      {
+        identity: "github.com/avatsaev/pi-molagent",
+        source: MOLAGENT,
+        pack: "science",
+        reason: "remove_failed",
+        action: "remove",
+        message: "EACCES: permission denied",
+      },
+    ]);
+    expect(await offeredIdentities(home, piHomeKey)).toContain("github.com/avatsaev/pi-molagent");
+    const entry = (await service.describe()).entries.find((e) => e.pack === "science");
+    expect(entry?.status).toBe("left_installed");
+    expect(entry?.lastError).toMatchObject({ reason: "remove_failed", attempts: 1 });
+  });
+
+  it("selecting the pack again after a removal installs it (not user_removed)", async () => {
+    const { service, calls, piHomeKey } = await installedScience();
+    await select(service, []);
+    calls.length = 0;
+
+    const report = await select(service, ["science"]);
+
+    expect(calls).toEqual([["install", MOLAGENT]]);
+    expect(report.installed).toEqual(["github.com/avatsaev/pi-molagent"]);
+    expect(await settingsOf(piHomeKey)).toContain(MOLAGENT);
+    const entry = (await service.describe()).entries.find((e) => e.pack === "science");
+    expect(entry?.status).toBe("installed");
+  });
+
+  it("a pack the person removed by hand is simply forgotten on deselect: nothing spawned, re-selecting installs it", async () => {
+    const { service, calls, piHomeKey } = await installedScience();
+    await seedSettings(
+      piHomeKey,
+      (await settingsOf(piHomeKey)).filter((p) => p !== MOLAGENT),
+    );
+
+    const dropReport = await select(service, []);
+    expect(calls).toEqual([]);
+    expect(dropReport).toMatchObject({ outcome: "noop", failures: [] });
+
+    const again = await select(service, ["science"]);
+    expect(calls).toEqual([["install", MOLAGENT]]);
+    expect(again.installed).toEqual(["github.com/avatsaev/pi-molagent"]);
+  });
+
+  it("with autoSync off the drop persists, nothing is spawned and the record stays", async () => {
+    const { service, config, home, piHomeKey, calls } = await installedScience({ autoSync: false });
+
+    const report = await select(service, []);
+
+    expect(calls).toEqual([]);
+    expect(report).toMatchObject({ outcome: "noop", installed: [], failures: [] });
+    expect(report.removed).toBeUndefined();
+    expect(config.daemon.extensions.packs).toEqual([]);
+    expect(await settingsOf(piHomeKey)).toContain(MOLAGENT);
+    expect(await offeredIdentities(home, piHomeKey)).toContain("github.com/avatsaev/pi-molagent");
+    const entry = (await service.describe()).entries.find((e) => e.pack === "science");
+    expect(entry?.status).toBe("left_installed");
+  });
+
+  it("bootstrap and manual syncs never remove, even for a pack dropped earlier without a removal", async () => {
+    const { service, config, calls, piHomeKey } = await installedScience();
+    config.daemon.extensions.packs = []; // dropped by some other route (a config edit)
+
+    await service.sync("bootstrap");
+    await service.sync("manual");
+    await service.sync("bootstrap", ["science"]); // `dropped` is read for `selection` only
+    await service.sync("manual", ["science"]);
+
+    expect(calls.filter(([verb]) => verb === "remove")).toEqual([]);
+    expect(await settingsOf(piHomeKey)).toContain(MOLAGENT);
+  });
+
+  it("a pack selected again by a request queued behind the drop is not removed", async () => {
+    const { service, calls, piHomeKey } = await installedScience();
+
+    const dropped = await service.setSelectedPacks([]);
+    await service.setSelectedPacks(["science"]);
+    const report = await service.sync("selection", dropped);
+
+    expect(dropped).toEqual(["science"]);
+    expect(calls).toEqual([]);
+    expect(report.removed).toBeUndefined();
+    expect(await settingsOf(piHomeKey)).toContain(MOLAGENT);
+  });
+
+  it("setSelectedPacks resolves to previous minus the new selection minus core, deduped", async () => {
+    const { service } = await installedScience();
+    expect(await service.setSelectedPacks(["core", "science"])).toEqual([]);
+    expect(await service.setSelectedPacks(["core"])).toEqual(["science"]);
+    expect(await service.setSelectedPacks([])).toEqual([]);
+  });
+});
+
+function withHook(
+  config: PersistedConfig,
+  home: string,
+  spawn: InstallSpawn = succeedAlways,
+): { service: ExtensionsService; reasons: string[] } {
+  const reasons: string[] = [];
+  const service = new ExtensionsService({
+    home,
+    config,
+    logger: silentLogger(),
+    spawn,
+    onChanged: (reason) => reasons.push(reason),
+  });
+  return { service, reasons };
+}
+
+describe("ExtensionsService — onChanged broadcast hook", () => {
+  it("every sync trigger ends with one sync notification, noop included", async () => {
+    const home = await tempHome();
+    const { service, reasons } = withHook(configWithPiHome(home), home);
+
+    await service.sync("bootstrap");
+    expect(reasons).toEqual(["sync"]);
+    const second = await service.sync("manual");
+    expect(second.outcome).toBe("noop");
+    await service.sync("selection");
+    expect(reasons).toEqual(["sync", "sync", "sync"]);
+  });
+
+  it("a gated-off sync (autoSync false) and a skipped sync (malformed settings.json) still notify", async () => {
+    const home = await tempHome();
+    const config = configWithPiHome(home);
+    config.daemon.extensions.autoSync = false;
+    const gated = withHook(config, home);
+    expect((await gated.service.sync("bootstrap")).outcome).toBe("noop");
+    expect(gated.reasons).toEqual(["sync"]);
+
+    const home2 = await tempHome();
+    const config2 = configWithPiHome(home2);
+    await mkdir(effectivePiHomeKey(config2), { recursive: true });
+    await writeFile(join(effectivePiHomeKey(config2), "settings.json"), "{nope", "utf8");
+    const skipped = withHook(config2, home2);
+    expect((await skipped.service.sync("manual")).outcome).toBe("skipped");
+    expect(skipped.reasons).toEqual(["sync"]);
+  });
+
+  it("a persisted selection notifies selection, then its sync notifies sync", async () => {
+    const home = await tempHome();
+    const config = configWithPiHome(home);
+    config.daemon.extensions.autoSync = false;
+    const { service, reasons } = withHook(config, home);
+
+    const dropped = await service.setSelectedPacks(["science"]);
+    expect(reasons).toEqual(["selection"]);
+    await service.sync("selection", dropped);
+    expect(reasons).toEqual(["selection", "sync"]);
+  });
+
+  it("notifies after the mutex is released: a re-list from the hook sees syncInProgress false", async () => {
+    const home = await tempHome();
+    const config = configWithPiHome(home);
+    let seen: boolean | undefined;
+    const service: ExtensionsService = new ExtensionsService({
+      home,
+      config,
+      logger: silentLogger(),
+      spawn: succeedAlways,
+      onChanged: () => {
+        void service.describe().then((d) => (seen = d.syncInProgress));
+      },
+    });
+
+    await service.sync("bootstrap");
+    await vi.waitFor(() => expect(seen).toBe(false));
+  });
+
+  it("a throwing hook never fails the sync or the selection", async () => {
+    const home = await tempHome();
+    const service = new ExtensionsService({
+      home,
+      config: configWithPiHome(home),
+      logger: silentLogger(),
+      spawn: succeedAlways,
+      onChanged: () => {
+        throw new Error("boom");
+      },
+    });
+
+    await expect(service.setSelectedPacks([])).resolves.toEqual([]);
+    expect((await service.sync("bootstrap")).outcome).toBe("ok");
+  });
+
+  it("a sync refused because the daemon is stopping does not notify", async () => {
+    const home = await tempHome();
+    const { service, reasons } = withHook(configWithPiHome(home), home);
+
+    await service.close();
+    await expect(service.sync("bootstrap")).rejects.toThrow();
+    expect(reasons).toEqual([]);
   });
 });

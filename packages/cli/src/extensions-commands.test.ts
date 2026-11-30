@@ -192,7 +192,7 @@ function connectOptsFrom(ctx: CliContext) {
 
 describe("buildEntryRows", () => {
   it("one row per curated entry; failed row carries reason, truncated message, and attempts when > 1", () => {
-    const rows = buildEntryRows(packsFixture({ failWebAccess: true }));
+    const rows = buildEntryRows(packsFixture({ failWebAccess: true }), []);
     expect(rows).toHaveLength(3);
     const failedRow = rows.find((r) => r.source === "npm:pi-web-access");
     expect(failedRow?.status).toBe("failed");
@@ -209,8 +209,42 @@ describe("buildEntryRows", () => {
     const packs = packsFixture({ failWebAccess: true });
     const failingEntry = packs[0]?.packages.find((p) => p.lastError);
     if (failingEntry?.lastError) failingEntry.lastError.attempts = 1;
-    const rows = buildEntryRows(packs);
+    const rows = buildEntryRows(packs, []);
     expect(rows.find((r) => r.status === "failed")?.attempts).toBeUndefined();
+  });
+
+  it("marks an unselected pack '(off)' and words not_selected / left_installed; core and selected packs are unmarked", () => {
+    const packs: ExtensionPackInfo[] = [
+      ...packsFixture(),
+      {
+        id: "science",
+        title: "Science",
+        description: "Science tools",
+        packages: [
+          {
+            source: "git:github.com/avatsaev/pi-molagent",
+            identity: "github.com/avatsaev/pi-molagent",
+            addedIn: "0.0.130",
+            status: "not_selected",
+          },
+          {
+            source: "npm:left-behind",
+            identity: "left-behind",
+            addedIn: "0.0.130",
+            status: "left_installed",
+          },
+        ],
+      },
+    ];
+    const off = buildEntryRows(packs, []).filter((r) => r.pack.startsWith("science"));
+    expect(off.map((r) => [r.pack, r.status])).toEqual([
+      ["science (off)", "off"],
+      ["science (off)", "still installed"],
+    ]);
+    expect(buildEntryRows(packs, []).find((r) => r.pack.startsWith("core"))?.pack).toBe("core");
+
+    const on = buildEntryRows(packs, ["science"]).filter((r) => r.pack.startsWith("science"));
+    expect(on.map((r) => r.pack)).toEqual(["science", "science"]);
   });
 });
 
@@ -229,6 +263,55 @@ describe("renderSyncReport", () => {
     });
     expect(lines[0]).toBe("installed 1 of 2 recommended extensions");
     expect(lines[1]).toBe("✗ npm:pi-web-access (core): not_found — 404");
+    expect(lines[2]).toContain("pi-studio extensions sync");
+  });
+
+  it("removed entry: `removed N` line, no installed line when nothing was installed", () => {
+    const lines = renderSyncReport({
+      installed: [],
+      removed: ["git:github.com/avatsaev/pi-molagent"],
+      failures: [],
+    });
+    expect(lines).toEqual(["removed 1"]);
+  });
+
+  it("kept entry: names source and pack with 'changed by you'", () => {
+    const lines = renderSyncReport({
+      installed: [],
+      kept: [{ source: "git:github.com/avatsaev/pi-molagent", pack: "science" }],
+      failures: [],
+    });
+    expect(lines).toEqual(["kept git:github.com/avatsaev/pi-molagent (science): changed by you"]);
+  });
+
+  it("failed remove: prefixed by the action, not counted as an install, no install-retry footer", () => {
+    const lines = renderSyncReport({
+      installed: ["a"],
+      failures: [
+        {
+          source: "git:github.com/avatsaev/pi-molagent",
+          pack: "science",
+          action: "remove",
+          reason: "timeout",
+          message: "pi remove timed out\nmore",
+        },
+      ],
+    });
+    expect(lines).toEqual([
+      "installed 1 of 1 recommended extensions",
+      "✗ remove git:github.com/avatsaev/pi-molagent (science): timeout — pi remove timed out",
+    ]);
+  });
+
+  it("failed install with action: install keeps the unprefixed line and the retry footer", () => {
+    const lines = renderSyncReport({
+      installed: [],
+      failures: [
+        { source: "npm:x", pack: "core", action: "install", reason: "not_found", message: "404" },
+      ],
+    });
+    expect(lines[0]).toBe("installed 0 of 1 recommended extensions");
+    expect(lines[1]).toBe("✗ npm:x (core): not_found — 404");
     expect(lines[2]).toContain("pi-studio extensions sync");
   });
 });
@@ -262,6 +345,39 @@ describe("exitCodeForSetResponse", () => {
     expect(exitCodeForSetResponse(setResponseFixture({ ok: false, error: "nope" }))).toBe(
       EXIT_ERROR,
     );
+  });
+
+  it("a failed remove (outcome partial) exits EXIT_ERROR; removed and kept entries alone do not change the mapping", () => {
+    const failedRemove = setResponseFixture({
+      report: {
+        at: "2026-08-13T00:00:00.000Z",
+        outcome: "partial",
+        installed: [],
+        removed: [],
+        failures: [
+          {
+            identity: "github.com/avatsaev/pi-molagent",
+            source: "git:github.com/avatsaev/pi-molagent",
+            pack: "science",
+            action: "remove",
+            reason: "timeout",
+            message: "timed out",
+          },
+        ],
+      },
+    });
+    expect(exitCodeForSetResponse(failedRemove)).toBe(EXIT_ERROR);
+    const removedAndKept = setResponseFixture({
+      report: {
+        at: "2026-08-13T00:00:00.000Z",
+        outcome: "ok",
+        installed: [],
+        removed: ["git:github.com/avatsaev/pi-molagent"],
+        kept: [{ identity: "x", source: "npm:x", pack: "science" }],
+        failures: [],
+      },
+    });
+    expect(exitCodeForSetResponse(removedAndKept)).toBe(EXIT_OK);
   });
 });
 
@@ -396,6 +512,43 @@ describe("selectExtensions / syncExtensions", () => {
     client.close();
   });
 
+  it("dropping a pack prints removed, kept and a failed remove (prefixed), and exits EXIT_ERROR on the failure", async () => {
+    const { transport } = makeFakeDaemon({
+      setResponse: () => ({
+        autoSync: true,
+        selected: [],
+        packs: packsFixture(),
+        ok: true,
+        report: {
+          at: "2026-08-13T00:00:00.000Z",
+          outcome: "partial",
+          installed: [],
+          removed: ["git:github.com/avatsaev/pi-molagent"],
+          kept: [{ identity: "kept-one", source: "npm:kept-one", pack: "science" }],
+          failures: [
+            {
+              identity: "stuck-one",
+              source: "npm:stuck-one",
+              pack: "science",
+              action: "remove",
+              reason: "timeout",
+              message: "pi remove timed out",
+            },
+          ],
+        },
+      }),
+    });
+    const { client, ctx, out } = await connectedClient(transport);
+    const code = await selectExtensions(client, ctx, [], {});
+    expect(code).toBe(EXIT_ERROR);
+    expect(out[0]!.split("\n")).toEqual([
+      "removed 1",
+      "kept npm:kept-one (science): changed by you",
+      "✗ remove npm:stuck-one (science): timeout — pi remove timed out",
+    ]);
+    client.close();
+  });
+
   it("missing extensionPacks feature ⇒ actionable message, EXIT_ERROR, no request attempted", async () => {
     const { transport, requests } = makeFakeDaemon({ features: {} });
     const { client, ctx, err } = await connectedClient(transport);
@@ -488,8 +641,59 @@ describe("listExtensionsLocal", () => {
       requestId: "local",
       autoSync: true,
       selected: [],
-      packs,
+      packs: [
+        ...packs,
+        {
+          id: "science",
+          title: "Science",
+          description: "Science tools",
+          packages: [
+            {
+              source: "git:github.com/avatsaev/pi-molagent",
+              identity: "github.com/avatsaev/pi-molagent",
+              addedIn: "0.0.130",
+              status: "not_selected",
+            },
+          ],
+        },
+      ],
     };
     expect(localOut[0]).toBe(renderExtensionsList(expected));
+  });
+
+  it("lists packs that are off: not_selected when absent from settings.json, left_installed when present", async () => {
+    const home = await tempHome();
+    const piHome = join(home, "pihome");
+    const piHomeAgentDir = join(piHome, "agent");
+    await mkdir(piHomeAgentDir, { recursive: true });
+    const out: string[] = [];
+    const ctx: CliContext = {
+      connect: () => {
+        throw new Error("no daemon for --local");
+      },
+      sink: { write: (l) => out.push(l), error: () => {} },
+      connectOverrides: { home },
+    };
+
+    await writeFile(
+      join(piHomeAgentDir, "settings.json"),
+      JSON.stringify({ packages: [] }),
+      "utf8",
+    );
+    await listExtensionsLocal(ctx, { piHome });
+    const absent = out[0]!.split("\n").find((l) => l.includes("pi-molagent"));
+    expect(absent).toContain("science (off)");
+    expect(absent).toContain("off");
+    expect(absent).not.toContain("still installed");
+
+    await writeFile(
+      join(piHomeAgentDir, "settings.json"),
+      JSON.stringify({ packages: ["git:github.com/avatsaev/pi-molagent"] }),
+      "utf8",
+    );
+    await listExtensionsLocal(ctx, { piHome });
+    const present = out[1]!.split("\n").find((l) => l.includes("pi-molagent"));
+    expect(present).toContain("science (off)");
+    expect(present).toContain("still installed");
   });
 });

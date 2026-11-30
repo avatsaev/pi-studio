@@ -91,11 +91,15 @@ unsent event (D15); a pass-through on the owner's domain (D16); self-hosting the
 | Project token | build environment variable `PISTUDIODESKTOP_POSTHOG_TOKEN`, read with `option_env!` by the app binary | Set by `bundle-release`'s Bundle step only, from `vars.POSTHOG_PROJECT_TOKEN` (U1) |
 | Endpoint | constant in the app binary | `https://eu.i.posthog.com/i/v1/analytics/events`; replaced in a test build by `PISTUDIODESKTOP_USAGE_ENDPOINT` (U2) |
 | GitHub | environment `desktop-release`, variable | `POSTHOG_PROJECT_TOKEN` = D2's token (**set by the owner, 2026-11-25**) |
-| PostHog project (the owner, by hand) | Settings → Project | IP data capture: discard (the EU default). A property-filter transformation removes every location property finer than the country: `$geoip_city_name`, `$geoip_subdivision_*`, `$geoip_postal_code`, `$geoip_latitude`, `$geoip_longitude`, `$geoip_time_zone`, and the same on `$set` |
+| PostHog project (set up 2026-11-26 through `posthog-cli api`, project 368856) | Settings → Project, Data pipelines → Transformations | IP data capture: discard (the EU default; no `$ip` is stored). The GeoIP transformation (order 1) adds the location properties; the transformation "Pi Studio: keep country only" (order 2, template Filter Properties) sets to `null` every one finer than the country: `$geoip_city_name`, `$geoip_city_confidence`, `$geoip_postal_code`, `$geoip_latitude`, `$geoip_longitude`, `$geoip_accuracy_radius`, `$geoip_time_zone`, `$geoip_subdivision_1_*`, `$geoip_subdivision_2_*`, and the same under `$set`/`$set_once`. The template nulls a value, it does not remove the key |
+| PostHog dashboard (made 2026-11-26) | Dashboard "Pi Studio Desktop — usage", action "Pi Studio app active" (`app_started` or `app_daily`) | 17 insights: active users per day, week and month, lifecycle, weekly retention, users by system, CPU, installer, app version, country (map and table), language, daemon kinds, session length, launches per day, events by type. Edited in PostHog; not part of any build or release |
 | Dependency | `desktop/Cargo.toml` | `sys-locale` (U11). `reqwest`/`rustls` as the `install` crate uses them (`rustls` with `ring`, the system's verifier, no system proxy change) |
 
-> TODO(verify): the exact list of GeoIP properties PostHog adds today, and that the property filter
-> removes them before storage — read off the first stored event (acceptance, live).
+> Seen 2026-11-26 on the first stored events: GeoIP adds `$geoip_accuracy_radius`, `_city_name`, `_continent_code`,
+> `_continent_name`, `_country_code`, `_country_name`, `_latitude`, `_longitude`, `_postal_code`,
+> `_subdivision_1_code`, `_subdivision_1_name`, `_subdivision_2_code`, `_subdivision_2_name`, `_time_zone`. The
+> first 18 events (before the filter existed) kept city, postal code and coordinates; an event sent after it kept
+> `FR` and nulls for the rest. TODO(verify): one event from a real run of the published build after the filter.
 
 ### 2. The request
 

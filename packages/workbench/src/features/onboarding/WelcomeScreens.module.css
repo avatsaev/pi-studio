@@ -1,0 +1,103 @@
+/* The content scrolls alone; the footer (dots and buttons) stays in view from a 480 × 320 window up.
+   The image box keeps its 16:9 shape whether or not the image loads. */
+
+.root {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--pi-spacing-12);
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--pi-spacing-14);
+  text-align: center;
+}
+
+.media {
+  flex-shrink: 0;
+  width: 100%;
+  max-width: 720px;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border: var(--pi-border-width-1) solid var(--pi-color-border);
+  border-radius: var(--pi-radius-md);
+  background: var(--pi-color-surface2);
+}
+
+.image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.headline {
+  margin: 0;
+  font-size: var(--pi-font-size-lg);
+  font-weight: 600;
+  color: var(--pi-color-foreground);
+  outline: none;
+}
+
+.text {
+  margin: 0;
+  max-width: 56ch;
+  font-size: var(--pi-font-size-sm);
+  line-height: 1.5;
+  color: var(--pi-color-foregroundMuted);
+}
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pi-spacing-8) var(--pi-spacing-12);
+  flex-shrink: 0;
+  padding: var(--pi-spacing-10) var(--pi-spacing-14);
+  border-top: var(--pi-border-width-1) solid var(--pi-color-border);
+}
+
+.dots {
+  display: flex;
+  align-items: center;
+  gap: var(--pi-spacing-6);
+}
+
+.dot,
+.dotCurrent {
+  box-sizing: content-box;
+  width: var(--pi-spacing-8);
+  height: var(--pi-spacing-8);
+  padding: var(--pi-spacing-4);
+  border: none;
+  border-radius: var(--pi-radius-full);
+  background-clip: content-box;
+  cursor: pointer;
+}
+
+.dot {
+  background-color: var(--pi-color-border);
+}
+
+.dot:hover {
+  background-color: var(--pi-color-foregroundMuted);
+}
+
+.dotCurrent {
+  background-color: var(--pi-color-accent);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--pi-spacing-8);
+  margin-left: auto;
+}

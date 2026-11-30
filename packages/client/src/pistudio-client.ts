@@ -1246,6 +1246,14 @@ export class PiStudioClient {
       if (msg.type === "skills_changed") handler(msg.reason);
     });
   }
+
+  /** Subscribe to the daemon's `extension_packs_changed` broadcast — selection or sync state
+   *  changed (this client's own or another's); re-list to pick it up. */
+  onExtensionPacksChanged(handler: (reason: string) => void): () => void {
+    return this.daemon.onSessionMessage((msg) => {
+      if (msg.type === "extension_packs_changed") handler(msg.reason);
+    });
+  }
 }
 
 // ─── Handle classes ──────────────────────────────────────────────────────────────

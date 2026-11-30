@@ -40,9 +40,8 @@ pub fn output_tail(output: &str) -> String {
     tail.chars().skip(skip).collect()
 }
 
-/// The oldest daemon (and, over SSH, CLI) the app works with: the release that carries the daemon's upload changes (a
-/// temporary file renamed at `End`, and pacing). It is also the `minDaemonVersion` the page is told.
-pub const MIN_CLI_VERSION: Version = Version { major: 0, minor: 0, patch: 127 };
+/// The oldest daemon (and, over SSH, CLI) the app works with: the release that carries the `science` pack and the uninstall. It is also the `minDaemonVersion` the page is told.
+pub const MIN_CLI_VERSION: Version = Version { major: 0, minor: 0, patch: 137 };
 
 /// Which `daemon` command printed the answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -231,8 +230,8 @@ mod tests {
     #[test]
     fn versions() {
         let parse = |s| parse_version(s);
-        assert_eq!(parse("0.0.126\n").map(|v| v < MIN_CLI_VERSION), Some(true));
-        for ok in ["0.0.127", " 0.0.130 \n", "0.1.0", "v1.2.3", "warn\nv0.0.127\n"] {
+        assert_eq!(parse("0.0.136\n").map(|v| v < MIN_CLI_VERSION), Some(true));
+        for ok in ["0.0.137", " 0.0.140 \n", "0.1.0", "v1.2.3", "warn\nv0.0.137\n"] {
             assert_eq!(parse(ok).map(|v| v >= MIN_CLI_VERSION), Some(true), "{ok}");
         }
         for bad in ["banana", "", "1.2", "1.2.3.4", "1.x.3", "-1.0.0"] {

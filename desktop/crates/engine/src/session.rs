@@ -9,7 +9,7 @@ use std::sync::Arc;
 use pistudiodesktop_secrets::SecretStore;
 
 use pistudiodesktop_model::{
-    EntryId, EntryV3, Kind, LimitError, LocalState, NewEntry, RegistryV3, RemoteState, Secret, Settings, Update, check_link, check_password,
+    EntryId, EntryV3, Kind, LimitError, LocalState, NewEntry, Onboarding, RegistryV3, RemoteState, Secret, Settings, Update, check_link, check_password,
 };
 use serde_json::{Map, Value};
 
@@ -329,6 +329,40 @@ impl Session {
         self.storage.set_usage_id(id)?;
         self.changed = true;
         Ok(())
+    }
+
+    /// The onboarding's stored state: its stage and the entry it added and has not connected.
+    /// Classified when the session's folder was opened, so `Some` for every session; no command
+    /// sets it.
+    pub fn onboarding(&self) -> Option<&Onboarding> {
+        self.storage.onboarding()
+    }
+
+    /// Record (`Some`) or clear (`None`) the entry the onboarding added and has not connected,
+    /// written to `settings.json` before returning. The error is a wire code: `done`, `not_found`
+    /// (no such entry) or `write_failed`; on error nothing has changed.
+    pub fn set_onboarding_attempt(&mut self, attempt: Option<EntryId>) -> std::result::Result<(), &'static str> {
+        self.storage.set_onboarding_attempt(attempt)
+    }
+
+    /// End the onboarding: the stage is `done` and the attempt is dropped. Idempotent. A write
+    /// that fails keeps the stage for this run.
+    pub fn finish_onboarding(&mut self) {
+        if self.storage.finish_onboarding() {
+            self.changed = true;
+        }
+    }
+
+    /// Make `id` the current entry for the onboarding, as `daemon.switch` does but for the
+    /// caller's page, which does not reload: answers the new current entry's stored workbench
+    /// keys. The error is a wire code: `done` (the onboarding has ended), `not_found`, or the
+    /// switch's own (`write_failed`). The caller refuses while a connection or transfer is open.
+    pub fn select_for_onboarding(&mut self, id: &str) -> std::result::Result<BTreeMap<String, String>, &'static str> {
+        if self.storage.onboarding().is_some_and(Onboarding::is_done) {
+            return Err("done");
+        }
+        self.switch_entry(id)?;
+        Ok(self.storage.entry_keys())
     }
 
     /// The workbench's stored keys: the global ones and the current entry's.

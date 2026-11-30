@@ -51,13 +51,18 @@ describe("selectEntries", () => {
     expect(unknownSlugs).toEqual([]);
   });
 
-  it("selecting molagent adds its git entry after core", () => {
-    const { entries, unknownSlugs } = selectEntries(CURATED_PACKS, ["molagent"]);
+  it("selecting science adds its git entry after core", () => {
+    const { entries, unknownSlugs } = selectEntries(CURATED_PACKS, ["science"]);
     expect(entries.map((e) => [e.pack, e.entry.source])).toEqual([
       ...CURATED_PACKS.core.packages.map((p) => ["core", p.source]),
-      ["molagent", "git:github.com/avatsaev/pi-molagent"],
+      ["science", "git:github.com/avatsaev/pi-molagent"],
     ]);
     expect(unknownSlugs).toEqual([]);
+  });
+
+  it("reports the removed molagent slug as unknown", () => {
+    const { unknownSlugs } = selectEntries(CURATED_PACKS, ["molagent"]);
+    expect(unknownSlugs).toEqual(["molagent"]);
   });
 
   it("reports an unknown slug without throwing, alongside the core entries", () => {

@@ -13,6 +13,7 @@ import { ConnectionBar } from "../features/connection/ConnectionBar.js";
 import { useOutdatedDaemonNotice } from "../features/connection/use-outdated-daemon-notice.js";
 import { DaemonsScreen } from "../features/daemons/DaemonsScreen.js";
 import { useDaemonLifecycle } from "../features/daemons/use-daemon-lifecycle.js";
+import { WelcomeTourMount } from "../features/onboarding/WelcomeTourMount.js";
 import { SessionList } from "../features/sessions/SessionList.js";
 // No TabStrip here since sprint-049: strips are per pane and live inside TabPanelHost, positioned
 // across the top of each pane's rect (features/workspace/pane-layout-view.ts).
@@ -61,6 +62,7 @@ export function WorkspaceShell() {
       <StatusBar />
       <OpenWorkspaceDialog />
       <DaemonsScreen />
+      <WelcomeTourMount />
       <ToastViewport />
       <Announcer />
     </div>

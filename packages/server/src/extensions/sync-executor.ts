@@ -6,10 +6,11 @@ import { SERVER_VERSION } from "../version.js";
 import {
   effectivePiHomeKey,
   loadExtensionsState,
+  readPiSettingsPackages,
   saveExtensionsState,
   type PiHomeState,
 } from "./extensions-state.js";
-import type { SyncPlan } from "./sync-planner.js";
+import { settingsHasIdentity, type RemovalPlan, type SyncPlan } from "./sync-planner.js";
 
 /**
  * Runs a `SyncPlan` by spawning `pi install <spec>` per action, one package succeeding or failing
@@ -26,17 +27,26 @@ export type ExtensionFailureReason =
   | "timeout"
   | "install_failed"
   | "spawn_failed"
+  | "remove_failed"
   | "unknown";
 
 export interface SyncReport {
   at: string;
   outcome: "ok" | "noop" | "partial" | "failed" | "skipped";
   installed: string[];
+  /** Sources (redacted) of the packages `pi remove` took out for a dropped pack; present only when
+   *  there are any. */
+  removed?: string[];
+  /** Entries of a dropped pack left alone because they are not as Pi Studio installed them; present
+   *  only when there are any. */
+  kept?: { identity: string; source: string; pack: string }[];
   failures: {
     identity: string;
     source: string;
     pack: string;
     reason: ExtensionFailureReason;
+    /** What failed: an install of a selected pack, or the removal of a dropped one. */
+    action: "install" | "remove";
     message: string;
   }[];
 }
@@ -86,28 +96,40 @@ export function classify(input: unknown): ExtensionFailureReason {
 function recordFailure(
   piHomeState: PiHomeState,
   report: SyncReport,
-  action: { identity: string; pack: string; source: string },
+  entry: { identity: string; pack: string; source: string },
+  action: "install" | "remove",
   reason: ExtensionFailureReason,
   message: string,
   at: string,
 ): void {
   // The state key stays the raw identity (the planner looks failures up by it); everything stored
   // as a value, and the report that goes to clients, carries only redacted text.
-  const source = redactSource(action.source);
-  const attempts = (piHomeState.failures[action.identity]?.attempts ?? 0) + 1;
-  piHomeState.failures[action.identity] = { source, reason, message, attempts, at };
+  const source = redactSource(entry.source);
+  const attempts = (piHomeState.failures[entry.identity]?.attempts ?? 0) + 1;
+  piHomeState.failures[entry.identity] = { source, reason, message, attempts, at };
   report.failures.push({
-    identity: redactSource(action.identity),
+    identity: redactSource(entry.identity),
     source,
-    pack: action.pack,
+    pack: entry.pack,
     reason,
+    action,
     message,
   });
 }
 
-function deriveOutcome(report: Pick<SyncReport, "installed" | "failures">): SyncReport["outcome"] {
-  if (report.failures.length === 0) return "ok";
-  return report.installed.length > 0 ? "partial" : "failed";
+function deriveOutcome(
+  report: Pick<SyncReport, "installed" | "removed" | "failures">,
+): SyncReport["outcome"] {
+  const succeeded = report.installed.length + (report.removed?.length ?? 0);
+  if (report.failures.length === 0) return succeeded > 0 ? "ok" : "noop";
+  return succeeded > 0 ? "partial" : "failed";
+}
+
+/** `pi remove` exits 1 when the package is not in settings.json: re-read it, which is the fact
+ *  the removal is after. An unreadable settings.json proves nothing. */
+async function absentFromSettings(piHomeKey: string, identity: string): Promise<boolean> {
+  const settings = await readPiSettingsPackages(piHomeKey);
+  return settings.ok && !settingsHasIdentity(settings.packages, identity);
 }
 
 /** What a failure keeps of a child's output or a thrown error: credential-redacted FIRST (a cut
@@ -157,16 +179,22 @@ export async function executePlan(
     signal?: AbortSignal;
     logger: Logger;
     now?: () => Date;
+    /** The removal half of a selection sync (`planRemovals`); absent for every other trigger. It
+     *  runs before the installs, under the same limits and environment. */
+    removals?: RemovalPlan;
   },
 ): Promise<SyncReport> {
   const now = deps.now ?? (() => new Date());
+  const removal: RemovalPlan = deps.removals ?? { removals: [], kept: [], forget: [] };
+  const spawns = removal.removals.length + plan.actions.length;
 
-  if (plan.actions.length === 0) {
+  if (spawns === 0 && removal.kept.length === 0 && removal.forget.length === 0) {
     return { at: now().toISOString(), outcome: "noop", installed: [], failures: [] };
   }
 
-  // The launcher without its arguments: each action appends its own.
-  const base = piCommand([]);
+  // The launcher without its arguments: each action appends its own. Not needed when the run only
+  // names kept entries and forgets records.
+  const base = spawns > 0 ? piCommand([]) : [];
   if (!base) {
     deps.logger.warn("no bundled pi CLI resolvable — extensions sync skipped");
     return { at: now().toISOString(), outcome: "skipped", installed: [], failures: [] };
@@ -185,6 +213,85 @@ export async function executePlan(
   const env = piSpawnEnv(deps.config);
 
   const report: SyncReport = { at: "", outcome: "ok", installed: [], failures: [] };
+
+  // A dropped entry with nothing to remove: forget it, so selecting its pack again installs anew
+  // instead of reading `user_removed`.
+  let forgotten = false;
+  for (const identity of removal.forget) {
+    forgotten ||= identity in piHomeState.offered || identity in piHomeState.failures;
+    delete piHomeState.offered[identity];
+    delete piHomeState.failures[identity];
+  }
+  if (forgotten) await saveExtensionsState(deps.home, state);
+
+  if (removal.kept.length > 0) {
+    report.kept = removal.kept.map((entry) => ({
+      identity: redactSource(entry.identity),
+      source: redactSource(entry.source),
+      pack: entry.pack,
+    }));
+  }
+
+  // Removals before installs (E6): a dropped pack is gone before a selected one is added.
+  for (const action of removal.removals) {
+    if (deps.signal?.aborted) break;
+    const at = now().toISOString();
+    const logFields = {
+      identity: redactSource(action.identity),
+      source: redactSource(action.spec),
+    };
+    try {
+      const result = await deps.spawn({
+        command: [...base, "remove", action.spec],
+        env,
+        timeoutMs: INSTALL_TIMEOUT_MS,
+      });
+      let removed = result.exitCode === 0;
+      if (!removed) {
+        if (deps.signal?.aborted) break; // killed by the stop: not a verdict on the package
+        // `pi remove` of a package already gone from settings.json exits 1 ("No matching package
+        // found"): the goal — absent — is met, so that is a success, not a failure.
+        removed =
+          result.timedOut !== true && (await absentFromSettings(deps.piHomeKey, action.identity));
+      }
+      if (removed) {
+        delete piHomeState.offered[action.identity];
+        delete piHomeState.failures[action.identity];
+        (report.removed ??= []).push(redactSource(action.spec));
+        deps.logger.info(logFields, "removed recommended extension of a deselected pack");
+      } else {
+        const reason = result.timedOut === true ? "timeout" : "remove_failed";
+        recordFailure(
+          piHomeState,
+          report,
+          { ...action, source: action.spec },
+          "remove",
+          reason,
+          failureText(result.stderr),
+          at,
+        );
+        deps.logger.warn({ ...logFields, reason }, "failed to remove recommended extension");
+      }
+    } catch (error) {
+      if (deps.signal?.aborted) break; // the seam refused or lost the child at the stop
+      const message = failureText(error instanceof Error ? error.message : String(error));
+      recordFailure(
+        piHomeState,
+        report,
+        { ...action, source: action.spec },
+        "remove",
+        "spawn_failed",
+        message,
+        at,
+      );
+      deps.logger.warn(
+        { ...logFields, reason: "spawn_failed" },
+        "failed to remove recommended extension",
+      );
+    } finally {
+      await saveExtensionsState(deps.home, state);
+    }
+  }
 
   for (const action of plan.actions) {
     if (deps.signal?.aborted) break; // a stop between two packages: the next one is not started
@@ -211,7 +318,7 @@ export async function executePlan(
         if (deps.signal?.aborted) break; // killed by the stop: not a verdict on the package
         const reason = classify(result);
         const message = failureText(result.stderr);
-        recordFailure(piHomeState, report, action, reason, message, at);
+        recordFailure(piHomeState, report, action, "install", reason, message, at);
         deps.logger.warn(
           { identity: redactSource(action.identity), source: redactSource(action.source), reason },
           "failed to install recommended extension",
@@ -221,7 +328,7 @@ export async function executePlan(
       if (deps.signal?.aborted) break; // the seam refused or lost the child at the stop
       const reason = classify(error);
       const message = failureText(error instanceof Error ? error.message : String(error));
-      recordFailure(piHomeState, report, action, reason, message, at);
+      recordFailure(piHomeState, report, action, "install", reason, message, at);
       deps.logger.warn(
         { identity: redactSource(action.identity), source: redactSource(action.source), reason },
         "failed to install recommended extension",

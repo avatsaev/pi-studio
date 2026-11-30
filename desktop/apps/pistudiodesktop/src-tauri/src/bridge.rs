@@ -7,11 +7,13 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
 use pistudiodesktop_engine::{Notice, Session};
 use pistudiodesktop_secrets::SecretStore;
+use pistudiodesktop_shell::onboarding::{self, OnboardingRun};
 use pistudiodesktop_shell::owner::{self, Notify};
 use pistudiodesktop_shell::owner_access::OwnerAccess;
 use pistudiodesktop_shell::resume::ResumeSignals;
@@ -93,12 +95,45 @@ pub fn on_run_event<R: Runtime>(handle: &AppHandle<R>, event: &RunEvent) {
     }
 }
 
+/// Whether this run's onboarding is over, as the native menu needs it (O7): the Daemons menu and the
+/// Welcome Tour item are enabled only then. The owner thread sets it at launch from the effective stage and
+/// [`crate::commands::onboarding_finish`] sets it before it tells the owner, so that the menu the owner's
+/// change draws is already the unlocked one. Locked until the owner thread has said.
+#[derive(Debug, Default)]
+pub struct OnboardingGate(AtomicBool);
+
+impl OnboardingGate {
+    pub fn is_done(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+
+    pub fn set_done(&self, done: bool) {
+        self.0.store(done, Ordering::Release);
+    }
+}
+
+/// What the launch tells the onboarding (`swe/features/desktop-onboarding.md` O3, O13, O14).
+pub struct OnboardingLaunch {
+    /// Whether the run is scripted and whether `--onboarding` was given, and the pinned archive's size;
+    /// the owner thread adds the folder's prior use when the run is forced.
+    pub run: onboarding::Launch,
+    /// Set from the effective stage when the owner thread has it.
+    pub gate: Arc<OnboardingGate>,
+}
+
+/// An onboarding launch for a scripted run, which has none: the tests' folders are fresh, and a fresh one would
+/// otherwise be a first run that skips the probe and locks the menu.
+#[cfg(test)]
+pub fn scripted_onboarding() -> OnboardingLaunch {
+    OnboardingLaunch { run: onboarding::Launch { scripted: true, ..onboarding::Launch::default() }, gate: Arc::default() }
+}
+
 /// What the owner thread is started with besides the shell's own state.
 pub struct Launch {
     /// Told of changes to the registry view and of local work waiting ([`Notify`]).
     pub notify: Box<dyn Notify + Send>,
     /// Whether this platform can run a local daemon. When it can, a first probe is queued at
-    /// start; the window does not wait for it.
+    /// start unless the onboarding has not chosen a daemon yet (O3); the window does not wait for it.
     pub local_supported: bool,
     /// What the choice of the secret store has to tell the user ([`pistudiodesktop_shell::secret_choice`]).
     pub notices: Vec<Notice>,
@@ -109,6 +144,8 @@ pub struct Launch {
     /// The update's state and schedule, shared with the app's tickers and the update runner; the
     /// shell uses it in place of the one it makes for itself (it reads `--update-manifest`).
     pub update: Arc<Updater>,
+    /// The onboarding's launch facts and the menu's gate.
+    pub onboarding: OnboardingLaunch,
 }
 
 /// An updater with no hook, for the tests that launch the owner thread without a self-update.
@@ -133,6 +170,8 @@ pub fn spawn_owner(
 ) {
     std::thread::spawn(move || {
         log::info!("configuration directory: {}", config_dir.display());
+        // Where a forced run looks for the folder's prior use, taken before the session owns the path.
+        let forced_folder = launch.onboarding.run.forced.then(|| config_dir.clone());
         // The one place the owner thread calls the store: at launch, before it has answered
         // anything (a version 1 `daemons.json` is migrated here). Requests wait in the inbox.
         let (mut session, session_notices) = Session::with_config_dir(config_dir, store);
@@ -140,7 +179,14 @@ pub fn spawn_owner(
             log::warn!("{}", notice.to_json());
         }
         session.set_local_supported(launch.local_supported);
-        if launch.local_supported {
+        // The effective stage, before the first probe: while it is `new` the probe would download the pinned
+        // binary before anyone chose a daemon. A folder's prior use is read only to classify it again (O14).
+        let mut onboarding_launch = launch.onboarding.run.clone();
+        onboarding_launch.state_files = forced_folder.is_some_and(|dir| onboarding::state_files_exist(&dir));
+        let run = OnboardingRun::at_launch(&session, &onboarding_launch);
+        launch.onboarding.gate.set_done(run.is_done());
+        log::info!("onboarding: stage {:?}{}", run.effective(), if run.forced() { " (forced)" } else { "" });
+        if launch.local_supported && run.launch_probe_allowed() {
             // The first probe: the runner carries it out; nothing waits for it.
             if let Err(e) = session.execute("daemon.local.refresh", serde_json::Value::Null) {
                 log::warn!("the first probe of the local daemon was not queued: {e}");
@@ -150,6 +196,7 @@ pub fn spawn_owner(
         // The page's boot snapshot is the first view it sees: nothing to tell it about the above.
         let _ = session.take_registry_changed();
         let mut app = AppShell::new(session, services);
+        app.onboarding = run;
         app.info = info;
         app.transfers = launch.transfers;
         app.update = Arc::clone(&launch.update);

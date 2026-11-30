@@ -9,10 +9,10 @@
  * Capability-independent category — `SETTINGS_CATEGORIES`'s entry for this panel is
  * `available: () => true`, so it always renders regardless of what the daemon advertises. Against
  * a daemon that does NOT advertise `viewerSettings`, the rows still render, just disabled and
- * reading on, with a note — the same degrade shape the capability-gated Model Providers category
- * uses, never a hidden row. `isViewerEnabled` already defaults an unhydrated/capability-free
- * document to "on" (viewer-settings-store.ts), so no separate "force checked" branch is needed
- * here — `enabled` already reads `true` whenever `capable` is `false`.
+ * showing each viewer's default (`VIEWER_DEFAULTS` in viewer-settings-store.ts: Molecule off, PDF
+ * on) — the same degrade shape the capability-gated Model Providers category uses, never a hidden
+ * row. `isViewerEnabled` already returns that default for an unhydrated/capability-free document,
+ * so no separate "force checked" branch is needed.
  */
 
 import { Switch } from "@av-pi-studio/ui-library";
@@ -24,7 +24,7 @@ const VIEWER_ROWS = [
     id: "molviewer",
     name: "Molecule Viewer",
     description:
-      "Open molecular structure files (.cif, .pdb, .xyz, and similar) in the 3D viewer instead of as plain text.",
+      "Open molecular structure files (.cif, .pdb, .xyz, and similar) in the 3D viewer instead of as plain text. Off by default.",
   },
   {
     id: "pdfviewer",

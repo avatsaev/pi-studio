@@ -3,12 +3,13 @@
 //! system.
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use pistudiodesktop_engine::Notice;
 use pistudiodesktop_secrets::{MemoryStore, SecretStore};
+use pistudiodesktop_shell::onboarding;
 use pistudiodesktop_shell::owner::Quiet;
 use pistudiodesktop_shell::owner_access::OwnerAccess;
 use pistudiodesktop_shell::picked::Picked;
@@ -25,11 +26,11 @@ use tauri::webview::InvokeRequest;
 use tauri::{App, Manager as _, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 use super::{
-    boot, daemon_resolve_current, daemon_switch, dialog_alert, dialog_confirm, engine_command, open_external, preview_mount, preview_release, save_begin,
-    save_discard, save_finish, save_write, ssh_config_hosts, storage_set, transfer_cancel, transfer_save, transfer_upload, transfers_set, transport_open,
-    unwrap_reply, upload_pick, window_set_zoom,
+    boot, daemon_resolve_current, daemon_switch, dialog_alert, dialog_confirm, engine_command, onboarding_attempt, onboarding_finish, onboarding_select,
+    open_external, preview_mount, preview_release, save_begin, save_discard, save_finish, save_write, ssh_config_hosts, storage_set, transfer_cancel,
+    transfer_save, transfer_upload, transfers_set, transport_open, unwrap_reply, upload_pick, window_set_zoom,
 };
-use crate::bridge::{Bridge, Launch, idle_update, on_run_event, spawn_owner};
+use crate::bridge::{Bridge, Launch, OnboardingGate, OnboardingLaunch, idle_update, on_run_event, scripted_onboarding, spawn_owner};
 use crate::daemons::Events;
 use crate::services::opener_plugin;
 use crate::ssh_session::{SshEnv, SshSessions};
@@ -63,6 +64,7 @@ fn built_app(config_dir: &Path, services: Services) -> App<MockRuntime> {
             resume: Arc::default(),
             transfers: TransfersMode::Engine,
             update: idle_update(),
+            onboarding: scripted_onboarding(),
         },
     )
 }
@@ -106,6 +108,7 @@ fn built_app_ssh(
         .manage(Previews::default())
         .manage(transport)
         .manage(ssh.clone())
+        .manage(Arc::clone(&launch.onboarding.gate))
         .on_window_event(|window, event| {
             transport::on_window_event(window, event);
             crate::transfers::on_destroyed(window, event);
@@ -137,6 +140,9 @@ fn built_app_ssh(
             transport_open,
             ssh_config_hosts,
             window_set_zoom,
+            onboarding_attempt,
+            onboarding_select,
+            onboarding_finish,
             unlisted
         ])
         .build(tauri::generate_context!())
@@ -202,7 +208,7 @@ fn the_page_can_boot_and_store_a_key_and_that_is_all() {
     let (app, window) = app_on(dir.path());
 
     let first = invoke(&window, "boot", json!({})).unwrap();
-    assert_eq!(first["app"], json!({"title": "Pi Studio", "version": "9.9.9", "platform": "desktop", "minDaemonVersion": "0.0.127"}));
+    assert_eq!(first["app"], json!({"title": "Pi Studio", "version": "9.9.9", "platform": "desktop", "minDaemonVersion": "0.0.137"}));
     assert_eq!((&first["storage"], &first["notices"], &first["preview"]), (&json!({}), &json!([]), &json!(preview::kind().as_str())));
     assert_eq!(first["transfers"], "engine");
     assert_eq!(first["daemons"]["entries"].as_array().map(Vec::len), Some(1), "the local entry");
@@ -232,6 +238,7 @@ fn boot_names_the_transfers_mode_the_launch_was_given() {
         resume: Arc::default(),
         transfers: TransfersMode::Page,
         update: idle_update(),
+        onboarding: scripted_onboarding(),
     };
     let app = built_app_telling(dir.path(), Services::default(), launch);
     let window = WebviewWindowBuilder::new(&app, "main", WebviewUrl::default()).build().unwrap();
@@ -247,7 +254,15 @@ fn what_the_choice_of_the_secret_store_tells_comes_first_in_boot_and_only_once()
     let app = built_app_telling(
         dir.path(),
         Services::default(),
-        Launch { notify: Box::new(Quiet), local_supported: false, notices, resume: Arc::default(), transfers: TransfersMode::Engine, update: idle_update() },
+        Launch {
+            notify: Box::new(Quiet),
+            local_supported: false,
+            notices,
+            resume: Arc::default(),
+            transfers: TransfersMode::Engine,
+            update: idle_update(),
+            onboarding: scripted_onboarding(),
+        },
     );
     let window = WebviewWindowBuilder::new(&app, "main", WebviewUrl::default()).build().unwrap();
     let first = invoke(&window, "boot", json!({})).unwrap();
@@ -319,8 +334,9 @@ fn a_key_over_the_caps_is_refused_in_rust_and_no_file_is_written() {
     assert_eq!(invoke(&window, "storage_set", json!({"key": "k".repeat(300), "value": "v"})).unwrap(), Value::Null);
     assert_eq!(invoke(&window, "boot", json!({})).unwrap()["storage"], json!({}));
     on_run_event(app.handle(), &RunEvent::Exit);
-    let names: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
-    assert_eq!(names, ["daemons.json"], "no stored-key file was written; only the registry exists");
+    let mut names: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+    names.sort();
+    assert_eq!(names, ["daemons.json", "settings.json"], "no stored-key file was written; only the registry and the stage from open exist");
 }
 
 #[test]
@@ -481,7 +497,7 @@ fn a_dialog_or_link_call_with_the_wrong_arguments_is_an_error_and_shows_and_open
 }
 
 #[test]
-fn the_capability_grants_the_twenty_two_commands_and_listening_for_events_and_nothing_else() {
+fn the_capability_grants_the_twenty_five_commands_and_listening_for_events_and_nothing_else() {
     let capability: Value = serde_json::from_str(include_str!("../../capabilities/default.json")).unwrap();
     assert_eq!(capability["windows"], json!(["main"]));
     assert_eq!(
@@ -509,6 +525,9 @@ fn the_capability_grants_the_twenty_two_commands_and_listening_for_events_and_no
             "allow-transport-open",
             "allow-ssh-config-hosts",
             "allow-window-set-zoom",
+            "allow-onboarding-attempt",
+            "allow-onboarding-select",
+            "allow-onboarding-finish",
             "core:event:allow-listen",
             "core:event:allow-unlisten"
         ])
@@ -671,6 +690,7 @@ fn under_transfers_page_the_pick_answers_engine_off_and_no_dialog_is_shown() {
         resume: Arc::default(),
         transfers: TransfersMode::Page,
         update: idle_update(),
+        onboarding: scripted_onboarding(),
     };
     let app = built_app_telling(config.path(), services, launch);
     let window = WebviewWindowBuilder::new(&app, "main", WebviewUrl::default()).build().unwrap();
@@ -914,6 +934,7 @@ fn telling(sent: &Arc<Mutex<Vec<Value>>>) -> Launch {
         resume: Arc::default(),
         transfers: TransfersMode::Engine,
         update: idle_update(),
+        onboarding: scripted_onboarding(),
     }
 }
 
@@ -1107,4 +1128,134 @@ fn without_a_local_daemon_the_current_local_entry_cannot_be_dialled() {
     let dir = tempfile::tempdir().unwrap();
     let (_app, window) = app_on(dir.path());
     assert_eq!(invoke(&window, "daemon_resolve_current", json!({})).unwrap_err(), json!("unsupported"));
+}
+
+/// A launch that can run a local daemon, with the onboarding facts given, and the receiver of the runner's wake: the first
+/// probe sends one.
+fn probing(onboarding: onboarding::Launch) -> (Launch, Receiver<()>, Arc<OnboardingGate>) {
+    let (wake, woken) = channel();
+    let gate = Arc::new(OnboardingGate::default());
+    let launch = Launch {
+        notify: Box::new(Events::new(|_| {}, wake)),
+        local_supported: true,
+        notices: Vec::new(),
+        resume: Arc::default(),
+        transfers: TransfersMode::Engine,
+        update: idle_update(),
+        onboarding: OnboardingLaunch { run: onboarding, gate: Arc::clone(&gate) },
+    };
+    (launch, woken, gate)
+}
+
+/// Boot an app on `dir` with `onboarding`: what `boot` says of the onboarding, whether the launch queued the first probe
+/// of the local daemon, and the menu's gate.
+fn launched(dir: &Path, onboarding: onboarding::Launch) -> (Value, bool, bool) {
+    let (launch, woken, gate) = probing(onboarding);
+    let app = built_app_telling(dir, Services::default(), launch);
+    let window = WebviewWindowBuilder::new(&app, "main", WebviewUrl::default()).build().unwrap();
+    // The owner thread decided before it answered anything.
+    let boot = invoke(&window, "boot", json!({})).unwrap();
+    (boot["onboarding"].clone(), woken.try_recv().is_ok(), gate.is_done())
+}
+
+#[test]
+fn a_first_run_queues_no_probe_of_the_local_daemon_and_locks_the_menu() {
+    let dir = tempfile::tempdir().unwrap();
+    let (onboarding, probed, done) = launched(dir.path(), onboarding::Launch::default());
+    assert_eq!(onboarding, json!({"stage": "new", "forced": false}));
+    assert!(!probed, "the probe would download the pinned binary before anyone chose a daemon");
+    assert!(!done);
+}
+
+#[test]
+fn an_existing_user_is_probed_at_launch_with_the_menu_locked_and_a_scripted_run_is_probed_and_unlocked() {
+    let existing = tempfile::tempdir().unwrap();
+    std::fs::write(existing.path().join("settings.json"), json!({"version": 1, "onboarding": {"stage": "existing"}}).to_string()).unwrap();
+    let (onboarding, probed, done) = launched(existing.path(), onboarding::Launch::default());
+    assert_eq!((onboarding["stage"].clone(), probed, done), (json!("existing"), true, false));
+
+    let scripted = tempfile::tempdir().unwrap();
+    let (onboarding, probed, done) = launched(scripted.path(), onboarding::Launch { scripted: true, ..onboarding::Launch::default() });
+    assert_eq!((onboarding["stage"].clone(), probed, done), (json!("done"), true, true));
+}
+
+#[test]
+fn a_forced_scripted_run_is_a_first_run_on_a_fresh_folder_and_reads_the_folders_prior_use_on_a_done_one() {
+    let forced = onboarding::Launch { scripted: true, forced: true, ..onboarding::Launch::default() };
+    let fresh = tempfile::tempdir().unwrap();
+    let (onboarding, probed, done) = launched(fresh.path(), forced.clone());
+    assert_eq!((onboarding["stage"].clone(), onboarding["forced"].clone(), probed, done), (json!("new"), json!(true), false, false));
+
+    // A folder that finished the onboarding and holds an entry's stored keys: forcing classifies it again, as an existing user.
+    let used = tempfile::tempdir().unwrap();
+    std::fs::write(used.path().join("settings.json"), json!({"version": 1, "onboarding": {"stage": "done"}}).to_string()).unwrap();
+    std::fs::create_dir(used.path().join("daemon-state")).unwrap();
+    std::fs::write(used.path().join("daemon-state/local.json"), json!({"version": 1, "keys": {"k": "v"}}).to_string()).unwrap();
+    let (onboarding, probed, done) = launched(used.path(), forced.clone());
+    assert_eq!((onboarding["stage"].clone(), probed, done), (json!("existing"), true, false));
+
+    // The same folder without the force is as it was stored.
+    let (onboarding, _, done) = launched(used.path(), onboarding::Launch::default());
+    assert_eq!((onboarding["stage"].clone(), onboarding["forced"].clone(), done), (json!("done"), json!(false), true));
+}
+
+#[test]
+fn the_boot_names_the_size_the_launch_was_given() {
+    let dir = tempfile::tempdir().unwrap();
+    let (onboarding, _, _) = launched(dir.path(), onboarding::Launch { local_download_bytes: Some(12_345_678), ..onboarding::Launch::default() });
+    assert_eq!(onboarding, json!({"stage": "new", "forced": false, "localDownloadBytes": 12_345_678}));
+}
+
+#[test]
+fn the_page_runs_the_three_onboarding_requests_and_is_refused_as_the_shell_says() {
+    let dir = tempfile::tempdir().unwrap();
+    let (launch, _woken, gate) = probing(onboarding::Launch::default());
+    let app = built_app_telling(dir.path(), Services::default(), launch);
+    let window = WebviewWindowBuilder::new(&app, "main", WebviewUrl::default()).build().unwrap();
+    assert_eq!(invoke(&window, "boot", json!({})).unwrap()["onboarding"]["stage"], "new");
+
+    let added = invoke(
+        &window,
+        "engine_command",
+        json!({"id": "daemon.add", "params": {"kind": "direct", "name": "Mine", "address": "10.0.0.9:8080", "password": "pw"}}),
+    )
+    .unwrap();
+    let id = added["id"].as_str().unwrap().to_owned();
+    assert_eq!(invoke(&window, "onboarding_attempt", json!({"id": id})).unwrap(), Value::Null);
+    assert_eq!(invoke(&window, "onboarding_attempt", json!({"id": null})).unwrap(), Value::Null);
+    assert_eq!(invoke(&window, "onboarding_attempt", json!({})).unwrap(), Value::Null, "an absent id is null too");
+    assert_eq!(invoke(&window, "onboarding_attempt", json!({"id": "nobody"})).unwrap_err(), json!("not_found"));
+    assert_eq!(invoke(&window, "onboarding_select", json!({"id": "nobody"})).unwrap_err(), json!("not_found"));
+    assert!(invoke(&window, "onboarding_select", json!({})).is_err(), "an id is needed");
+    let selected = invoke(&window, "onboarding_select", json!({"id": id})).unwrap();
+    assert!(selected["storage"].is_object(), "{selected}");
+    assert!(!gate.is_done(), "choosing a daemon is not finishing");
+
+    assert_eq!(invoke(&window, "onboarding_finish", json!({})).unwrap(), Value::Null);
+    assert!(gate.is_done());
+    assert_eq!(invoke(&window, "onboarding_finish", json!({})).unwrap(), Value::Null, "finishing twice is finishing");
+    assert_eq!(invoke(&window, "onboarding_attempt", json!({"id": null})).unwrap_err(), json!("done"));
+    assert_eq!(invoke(&window, "onboarding_select", json!({"id": id})).unwrap_err(), json!("done"));
+    assert_eq!(invoke(&window, "boot", json!({})).unwrap()["onboarding"]["stage"], "done");
+    on_run_event(app.handle(), &RunEvent::Exit);
+    let stored: Value = serde_json::from_slice(&std::fs::read(dir.path().join("settings.json")).unwrap()).unwrap();
+    assert_eq!(stored["onboarding"]["stage"], "done");
+}
+
+#[test]
+fn a_page_from_another_origin_is_refused_the_onboarding_requests() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_app, window) = app_on(dir.path());
+    for command in ["onboarding_attempt", "onboarding_select", "onboarding_finish"] {
+        let request = InvokeRequest {
+            cmd: command.into(),
+            callback: CallbackFn(0),
+            error: CallbackFn(1),
+            url: "https://evil.example/".parse().unwrap(),
+            body: InvokeBody::Json(json!({"id": "local"})),
+            headers: HeaderMap::new(),
+            invoke_key: INVOKE_KEY.to_string(),
+        };
+        assert!(get_ipc_response(&window, request).is_err(), "{command}");
+    }
 }
