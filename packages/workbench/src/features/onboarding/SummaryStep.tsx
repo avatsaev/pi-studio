@@ -45,6 +45,7 @@ export function SummaryStep({ flow, dispatch }: StepProps) {
     providers: { status: providers.status, data: providers.data },
     persona: flow.persona,
     pack: { pack, inFlight, response },
+    science: flow.science.outcome,
   });
 
   return (

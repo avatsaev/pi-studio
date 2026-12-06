@@ -9,6 +9,7 @@ function onboardingAt(stage: OnboardingStage): HostOnboarding {
     setAttempt: async () => {},
     select: async () => {},
     finish: async () => {},
+    setAppName: async () => {},
     onTourRequest: () => () => {},
   };
 }

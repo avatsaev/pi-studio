@@ -6,6 +6,7 @@ import { useAgentDeepLinkBoot } from "../hooks/use-agent-deep-link-boot.js";
 import { useAgentTodosBoot } from "../hooks/use-agent-todos.js";
 import { useConnectionBoot } from "../hooks/use-connection.js";
 import { usePaneLayoutBoot } from "../hooks/use-pane-layout.js";
+import { useScienceLeftovers } from "../hooks/use-science-leftovers.js";
 import { useSessionRestore } from "../hooks/use-session-restore.js";
 import { useSessionResync } from "../hooks/use-session-resync.js";
 import { useShortcuts } from "../hooks/use-shortcuts.js";
@@ -41,6 +42,7 @@ function BootSequence() {
   usePaneLayoutBoot();
   useSessionRestore();
   useSessionResync();
+  useScienceLeftovers();
   useTerminalRestore();
   useTerminalExitWatch();
   useTimelineResetWatch();

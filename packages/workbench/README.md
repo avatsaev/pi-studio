@@ -80,7 +80,7 @@ browser) is unaffected. A custom shell does not get the onboarding.
 
 The onboarding (`features/onboarding/`) is the desktop's first launch: five welcome screens, the choice of
 work (Coding or Scientist), where the daemon runs (this machine, SSH, address, pairing link, each started
-only on the person's choice), an optional model-provider step and a summary; the Help menu's "Show the
+only on the person's choice), an optional model-provider step, for "Scientist" a step that runs MolAgent's `/molagent:onboarding` in a temporary agent (deleted afterwards), and a summary; the Help menu's "Show the
 Welcome Tour" replays the welcome through `onboarding.onTourRequest`. The persona selects extension packs,
 which Settings → Extensions (`features/extensions/`, shown when the daemon reports the extension-pack
 feature) lists and changes later: every pack with its state, install or uninstall on a switch, and live

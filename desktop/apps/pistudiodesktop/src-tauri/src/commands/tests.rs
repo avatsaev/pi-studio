@@ -26,9 +26,9 @@ use tauri::webview::InvokeRequest;
 use tauri::{App, Manager as _, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 use super::{
-    boot, daemon_resolve_current, daemon_switch, dialog_alert, dialog_confirm, engine_command, onboarding_attempt, onboarding_finish, onboarding_select,
-    open_external, preview_mount, preview_release, save_begin, save_discard, save_finish, save_write, ssh_config_hosts, storage_set, transfer_cancel,
-    transfer_save, transfer_upload, transfers_set, transport_open, unwrap_reply, upload_pick, window_set_zoom,
+    boot, daemon_resolve_current, daemon_switch, dialog_alert, dialog_confirm, engine_command, onboarding_app_name, onboarding_attempt, onboarding_finish,
+    onboarding_select, open_external, preview_mount, preview_release, save_begin, save_discard, save_finish, save_write, ssh_config_hosts, storage_set,
+    transfer_cancel, transfer_save, transfer_upload, transfers_set, transport_open, unwrap_reply, upload_pick, window_set_zoom,
 };
 use crate::bridge::{Bridge, Launch, OnboardingGate, OnboardingLaunch, idle_update, on_run_event, scripted_onboarding, spawn_owner};
 use crate::daemons::Events;
@@ -143,6 +143,7 @@ fn built_app_ssh(
             onboarding_attempt,
             onboarding_select,
             onboarding_finish,
+            onboarding_app_name,
             unlisted
         ])
         .build(tauri::generate_context!())
@@ -282,6 +283,7 @@ fn closing_the_last_window_writes_the_unwritten_keys_before_the_app_ends() {
     // else can write: the flush delay is an hour.
     app.run(|handle, event| {
         if matches!(event, RunEvent::Ready) {
+            crate::create_main_window(handle, "Pi Studio").unwrap();
             let window = handle.get_webview_window("main").unwrap();
             invoke(&window, "storage_set", json!({"key": "pi-studio-pane-layout", "value": "last-change"})).unwrap();
             window.close().unwrap();
@@ -497,7 +499,7 @@ fn a_dialog_or_link_call_with_the_wrong_arguments_is_an_error_and_shows_and_open
 }
 
 #[test]
-fn the_capability_grants_the_twenty_five_commands_and_listening_for_events_and_nothing_else() {
+fn the_capability_grants_the_twenty_six_commands_and_listening_for_events_and_nothing_else() {
     let capability: Value = serde_json::from_str(include_str!("../../capabilities/default.json")).unwrap();
     assert_eq!(capability["windows"], json!(["main"]));
     assert_eq!(
@@ -528,6 +530,7 @@ fn the_capability_grants_the_twenty_five_commands_and_listening_for_events_and_n
             "allow-onboarding-attempt",
             "allow-onboarding-select",
             "allow-onboarding-finish",
+            "allow-onboarding-app-name",
             "core:event:allow-listen",
             "core:event:allow-unlisten"
         ])
@@ -1243,10 +1246,36 @@ fn the_page_runs_the_three_onboarding_requests_and_is_refused_as_the_shell_says(
 }
 
 #[test]
+fn the_page_stores_the_app_name_and_the_window_and_boot_follow_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (launch, _woken, _gate) = probing(onboarding::Launch::default());
+    let app = built_app_telling(dir.path(), Services::default(), launch);
+    let window = WebviewWindowBuilder::new(&app, "main", WebviewUrl::default()).build().unwrap();
+    assert_eq!(invoke(&window, "boot", json!({})).unwrap()["app"]["title"], "Pi Studio");
+
+    assert_eq!(invoke(&window, "onboarding_app_name", json!({"name": "molagent"})).unwrap(), Value::Null);
+    assert_eq!(invoke(&window, "boot", json!({})).unwrap()["app"]["title"], "MolAgent");
+
+    // Allowed after the onboarding has ended too, and "pi-studio" is the product name again.
+    assert_eq!(invoke(&window, "onboarding_finish", json!({})).unwrap(), Value::Null);
+    assert_eq!(invoke(&window, "onboarding_app_name", json!({"name": "pi-studio"})).unwrap(), Value::Null);
+    assert_eq!(invoke(&window, "boot", json!({})).unwrap()["app"]["title"], "Pi Studio");
+
+    // Any other name is refused and changes nothing.
+    assert_eq!(invoke(&window, "onboarding_app_name", json!({"name": "MolAgent"})).unwrap_err(), json!("unknown_name"));
+    assert!(invoke(&window, "onboarding_app_name", json!({})).is_err(), "a name is needed");
+
+    invoke(&window, "onboarding_app_name", json!({"name": "molagent"})).unwrap();
+    on_run_event(app.handle(), &RunEvent::Exit);
+    let stored: Value = serde_json::from_slice(&std::fs::read(dir.path().join("settings.json")).unwrap()).unwrap();
+    assert_eq!(stored["appName"], "molagent");
+}
+
+#[test]
 fn a_page_from_another_origin_is_refused_the_onboarding_requests() {
     let dir = tempfile::tempdir().unwrap();
     let (_app, window) = app_on(dir.path());
-    for command in ["onboarding_attempt", "onboarding_select", "onboarding_finish"] {
+    for command in ["onboarding_attempt", "onboarding_select", "onboarding_finish", "onboarding_app_name"] {
         let request = InvokeRequest {
             cmd: command.into(),
             callback: CallbackFn(0),

@@ -579,6 +579,9 @@ export interface OnboardingView {
   localDownloadBytes?: number;
 }
 
+/** The name the app shows in its window title and toolbar (`swe/features/desktop-onboarding.md` N1, N4). */
+export type AppName = "pi-studio" | "molagent";
+
 /**
  * Optional. The first-run onboarding (desktop only). The workbench shows it in place of the shell
  * while `current().stage` is not `"done"`. Absent (the browser): no onboarding.
@@ -591,6 +594,11 @@ export interface HostOnboarding {
   select(id: string): Promise<void>;
   /** Mark the onboarding done; `current().stage` is `"done"` after it resolves. */
   finish(): Promise<void>;
+  /**
+   * Store the name the window title and the toolbar show, and title the window at once. The host
+   * answers `boot`'s `app.title` with it from then on. Rejects with the command's error.
+   */
+  setAppName(name: AppName): Promise<void>;
   /** The Help menu asked for the welcome tour. Returns the unsubscribe function. */
   onTourRequest(listener: () => void): () => void;
 }

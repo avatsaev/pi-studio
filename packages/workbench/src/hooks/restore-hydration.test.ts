@@ -6,6 +6,7 @@
 
 import { beforeEach, describe, expect, it } from "vitest";
 import type { PiStudioClient } from "@av-pi-studio/client";
+import { SCIENCE_AGENT_LABEL } from "../features/onboarding/science-agents.js";
 import { runSessionRestore } from "./use-session-restore.js";
 import { runTerminalRestore } from "./use-terminal-restore.js";
 import { useLayoutStore } from "../stores/layout-store.js";
@@ -74,6 +75,23 @@ describe("session restore hydration signal", () => {
   it("does not report the other source", async () => {
     await runSessionRestore(stubClient({ agents: [] }));
     expect(useLayoutStore.getState().hydrationSources.terminals).toBe(false);
+  });
+
+  it("never restores the science step's temporary agent as a session", async () => {
+    await runSessionRestore(
+      stubClient({
+        agents: [
+          { agentId: "chat-1", cwd: "/work", title: "A chat" },
+          {
+            agentId: "science-1",
+            cwd: "/home/me",
+            labels: { [SCIENCE_AGENT_LABEL.key]: SCIENCE_AGENT_LABEL.value },
+          },
+        ],
+      }),
+    );
+    const agentIds = Object.values(useSessionStore.getState().sessions).map((s) => s.agentId);
+    expect(agentIds).toEqual(["chat-1"]);
   });
 });
 

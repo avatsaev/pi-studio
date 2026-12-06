@@ -7,7 +7,7 @@
  * The page's effects belong to the steps and the follower (162/t004, t005): they `dispatch` events,
  * read `flow`, call `finishHost()` when the chosen daemon's connection opened (O6) and apply the
  * persona (`persona-apply.ts`). This store only runs what is the frame's: `begin` (which also starts
- * a new persona run), the existing stage's connection and the hand-over (which tells the persona run
+ * a new persona run and a new science run), the existing stage's connection and the hand-over (which tells the persona run
  * the onboarding ended: the pack toast, and the D26 wait for the daemon).
  *
  * Nothing here is imported by the shell outside the lazy `Onboarding` chunk, so the browser bundle
@@ -16,7 +16,9 @@
 
 import { create } from "zustand";
 import { getHost } from "../../host/install.js";
+import { useUiStore } from "../../stores/ui-store.js";
 import { useDaemonsStore } from "../daemons/daemons-store.js";
+import { appNameOf, appTitleOf } from "./app-name.js";
 import {
   type OnboardingEvent,
   type OnboardingRunStage,
@@ -26,6 +28,7 @@ import {
   onboardingReducer,
 } from "./onboarding-flow.js";
 import { currentDaemonId, endPersonaRun, resetPersonaRun } from "./persona-apply.js";
+import { useScienceWorkStore } from "./science-work-store.js";
 
 interface OnboardingStoreState {
   /** `null` until `begin`. Kept after the hand-over. */
@@ -59,6 +62,7 @@ export const useOnboardingStore = create<OnboardingStoreState>()((set, get) => (
   begin(stage) {
     if (get().flow !== null) return;
     resetPersonaRun();
+    useScienceWorkStore.getState().reset();
     set({ flow: initialOnboardingState(stage), ended: false });
     if (stage === "existing") void useDaemonsStore.getState().connectCurrent();
   },
@@ -86,10 +90,27 @@ function callHostFinish(): Promise<void> {
 }
 
 /**
- * Records "done" (O6), then ends the onboarding: the Daemons dialog's flag is cleared, unless the
- * onboarding ends on the D26 hand-over, which opens it for the daemon that could not be reached and
- * keeps the persona waiting for that daemon. A `finish` that fails does not keep the person in the
- * onboarding: the host did not record "done", so the next launch shows it again.
+ * Stores the persona's app name through the host and, once it resolved, shows it in the toolbar
+ * (N2, N3). A failure is logged: the onboarding ends all the same, with the name it had.
+ */
+async function applyAppName(persona: Persona): Promise<void> {
+  const name = appNameOf(persona);
+  try {
+    const onboarding = getHost().onboarding;
+    if (!onboarding) throw new Error("The host has no onboarding member.");
+    await onboarding.setAppName(name);
+    useUiStore.getState().setAppTitle(appTitleOf(name));
+  } catch (error) {
+    console.warn(`onboarding: storing the app name "${name}" failed`, error);
+  }
+}
+
+/**
+ * Records "done" (O6) and the persona's app name (N2), then ends the onboarding: the Daemons
+ * dialog's flag is cleared, unless the onboarding ends on the D26 hand-over, which opens it for the
+ * daemon that could not be reached and keeps the persona waiting for that daemon. A `finish` that
+ * fails does not keep the person in the onboarding: the host did not record "done", so the next
+ * launch shows it again.
  */
 async function handOver(exit: "finished" | "handover", persona: Persona): Promise<void> {
   endPersonaRun(exit, persona, currentDaemonId());
@@ -98,6 +119,7 @@ async function handOver(exit: "finished" | "handover", persona: Persona): Promis
   } catch {
     // Handed over regardless; see above.
   }
+  await applyAppName(persona);
   const daemons = useDaemonsStore.getState();
   if (exit === "handover") daemons.openScreen();
   else daemons.closeScreen();
@@ -108,5 +130,6 @@ async function handOver(exit: "finished" | "handover", persona: Persona): Promis
 export function resetOnboardingStoreForTests(): void {
   finishCall = null;
   resetPersonaRun();
+  useScienceWorkStore.getState().reset();
   useOnboardingStore.setState({ ...INITIAL });
 }

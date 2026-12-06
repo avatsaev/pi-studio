@@ -9,7 +9,8 @@ use std::sync::Arc;
 use pistudiodesktop_secrets::SecretStore;
 
 use pistudiodesktop_model::{
-    EntryId, EntryV3, Kind, LimitError, LocalState, NewEntry, Onboarding, RegistryV3, RemoteState, Secret, Settings, Update, check_link, check_password,
+    AppName, EntryId, EntryV3, Kind, LimitError, LocalState, NewEntry, Onboarding, RegistryV3, RemoteState, Secret, Settings, Update, check_link,
+    check_password,
 };
 use serde_json::{Map, Value};
 
@@ -351,6 +352,13 @@ impl Session {
         if self.storage.finish_onboarding() {
             self.changed = true;
         }
+    }
+
+    /// Store the name the window title and the toolbar show, written to `settings.json` before
+    /// returning, in any onboarding stage. The error is the wire code `write_failed`; on error
+    /// nothing has changed. No command reaches this; the shell's onboarding request does.
+    pub fn set_app_name(&mut self, name: AppName) -> std::result::Result<(), &'static str> {
+        self.storage.set_app_name(name)
     }
 
     /// Make `id` the current entry for the onboarding, as `daemon.switch` does but for the

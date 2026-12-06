@@ -136,6 +136,15 @@ fn navigation_guard<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
         .build()
 }
 
+/// Build the window `tauri.conf.json` declares as `main` (Tauri does not: its `create` is false), titled `title`.
+fn create_main_window<R: tauri::Runtime>(handle: &tauri::AppHandle<R>, title: &str) -> Result<(), String> {
+    let config = handle.config().app.windows.iter().find(|w| w.label == services::MAIN_WINDOW).ok_or("tauri.conf.json declares no `main` window")?;
+    tauri::WebviewWindowBuilder::from_config(handle, config)
+        .and_then(|builder| builder.title(title).build())
+        .map(|_| ())
+        .map_err(|e| format!("cannot create the window: {e}"))
+}
+
 fn main() {
     let args = Args::parse();
     logging::init();
@@ -214,7 +223,8 @@ fn main() {
             commands::transfer_cancel,
             commands::onboarding_attempt,
             commands::onboarding_select,
-            commands::onboarding_finish
+            commands::onboarding_finish,
+            commands::onboarding_app_name
         ])
         .build(tauri::generate_context!())
     {
@@ -235,6 +245,7 @@ fn main() {
     let store: Arc<dyn SecretStore> = chosen.store;
     let package = app.package_info();
     let title = app.config().product_name.clone().unwrap_or_else(|| package.name.clone());
+    let window_title = onboarding::stored_app_name(&config_dir).title(&title).to_owned();
     // The page's dialog and link commands take their hooks from the managed state; the owner
     // thread holds the same ones.
     let dialogs = services::Native::new(app.handle(), title.clone());
@@ -365,7 +376,16 @@ fn main() {
     menu::install(app.handle().clone());
     // The owner thread writes stored keys a second after they change; `on_run_event` writes the
     // rest on the way out.
-    app.run(|handle, event| {
+    app.run(move |handle, event| {
+        // The main window is built when the event loop is ready and not by Tauri's own pass over `tauri.conf.json`
+        // (its `create` is false), so that its title is the stored app name from the start (N3) and "Pi Studio"
+        // never shows first. The owner thread reads the same file for `boot.app.title`; dialogs and the menus
+        // keep the product name.
+        if matches!(event, tauri::RunEvent::Ready)
+            && let Err(e) = create_main_window(handle, &window_title)
+        {
+            fail(1, e);
+        }
         // First: `app_closed` may write the usage ID, which the flush after it must not miss; it waits at most 2 s.
         usage::on_run_event(handle, &event);
         bridge::on_run_event(handle, &event);

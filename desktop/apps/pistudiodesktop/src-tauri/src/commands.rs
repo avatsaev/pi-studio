@@ -1,4 +1,4 @@
-//! What the webview may call: twenty-five commands, and nothing else of the app is reachable from it.
+//! What the webview may call: twenty-six commands, and nothing else of the app is reachable from it.
 //!
 //! The list is enforced by Tauri, not by this file: `build.rs` names the commands, and
 //! `capabilities/default.json` grants `allow-boot`, `allow-engine-command`, `allow-daemon-resolve-current`, `allow-daemon-switch`, `allow-storage-set`, `allow-dialog-confirm`,
@@ -6,7 +6,7 @@
 //! `allow-save-finish`, `allow-save-discard`, `allow-upload-pick`, `allow-transfer-upload`, `allow-transfer-save`,
 //! `allow-transfer-cancel`, `allow-transfers-set`, `allow-preview-mount`,
 //! `allow-preview-release`, `allow-transport-open`, `allow-ssh-config-hosts`, `allow-window-set-zoom`,
-//! `allow-onboarding-attempt`, `allow-onboarding-select` and `allow-onboarding-finish` to the main window, and listening for events (`core:event:allow-listen`
+//! `allow-onboarding-attempt`, `allow-onboarding-select`, `allow-onboarding-finish` and `allow-onboarding-app-name` to the main window, and listening for events (`core:event:allow-listen`
 //! and `allow-unlisten`: Tauri cannot scope them to names, so the app emits only `daemons_changed`,
 //! `daemons_manage`, `onboarding_tour`, `connection_resume`, `transfer_progress` and `update_changed`). A command missing from either
 //! is refused before it runs. Keep the three in step; the tests at the end of this file check what
@@ -18,6 +18,7 @@
 use std::sync::Arc;
 
 use pistudiodesktop_engine::{is_cli_tool_command, run_cli_tool};
+use pistudiodesktop_model::AppName;
 use pistudiodesktop_shell::onboarding::Op;
 use pistudiodesktop_shell::picked::{PickError, Picked, PickedFile};
 use pistudiodesktop_shell::preview::{self, Previews};
@@ -165,6 +166,21 @@ pub async fn onboarding_select(bridge: State<'_, Bridge>, id: String) -> Result<
 pub async fn onboarding_finish(bridge: State<'_, Bridge>, gate: State<'_, Arc<OnboardingGate>>) -> Result<Value, String> {
     gate.set_done(true);
     unwrap_reply(bridge.ask(Request::Onboarding(Op::Finish)).await?)
+}
+
+/// Store the name the window title and the toolbar show (N1: `name` is `pi-studio` or `molagent`) and title the window
+/// at once. Allowed in every stage of the onboarding. Answers `null`; refused with `write_failed` when `settings.json`
+/// cannot be written and `unknown_name` for any other name. A title the window refuses is logged: the name is stored.
+#[tauri::command]
+pub async fn onboarding_app_name<R: tauri::Runtime>(window: tauri::WebviewWindow<R>, bridge: State<'_, Bridge>, name: String) -> Result<Value, String> {
+    let name = AppName::parse(&name).ok_or_else(|| "unknown_name".to_owned())?;
+    let answer = unwrap_reply(bridge.ask(Request::Onboarding(Op::AppName { name })).await?)?;
+    if let Some(title) = answer["title"].as_str()
+        && let Err(e) = window.set_title(title)
+    {
+        log::warn!("the window title was not changed: {e}");
+    }
+    Ok(Value::Null)
 }
 
 /// One workbench key. Answers once the write is queued, not once it is on disk: the owner thread

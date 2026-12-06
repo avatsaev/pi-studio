@@ -15,8 +15,8 @@ use std::path::{Path, PathBuf};
 #[cfg(not(target_arch = "wasm32"))]
 use pistudiodesktop_model::decode_registry_any;
 use pistudiodesktop_model::{
-    EntryId, EntryState, LimitError, MAX_KEY_BYTES, MigratedSecret, NewEntry, Onboarding, RegistryV3, Scope, Secret, Settings, Stage, Update, check_put,
-    encode_entry_state, encode_registry_v3, encode_settings, scope_of,
+    AppName, EntryId, EntryState, LimitError, MAX_KEY_BYTES, MigratedSecret, NewEntry, Onboarding, RegistryV3, Scope, Secret, Settings, Stage, Update,
+    check_put, encode_entry_state, encode_registry_v3, encode_settings, scope_of,
 };
 use serde_json::Value;
 
@@ -272,6 +272,22 @@ impl Storage {
             log::warn!("onboarding_not_written: the stage is kept for this run only");
         }
         true
+    }
+
+    /// Store the app's name and write `settings.json` before returning (an unchanged name writes
+    /// nothing). When the write fails the previous name is back and the error is `write_failed`.
+    pub(crate) fn set_app_name(&mut self, name: AppName) -> std::result::Result<(), &'static str> {
+        if self.settings.app_name == name {
+            return Ok(());
+        }
+        let before = std::mem::replace(&mut self.settings.app_name, name);
+        let was_unwritten = self.settings_unwritten;
+        self.mark_unwritten(Scope::Global);
+        self.write(Scope::Global).map_err(|_| {
+            self.settings.app_name = before;
+            self.settings_unwritten = was_unwritten;
+            "write_failed"
+        })
     }
 
     /// The current entry's stored workbench keys (without the global ones).
@@ -834,7 +850,7 @@ mod tests {
         use std::path::Path;
         use std::sync::Arc;
 
-        use pistudiodesktop_model::{EntryId, Onboarding, RegistryV3, Stage, encode_registry_v3};
+        use pistudiodesktop_model::{AppName, EntryId, Onboarding, RegistryV3, Stage, encode_registry_v3};
         use serde_json::{Value, json};
 
         use crate::test_store::FakeStore;
@@ -1110,6 +1126,62 @@ mod tests {
             assert_eq!(s.onboarding().map(|o| o.stage), Some(Stage::New));
             assert_eq!(std::fs::read(dir.path().join("settings.json")).unwrap(), before);
             assert!(s.execute("settings.get", json!({})).unwrap().get("onboarding").is_none());
+        }
+
+        #[test]
+        fn the_app_name_is_written_only_as_molagent_and_survives_a_reopen() {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Arc::new(FakeStore::default());
+            let mut s = open_with(dir.path(), &store);
+            let settings_file = |dir: &Path| serde_json::from_slice::<Value>(&std::fs::read(dir.join("settings.json")).unwrap()).unwrap();
+            assert!(settings_file(dir.path()).get("appName").is_none());
+            s.set_app_name(AppName::MolAgent).unwrap();
+            assert_eq!(settings_file(dir.path())["appName"], json!("molagent"));
+            assert_eq!(open_with(dir.path(), &store).settings().app_name, AppName::MolAgent);
+            s.set_app_name(AppName::PiStudio).unwrap();
+            assert!(settings_file(dir.path()).get("appName").is_none(), "the default is not written");
+            assert_eq!(open_with(dir.path(), &store).settings().app_name, AppName::PiStudio);
+        }
+
+        #[test]
+        fn the_app_name_is_set_in_every_stage_and_keeps_the_stage() {
+            for stage in ["new", "existing", "done"] {
+                let dir = tempfile::tempdir().unwrap();
+                std::fs::write(dir.path().join("settings.json"), json!({"version": 1, "onboarding": {"stage": stage}}).to_string()).unwrap();
+                let mut s = open_with(dir.path(), &Arc::new(FakeStore::default()));
+                let before = s.onboarding().cloned();
+                s.set_app_name(AppName::MolAgent).unwrap();
+                assert_eq!(s.settings().app_name, AppName::MolAgent, "{stage}");
+                assert_eq!(s.onboarding().cloned(), before, "{stage}");
+            }
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn a_failed_write_of_the_app_name_leaves_the_name_as_it_was() {
+            use std::os::unix::fs::PermissionsExt;
+            let dir = tempfile::tempdir().unwrap();
+            let mut s = open_with(dir.path(), &Arc::new(FakeStore::default()));
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+            let probe_writes = std::fs::write(dir.path().join("probe"), b"x").is_ok();
+            let result = s.set_app_name(AppName::MolAgent);
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+            if probe_writes {
+                return; // running as a user that ignores directory modes
+            }
+            assert_eq!(result, Err("write_failed"));
+            assert_eq!(s.settings().app_name, AppName::PiStudio);
+        }
+
+        #[test]
+        fn settings_set_refuses_the_app_name() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut s = open_with(dir.path(), &Arc::new(FakeStore::default()));
+            let before = std::fs::read(dir.path().join("settings.json")).unwrap();
+            let e = s.execute("settings.set", json!({"key": "appName", "value": "molagent"})).unwrap_err();
+            assert!(matches!(e, EngineError::BadParams(_)), "{e}");
+            assert_eq!(s.settings().app_name, AppName::PiStudio);
+            assert_eq!(std::fs::read(dir.path().join("settings.json")).unwrap(), before);
         }
 
         #[test]

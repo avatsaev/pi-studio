@@ -72,3 +72,46 @@ impl Onboarding {
 pub(crate) fn lenient<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Onboarding>, D::Error> {
     Ok(Value::deserialize(d).ok().as_ref().and_then(Onboarding::from_value))
 }
+
+/// The name the app shows in its window title and the toolbar (`settings.json`, key `appName`;
+/// `swe/features/desktop-onboarding.md` N1). Only `molagent` is stored: the default is not written.
+/// The app writes it when the onboarding ends, never `settings.set`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub enum AppName {
+    #[default]
+    #[serde(rename = "pi-studio")]
+    PiStudio,
+    #[serde(rename = "molagent")]
+    MolAgent,
+}
+
+impl AppName {
+    /// The name a request carries (`pi-studio` or `molagent`); `None` for any other text.
+    pub fn parse(wire: &str) -> Option<AppName> {
+        match wire {
+            "pi-studio" => Some(AppName::PiStudio),
+            "molagent" => Some(AppName::MolAgent),
+            _ => None,
+        }
+    }
+
+    /// The title shown: "MolAgent", or the app's own `product` name.
+    pub fn title(self, product: &str) -> &str {
+        match self {
+            AppName::PiStudio => product,
+            AppName::MolAgent => "MolAgent",
+        }
+    }
+
+    pub(crate) fn is_default(&self) -> bool {
+        *self == AppName::PiStudio
+    }
+}
+
+/// Never fails: anything but `"molagent"` (a number, another word) reads as the default.
+pub(crate) fn lenient_app_name<'de, D: Deserializer<'de>>(d: D) -> Result<AppName, D::Error> {
+    Ok(match Value::deserialize(d) {
+        Ok(Value::String(s)) if s == "molagent" => AppName::MolAgent,
+        _ => AppName::PiStudio,
+    })
+}

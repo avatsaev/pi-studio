@@ -1,6 +1,6 @@
 //! The first-run onboarding as the shell sees it (`swe/features/desktop-onboarding.md` O3, O4, O6,
 //! O7, O13-O15): which stage this run is in, what `boot` and `ui.inspect` say of it, and the page's
-//! three requests. No Tauri and no socket (rule 4 of `desktop/AGENTS.md`).
+//! four requests. No Tauri and no socket (rule 4 of `desktop/AGENTS.md`).
 //!
 //! The *stored* stage is the engine's (`Session::onboarding`, written to `settings.json` when the
 //! folder is opened); the *effective* stage ([`OnboardingRun`]) is what this run does with it: a
@@ -10,11 +10,12 @@
 //! [`Op::Finish`] makes it `done`.
 //!
 //! The requests are [`crate::Request::Onboarding`], never from automation: the page's
-//! `onboarding_attempt`, `onboarding_select` and `onboarding_finish` carry them in.
+//! `onboarding_attempt`, `onboarding_select`, `onboarding_finish` and `onboarding_app_name` carry
+//! them in.
 
 use pistudiodesktop_engine::Session;
 use pistudiodesktop_model::pin::{DaemonPin, this_target};
-use pistudiodesktop_model::{EntryId, Scope, Stage, scope_of};
+use pistudiodesktop_model::{AppName, EntryId, Scope, Stage, scope_of};
 use serde_json::{Value, json};
 
 use crate::AppShell;
@@ -126,6 +127,32 @@ impl OnboardingRun {
     }
 }
 
+/// The app's name stored in `<config_dir>/settings.json` (N1): what the window is titled at creation, before the
+/// session thread has opened the folder. A missing, unreadable or damaged file is the default.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn stored_app_name(config_dir: &std::path::Path) -> AppName {
+    std::fs::read(config_dir.join("settings.json"))
+        .ok()
+        .and_then(|bytes| pistudiodesktop_model::decode_settings(&bytes).ok())
+        .map(|settings| settings.app_name)
+        .unwrap_or_default()
+}
+
+/// The title the window and the toolbar show (N3): "MolAgent", or the app's own name.
+pub fn app_title(app: &AppShell) -> &str {
+    app.session.settings().app_name.title(&app.info.title)
+}
+
+/// The `settings` part of `ui.inspect` (N5): what `settings.get` answers and the stored `appName`
+/// (`"pi-studio"` or `"molagent"`), which no setting command reads or sets.
+pub fn settings_view(app: &mut AppShell) -> Value {
+    let mut view = app.session.execute("settings.get", Value::Null).unwrap_or(Value::Null);
+    if let Some(fields) = view.as_object_mut() {
+        fields.insert("appName".into(), json!(app.session.settings().app_name));
+    }
+    view
+}
+
 /// `{ stage, forced, localDownloadBytes? }`: the `onboarding` part of `boot`.
 pub fn boot_view(app: &AppShell) -> Value {
     let run = &app.onboarding;
@@ -159,6 +186,10 @@ pub enum Op {
     Select { id: String },
     /// `onboarding_finish`: the onboarding ends (O6). Never refused; idempotent.
     Finish,
+    /// `onboarding_app_name`: store the name the window title and the toolbar show (N1). Allowed in
+    /// every stage, also in a forced run on a `done` folder; refused `write_failed` when
+    /// `settings.json` cannot be written. Answers `{ title }`, the title now shown.
+    AppName { name: AppName },
 }
 
 /// Run one request and answer `{"ok": true, "result": …}` or `{"ok": false, "error": "<code>"}`.
@@ -171,6 +202,7 @@ pub fn answer(app: &mut AppShell, op: &Op) -> Value {
             app.onboarding.finish();
             Ok(Value::Null)
         }
+        Op::AppName { name } => app_name(app, *name),
     })
 }
 
@@ -178,6 +210,11 @@ pub fn answer(app: &mut AppShell, op: &Op) -> Value {
 /// onboarding anyway (O14), and the engine, which looks at the stored stage only, refuses it.
 fn stored_done(session: &Session) -> bool {
     session.onboarding().is_some_and(|stored| stored.stage == Stage::Done)
+}
+
+fn app_name(app: &mut AppShell, name: AppName) -> Result<Value, String> {
+    app.session.set_app_name(name).map_err(str::to_owned)?;
+    Ok(json!({ "title": app_title(app) }))
 }
 
 fn attempt(app: &mut AppShell, id: Option<&str>) -> Result<Value, String> {

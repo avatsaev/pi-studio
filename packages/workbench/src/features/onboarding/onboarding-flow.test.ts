@@ -400,6 +400,84 @@ describe("provider and summary", () => {
   });
 });
 
+describe("science step (S1–S6, D32)", () => {
+  const ELIGIBLE: OnboardingEvent = { type: "scienceEligibility", eligible: true };
+
+  function atProvider(): OnboardingState {
+    return run(connecting("local"), { type: "stateChanged", outcome: CONNECTED });
+  }
+
+  function atScience(): OnboardingState {
+    return run(atProvider(), ELIGIBLE, { type: "providersChecked", show: false });
+  }
+
+  it("starts not eligible, with no outcome", () => {
+    expect(initialOnboardingState("new").science).toEqual({ eligible: false, outcome: null });
+  });
+
+  it("enters after the provider step is skipped, when eligible", () => {
+    const state = atScience();
+    expect(state.step).toBe("science");
+    expect(state.providers).toBeNull();
+  });
+
+  it("enters after the provider list is continued, when eligible", () => {
+    const shown = run(atProvider(), ELIGIBLE, { type: "providersChecked", show: true });
+    expect(shown.step).toBe("provider");
+    expect(run(shown, CONTINUE).step).toBe("science");
+  });
+
+  it("goes straight to the summary when not eligible, as before", () => {
+    const skipped = run(atProvider(), { type: "providersChecked", show: false });
+    expect(skipped.step).toBe("summary");
+    const shown = run(atProvider(), { type: "providersChecked", show: true }, CONTINUE);
+    expect(shown.step).toBe("summary");
+    const withdrawn = run(
+      atProvider(),
+      ELIGIBLE,
+      { type: "scienceEligibility", eligible: false },
+      { type: "providersChecked", show: false },
+    );
+    expect(withdrawn.step).toBe("summary");
+  });
+
+  it("ignores Continue, Back, Skip intro and Finish, and offers no Back", () => {
+    const state = atScience();
+    for (const event of [CONTINUE, { type: "back" }, { type: "skipIntro" }, { type: "finish" }]) {
+      expect(run(state, event as OnboardingEvent)).toBe(state);
+    }
+    expect(canGoBack(state)).toBe(false);
+  });
+
+  it("ignores the daemon and provider events while it runs", () => {
+    const state = atScience();
+    expect(run(state, { type: "providersChecked", show: true })).toBe(state);
+    expect(run(state, { type: "chooseAnother" })).toBe(state);
+    expect(run(state, { type: "retry" })).toBe(state);
+  });
+
+  it("leaves only on its outcome, which the summary then carries", () => {
+    for (const outcome of ["answered", "dismissed", "unavailable", "failed"] as const) {
+      const state = run(atScience(), { type: "scienceEnded", outcome });
+      expect(state.step).toBe("summary");
+      expect(state.science).toEqual({ eligible: true, outcome });
+      expect(run(state, { type: "finish" }).exit).toBe("finished");
+    }
+  });
+
+  it("ignores an outcome outside the step", () => {
+    const checking = atProvider();
+    expect(run(checking, { type: "scienceEnded", outcome: "answered" })).toBe(checking);
+    const summary = run(atScience(), { type: "scienceEnded", outcome: "failed" });
+    expect(run(summary, { type: "scienceEnded", outcome: "answered" })).toBe(summary);
+  });
+
+  it("takes no eligibility after a handover", () => {
+    const state = run(atPersona("existing"), CONTINUE, { type: "stateChanged", outcome: FAILED });
+    expect(run(state, ELIGIBLE)).toBe(state);
+  });
+});
+
 // ---------------------------------------------------------------------------------------------
 
 function input(overrides: Partial<DaemonOutcomeInput> = {}): DaemonOutcomeInput {

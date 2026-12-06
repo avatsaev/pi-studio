@@ -189,8 +189,9 @@ Each sprint ends in a buildable, testable state. Tests run per-file with Vitest
 | 161 | `sprint-161-onboarding-foundations` | workbench + desktop: **Onboarding, part 3 — foundations.** The `onboarding` host member and `DaemonForm` props; the `onboarding` setting, classification and attempt cleanup; the shell's stage, `boot`/`ui.inspect` parts, requests and menu model; `--onboarding`, the launch-probe gate, commands and the Help item; the desktop host member. | 5 |
 | 162 | `sprint-162-onboarding-ui` | workbench: **Onboarding, part 4 — the screens.** The flow as pure TypeScript; welcome screens, images and the tour; the onboarding in place of the shell with the persona; the daemon step; finish, persona, provider step, summary and the pack toast. | 5 |
 | 163 | `sprint-163-onboarding-close` | versions + desktop + docs: **Onboarding, part 5 — close.** The version floor and `MIN_CLI_VERSION`; the Linux live check; macOS and Windows runners; documents and spec close. | 4 |
+| 164 | `sprint-164-science-work-step` | workbench + desktop + docs: **Onboarding, addition (grill round 6).** "Scientist" runs pi-molagent's `/molagent:onboarding` in a step of its own through a temporary agent (deleted after), waiting for the `science` install; the summary names the kind of work and `/molagent:init`; the app is named "MolAgent" in the toolbar and window title after "Scientist". | 5 |
 
-Total: **157 sprints, 792 tasks** (bumped by 159–163, +5/+24, 2026-11-30; by 157–158, +2/+9, 2026-11-25; by 151–156, +6/+30, 2026-11-25), recomputed from the table above when sprints 082–087 were added
+Total: **158 sprints, 797 tasks** (bumped by 164, +1/+5, 2026-12-06; by 159–163, +5/+24, 2026-11-30; by 157–158, +2/+9, 2026-11-25; by 151–156, +6/+30, 2026-11-25), recomputed from the table above when sprints 082–087 were added
 (2026-11-13), bumped by 088–090 (+3/+15, 2026-11-14), by 091–096 (+6/+30, 2026-11-14), by 097–098 (+2/+11, 2026-11-15), by 099–101 (+3/+15, 2026-11-15), by 102–106 (+5/+25, 2026-11-20), by 107–111 (+5/+26, 2026-11-20), by two CI tasks in 106 and 111 (+0/+2, 2026-11-20), by 112–117 (+6/+32, 2026-11-21), by the design task 112/t008 (+0/+1, 2026-11-22), by 118–123 (+6/+27, 2026-11-22), by dropping 123/t002–t003 (+0/−2, 2026-11-22), by adding 123/t005 (+0/+1, 2026-11-22), by 124–130 (+7/+27, 2026-11-22), by 131–134 (+4/+14, 2026-11-23), by 135–138 (+4/+19, 2026-11-23), by 139–145 (+7/+29, 2026-11-24) and by 146–150 (+5/+27, 2026-11-24), less 140/t002 (dropped: pi-background-tasks left the baseline, +0/−1, 2026-11-24; the table sums to 144/729). The previous hand-maintained figure (79/420) had drifted. Numbers 028, 031, 033 and
 034 were never used (no folder exists), and 048/049 exist on disk but have no rows (gap below).
 Recompute from the table rather than trusting a hand-maintained figure.
@@ -4088,6 +4089,21 @@ t001 beside t002; t003 → t004 → t005.
 
 t001 and t003 in parallel; t002 after t001; t004 last. Owner gates recorded in t002: C1 and pi-molagent public (D9).
 
+### sprint-164-science-work-step
+> **What it ships.** A Scientist's onboarding asks molagent's own "kind of work" questions once the science
+> tools are installed, and the app is named "MolAgent" from then on. Spec: `features/desktop-onboarding.md`
+> § Addition 2026-12-06 (S1–S9, N1–N5); grill round 6 (D28–D34).
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | The science step in the flow model, and the summary's rows | feature | — | S1–S4, S6, S8, D32 |
+| task-002 | The science runner: temporary agent, command, outcome, cleanup | feature | — | S5–S7, S9, D28, D29 |
+| task-003 | The app name: "MolAgent" after "Scientist" | feature | — | N1–N5, D34 |
+| task-004 | The science step's screen and the summary's rows | feature | task-001, task-002 | S1, S3, S5, S8, D30 |
+| task-005 | Live check on Linux, documents, spec close | test | task-003, task-004 | § Acceptance (Addition) |
+
+t001, t002 and t003 in parallel; t004 after t001 and t002; t005 last.
+
 ## Coverage check
 
 Every feature and architecture scope is covered by at least one task, with **two deliberate
@@ -4274,7 +4290,8 @@ and is planned by sprints 107–111; see its row at the end of the table.
 | features/extension-packs-settings.md (grill `grills/desktop-onboarding.md`) | s159/t001-006 (wire + SDK; `science`; every pack + `syncInProgress`; removal; broadcast; CLI), s160/t002-004 (presentation; Settings → Extensions; live check + documents), s163/t001 (floor + `MIN_CLI_VERSION`). **Built 2026-11-30.** Not turned into tasks, by decision: installing arbitrary packages, changing `autoSync` from a client, more `science` packages |
 | features/molecule-viewer-default.md | s160/t001 (default table, `setConfig`, tests), s160/t004 (`MOLVIEWER_DECOUPLING.md` § 4.4 and AGENTS texts). **Built 2026-11-30** |
 | features/desktop-onboarding.md (grill `grills/desktop-onboarding.md`) | s161/t001-005 (host types + form; setting + classification + cleanup + select; shell stage, parts, requests, menu; app flag, probe gate, commands, Help item; desktop host), s162/t001-005 (flow model; welcome + tour; shell gate + persona; daemon step; finish, persona, provider, summary, toast), s163/t002-004 (Linux live — **blocked** on the SSH choice, the Help item and a credentialed provider step, the rest seen 2026-11-30; runners — **blocked** on a pull-request run; documents). **Built 2026-11-30.** Not turned into tasks, by decision: the grill's Deferred list (an "open a folder" step, theme choice, resume, video, usage data, stored persona, background download, re-running the whole onboarding, "Choose another" while waiting) |
-| architecture/workbench-host-adapter.md § `onboarding` (2026-11-30) | s161/t001 (types), s161/t005 (desktop host), s163/t004 (folded into the main contract) |
+| features/desktop-onboarding.md § Addition 2026-12-06 (grill round 6, D28–D34) | s164/t001-005 (flow and summary rows; runner, cleanup and sidebar filter; app name; step screen; live check and documents). **Built 2026-12-06.** Not turned into tasks, by decision: `/molagent:init` in the onboarding (D31), an Appearance switch for the app name (D34) |
+| architecture/workbench-host-adapter.md § `onboarding` (2026-11-30) | s161/t001 (types), s161/t005 (desktop host), s163/t004 (folded into the main contract); `setAppName` s164/t003 |
 
 ## Open questions — TODO(verify)
 Carried from the scope; resolve against the live source while implementing the owning task.

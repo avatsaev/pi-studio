@@ -101,6 +101,17 @@ describe("createDesktopOnboarding", () => {
     expect(onboarding.current()).toEqual({ stage: "done", forced: true, localDownloadBytes: 5 });
   });
 
+  it("setAppName invokes onboarding_app_name with the name and rejects with the app's refusal", async () => {
+    const { onboarding, invoke } = build();
+    await onboarding.setAppName("molagent");
+    expect(invoke).toHaveBeenCalledWith("onboarding_app_name", { name: "molagent" });
+    invoke.mockRejectedValue("write_failed");
+    const error: unknown = await onboarding.setAppName("pi-studio").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(HostOnboardingError);
+    expect((error as HostOnboardingError).code).toBe("write_failed");
+    expect(onboarding.current()).toEqual({ stage: "new", forced: false });
+  });
+
   it.each(["done", "not_found", "busy"])("a refusal rejects with its code: %s", async (code) => {
     const { onboarding, invoke, storage } = build();
     invoke.mockRejectedValue(code);

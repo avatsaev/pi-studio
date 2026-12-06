@@ -3,7 +3,7 @@
 //!
 //! - `engine.execute {command, params?}`: run any command by id
 //! - `engine.commands`: the registry, with what is enabled now
-//! - `ui.inspect`: the UI state, the settings, the daemon registry (no secret), `connection: { secretStore, transports, lastError, resumeSignals }`, `transfers`, `update` (the self-update's state, this app's version, the install kind, the setting and the manifest, never a path, a key or an address but the release page's), `usage` (`{ enabled, sending, blocked? }`: never the usage ID), `onboarding` (`{ stage, forced, attempt? }`: the effective stage of this run, the entry the onboarding added and has not connected) and the menu bar: exactly what the frontend draws
+//! - `ui.inspect`: the UI state, the settings (and the stored `appName`, `pi-studio` or `molagent`), the daemon registry (no secret), `connection: { secretStore, transports, lastError, resumeSignals }`, `transfers`, `update` (the self-update's state, this app's version, the install kind, the setting and the manifest, never a path, a key or an address but the release page's), `usage` (`{ enabled, sending, blocked? }`: never the usage ID), `onboarding` (`{ stage, forced, attempt? }`: the effective stage of this run, the entry the onboarding added and has not connected) and the menu bar: exactly what the frontend draws
 //! - `ui.set {}`: change UI state; it has no field yet, so any field is an error
 
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -96,7 +96,7 @@ pub fn view(app: &mut AppShell) -> Value {
     let transfers = crate::transfers_view::TransfersView::new(app.transfers, app.services.transfers.as_ref().map(|hook| hook()).unwrap_or_default());
     json!({
         "ui": app.ui,
-        "settings": app.session.execute("settings.get", Value::Null).ok(),
+        "settings": onboarding::settings_view(app),
         "daemons": daemons::view(app),
         "connection": {
             "secretStore": daemons::secret_store_kind(app),

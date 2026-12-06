@@ -14,7 +14,7 @@ mod registry;
 
 pub use address_rule::{address_matches, normalize_daemon_url};
 pub use cli_tool::CliToolState;
-pub use onboarding::{Onboarding, Stage};
+pub use onboarding::{AppName, Onboarding, Stage};
 pub use registry::{
     DEFAULT_DAEMON_PORT, EntryV3, EntryView, FailReason, Kind, LocalState, MAX_ADDRESS_CHARS, MAX_ENTRIES, MAX_HOST_CHARS, MAX_IDENTITY_FILE_CHARS,
     MAX_JUMP_CHARS, MAX_LINK_CHARS, MAX_NAME_CHARS, MAX_PASSWORD_CHARS, MAX_USER_CHARS, MigratedSecret, NewEntry, REGISTRY_V3, RegistryError, RegistryV3,
@@ -152,6 +152,10 @@ pub struct Settings {
     /// writes it. An unreadable stored value reads as `None`.
     #[serde(default, deserialize_with = "onboarding::lenient", skip_serializing_if = "Option::is_none")]
     pub onboarding: Option<Onboarding>,
+    /// The name the window title and the toolbar show. Only `molagent` is stored; absent (or any
+    /// other value) reads as `PiStudio`. No command sets it; the app writes it.
+    #[serde(default, deserialize_with = "onboarding::lenient_app_name", skip_serializing_if = "AppName::is_default")]
+    pub app_name: AppName,
     /// The workbench's global keys.
     #[serde(default)]
     pub workbench: BTreeMap<String, String>,
@@ -172,6 +176,7 @@ impl Default for Settings {
             share_usage_data: true,
             usage_id: None,
             onboarding: None,
+            app_name: AppName::PiStudio,
             workbench: BTreeMap::new(),
             unknown: Map::new(),
         }
@@ -475,6 +480,39 @@ mod tests {
         let before = s.clone();
         assert_eq!(s.set("onboarding", &json!({"stage": "done"})), Err(SettingError::UnknownKey("onboarding".into())));
         assert_eq!(s, before);
+    }
+
+    #[test]
+    fn app_name_is_stored_only_as_molagent_and_set_refuses_it() {
+        let loaded = decode_settings(br#"{"version":1,"appName":"molagent","future":1}"#).unwrap();
+        assert_eq!(loaded.app_name, AppName::MolAgent);
+        let back: Value = serde_json::from_slice(&encode_settings(&loaded)).unwrap();
+        assert_eq!((&back["appName"], &back["future"]), (&json!("molagent"), &json!(1)));
+        let default: Value = serde_json::from_slice(&encode_settings(&Settings::default())).unwrap();
+        assert!(default.get("appName").is_none(), "the default is not written");
+        let mut s = Settings::default();
+        let before = s.clone();
+        assert_eq!(s.set("appName", &json!("molagent")), Err(SettingError::UnknownKey("appName".into())));
+        assert_eq!(s, before);
+    }
+
+    #[test]
+    fn an_unreadable_app_name_reads_as_pi_studio() {
+        for bad in ["7", "null", r#""pi-studio""#, r#""MolAgent""#, r#"["molagent"]"#, r#"{"name":"molagent"}"#, r#""""#] {
+            let loaded = decode_settings(format!(r#"{{"version":1,"appName":{bad}}}"#).as_bytes()).unwrap();
+            assert_eq!(loaded.app_name, AppName::PiStudio, "{bad}");
+        }
+        assert_eq!(decode_settings(br#"{"version":1}"#).unwrap().app_name, AppName::PiStudio);
+    }
+
+    #[test]
+    fn the_title_is_molagent_or_the_product_name() {
+        assert_eq!(AppName::MolAgent.title("Pi Studio"), "MolAgent");
+        assert_eq!(AppName::PiStudio.title("Pi Studio"), "Pi Studio");
+        assert_eq!(
+            (AppName::parse("molagent"), AppName::parse("pi-studio"), AppName::parse("MolAgent")),
+            (Some(AppName::MolAgent), Some(AppName::PiStudio), None)
+        );
     }
 
     #[test]

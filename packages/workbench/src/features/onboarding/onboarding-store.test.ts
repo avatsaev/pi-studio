@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { installHost, resetHostForTests } from "../../host/install.js";
-import { type HostOnboarding } from "../../host/types.js";
+import { type AppName, type HostOnboarding } from "../../host/types.js";
+import { useUiStore } from "../../stores/ui-store.js";
 import { createTestHost } from "../../test/test-host.js";
 import { resetDaemonsStoreForTests, useDaemonsStore } from "../daemons/daemons-store.js";
 import { type OnboardingEvent, type OnboardingRunStage } from "./onboarding-flow.js";
@@ -9,12 +10,16 @@ import { resetOnboardingStoreForTests, useOnboardingStore } from "./onboarding-s
 function hostOnboarding(
   stage: OnboardingRunStage,
   finish: () => Promise<void> = async () => {},
-): HostOnboarding & { finish: Mock<() => Promise<void>> } {
+): HostOnboarding & {
+  finish: Mock<() => Promise<void>>;
+  setAppName: Mock<(name: AppName) => Promise<void>>;
+} {
   return {
     current: () => ({ stage, forced: false }),
     setAttempt: async () => {},
     select: async () => {},
     finish: vi.fn(finish),
+    setAppName: vi.fn(async (_name: AppName) => {}),
     onTourRequest: () => () => {},
   };
 }
@@ -24,6 +29,8 @@ const connectCurrent = vi.fn(async () => {});
 function setUp(stage: OnboardingRunStage, finish?: () => Promise<void>) {
   const onboarding = hostOnboarding(stage, finish);
   installHost(createTestHost({ onboarding }));
+  // Installing the host re-read the title from it ("Test"); the toolbar starts as the app was launched.
+  useUiStore.setState({ appTitle: "Pi Studio" });
   return onboarding;
 }
 
@@ -180,5 +187,60 @@ describe("the hand-over", () => {
     dispatch({ type: "finish" }, { type: "finish" });
     await handedOver();
     expect(onboarding.finish).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the app's name at the end", () => {
+  it("stores molagent for the Scientist and shows MolAgent once the host resolved", async () => {
+    const onboarding = setUp("new");
+    useOnboardingStore.getState().begin("new");
+    toPersona();
+    dispatch({ type: "choosePersona", persona: "scientist" });
+    toSummary();
+    dispatch({ type: "finish" });
+    await handedOver();
+    expect(onboarding.setAppName.mock.calls).toEqual([["molagent"]]);
+    expect(useUiStore.getState().appTitle).toBe("MolAgent");
+  });
+
+  it("stores pi-studio for Coding and keeps Pi Studio in the toolbar", async () => {
+    const onboarding = setUp("new");
+    useUiStore.setState({ appTitle: "MolAgent" });
+    useOnboardingStore.getState().begin("new");
+    toSummary();
+    dispatch({ type: "finish" });
+    await handedOver();
+    expect(onboarding.setAppName.mock.calls).toEqual([["pi-studio"]]);
+    expect(useUiStore.getState().appTitle).toBe("Pi Studio");
+  });
+
+  it("stores the Scientist's name on the D26 hand-over too", async () => {
+    const onboarding = setUp("existing");
+    useOnboardingStore.getState().begin("existing");
+    toPersona();
+    dispatch({ type: "choosePersona", persona: "scientist" });
+    dispatch({
+      type: "stateChanged",
+      outcome: { status: "failed", reason: "No answer", retry: { target: "connect" } },
+    });
+    dispatch({ type: "continue" });
+    await handedOver();
+    expect(onboarding.setAppName.mock.calls).toEqual([["molagent"]]);
+    expect(useUiStore.getState().appTitle).toBe("MolAgent");
+  });
+
+  it("ends the onboarding and keeps the title when the host cannot store the name", async () => {
+    const onboarding = setUp("new");
+    onboarding.setAppName.mockRejectedValue(new Error("write_failed"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    useOnboardingStore.getState().begin("new");
+    toPersona();
+    dispatch({ type: "choosePersona", persona: "scientist" });
+    toSummary();
+    dispatch({ type: "finish" });
+    await handedOver();
+    expect(warn).toHaveBeenCalledOnce();
+    expect(useUiStore.getState().appTitle).toBe("Pi Studio");
+    warn.mockRestore();
   });
 });

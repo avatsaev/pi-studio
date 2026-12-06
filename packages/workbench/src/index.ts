@@ -34,6 +34,7 @@ export { createBrowserHost, type BrowserHostOptions } from "./host/browser-host.
 export type {
   AgentDeepLinkSource,
   AppIdentity,
+  AppName,
   AppUpdateFailureCode,
   AppUpdateState,
   AppUpdateUnavailableReason,

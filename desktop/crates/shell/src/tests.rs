@@ -16,7 +16,7 @@ fn the_view_is_the_ui_state_the_settings_and_the_generated_menu_bar() {
     let mut app = app();
     let view = control::view(&mut app);
     assert_eq!(view["ui"], json!({"status": ""}));
-    assert_eq!(view["settings"], json!({"autoStartLocalDaemon": true, "checkForUpdates": true, "shareUsageData": true}));
+    assert_eq!(view["settings"], json!({"autoStartLocalDaemon": true, "checkForUpdates": true, "shareUsageData": true, "appName": "pi-studio"}));
     assert_eq!(view["menus"][0]["label"], "Daemons");
     assert_eq!(view["menus"].as_array().unwrap().len(), 2);
     assert_eq!(view["menus"][1]["label"], "Help");

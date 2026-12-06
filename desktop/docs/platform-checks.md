@@ -539,8 +539,12 @@ The first-launch onboarding (`swe/features/desktop-onboarding.md`, sprints 159-1
 | O-L5 | Existing folder | Launch on a folder that already holds a registry | Only the welcome and the persona show; "Scientist" is applied |
 | O-L6 | Stopped daemon | Existing folder whose daemon is stopped | The onboarding hands over to the workbench; the persona is applied when the daemon connects later, and the pack toast opens Settings → Extensions |
 | O-L7 | Small window | 480×320 | No overflow in any step |
+| O-L8 | Scientist, science step (2026-12-06, sprint 164) | New folder with `--onboarding`, "Scientist", Address of a scratch production daemon (pi-molagent 2.0.1, no model credential), skip the provider step | The step "Your science work" shows MolAgent's three questions in dialog cards; answering "Molecular dynamics", "Done", "No" wrote `profile.work: ["molecular-dynamics"]` and `sharing` (all false) to the daemon's `molagent.json`; the summary reads "Kind of work: Chosen…" and "Machine setup: Run /molagent:init…"; the daemon's agent list was empty afterwards and no `pi` process of it remained |
+| O-L9 | Esc twice on a question | Same run, Escape twice on the first card | molagent wrote nothing (no `molagent.json`); the summary reads "Kind of work: Not chosen…"; no agent left |
+| O-L10 | Quit mid-step | At the first question kill the app, launch it again on the same folder | The agent labelled `pi-studio.purpose=onboarding-science` was still on the daemon after the kill; the next launch's connection deleted it (agent list empty) |
+| O-L11 | The app's name | After O-L8 | `settings.json` holds `"appName": "molagent"`; the toolbar brand and the X window title read "MolAgent" at the end of the onboarding and again after a relaunch; a "Coding" run shows no science step, no `appName` and "Pi Studio" in both |
 
-**Not checked:** the SSH choice (the image has no `sshd`), Help → Show the Welcome Tour end to end (the native menu cannot be clicked), the provider step with a credential, and `update-check.mjs`. macOS and Windows: pending.
+**Not checked:** the SSH choice (the image has no `sshd`), Help → Show the Welcome Tour end to end (the native menu cannot be clicked), the provider step with a credential, and `update-check.mjs`. Of the 2026-12-06 addition: the "Installing science tools…" wait on screen (the install finished during the provider step, so the step never waited; the wait is covered by `science-step` unit tests only), the install-failure skip, and a cancelled "Something else" input (the SDK cannot tell it from an answer). macOS and Windows: pending.
 
 ## Results
 

@@ -6,7 +6,8 @@ and a Rust side for what a browser does badly: sockets, files on disk, secrets a
 
 The first launch on a new configuration folder shows an onboarding before anything is downloaded or started:
 five welcome screens, the choice of work (Coding or Scientist, which sets the extension packs; Settings →
-Extensions changes it later), then where the daemon runs: this machine (the app downloads its pinned
+Extensions changes it later; Scientist also names the app MolAgent and, once the science tools are
+installed, runs MolAgent's own "kind of work" questions in a step of the onboarding), then where the daemon runs: this machine (the app downloads its pinned
 `pi-studio` binary only after that choice), an SSH host, an address or a pairing link, and an optional
 model-provider step. A folder with earlier use sees only the welcome and the choice of work. Help → "Show
 the Welcome Tour" replays the tour. A scripted run (`--control`, `--config-dir`) shows no onboarding unless

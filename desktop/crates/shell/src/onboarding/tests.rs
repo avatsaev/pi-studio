@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use pistudiodesktop_engine::Session;
+use pistudiodesktop_model::AppName;
 use pistudiodesktop_model::pin::DaemonPin;
 use pistudiodesktop_secrets::MemoryStore;
 use serde_json::{Value, json};
@@ -374,6 +375,72 @@ mod requests {
         assert!(app.onboarding.is_done());
         assert_eq!(stored_stage(dir.path()), json!("done"));
         assert_eq!(error_of(&ask(&mut app, Op::Select { id: "local".into() })), "done");
+    }
+}
+
+mod app_name {
+    use super::*;
+
+    fn stored_name(dir: &Path) -> Value {
+        serde_json::from_slice::<Value>(&std::fs::read(dir.join("settings.json")).unwrap()).unwrap().get("appName").cloned().unwrap_or(Value::Null)
+    }
+
+    #[test]
+    fn the_name_is_set_in_every_stage_answers_the_title_and_follows_boot_and_inspect() {
+        for stage in ["new", "existing", "done"] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut app = app_stored(dir.path(), stage, &Launch::default());
+            assert_eq!(page::boot(&mut app)["app"]["title"], "Pi Studio");
+            assert_eq!(control::handle(&mut app, "ui.inspect", &Value::Null)["result"]["settings"]["appName"], "pi-studio");
+
+            let reply = ask(&mut app, Op::AppName { name: AppName::MolAgent });
+            assert_eq!(reply, json!({"ok": true, "result": {"title": "MolAgent"}}), "{stage}");
+            assert_eq!(stored_name(dir.path()), "molagent", "{stage}");
+            assert_eq!(page::boot(&mut app)["app"]["title"], "MolAgent", "{stage}");
+            let seen = control::handle(&mut app, "ui.inspect", &Value::Null);
+            assert_eq!(seen["result"]["settings"]["appName"], "molagent", "{stage}");
+            assert_eq!(seen["result"]["settings"]["autoStartLocalDaemon"], true, "the other settings stay");
+
+            let back = ask(&mut app, Op::AppName { name: AppName::PiStudio });
+            assert_eq!(back["result"], json!({"title": "Pi Studio"}), "{stage}");
+            assert_eq!(stored_name(dir.path()), Value::Null, "{stage}: the default is not stored");
+            assert_eq!(page::boot(&mut app)["app"]["title"], "Pi Studio", "{stage}");
+        }
+    }
+
+    #[test]
+    fn a_forced_run_on_a_done_folder_sets_the_name_and_keeps_the_stored_stage() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app_stored(dir.path(), "done", &Launch { forced: true, ..Launch::default() });
+        assert_eq!(app.onboarding.effective(), Stage::New);
+        assert_eq!(ask(&mut app, Op::AppName { name: AppName::MolAgent })["ok"], true);
+        assert_eq!(stored_name(dir.path()), "molagent");
+        assert_eq!(stored_stage(dir.path()), json!("done"));
+        assert_eq!(app.onboarding.effective(), Stage::New, "setting the name does not end the onboarding");
+    }
+
+    #[test]
+    fn the_stored_name_titles_the_window_before_the_session_opens_and_a_bad_file_is_the_default() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(stored_app_name(dir.path()), AppName::PiStudio, "no file");
+        std::fs::write(dir.path().join("settings.json"), r#"{"version":1,"appName":"molagent"}"#).unwrap();
+        assert_eq!(stored_app_name(dir.path()), AppName::MolAgent);
+        std::fs::write(dir.path().join("settings.json"), "not json").unwrap();
+        assert_eq!(stored_app_name(dir.path()), AppName::PiStudio, "damaged");
+        std::fs::write(dir.path().join("settings.json"), r#"{"version":1,"appName":7}"#).unwrap();
+        assert_eq!(stored_app_name(dir.path()), AppName::PiStudio, "unreadable value");
+    }
+
+    #[test]
+    fn the_stored_name_is_the_title_at_the_next_launch_whatever_the_daemon() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app_stored(dir.path(), "new", &Launch::default());
+        ask(&mut app, Op::AppName { name: AppName::MolAgent });
+        let id = add_direct(&mut app, "Home");
+        app.session.execute("daemon.switch", json!({"id": id})).unwrap();
+        drop(app);
+        let mut again = app_with(Session::with_config_dir(dir.path(), Arc::new(MemoryStore::new())).0, &Launch::default(), Services::default());
+        assert_eq!(page::boot(&mut again)["app"]["title"], "MolAgent");
     }
 }
 

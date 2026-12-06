@@ -2,7 +2,9 @@
 
 > **Status: built 2026-11-30 (sprints 159–163); checked live on Linux, not yet on macOS and Windows.** The
 > items of § Acceptance still open are marked there (SSH choice, the Help menu's tour end to end, the provider
-> step with a credential, the release's `update-check`, Windows/macOS runners, usage data). From the grill
+> step with a credential, the release's `update-check`, Windows/macOS runners, usage data). **Addition
+> 2026-12-06** (§ Addition: the science work step and the app name, grill round 6 D28–D34): built
+> 2026-12-06 (sprint 164), checked live on Linux. From the grill
 > [../grills/desktop-onboarding.md](../grills/desktop-onboarding.md) (5 rounds, confirmed by the owner on
 > 2026-11-30): D1–D27 are the owner's, P1–P18 were proposed by the agent and confirmed at the readout.
 > O1–O16 are proposed in this document; where one refines a D or P decision the table says so. C1 corrects a
@@ -313,9 +315,46 @@ pack state for the summary and the toast (P6, extension-packs-settings.md § rep
 `onTourRequest` opens a modal with the five welcome screens over the workbench; Close, Esc or "Get started"
 close it. It reads no host state and sends nothing.
 
+## Addition 2026-12-06 — the science work step and the app name (grill round 6: D28–D34)
+
+pi-molagent 2.0 added `/molagent:onboarding`. It asks the kinds of work the user does (`select`
+dialogs: one kind at a time, then "Done"; "Something else" asks an `input`; then a sharing question) and
+writes `profile` and `sharing` into the user's `molagent.json` in Pi's agent folder (a backup first), then
+reloads; only the skills of the chosen kinds load. Escape on any question writes nothing. In RPC mode
+its dialogs reach the daemon's clients as `agent_ui_request`.
+
+**Seen on 2026-12-06** (a scratch `npm start`-style daemon, pi-molagent 2.0.1, no model credential):
+`setExtensionPacks(["core","science"])` installed in 1.1 s; a new `pi` agent in the home folder answered
+`listCommands()` in 1.7 s with `molagent:onboarding` (`source: "extension"`); `send("/molagent:onboarding")`
+produced three `select` requests (work, work with "Done", sharing); answering them wrote
+`profile.work: ["molecular-dynamics"]` and `sharing` (all false), molagent's reload pushed a `setStatus`, and the
+agent went `idle` (the inline command's end signal). `delete()` while a dialog was pending resolved it
+`aborted`, wrote nothing and left no `pi` process. molagent's summary message (`sendMessage` with a
+`customType`) does not reach the timeline.
+
+### Decisions (proposed here; the D numbers are the grill's)
+
+| # | Point | Decision | Why |
+|---|-------|----------|-----|
+| S1 | Where | A step `science` (`data-onboarding-step="science"`, title "Your science work") after the provider step (or where the provider step is skipped), before the summary. Not in the tour replay | D28 |
+| S2 | When it is entered | Persona "Scientist", the onboarding's daemon connected (never on a D26 hand-over), the daemon advertises `extensionUi`, and `server_info.homeDir` is known. Otherwise the provider step goes straight to the summary, as today | The command needs a `pi` agent, dialogs, and a folder to run in |
+| S3 | The wait (D32) | While the persona's pack request (`pack-install-store`) is in flight: "Installing science tools…" with a progress indicator. No Skip, no Back, no Continue. No time limit of its own: it ends with the request (the SDK's 15 min) | D32 |
+| S4 | Install failed | `packState` says failed, or the request rejected: the step ends by itself, outcome `unavailable`. The summary's pack line and Retry are unchanged | Nothing to run |
+| S5 | The run | `createAgent({config: {provider: "pi", cwd: homeDir}, labels: {"pi-studio.purpose": "onboarding-science"}})`, then `listCommands()`; no command named `molagent:onboarding` → outcome `unavailable`. Otherwise `send("/molagent:onboarding")`; the step shows the agent's pending dialogs one at a time with the workbench's dialog card (`features/agent-ui/AskCard`), in molagent's words (D30). The run ends at the agent's first `agent_update` with status `idle` (or `error`) after the send | pi-studio knows only the command's name (D28) |
+| S6 | Outcome | `answered`: the run ended and no dialog of it was dismissed. `dismissed`: one was (Esc twice on a card gives molagent an empty answer; molagent writes nothing). `unavailable` (S4, S5). `failed`: create, list or send rejected, or the agent reported `error`, or the agent vanished | The summary's line |
+| S7 | The temporary agent (D29) | Deleted when the run ends, in every outcome. Never listed in the sessions sidebar or any session picker (filtered by the label). A leftover (the window closed or the app quit mid-step) is deleted on the next connection open to that daemon, except the one a running step owns | D29; the probe showed delete is safe mid-dialog |
+| S8 | The summary (Scientist only) | Row "Kind of work": `answered` → "Chosen. MolAgent loads the skills for it"; otherwise "Not chosen. Run /molagent:onboarding in any chat". When the command existed (`answered`, `dismissed`): a row "Machine setup": "Run /molagent:init in a chat to set up this machine's programs and cluster" (D31) | D31 |
+| S9 | Connection lost during the step | The step keeps showing; the agent-UI controller resyncs pending dialogs on reconnect. If the agent no longer exists after a reconnect: outcome `failed` | Today's dialog behaviour |
+| N1 | The app name (D34) | A Rust setting `appName` in `settings.json`: `"molagent"`, else absent (= "Pi Studio"). Written through a new page command `onboarding_app_name` (`{name: "pi-studio" \| "molagent"}`), allowed in any stage including a forced run on a `done` folder; `settings.set` refuses `appName` | D34: app-wide, kept across daemons (the workbench's storage is per daemon entry) |
+| N2 | When it is written | When the onboarding ends (`finished` or `handover`): "Scientist" → `molagent`, "Coding" → `pi-studio`. The tour replay writes nothing | D34 |
+| N3 | Where it shows | The window title (set by the app at window creation from the setting, so no "Pi Studio" flash, and at once when the command runs) and the toolbar's brand: `boot.app.title` is "MolAgent" or "Pi Studio"; the workbench keeps the shown title in `ui-store` (`appTitle`, initialised from `host.app.title`) and the onboarding sets it when the command resolves. The macOS application menu and the installed app's name stay "Pi Studio" (bundle names) | D34 "the toolbar and the window title" |
+| N4 | Host contract | `HostOnboarding.setAppName(name: "pi-studio" \| "molagent"): Promise<void>`; the desktop host calls `onboarding_app_name`. The browser host has no `onboarding` member | One member, desktop only |
+| N5 | Automation | `ui.inspect.settings` shows `appName` like the other settings | Checkable in a scripted run |
+
 ## Data & persistence touchpoints
 
-- `settings.json`: `onboarding` (O1). Nothing else new is stored; the persona lives in page memory (D14).
+- `settings.json`: `onboarding` (O1) and `appName` (N1, D34: the only persona-derived value stored; the
+  persona itself lives in page memory, D14).
 - `daemons.json`: entries added by the onboarding are ordinary entries; an unconnected attempt is removed
   (O5). `lastUsedId` is written by `onboarding_select` through `Storage::switch`.
 - The daemon: `config.json`'s pack selection and `viewer-settings.json` change only through the existing RPCs
@@ -422,6 +461,23 @@ Live (desktop app, Linux; macOS and Windows as available; WebDriver by `data-onb
 - [ ] Docs: `desktop/AGENTS.md`, `desktop/docs/architecture.md`, `desktop/docs/control-protocol.md` (the
   `--onboarding` flag, the `onboarding` part), `packages/workbench/AGENTS.md`/`README.md`,
   `swe/architecture/workbench-host-adapter.md`, the desktop pages of `fern/`.
+
+Addition 2026-12-06 (S1–S9, N1–N5):
+
+- [x] Unit (2026-12-06): the reducer enters `science` only under S2 and leaves it only on its outcome; no Skip, Back
+  or Continue during the wait (S3); the summary rows for each outcome (S8); the leftover-agent decision
+  (S7); the session list hides labelled agents; the app-name setting's parse, refusal in `settings.set`
+  and command (N1); the window title at launch from the setting (N3).
+- [x] Live, Linux (2026-12-06, `platform-checks.md` O-L8, O-L11): "Scientist" on a new folder with a daemon that
+  can install pi-molagent: molagent's questions show in the step, answering writes `profile` to the daemon's
+  `molagent.json`, the temporary agent is gone; the summary's rows read as S8; the toolbar and the window
+  title read "MolAgent" and still do after a relaunch. **Not seen:** the wait for the install on screen (the
+  install finished during the provider step), the sidebar's filter live (unit-tested only), the name after a
+  daemon switch.
+- [x] Live (2026-12-06, O-L9, O-L10, O-L11): Esc twice on a question writes nothing and the summary says "Not
+  chosen" (S6); a killed app leaves an agent that the next launch's connection deletes (S7); "Coding" shows no
+  science step and the title stays "Pi Studio". **Not seen:** an install failure skipping the step (S4,
+  unit-tested only).
 
 ## TODO(verify)
 

@@ -9,8 +9,8 @@ export const TOUR_EVENT = "onboarding_tour";
 
 const STAGES: readonly string[] = ["new", "existing", "done"];
 
-/** The codes `onboarding_attempt` and `onboarding_select` refuse with (`swe/features/desktop-onboarding.md` § 2). */
-const REFUSALS: readonly string[] = ["done", "not_found", "busy"];
+/** The codes the onboarding commands refuse with (`swe/features/desktop-onboarding.md` § 2; `write_failed` and `unknown_name`: `onboarding_app_name`). */
+const REFUSALS: readonly string[] = ["done", "not_found", "busy", "write_failed", "unknown_name"];
 
 /** What an onboarding call rejects with when the app refused it with one of the spec's codes. */
 export class HostOnboardingError extends Error {
@@ -84,6 +84,9 @@ export function createDesktopOnboarding(
     async finish() {
       await ask(ipc, "onboarding_finish", {});
       view = { ...view, stage: "done" };
+    },
+    async setAppName(name) {
+      await ask(ipc, "onboarding_app_name", { name });
     },
     onTourRequest(listener) {
       let active = true;

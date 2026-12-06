@@ -135,8 +135,8 @@ afterEach(() => {
 });
 
 describe("personaDue", () => {
-  it("is the chosen persona once the daemon is connected and the persona step is behind", () => {
-    for (const step of ["daemon", "provider", "summary"] as const) {
+  it("is the chosen persona once the daemon is connected and the persona step is behind, on the science step too (it waits for the pack request)", () => {
+    for (const step of ["daemon", "provider", "science", "summary"] as const) {
       expect(personaDue(flowAt(step, { persona: "scientist" }))).toBe("scientist");
     }
   });

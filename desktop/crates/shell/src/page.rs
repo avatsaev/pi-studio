@@ -28,7 +28,7 @@ impl Default for AppInfo {
 /// The one value the page needs before the workbench first renders:
 ///
 /// ```text
-/// { app: { title, version, platform: "desktop", minDaemonVersion },
+/// { app: { title, version, platform: "desktop", minDaemonVersion },  title: "MolAgent" once the onboarding stored it, else the app's name
 ///   daemons: { currentId, entries, local, settings, secretStore },  the registry view: no password, no pairing link;
 ///                                                     secretStore is "keychain" | "file" | "memory"
 ///   storage: { [key]: string },                       the global keys and the current entry's
@@ -54,7 +54,7 @@ pub fn boot(app: &mut AppShell) -> Value {
     app.awaiting_boot = false;
     let notices: Vec<Value> = std::mem::take(&mut app.notices).iter().map(Notice::to_json).collect();
     json!({
-        "app": { "title": app.info.title, "version": app.info.version, "platform": PLATFORM, "minDaemonVersion": daemons::min_daemon_version() },
+        "app": { "title": onboarding::app_title(app), "version": app.info.version, "platform": PLATFORM, "minDaemonVersion": daemons::min_daemon_version() },
         "daemons": daemons::view(app),
         "storage": app.session.storage_snapshot(),
         "notices": notices,

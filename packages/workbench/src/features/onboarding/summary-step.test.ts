@@ -3,6 +3,7 @@ import type { ExtensionPacksListResponse, ExtensionPacksSetResponse } from "@av-
 import {
   type PackRequestView,
   type SummaryInput,
+  scienceWait,
   summaryPackLine,
   summaryView,
 } from "./summary-step.js";
@@ -37,6 +38,7 @@ function input(over: Partial<SummaryInput> = {}): SummaryInput {
     providers: { status: "success", data: [] },
     persona: "coding",
     pack: NO_REQUEST,
+    science: null,
     ...over,
   };
 }
@@ -90,7 +92,7 @@ describe("summaryView: the pack", () => {
     const view = summaryView(
       input({ persona: "scientist", pack: { pack: "science", inFlight: false, response: list() } }),
     );
-    expect(view.rows.at(-1)).toEqual({
+    expect(view.rows.find((row) => row.label === "Science tools")).toEqual({
       label: "Science tools",
       text: "Installed",
       tone: "success",
@@ -112,8 +114,9 @@ describe("summaryView: the pack", () => {
       const view = summaryView(
         input({ persona: "scientist", pack: { pack: "science", inFlight: false, response } }),
       );
-      expect(view.rows.at(-1)?.tone).toBe("danger");
-      expect(view.rows.at(-1)?.text).toMatch(/^Could not install: /);
+      const packRow = view.rows.find((row) => row.label === "Science tools");
+      expect(packRow?.tone).toBe("danger");
+      expect(packRow?.text).toMatch(/^Could not install: /);
       expect(view.packRetry).toBe(true);
     }
   });
@@ -131,6 +134,94 @@ describe("summaryView: the pack", () => {
       ],
     } as Partial<ExtensionPacksListResponse>);
     expect(summaryPackLine({ pack: "science", inFlight: false, response }).tone).toBe("warning");
+  });
+});
+
+function request(over: Partial<PackRequestView>): PackRequestView {
+  return { pack: "science", inFlight: false, response: undefined, ...over };
+}
+
+describe("scienceWait (S3, S4)", () => {
+  const pending = list({
+    packs: [
+      {
+        id: "science",
+        title: "Science",
+        description: "",
+        packages: [{ source: "npm:pi-molagent", status: "pending" }],
+      },
+    ],
+  } as Partial<ExtensionPacksListResponse>);
+
+  it("is installing while the request is in flight or has not started or answered", () => {
+    expect(scienceWait(NO_REQUEST)).toBe("installing");
+    expect(scienceWait(request({ inFlight: true }))).toBe("installing");
+    expect(scienceWait(request({}))).toBe("installing");
+    expect(scienceWait(request({ inFlight: true, response: list() }))).toBe("installing");
+  });
+
+  it("is installing while entries are pending with automatic installs on", () => {
+    expect(scienceWait(request({ response: pending }))).toBe("installing");
+  });
+
+  it("is ready once the pack is installed", () => {
+    expect(scienceWait(request({ response: list() }))).toBe("ready");
+  });
+
+  it("is failed for a rejected request, an ok:false answer, a pack not selected, and installs that will not run", () => {
+    const refused: ExtensionPacksSetResponse = {
+      type: "extension_packs_set_response",
+      requestId: "r2",
+      ok: false,
+      error: "unknown pack: science",
+      autoSync: true,
+      selected: [],
+      packs: [],
+    };
+    expect(scienceWait(request({ response: new Error("timed out") }))).toBe("failed");
+    expect(scienceWait(request({ response: refused }))).toBe("failed");
+    expect(scienceWait(request({ response: list({ selected: ["core"] }) }))).toBe("failed");
+    expect(scienceWait(request({ response: { ...pending, autoSync: false } }))).toBe("failed");
+  });
+});
+
+describe("summaryView: the science rows (S8)", () => {
+  const installed: PackRequestView = { pack: "science", inFlight: false, response: list() };
+  const rowsAfterPack = (science: SummaryInput["science"]): string[][] => {
+    const rows = summaryView(input({ persona: "scientist", pack: installed, science })).rows;
+    return rows
+      .slice(rows.findIndex((row) => row.label === "Science tools") + 1)
+      .map((r) => [r.label, r.text]);
+  };
+  const KIND = ["Kind of work", "Not chosen. Run /molagent:onboarding in any chat"];
+  const SETUP = [
+    "Machine setup",
+    "Run /molagent:init in a chat to set up this machine's programs and cluster",
+  ];
+
+  it("says the skills load when answered, and points at /molagent:init", () => {
+    expect(rowsAfterPack("answered")).toEqual([
+      ["Kind of work", "Chosen. MolAgent loads the skills for it"],
+      SETUP,
+    ]);
+  });
+
+  it("says not chosen when dismissed, and still points at /molagent:init", () => {
+    expect(rowsAfterPack("dismissed")).toEqual([KIND, SETUP]);
+  });
+
+  it("says not chosen without the setup row when the command was not run", () => {
+    for (const science of ["unavailable", "failed", null] as const) {
+      expect(rowsAfterPack(science)).toEqual([KIND]);
+    }
+  });
+
+  it("has neither row for Coding", () => {
+    const labels = summaryView(input({ persona: "coding", science: "answered" })).rows.map(
+      (row) => row.label,
+    );
+    expect(labels).not.toContain("Kind of work");
+    expect(labels).not.toContain("Machine setup");
   });
 });
 

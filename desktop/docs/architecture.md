@@ -156,6 +156,7 @@ event; the app emits only `daemons_changed`, `daemons_manage`, `onboarding_tour`
 | `onboarding_attempt({id})` | The first-run onboarding's record of the entry it added and has not connected (`null` clears it; the next start removes one that is still recorded). Answers `null`; refused `done` or `not_found`. A `Request::Onboarding(Op::Attempt)` to the owner thread, answered by `shell::onboarding` |
 | `onboarding_select({id})` | Makes the entry current without reloading the page; answers `{storage}`, the entry's workbench keys, which the page adopts. Refused `done`, `not_found` or `busy` (a daemon transport, an SSH session or a transfer is open) |
 | `onboarding_finish()` | Ends the onboarding: `done` is stored and the native menu's Daemons items and Welcome Tour are enabled. Answers `null`; never refused, idempotent. It opens `bridge::OnboardingGate` before it asks the owner thread, so the menu the owner's change redraws is already the unlocked one |
+| `onboarding_app_name({name})` | Stores the name the window title and the toolbar show (`name`: `pi-studio` or `molagent`; N1) and titles the window at once. The onboarding sends it when it ends: `molagent` for "Scientist", `pi-studio` for "Coding". Allowed in every stage, also in a forced run on a `done` folder. Answers `null`; refused `write_failed` (`settings.json` could not be written, nothing changed) or `unknown_name`. A `Request::Onboarding(Op::AppName)` to the owner thread, which answers `{title}`; the command sets the window's title from it |
 | `preview_mount(html)` → `{url}` | Mounts an HTML document at the preview origin. An error on an `inert` platform or past the caps; the error never contains the document |
 | `preview_release(url)` | Drops a mounted document; an unknown URL is ignored |
 | `engine_command(id, params?)` | Runs one of the allowed engine ids (`shell::daemons::PAGE_COMMANDS`: `daemon.list/add/update/remove`, `daemon.local.*` (including `update`), `daemon.remote.start/refresh/update`, settings, `update.*`); anything else, including `daemon.switch` and `command.list`, is refused |
@@ -303,7 +304,9 @@ workflow's `version` job overwrites the runner's copy from `daemon-updates/lates
 reasons `not_healthy`, `timeout`, `bad_output`, `spawn_failed`, `download_failed`, `checksum_mismatch`,
 `install_failed`, `unprotected_bind` and `config_unreadable` (`snake_case` JSON, pinned by tests; the page reads it). The settings are
 `autoStartLocalDaemon` and `checkForUpdates`: an old file's `cliPath` is an unknown field, ignored and kept. Two more keys of
-`settings.json` are written by the app only and `settings.set` refuses them: `usageId` and `onboarding`
+`settings.json` are written by the app only and `settings.set` refuses them: `usageId`, `appName` (`"molagent"`, else absent,
+which is "Pi Studio"; `model::AppName`, any other stored value reads as absent; the title the window and the toolbar show,
+`AppName::title`, and what `boot.app.title` says; `Session::set_app_name` writes it and a failed write leaves it as it was) and `onboarding`
 (`{stage: "new" | "existing" | "done", attempt?: <entry id>}`, `model::Onboarding`; an unreadable value reads as absent).
 `Storage::open` classifies a folder with no stored stage once (`Stage::classify`: an entry other than "This machine", a
 `lastUsedId`, any file in `daemon-state/`, or any `workbench` key gives `existing`, else `new`), stores it, and while the stage
@@ -334,8 +337,12 @@ stored `done`. `finish` writes `done` and ends the effective onboarding; `daemon
 `scripted`, and `daemons::LOCAL_SUPPORTED` with the pin gives `local_download_bytes`. `bridge::spawn_owner` opens the
 session, reads the folder's `daemon-state/` only for a forced run, builds `OnboardingRun::at_launch` and queues the launch's
 `daemon.local.refresh` only when `launch_probe_allowed()`: with the stage `new` the local state stays `checking` (nothing
-downloads) until the page starts it. The three Tauri commands (`commands.rs`, in `build.rs` and `capabilities/default.json`;
-tests in `commands/tests.rs` run them through Tauri's IPC) forward to `Request::Onboarding`. The native menu is redrawn
+downloads) until the page starts it. The four Tauri commands (`commands.rs`, in `build.rs` and `capabilities/default.json`;
+tests in `commands/tests.rs` run them through Tauri's IPC) forward to `Request::Onboarding`; `onboarding_app_name` also sets the
+window's title from the owner's answer. The main window is not created by Tauri's pass over `tauri.conf.json` (`"create": false`):
+`create_main_window` builds it from that entry in the `RunEvent::Ready` handler, titled by `onboarding::stored_app_name(config_dir)`
+(`settings.json`'s `appName`, read before the session thread has opened the folder), so "Pi Studio" never shows first. Dialogs and
+the menus keep the product name. The native menu is redrawn
 from the owner thread, which cannot ask itself, so it reads `bridge::OnboardingGate`, an atomic the owner
 sets from the effective stage at launch and `onboarding_finish` opens first; `menu::bar` draws the Daemons menu with
 `menus::daemons_menu_gated` and the tour item with the same flag. "Show the Welcome Tour" follows "Check for Updates…" in

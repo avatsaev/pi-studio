@@ -12,7 +12,10 @@ subtitle: Install the desktop app or the CLI, log in to a model provider, and ru
    Windows choose "More info", then "Run anyway".
 2. Open it. The first launch shows a short welcome (five screens; Help → Show the Welcome Tour replays it)
    and asks what kind of work you do: Coding or Scientist, which picks the extension packs to install. You
-   can change it later in Settings → Extensions. The molecule viewer is off by default.
+   can change it later in Settings → Extensions. The molecule viewer is off by default. With Scientist, the
+   app is named MolAgent from then on, and once the science tools are installed the onboarding asks
+   MolAgent's own questions about your kind of work (a step you answer or dismiss; it needs a connected
+   daemon). Set up this machine's programs and cluster later with `/molagent:init` in a chat.
 3. Choose where the daemon runs: this machine, an SSH host, an address or a pairing link. Nothing is
    downloaded before you choose. "This machine" (macOS and Linux) downloads the app's own `pi-studio`
    daemon and starts it; there is no Node, npm or CLI to install. Windows has no local daemon: choose a

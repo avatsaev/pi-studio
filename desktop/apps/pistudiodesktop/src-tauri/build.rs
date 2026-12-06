@@ -29,6 +29,7 @@ fn main() {
         "onboarding_attempt",
         "onboarding_select",
         "onboarding_finish",
+        "onboarding_app_name",
     ]);
     if let Err(e) = tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest)) {
         eprintln!("pistudiodesktop: build script failed: {e:#}");

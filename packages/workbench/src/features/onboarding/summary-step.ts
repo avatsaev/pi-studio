@@ -1,12 +1,22 @@
 /**
- * The summary's content (`swe/features/desktop-onboarding.md` § 4, O12, C1; grill P6): the daemon (name,
- * kind, version) with the outdated-daemon warning, the provider state and, for "Scientist", the pack's
- * state. Pure: the component reads the stores and binds the rows. No React.
+ * The summary's content (`swe/features/desktop-onboarding.md` § 4, O12, C1, S8; grill P6, D31): the daemon
+ * (name, kind, version) with the outdated-daemon warning, the provider state and, for "Scientist", the
+ * pack's state and the science step's two rows. Also the science step's wait (S3, S4), read from the same
+ * pack request. Pure: the component reads the stores and binds the rows. No React.
  */
 
 import { outdatedDaemonNotice } from "../connection/outdated-daemon.js";
-import { type PackResponse, packState } from "../extensions/extensions-presentation.js";
-import { type DaemonKind, type Persona, personaPlan } from "./onboarding-flow.js";
+import {
+  type PackResponse,
+  type PackState,
+  packState,
+} from "../extensions/extensions-presentation.js";
+import {
+  type DaemonKind,
+  type Persona,
+  type ScienceOutcome,
+  personaPlan,
+} from "./onboarding-flow.js";
 import { type PackLine, type PackTone, packLine } from "./pack-install.js";
 import { type ProviderListView, providerLine } from "./provider-step.js";
 
@@ -42,6 +52,11 @@ export interface SummaryInput {
   providers: ProviderListView;
   persona: Persona;
   pack: PackRequestView;
+  /**
+   * How the science step ended; `null` when it did not run (not eligible), which reads as not chosen
+   * with no known command.
+   */
+  science: ScienceOutcome | null;
 }
 
 export interface SummaryView {
@@ -52,12 +67,47 @@ export interface SummaryView {
   packRetry: boolean;
 }
 
+/** The persona's pack as the request stands: in flight until the request has answered, then `packState`. */
+function requestState(request: PackRequestView): PackState {
+  if (request.pack === null || request.inFlight || request.response === undefined) {
+    return { kind: "installing" };
+  }
+  return packState(request.pack, request.response, false);
+}
+
 /** The line for the persona's pack: in flight until the request has answered, then `packState`. */
 export function summaryPackLine(request: PackRequestView): PackLine {
-  if (request.pack === null || request.inFlight || request.response === undefined) {
-    return packLine({ kind: "installing" });
+  return packLine(requestState(request));
+}
+
+/**
+ * What the science step waits for (S3, S4): `installing` while the request is in flight (or has not
+ * answered); `ready` once the pack is installed; `failed` for anything that leaves nothing to run: a
+ * failed or rejected request, a pack not selected, or entries that stay pending with automatic installs off.
+ */
+export function scienceWait(request: PackRequestView): "installing" | "ready" | "failed" {
+  const state = requestState(request);
+  if (state.kind === "installing") return "installing";
+  return state.kind === "installed" ? "ready" : "failed";
+}
+
+const KIND_OF_WORK_ANSWERED = "Chosen. MolAgent loads the skills for it";
+const KIND_OF_WORK_NOT_CHOSEN = "Not chosen. Run /molagent:onboarding in any chat";
+const MACHINE_SETUP = "Run /molagent:init in a chat to set up this machine's programs and cluster";
+
+/** S8: the rows after the pack's; "Machine setup" only when the command existed (it ran). */
+function scienceRows(science: ScienceOutcome | null): SummaryRow[] {
+  const rows: SummaryRow[] = [
+    {
+      label: "Kind of work",
+      text: science === "answered" ? KIND_OF_WORK_ANSWERED : KIND_OF_WORK_NOT_CHOSEN,
+      tone: science === "answered" ? "success" : "muted",
+    },
+  ];
+  if (science === "answered" || science === "dismissed") {
+    rows.push({ label: "Machine setup", text: MACHINE_SETUP, tone: "muted" });
   }
-  return packLine(packState(request.pack, request.response, false));
+  return rows;
 }
 
 export function summaryView(input: SummaryInput): SummaryView {
@@ -73,7 +123,10 @@ export function summaryView(input: SummaryInput): SummaryView {
 
   const pack =
     personaPlan(input.persona).packsAdded.length > 0 ? summaryPackLine(input.pack) : null;
-  if (pack !== null) rows.push({ label: "Science tools", text: pack.text, tone: pack.tone });
+  if (pack !== null) {
+    rows.push({ label: "Science tools", text: pack.text, tone: pack.tone });
+    rows.push(...scienceRows(input.science));
+  }
 
   return {
     rows,
