@@ -54,6 +54,11 @@ import type {
   ViewerSettingsSetResponse,
   ViewerSettingsUpdate,
 } from "@av-pi-studio/protocol";
+import {
+  AgentStreamHub,
+  type AgentStreamSubscribeOptions,
+  type AgentStreamSubscription,
+} from "./agent-stream.js";
 import { waitForAgentIdle, type WaitForIdleOptions, type WaitForIdleResult } from "./agent-wait.js";
 import type { DaemonClient } from "./daemon-client.js";
 
@@ -203,12 +208,19 @@ export interface PiStudioAgentTimelineHandle {
     limit?: number;
   }): Promise<FetchAgentTimelineResponse>;
   /**
-   * Subscribe to live `agent_stream` events for this agent. Returns an unsubscribe fn. On a
-   * connection opened with `agentStreams: "none"` the handler never fires (against a daemon that
-   * honours it); against one without `agentStreamsMode` the option is ignored and streams arrive,
-   * so a handler must tolerate them.
+   * Receive this agent's `agent_stream` events. The daemon sends them only to a connection that
+   * subscribed: the first local subscriber of an agent subscribes on the daemon (one
+   * subscription per agent, shared), and the last `unsubscribe` ends it. The subscription is made
+   * again after a reconnect (with what was last seen as `known`; an unchanged timeline answers
+   * with no rows) and after `agent_timeline_reset` (without `known`; a page answers). `opts`:
+   * `limit` rows wanted in snapshots (default 0, live frames only), `known` (what the caller
+   * holds) and `onSnapshot` (each page answered for this subscriber, delivered before any later
+   * frame). A refusal rejects `ready` with `AgentStreamError`; the handler never fires.
    */
-  subscribe(handler: PiStudioAgentStreamHandler): () => void;
+  subscribe(
+    handler: PiStudioAgentStreamHandler,
+    opts?: AgentStreamSubscribeOptions,
+  ): AgentStreamSubscription;
 }
 
 export interface PiStudioAgentActions {
@@ -1343,19 +1355,11 @@ class TimelineHandle implements PiStudioAgentTimelineHandle {
     });
   }
 
-  subscribe(handler: PiStudioAgentStreamHandler): () => void {
-    return this.daemon.onSessionMessage((msg) => {
-      const m = msg as unknown as {
-        type?: string;
-        agentId?: string;
-        event?: AgentStreamEvent;
-        timestamp?: string | number;
-        seq?: number;
-      };
-      if (m.type === "agent_stream" && m.agentId === this.agentId && m.event) {
-        handler(m.event, { timestamp: m.timestamp, seq: m.seq });
-      }
-    });
+  subscribe(
+    handler: PiStudioAgentStreamHandler,
+    opts?: AgentStreamSubscribeOptions,
+  ): AgentStreamSubscription {
+    return AgentStreamHub.of(this.daemon).subscribe(this.agentId, handler, opts);
   }
 }
 

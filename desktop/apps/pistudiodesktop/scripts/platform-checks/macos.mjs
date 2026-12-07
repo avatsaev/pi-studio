@@ -46,7 +46,7 @@ import { Abort, sleep, waitFor } from "./wait.mjs";
 
 const execFileAsync = promisify(execFile);
 
-/** The oldest daemon the app accepts is 0.0.137; a running daemon of this version is older, and the check's health endpoint answers it. */
+/** The oldest daemon the app accepts is 0.0.141; a running daemon of this version is older, and the check's health endpoint answers it. */
 const OUTDATED_VERSION = "0.0.118";
 
 /** The per-user directory of the app on `platform`, relative to the home directory. */

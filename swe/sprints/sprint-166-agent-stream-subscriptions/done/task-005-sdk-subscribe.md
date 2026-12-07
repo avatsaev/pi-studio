@@ -1,7 +1,7 @@
 # Task 005 — SDK: `timeline.subscribe` subscribes on the daemon
 
 - **Sprint:** sprints/sprint-166-agent-stream-subscriptions
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/client, packages/workbench (call sites only)
 - **Priority:** P1

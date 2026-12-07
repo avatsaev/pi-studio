@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EMPTY_TIMELINE } from "../../timeline/reducer.js";
+import { EMPTY_WINDOW } from "../../timeline/window.js";
 import type { TimelineRow } from "../../timeline/row-model.js";
 import type { SessionEntry } from "../../stores/session-store.js";
 import { statusDotColor } from "@av-pi-studio/ui-library";
@@ -15,8 +15,8 @@ function session(overrides: Partial<SessionEntry> = {}): SessionEntry {
     title: "Untitled",
     status: "idle",
     cwd: "~/repo",
-    timeline: EMPTY_TIMELINE,
-    userMessageCount: 1,
+    timeline: EMPTY_WINDOW,
+    hasHistory: true,
     ...overrides,
   };
 }
@@ -27,7 +27,7 @@ function errorRow(text: string): TimelineRow {
 
 describe("sidebarSessionView", () => {
   it("maps error status to failed, taking precedence over everything else", () => {
-    const view = sidebarSessionView(session({ status: "error", userMessageCount: 0 }), false);
+    const view = sidebarSessionView(session({ status: "error", hasHistory: false }), false);
     expect(view.state).toBe("failed");
     expect(view.meta).toBe("turn failed");
   });
@@ -38,11 +38,8 @@ describe("sidebarSessionView", () => {
     expect(view.meta).toBe("running");
   });
 
-  it("maps a never-used session (no user messages, no timeline rows) to empty", () => {
-    const view = sidebarSessionView(
-      session({ userMessageCount: 0, timeline: EMPTY_TIMELINE }),
-      false,
-    );
+  it("maps a session with no history to empty", () => {
+    const view = sidebarSessionView(session({ hasHistory: false }), false);
     expect(view.state).toBe("empty");
     expect(view.meta).toBe("no messages");
   });
@@ -61,10 +58,9 @@ describe("sidebarSessionView", () => {
     expect(sidebarSessionView(session({ status: "closed" }), false).state).toBe("idle");
   });
 
-  it("does not treat a session with rows but zero user messages as empty", () => {
-    const timeline = { ...EMPTY_TIMELINE, rows: [errorRow("boom")] };
+  it("does not treat a conversation that is not loaded as empty", () => {
     const view = sidebarSessionView(
-      session({ status: "idle", userMessageCount: 0, timeline }),
+      session({ status: "idle", hasHistory: true, timeline: EMPTY_WINDOW }),
       false,
     );
     expect(view.state).toBe("idle");
@@ -72,7 +68,7 @@ describe("sidebarSessionView", () => {
 
   it("extracts the last error row's text as the failure reason", () => {
     const timeline = {
-      ...EMPTY_TIMELINE,
+      ...EMPTY_WINDOW,
       rows: [errorRow("first failure"), errorRow("second failure")],
     };
     const view = sidebarSessionView(session({ status: "error", timeline }), false);
@@ -80,27 +76,27 @@ describe("sidebarSessionView", () => {
   });
 
   it("takes only the first line of a multi-line error", () => {
-    const timeline = { ...EMPTY_TIMELINE, rows: [errorRow("line one\nline two\nline three")] };
+    const timeline = { ...EMPTY_WINDOW, rows: [errorRow("line one\nline two\nline three")] };
     const view = sidebarSessionView(session({ status: "error", timeline }), false);
     expect(view.reason).toBe("line one");
   });
 
   it("trims whitespace from the reason", () => {
-    const timeline = { ...EMPTY_TIMELINE, rows: [errorRow("  spaced out  ")] };
+    const timeline = { ...EMPTY_WINDOW, rows: [errorRow("  spaced out  ")] };
     const view = sidebarSessionView(session({ status: "error", timeline }), false);
     expect(view.reason).toBe("spaced out");
   });
 
   it("caps the reason at 120 characters", () => {
     const long = "x".repeat(200);
-    const timeline = { ...EMPTY_TIMELINE, rows: [errorRow(long)] };
+    const timeline = { ...EMPTY_WINDOW, rows: [errorRow(long)] };
     const view = sidebarSessionView(session({ status: "error", timeline }), false);
     expect(view.reason).toHaveLength(120);
     expect(view.reason).toBe("x".repeat(120));
   });
 
   it("yields a null reason when a failed session has no error row", () => {
-    const view = sidebarSessionView(session({ status: "error", timeline: EMPTY_TIMELINE }), false);
+    const view = sidebarSessionView(session({ status: "error", timeline: EMPTY_WINDOW }), false);
     expect(view.reason).toBeNull();
     expect(view.meta).toBe("turn failed");
   });
@@ -114,7 +110,7 @@ describe("sidebarSessionView", () => {
   it("yields a muted, showInactive dot for idle and empty", () => {
     for (const view of [
       sidebarSessionView(session({ status: "idle" }), false),
-      sidebarSessionView(session({ userMessageCount: 0 }), false),
+      sidebarSessionView(session({ hasHistory: false }), false),
     ]) {
       expect(view.dot).toEqual({ status: "idle", showInactive: true });
       expect(statusDotColor(view.dot!)).toBe("foregroundMuted");
@@ -133,7 +129,7 @@ describe("sidebarSessionView", () => {
   });
 
   it("sets titleItalic only for empty", () => {
-    expect(sidebarSessionView(session({ userMessageCount: 0 }), false).titleItalic).toBe(true);
+    expect(sidebarSessionView(session({ hasHistory: false }), false).titleItalic).toBe(true);
     expect(sidebarSessionView(session({ status: "idle" }), false).titleItalic).toBe(false);
     expect(sidebarSessionView(session({ status: "running" }), false).titleItalic).toBe(false);
     expect(sidebarSessionView(session({ status: "error" }), false).titleItalic).toBe(false);
@@ -178,7 +174,7 @@ describe("sidebarSessionView", () => {
   });
 
   it("does not italicize the title for needs-input", () => {
-    expect(sidebarSessionView(session({ userMessageCount: 0 }), true).titleItalic).toBe(false);
+    expect(sidebarSessionView(session({ hasHistory: false }), true).titleItalic).toBe(false);
   });
 });
 
@@ -195,7 +191,7 @@ describe("workspaceAttentionDot", () => {
     const sessions = [
       session({ status: "running" }),
       session({ status: "idle" }),
-      session({ userMessageCount: 0 }),
+      session({ hasHistory: false }),
     ];
     expect(workspaceAttentionDot(sessions, new Set())).toBeNull();
   });

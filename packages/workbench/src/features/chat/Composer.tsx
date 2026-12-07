@@ -143,7 +143,7 @@ export function Composer({ sessionId, workspaceCwd, owningPaneId }: ComposerProp
   const thinkingCapable = Boolean(serverInfo?.features?.["thinkingLevels"]);
   // Live session: authoritative levels via `agent_thinking_levels_request`, fetched only while
   // the menu is open; the `[agentId, model]` key refetches automatically on a model change.
-  // NOTE: `userMessageCount > 0` is the liveness proxy — a session spawns only on first send
+  // NOTE: `hasHistory` is the liveness proxy — a session spawns only on first send
   // (`spawnOrResumeSession` runs on message send), so a fresh draft with no user turn yet has
   // never spawned and must not issue this live-only query at all (server-side `requireSession`
   // deterministically rejects it, and `retry: false` on the hook stops TanStack from retrying a
@@ -153,7 +153,7 @@ export function Composer({ sessionId, workspaceCwd, owningPaneId }: ComposerProp
   const { data: liveLevels } = useThinkingLevels(
     session?.agentId,
     session?.model,
-    thinkingOpen && Boolean(session?.agentId) && (session?.userMessageCount ?? 0) > 0,
+    thinkingOpen && Boolean(session?.agentId) && Boolean(session?.hasHistory),
   );
   // Draft (no live session): the already-cached model catalogue answers — the same query key
   // ModelMenu populates, so the draft lookup costs no extra RPC. `levelsForModel` always returns

@@ -25,6 +25,16 @@ export interface ScriptedDaemon {
    * by itself.
    */
   settle: (agentId: string, status: "idle" | "error") => void;
+  /**
+   * The daemon records a stream event in the agent's timeline (next `seq`) and, like the real one,
+   * sends the `agent_stream` frame only to a connection that subscribed to the agent. Works while
+   * the connection is down: the row is recorded, nothing is sent.
+   */
+  emit: (agentId: string, event: Record<string, unknown>) => void;
+  /** A fork: the agent's timeline gets a new id and no rows, and `agent_timeline_reset` is broadcast. */
+  resetTimeline: (agentId: string) => void;
+  /** The agents the current connection is subscribed to (cleared by a new `hello`). */
+  subscribed: () => string[];
 }
 
 const DAEMON_UPDATE_STATUS = {
@@ -49,6 +59,25 @@ export function makeScriptedDaemon(opts?: {
   const holdTurns = opts?.holdTurns ?? false;
   /** Each agent's status as the daemon would report it (`list_agents_request`). */
   const statuses = new Map<string, string>();
+  /** Agents that accepted a prompt: `list_agents_request`'s `hasHistory`. */
+  const withHistory = new Set<string>();
+  /** Each agent's recorded timeline: an id and the rows (events) with their sequence numbers. */
+  const timelines = new Map<string, { id: string; rows: Array<{ seq: number; event: unknown }> }>();
+  let timelineGeneration = 0;
+  /** Agents the connection subscribed to; a new `hello` is a new daemon session, so it starts empty. */
+  const subscribed = new Set<string>();
+
+  function timelineOf(agentId: string): {
+    id: string;
+    rows: Array<{ seq: number; event: unknown }>;
+  } {
+    let timeline = timelines.get(agentId);
+    if (!timeline) {
+      timeline = { id: `tl-${agentId}-${++timelineGeneration}`, rows: [] };
+      timelines.set(agentId, timeline);
+    }
+    return timeline;
+  }
 
   const transport: Transport = {
     onMessage: null,
@@ -61,6 +90,7 @@ export function makeScriptedDaemon(opts?: {
     sendText: (data) => {
       const frame = JSON.parse(data) as Record<string, unknown>;
       if (frame.type === "hello") {
+        subscribed.clear();
         queueMicrotask(() =>
           transport.onMessage?.(
             JSON.stringify({
@@ -88,6 +118,18 @@ export function makeScriptedDaemon(opts?: {
     queueMicrotask(() => transport.onMessage?.(JSON.stringify({ type: "session", message })));
   }
 
+  function emit(agentId: string, event: Record<string, unknown>): void {
+    const timeline = timelineOf(agentId);
+    const seq = (timeline.rows.at(-1)?.seq ?? 0) + 1;
+    timeline.rows.push({ seq, event });
+    if (subscribed.has(agentId)) reply({ type: "agent_stream", agentId, event, seq });
+  }
+
+  function resetTimeline(agentId: string): void {
+    timelines.set(agentId, { id: `tl-${agentId}-${++timelineGeneration}`, rows: [] });
+    reply({ type: "agent_timeline_reset", agentId, reason: "fork" });
+  }
+
   function settle(agentId: string, status: "idle" | "error"): void {
     statuses.set(agentId, status);
     reply({ type: "agent_update", agentId, status });
@@ -96,15 +138,12 @@ export function makeScriptedDaemon(opts?: {
   /** What follows the answer to an accepted prompt: `running` is announced, the turn's rows
    *  stream, and unless the turn is held it settles `idle`. */
   function runTurn(agentId: string): void {
+    withHistory.add(agentId);
     reply({ type: "agent_update", agentId, status: "running" });
-    reply({ type: "agent_stream", agentId, event: { kind: "turn_started" } });
+    emit(agentId, { kind: "turn_started" });
     if (holdTurns) return;
-    reply({
-      type: "agent_stream",
-      agentId,
-      event: { kind: "assistant_message", text: "hello from mock" },
-    });
-    reply({ type: "agent_stream", agentId, event: { kind: "turn_completed" } });
+    emit(agentId, { kind: "assistant_message", text: "hello from mock" });
+    emit(agentId, { kind: "turn_completed" });
     settle(agentId, "idle");
   }
 
@@ -170,6 +209,7 @@ export function makeScriptedDaemon(opts?: {
             status,
             cwd: "/w",
             labels: {},
+            hasHistory: withHistory.has(agentId),
           })),
         });
         return;
@@ -180,6 +220,7 @@ export function makeScriptedDaemon(opts?: {
           requestId,
           payload: {
             agentId: msg.agentId,
+            timelineId: timelineOf(String(msg.agentId)).id,
             items: [{ kind: "assistant_message", text: "hello from mock" }],
             startCursor: "c0",
             endCursor: "c1",
@@ -189,6 +230,60 @@ export function makeScriptedDaemon(opts?: {
             seqEnd: 1,
           },
         });
+        return;
+      }
+      case "agent_stream_subscribe_request": {
+        const agentId = String(msg.agentId);
+        if (!statuses.has(agentId)) {
+          reply({
+            type: "agent_stream_subscribe_response",
+            requestId,
+            ok: false,
+            error: "not_found",
+          });
+          return;
+        }
+        const timeline = timelineOf(agentId);
+        const seqEnd = timeline.rows.at(-1)?.seq ?? null;
+        const known = msg.known as { timelineId: string; seqEnd: number | null } | undefined;
+        // The answer and the registration are one step, as on the daemon.
+        subscribed.add(agentId);
+        if (known && known.timelineId === timeline.id && known.seqEnd === seqEnd) {
+          reply({
+            type: "agent_stream_subscribe_response",
+            requestId,
+            ok: true,
+            agentId,
+            timelineId: timeline.id,
+            seqEnd,
+            unchanged: true,
+          });
+          return;
+        }
+        const limit = typeof msg.limit === "number" ? msg.limit : 0;
+        const rows = limit > 0 ? timeline.rows.slice(-limit) : [];
+        reply({
+          type: "agent_stream_subscribe_response",
+          requestId,
+          ok: true,
+          agentId,
+          timelineId: timeline.id,
+          // Projected items as the daemon sends them; one `other` item per row (no grouping).
+          items: rows.map((row) => ({
+            kind: "other",
+            sourceSeq: row.seq,
+            timestamp: new Date(1_700_000_000_000 + row.seq * 1000).toISOString(),
+            event: row.event,
+          })),
+          seqStart: rows[0]?.seq ?? (seqEnd ?? 0) + 1,
+          seqEnd,
+          hasOlder: rows.length < timeline.rows.length,
+        });
+        return;
+      }
+      case "agent_stream_unsubscribe_request": {
+        subscribed.delete(String(msg.agentId));
+        reply({ type: "agent_stream_unsubscribe_response", requestId, ok: true });
         return;
       }
       case "update_agent": {
@@ -480,8 +575,14 @@ export function makeScriptedDaemon(opts?: {
     sent,
     features,
     push: (sessionMessage) => reply(sessionMessage),
-    drop: (reason = "test drop") => transport.onClose?.(1006, reason),
+    drop: (reason = "test drop") => {
+      subscribed.clear(); // the daemon session is gone with its socket
+      transport.onClose?.(1006, reason);
+    },
     settle,
+    emit,
+    resetTimeline,
+    subscribed: () => [...subscribed],
   };
 }
 

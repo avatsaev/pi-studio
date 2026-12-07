@@ -1,5 +1,5 @@
 {
-  "formatVersion": 2,
+  "formatVersion": 3,
   "files": {
     "agent_archived.json": {
       "/message/agentId": "string",
@@ -148,6 +148,59 @@
       "/message/event/text": "string",
       "/message/seq": "number",
       "/message/timestamp": "string",
+      "/message/type": "string",
+      "/type": "string"
+    },
+    "agent_stream_subscribe_request.json": {
+      "/message/agentId": "string",
+      "/message/limit": "number",
+      "/message/requestId": "string",
+      "/message/type": "string",
+      "/type": "string"
+    },
+    "agent_stream_subscribe_response.json": {
+      "/message/agentId": "string",
+      "/message/hasOlder": "boolean",
+      "/message/items/0/event/kind": "string",
+      "/message/items/0/event/messageId": "string",
+      "/message/items/0/event/text": "string",
+      "/message/items/0/kind": "string",
+      "/message/items/0/sourceSeq": "number",
+      "/message/items/0/timestamp": "string",
+      "/message/ok": "boolean",
+      "/message/requestId": "string",
+      "/message/seqEnd": "number",
+      "/message/seqStart": "number",
+      "/message/timelineId": "string",
+      "/message/type": "string",
+      "/type": "string"
+    },
+    "agent_stream_subscribe_response.refused.json": {
+      "/message/error": "string",
+      "/message/ok": "boolean",
+      "/message/requestId": "string",
+      "/message/type": "string",
+      "/type": "string"
+    },
+    "agent_stream_subscribe_response.unchanged.json": {
+      "/message/agentId": "string",
+      "/message/ok": "boolean",
+      "/message/requestId": "string",
+      "/message/seqEnd": "number",
+      "/message/timelineId": "string",
+      "/message/type": "string",
+      "/message/unchanged": "boolean",
+      "/type": "string"
+    },
+    "agent_stream_unsubscribe_request.json": {
+      "/message/agentId": "string",
+      "/message/requestId": "string",
+      "/message/type": "string",
+      "/type": "string"
+    },
+    "agent_stream_unsubscribe_response.json": {
+      "/message/ok": "boolean",
+      "/message/requestId": "string",
       "/message/type": "string",
       "/type": "string"
     },
@@ -520,6 +573,7 @@
       "/message/collapsed": "boolean",
       "/message/endCursor": "string",
       "/message/hasNewer": "boolean",
+      "/message/hasOlder": "boolean",
       "/message/items/0/event/kind": "string",
       "/message/items/0/event/messageId": "string",
       "/message/items/0/event/text": "string",
@@ -532,6 +586,7 @@
       "/message/sourceSeqRanges/0/end": "number",
       "/message/sourceSeqRanges/0/start": "number",
       "/message/startCursor": "string",
+      "/message/timelineId": "string",
       "/message/type": "string",
       "/type": "string"
     },
@@ -614,16 +669,6 @@
       "/contentType": "string",
       "/status": "number"
     },
-    "hello.agentStreams.json": {
-      "/agentStreams": "string",
-      "/appVersion": "string",
-      "/capabilities/reasoning_merge_enum": "boolean",
-      "/clientId": "string",
-      "/clientType": "string",
-      "/platform": "string",
-      "/protocolVersion": "number",
-      "/type": "string"
-    },
     "hello.json": {
       "/appVersion": "string",
       "/capabilities/reasoning_merge_enum": "boolean",
@@ -675,6 +720,7 @@
     "list_agents_response.json": {
       "/message/agents/0/agentId": "string",
       "/message/agents/0/cwd": "string",
+      "/message/agents/0/hasHistory": "boolean",
       "/message/agents/0/labels": "object",
       "/message/agents/0/lastActivity": "number",
       "/message/agents/0/model": "string",

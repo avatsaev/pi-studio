@@ -66,7 +66,7 @@ desktop/            Pi Studio Desktop: a Cargo workspace (Tauri app, crates, xta
                     no CLI to install) or a remote SSH host's (the app sends the same binary over the SSH session). Milestones 1 to 4 are built; milestones 1 to 3 were checked on Linux
                     (milestone 3 on 2026-11-22); on macOS and Windows only the automated
                     checks of milestones 1 and 2 have run, and milestones 3 and 4 are not checked there (desktop/docs/platform-checks.md). The app's
-                    `minDaemonVersion` is 0.0.137, the release that carries the `science` pack and the uninstall. Milestone 5, the
+                    `minDaemonVersion` is 0.0.141, the release that carries agent stream subscriptions (a daemon sends `agent_stream` only to subscribers). Milestone 5, the
                     app's own self-update (the Tauri updater plug-in; update files signed with the key of the GitHub
                     environment `desktop-release`; the release's `update-check` job and `promote` in desktop-release.yml),
                     is built and was checked live on Linux and in a pull request's run on all three systems; the first
@@ -242,7 +242,7 @@ npm run fmt                   # oxfmt (auto-fix)
 npm run clean                 # rm dist/ and *.tsbuildinfo everywhere
 npm run version:set -- <patch|minor|major|x.y.z|next>   # raise the committed floor of the lockstep npm/daemon version, or (`next`, CI) write the release's (see § Release)
 npm run build:binary          # the single binary for one target (`-- --target <t>`, `--version`, `--out-dir`) -> dist-binary/
-npm run test:binary           # smoke-test a built binary (daemon, mock turn, terminal, 1 MiB transfer, `__pi`)
+npm run test:binary           # smoke-test a built binary (daemon, mock turn, terminal, 1 MiB transfer, a `pi` agent record's timeline read in the session-file worker, `__pi`)
 node --test 'scripts/release/*-test.mjs'   # the root release scripts (daemon-manifest, the version rules of set-version); the desktop's run from desktop/apps/pistudiodesktop
 
 # Run the production daemon (real Pi provider, disk persistence, full RPC surface; builds server first)

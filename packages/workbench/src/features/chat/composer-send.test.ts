@@ -5,7 +5,7 @@ import { resetToastStoreForTests, useToastStore } from "@av-pi-studio/ui-library
 import type { QueryClient } from "@tanstack/react-query";
 import { applyAgentStreamEvent } from "../../hooks/agent-stream-events.js";
 import { useSessionStore, type SessionEntry } from "../../stores/session-store.js";
-import { EMPTY_TIMELINE } from "../../timeline/reducer.js";
+import { EMPTY_WINDOW } from "../../timeline/window.js";
 import { SEND_FAILED_TOAST, sendFailureToast, sendPrompt } from "./composer-send.js";
 
 interface SentPrompt {
@@ -52,8 +52,8 @@ function entry(overrides: Partial<SessionEntry> = {}): SessionEntry {
     status: "idle",
     cwd: "/work",
     model: "claude-sonnet-5",
-    timeline: EMPTY_TIMELINE,
-    userMessageCount: 0,
+    timeline: EMPTY_WINDOW,
+    hasHistory: false,
     ...overrides,
   };
 }
@@ -124,6 +124,18 @@ describe("sendPrompt — accepted", () => {
     expect(toasts()).toEqual([]);
   });
 
+  it("makes the draft a conversation once the daemon accepts the prompt, and not before", async () => {
+    store().hydrate(entry());
+    store().addOptimisticUserMessage("s1", "m1", "hello");
+    expect(session().hasHistory).toBe(false);
+    await sendPrompt(fakeClient(accepted).client, {
+      sessionId: "s1",
+      prompt: "hello",
+      clientMessageId: "m1",
+    });
+    expect(session().hasHistory).toBe(true);
+  });
+
   it("stays running through the turn's last row, then idle on the agent_update", async () => {
     store().hydrate(entry());
     await send(fakeClient(accepted).client);
@@ -185,6 +197,7 @@ describe("sendPrompt — refused", () => {
     store().hydrate(entry());
     await send(fakeClient(refused("busy: agent a1 is running")).client);
     expect(session().status).toBe("idle");
+    expect(session().hasHistory).toBe(false);
     expect(userRow()).toMatchObject({ failed: true, pending: false });
     expect(toasts()).toEqual(["Couldn't send: the agent is running."]);
   });

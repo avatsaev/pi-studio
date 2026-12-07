@@ -52,7 +52,9 @@ import { UserRow } from "./rows/UserRow.js";
 import { ErrorRow } from "./rows/ErrorRow.js";
 import { SystemRow } from "./rows/SystemRow.js";
 import { CompactionRow } from "./rows/CompactionRow.js";
+import { emptyTimelineView, type EmptyTimelineView } from "./timeline-empty.js";
 import { useBottomAnchor } from "./use-bottom-anchor.js";
+import { useOlderPages } from "./use-older-pages.js";
 import { type ForkRowWiring, useForkAction } from "./use-fork-action.js";
 import styles from "./Timeline.module.css";
 
@@ -172,6 +174,30 @@ function renderComposedItem(
   return renderRow(item.row, isLast, assetBase, owningPaneId, workspaceCwd, fork);
 }
 
+function renderEmpty(view: EmptyTimelineView, openSettings: () => void) {
+  switch (view) {
+    case "loading":
+      return (
+        <div className={styles.empty} role="status">
+          Loading conversation…
+        </div>
+      );
+    case "nudge":
+      return (
+        <EmptyState className={styles.nudge}>
+          <span>No messages yet — connect a model provider to get started.</span>
+          <Button size="xs" variant="secondary" onClick={() => openSettings()}>
+            Connect a model provider
+          </Button>
+        </EmptyState>
+      );
+    case "empty":
+      return <div className={styles.empty}>No messages yet — say something to start.</div>;
+    case "none":
+      return null;
+  }
+}
+
 export function Timeline({ session, owningPaneId, workspaceCwd }: TimelineProps) {
   const rows = session.timeline.rows;
   const running = session.status === "running";
@@ -274,6 +300,7 @@ export function Timeline({ session, owningPaneId, workspaceCwd }: TimelineProps)
   });
 
   const { pinned, followTail, pinToBottom } = useBottomAnchor(virtualizer, scrollRef);
+  const olderPages = useOlderPages(session.id, scrollRef);
   // A trailing user row is the user's own brand-new message (`Composer`'s optimistic echo): always
   // pull back to it, even from a detached state.
   const trailingUserRowId = lastRowUserId(rows);
@@ -292,17 +319,15 @@ export function Timeline({ session, owningPaneId, workspaceCwd }: TimelineProps)
           and re-attach the virtualizer (and its listeners) on the first message of a chat. */}
       <div className={styles.viewport} ref={scrollRef}>
         {composed.length === 0 ? (
-          !running &&
-          (showOnboardingNudge ? (
-            <EmptyState className={styles.nudge}>
-              <span>No messages yet — connect a model provider to get started.</span>
-              <Button size="xs" variant="secondary" onClick={() => openSettings()}>
-                Connect a model provider
-              </Button>
-            </EmptyState>
-          ) : (
-            <div className={styles.empty}>No messages yet — say something to start.</div>
-          ))
+          renderEmpty(
+            emptyTimelineView({
+              hasHistory: session.hasHistory,
+              loaded: session.timeline.loaded,
+              running,
+              showNudge: showOnboardingNudge,
+            }),
+            openSettings,
+          )
         ) : (
           <div className={styles.inner} style={{ height: virtualizer.getTotalSize() }}>
             {virtualizer.getVirtualItems().map((virtualRow) => {
@@ -333,6 +358,21 @@ export function Timeline({ session, owningPaneId, workspaceCwd }: TimelineProps)
           </div>
         )}
       </div>
+      {/* Over the scroller, not in its flow: a row that appears and goes above the first one would
+          move everything under it. Nothing shows when there is nothing older or nothing pending. */}
+      {olderPages.status === "loading" && (
+        <div className={styles.olderStatus} role="status">
+          Loading earlier messages…
+        </div>
+      )}
+      {olderPages.status === "failed" && (
+        <div className={styles.olderStatus} role="status">
+          <span>Couldn't load earlier messages.</span>
+          <button type="button" className={styles.olderRetry} onClick={olderPages.retry}>
+            Retry
+          </button>
+        </div>
+      )}
       {!pinned && composed.length > 0 && (
         <button
           type="button"

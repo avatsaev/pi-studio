@@ -35,7 +35,7 @@ function finalizeRow(rows: TimelineRow[], index: number | null): void {
 }
 
 /** Close both streaming rows — the stream has moved on to something that is neither. */
-function finalizeStreamingRows(state: TimelineState): TimelineState {
+export function finalizeStreamingRows(state: TimelineState): TimelineState {
   if (state.streamingAssistantIndex === null && state.streamingReasoningIndex === null) {
     return state;
   }
@@ -137,7 +137,7 @@ function onReasoning(
  * each existing non-empty field unless the incoming event provides a value for it. Same `kind`
  * always (both events describe the same tool), so the union stays well-formed.
  */
-function mergeTool(prev: ToolCallDetail, next: ToolCallDetail): ToolCallDetail {
+export function mergeTool(prev: ToolCallDetail, next: ToolCallDetail): ToolCallDetail {
   if (prev.kind !== next.kind) return next;
   const merged: Record<string, unknown> = { ...prev };
   for (const [key, value] of Object.entries(next)) {
@@ -422,14 +422,14 @@ export function replayEvents(
  * so the row never duplicates once the server confirms it. `queued: true` marks a steered message
  * (cleared later by `onQueueUpdate` above); a normal send never sets it.
  */
-export function addOptimisticUserMessage(
-  state: TimelineState,
+export function addOptimisticUserMessage<S extends TimelineState>(
+  state: S,
   clientMessageId: string,
   text: string,
   images?: Array<{ mimeType?: string; data?: string }>,
   queued?: boolean,
   timestamp?: string,
-): TimelineState {
+): S {
   const row: TimelineRow = {
     kind: "user",
     id: nextRowId(),
@@ -450,10 +450,10 @@ export function addOptimisticUserMessage(
  * accepted the prompt after all (an answer lost with the connection, say) and its `user_message`
  * confirmed the row, which must not be turned back into a failed one.
  */
-export function markUserMessageFailed(
-  state: TimelineState,
+export function markUserMessageFailed<S extends TimelineState>(
+  state: S,
   clientMessageId: string,
-): TimelineState {
+): S {
   const idx = state.rows.findIndex(
     (r) => r.kind === "user" && r.pending && r.clientMessageId === clientMessageId,
   );

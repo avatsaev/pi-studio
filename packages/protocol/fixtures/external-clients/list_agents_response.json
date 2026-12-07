@@ -1,7 +1,7 @@
 {
   "type": "list_agents_response",
   "direction": "server_to_client",
-  "description": "Directory of agents. Built inline in the daemon bootstrap (no Zod schema).",
+  "description": "Directory of agents. Built inline in the daemon bootstrap (no Zod schema). hasHistory (since 0.0.141): a prompt was accepted or the record has a persistence handle; false for a draft that never ran.",
   "since": "0.0.115",
   "stage": 1,
   "requiresFeature": null,
@@ -29,6 +29,7 @@
           "cwd": "/tmp",
           "labels": {},
           "lastActivity": 1767225600000,
+          "hasHistory": true,
           "provider": "mock",
           "model": "mock-model",
           "thinkingLevel": "off"

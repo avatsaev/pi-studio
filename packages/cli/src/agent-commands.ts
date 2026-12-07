@@ -1,4 +1,6 @@
 import {
+  AgentStreamError,
+  AgentStreamHub,
   COMPACT_TIMEOUT_MS,
   type AgentSettledStatus,
   type DaemonClient,
@@ -158,20 +160,30 @@ export function parseTimeoutSeconds(value: string): number {
   return seconds;
 }
 
-/** The reasons of each agent's latest `turn_failed` row seen on this connection. */
-interface TurnFailures {
-  reasonOf(agentId: string): string | undefined;
-  stop(): void;
-}
+/** How many of the timeline's newest items are read to find why a turn failed. */
+const FAILURE_LOOKBACK = 20;
 
-/** Listens from now on; install it BEFORE the request that starts the turn. */
-function trackTurnFailures(client: DaemonClient): TurnFailures {
-  const reasons = new Map<string, string>();
-  const stop = client.onSessionMessage((message) => {
-    if (message.type !== "agent_stream" || message.event.kind !== "turn_failed") return;
-    reasons.set(message.agentId, message.event.error ?? "the turn failed");
+/**
+ * The reason of the turn that just ended in `error`: the newest `turn_failed` row of the agent's
+ * timeline, looking back no further than the turn's own first row. Read from the timeline, not from
+ * frames: the turn may have failed before this connection subscribed to anything.
+ */
+async function turnFailureReason(
+  client: DaemonClient,
+  agentId: string,
+): Promise<string | undefined> {
+  const { items } = await client.request<{ items?: unknown[] }>(AGENT_RPC.timeline, {
+    agentId,
+    direction: "before",
+    limit: FAILURE_LOOKBACK,
   });
-  return { reasonOf: (agentId) => reasons.get(agentId), stop };
+  const events = (items ?? []).flatMap(flattenTimelineItem);
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i]!;
+    if (event.kind === "turn_failed") return event.error ?? "the turn failed";
+    if (event.kind === "turn_started" || event.kind === "user_message") return undefined;
+  }
+  return undefined;
 }
 
 /** An `AbortSignal` that fires on the first Ctrl-C (SIGINT); `dispose` hands SIGINT back. */
@@ -189,7 +201,7 @@ interface TurnOutcome {
   message?: string;
 }
 
-/** The outcome of an agent that settled; a failure carries the last `turn_failed` reason. */
+/** The outcome of an agent that settled; a failure carries the turn's `turn_failed` reason. */
 export function settledOutcome(
   agentId: string,
   status: AgentSettledStatus,
@@ -234,7 +246,6 @@ async function awaitTurn(
   client: DaemonClient,
   ctx: CliContext,
   agentId: string,
-  failures: TurnFailures,
   opts: WaitOptions & { json?: boolean; announce?: boolean },
 ): Promise<number> {
   const interrupt = interruptSignal();
@@ -244,7 +255,8 @@ async function awaitTurn(
       timeoutMs: opts.timeoutSeconds === undefined ? undefined : opts.timeoutSeconds * 1000,
       signal: opts.signal ? AbortSignal.any([interrupt.signal, opts.signal]) : interrupt.signal,
     });
-    outcome = settledOutcome(agentId, status, failures.reasonOf(agentId));
+    const reason = status === "error" ? await turnFailureReason(client, agentId) : undefined;
+    outcome = settledOutcome(agentId, status, reason);
   } catch (error) {
     outcome = unsettledOutcome(agentId, error);
   } finally {
@@ -282,13 +294,8 @@ export async function runAgent(
   const params: Record<string, unknown> = { config, initialPrompt: prompt };
   if (opts.worktree) params.worktreeName = opts.worktree;
 
-  const failures = trackTurnFailures(client);
-  try {
-    const { agentId } = await client.request<{ agentId: string }>(AGENT_RPC.create, params);
-    return await followAccepted(client, ctx, agentId, failures, opts);
-  } finally {
-    failures.stop();
-  }
+  const { agentId } = await client.request<{ agentId: string }>(AGENT_RPC.create, params);
+  return followAccepted(client, ctx, agentId, opts);
 }
 
 export interface LsOptions {
@@ -327,7 +334,6 @@ async function followAccepted(
   client: DaemonClient,
   ctx: CliContext,
   agentId: string,
-  failures: TurnFailures,
   opts: WaitOptions & { json?: boolean },
 ): Promise<number> {
   if (!opts.json) ctx.sink.write(agentId);
@@ -335,7 +341,7 @@ async function followAccepted(
     if (opts.json) ctx.sink.write(renderJsonLine({ agentId }));
     return EXIT_OK;
   }
-  return awaitTurn(client, ctx, agentId, failures, opts);
+  return awaitTurn(client, ctx, agentId, opts);
 }
 
 /**
@@ -349,13 +355,8 @@ export async function sendAgent(
   prompt: string,
   opts: WaitOptions & { json?: boolean },
 ): Promise<number> {
-  const failures = trackTurnFailures(client);
-  try {
-    await client.request(AGENT_RPC.send, { agentId, prompt });
-    return await followAccepted(client, ctx, agentId, failures, opts);
-  } finally {
-    failures.stop();
-  }
+  await client.request(AGENT_RPC.send, { agentId, prompt });
+  return followAccepted(client, ctx, agentId, opts);
 }
 
 /**
@@ -369,12 +370,7 @@ export async function waitAgent(
   agentId: string,
   opts: WaitOptions & { json?: boolean },
 ): Promise<number> {
-  const failures = trackTurnFailures(client);
-  try {
-    return await awaitTurn(client, ctx, agentId, failures, { ...opts, announce: true });
-  } finally {
-    failures.stop();
-  }
+  return awaitTurn(client, ctx, agentId, { ...opts, announce: true });
 }
 
 /** `steer` / `follow-up` — inject a message into a LIVE turn (does not start a new turn). */
@@ -498,8 +494,19 @@ export interface AttachOptions extends GlobalOptions {
   signal?: AbortSignal;
 }
 
-/** `attach` — subscribe to the live timeline and stream events to the terminal. With `untilTurnEnd`
- *  the exit code is non-zero when the turn ended in `turn_failed`. */
+/** The one line `attach` prints when the daemon refuses its subscription (or the request fails). */
+function subscribeFailure(agentId: string, error: unknown): string {
+  if (error instanceof AgentStreamError) {
+    return error.code === "not_found"
+      ? `error: agent ${agentId} not found`
+      : "error: too many agent stream subscriptions on this connection";
+  }
+  return `error: ${errorMessage(error)}`;
+}
+
+/** `attach` — subscribe to the agent's stream on the daemon (live rows only) and print them. With
+ *  `untilTurnEnd` the exit code is non-zero when the turn ended in `turn_failed`; a refused
+ *  subscription (unknown or archived agent) exits non-zero with one error line. */
 export function attachAgent(
   client: DaemonClient,
   ctx: CliContext,
@@ -507,32 +514,31 @@ export function attachAgent(
   opts: AttachOptions,
 ): Promise<number> {
   return new Promise<number>((resolve) => {
-    const unsubscribe = client.onSessionMessage((msg) => {
-      const m = msg as unknown as { type?: string; agentId?: string; event?: AgentStreamEvent };
-      if (m.type !== "agent_stream" || m.agentId !== agentId || !m.event) return;
-      if (m.event.kind === "tool_call" && m.event.partial) return;
+    const subscription = AgentStreamHub.of(client).subscribe(agentId, (event) => {
+      if (event.kind === "tool_call" && event.partial) return;
       if (opts.json) {
-        ctx.sink.write(renderJson(m.event));
+        ctx.sink.write(renderJson(event));
       } else {
-        const line = formatStreamEvent(m.event);
+        const line = formatStreamEvent(event);
         if (line) ctx.sink.write(line);
       }
-      if (opts.untilTurnEnd && isTerminalEvent(m.event)) {
-        unsubscribe();
-        resolve(m.event.kind === "turn_failed" ? EXIT_ERROR : EXIT_OK);
+      if (opts.untilTurnEnd && isTerminalEvent(event)) {
+        subscription.unsubscribe();
+        resolve(event.kind === "turn_failed" ? EXIT_ERROR : EXIT_OK);
       }
+    });
+    subscription.ready.catch((error: unknown) => {
+      ctx.sink.error(subscribeFailure(agentId, error));
+      resolve(EXIT_ERROR);
     });
 
     if (opts.signal) {
-      if (opts.signal.aborted) {
-        unsubscribe();
+      const stop = (): void => {
+        subscription.unsubscribe();
         resolve(EXIT_OK);
-        return;
-      }
-      opts.signal.addEventListener("abort", () => {
-        unsubscribe();
-        resolve(EXIT_OK);
-      });
+      };
+      if (opts.signal.aborted) stop();
+      else opts.signal.addEventListener("abort", stop);
     }
   });
 }

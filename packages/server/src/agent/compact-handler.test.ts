@@ -316,7 +316,7 @@ describe("agent_compact_request — process-less record", () => {
     const client = {
       provider: "mock",
       resumeSession,
-      hydrateTimeline: () => history,
+      hydrateTimeline: () => Promise.resolve(history),
     } as unknown as AgentClient;
     const s = await setup(
       record({ persistence: { provider: "mock", sessionId: "s", nativeHandle: "h" } }),

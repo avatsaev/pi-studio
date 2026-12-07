@@ -10,7 +10,7 @@ import { useLayoutStore } from "../stores/layout-store.js";
 import { tabIdentity, useTabStore, type Tab } from "../stores/tab-store.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { PANE_LAYOUT_VERSION } from "../features/workspace/pane-tree.js";
-import { EMPTY_TIMELINE } from "../timeline/reducer.js";
+import { EMPTY_WINDOW } from "../timeline/window.js";
 
 const KEY = "pi-studio-pane-layout";
 const CWD = "/work";
@@ -61,8 +61,8 @@ function chatTab(sessionId: string, agentId: string | null): Tab {
         title: sessionId,
         status: "idle",
         cwd: CWD,
-        timeline: EMPTY_TIMELINE,
-        userMessageCount: 0,
+        timeline: EMPTY_WINDOW,
+        hasHistory: false,
       },
     },
   }));

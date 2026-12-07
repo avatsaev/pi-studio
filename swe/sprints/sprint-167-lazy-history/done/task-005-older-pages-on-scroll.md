@@ -1,7 +1,7 @@
 # Task 005 — Workbench: older pages load when the user scrolls up
 
 - **Sprint:** sprints/sprint-167-lazy-history
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/workbench (chat timeline)
 - **Priority:** P1
@@ -39,13 +39,13 @@ above shifts everything unless the scroll offset is corrected in the same frame.
 Jump-to-message, search across unloaded history, unloading old pages again.
 
 ## Acceptance criteria
-- [ ] The decision function: requests near the top with `hasOlder`, never twice at once, never without
+- [x] The decision function: requests near the top with `hasOlder`, never twice at once, never without
       `hasOlder`.
-- [ ] In a browser, on a conversation of at least 1000 items: scrolling up reaches the first message
+- [x] In a browser, on a conversation of at least 1000 items: scrolling up reaches the first message
       through successive pages; after each prepend the row under the pointer is the same row at the same
       position (checked by element identity and bounding box, tolerance 1 px).
-- [ ] While an answer streams and the user reads old history, the view does not move.
-- [ ] A fork or reconnect that replaces the window while a page request is in flight drops that page.
+- [x] While an answer streams and the user reads old history, the view does not move.
+- [x] A fork or reconnect that replaces the window while a page request is in flight drops that page.
 
 ## Test / verification plan
 - Unit tests for the decision function and the stale-page rule.

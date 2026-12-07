@@ -189,7 +189,7 @@ impl Fake {
     async fn handshake(&mut self) {
         let hello = self.text().await;
         assert_eq!(hello["type"], "hello");
-        let features = json!({ "fileDownloadRanges": true, "fileTransferAck": true, "agentStreamsMode": true });
+        let features = json!({ "fileDownloadRanges": true, "fileTransferAck": true });
         self.send_json(&json!({ "type": "status", "payload": { "status": "server_info", "serverId": "fake", "capabilities": {}, "features": features } }))
             .await;
     }

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { AgentUpdateMessage } from "@av-pi-studio/client";
 import { useSessionStore } from "../stores/session-store.js";
-import { EMPTY_TIMELINE } from "../timeline/reducer.js";
+import { EMPTY_WINDOW } from "../timeline/window.js";
 import {
   applyAgentUpdate,
   hasStringModel,
@@ -75,8 +75,8 @@ describe("applyAgentUpdate (sprint-152 — agent_update status)", () => {
       title: "Chat",
       status: "idle",
       cwd: "/work",
-      timeline: EMPTY_TIMELINE,
-      userMessageCount: 0,
+      timeline: EMPTY_WINDOW,
+      hasHistory: false,
     });
   });
 

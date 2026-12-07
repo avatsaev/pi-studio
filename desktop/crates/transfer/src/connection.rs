@@ -1,6 +1,6 @@
 //! The bulk connection: the engine's own session with the daemon, over a socket [`net::dial`] opened.
 //!
-//! [`Connection::open`] sends `hello`, waits for `server_info`, requires the three features the engine
+//! [`Connection::open`] sends `hello`, waits for `server_info`, requires the two features the engine
 //! needs (`unsupported_daemon` otherwise) and starts two tasks, one that reads the socket and one that
 //! writes it. What the connection does after that:
 //!
@@ -107,8 +107,7 @@ impl Connection {
     /// limit; it must refuse a message above that limit as it reads.
     ///
     /// # Errors
-    /// * [`Error::UnsupportedDaemon`]: `server_info` lacks `fileDownloadRanges`, `fileTransferAck` or
-    ///   `agentStreamsMode`.
+    /// * [`Error::UnsupportedDaemon`]: `server_info` lacks `fileDownloadRanges` or `fileTransferAck`.
     /// * [`Error::Timeout`]: no `server_info` within the answer time.
     /// * [`Error::Protocol`]: the daemon's first frames were broken, or a `status` that is not a `server_info`.
     /// * [`Error::Closed`]: the socket ended first.

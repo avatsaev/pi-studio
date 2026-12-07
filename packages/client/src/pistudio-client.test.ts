@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { AgentStreamError, type AgentStreamSnapshot } from "./agent-stream.js";
 import { DaemonClient, DEFAULT_RPC_TIMEOUT_MS, RpcTimeoutError } from "./daemon-client.js";
 import * as clientIndex from "./index.js";
 import {
@@ -95,25 +96,34 @@ describe("PiStudioClient — agent create + stream", () => {
     expect(metas).toEqual([{ timestamp: "2026-08-17T13:08:00.000Z", seq: 3 }]);
   });
 
-  it("delivers stream events when subscribed before the burst", async () => {
-    const { client, daemon } = await makeFacade();
-    const events: string[] = [];
-    // Subscribe to ALL agent_stream at the daemon level to catch the create burst.
-    daemon.onSessionMessage((m) => {
-      const msg = m as unknown as { type?: string; agentId?: string; event?: { kind: string } };
-      if (msg.type === "agent_stream" && msg.event) events.push(msg.event.kind);
+  it("delivers a turn's rows to a subscriber, and waitForIdle still resolves", async () => {
+    const { client } = await makeFacade();
+    const { agentId } = await client.createAgent({
+      config: { provider: "mock", cwd: "/w" },
+      labels: {},
     });
-    const created = await client.createAgent({
+    const kinds: string[] = [];
+    const subscription = client.agent(agentId).timeline.subscribe((e) => kinds.push(e.kind));
+    await subscription.ready;
+    await client.agent(agentId).send("go");
+    await expect(client.agent(agentId).waitForIdle()).resolves.toEqual({ status: "idle" });
+    await new Promise((r) => setTimeout(r, 5));
+    expect(kinds).toEqual(["turn_started", "assistant_message", "turn_completed"]);
+  });
+
+  it("a connection that never subscribed receives no stream", async () => {
+    const { client, daemon } = await makeFacade();
+    const frames: string[] = [];
+    daemon.onSessionMessage((m) => {
+      if (m.type === "agent_stream") frames.push(m.type);
+    });
+    const { agentId } = await client.createAgent({
       config: { provider: "mock", cwd: "/w" },
       initialPrompt: "go",
       labels: {},
     });
-    expect(created.agentId).toBeTruthy();
-    // Allow the streamed burst microtasks to flush.
-    await new Promise((r) => setTimeout(r, 5));
-    expect(events).toContain("turn_started");
-    expect(events).toContain("assistant_message");
-    expect(events).toContain("turn_completed");
+    await client.agent(agentId).waitForIdle();
+    expect(frames).toEqual([]);
   });
 });
 
@@ -1727,5 +1737,190 @@ describe("PiStudioClient — per-request timeouts", () => {
       expect(await outcome).toBeInstanceOf(RpcTimeoutError);
       expect(daemon.state).toBe("open");
     });
+  });
+});
+
+const sentOf = (fake: { sent: Array<Record<string, unknown>> }, type: string) =>
+  fake.sent.filter((m) => m.type === type);
+const tick = () => new Promise((r) => setTimeout(r, 5));
+
+async function agentWithRows(rows = 3) {
+  const facade = await makeFacade();
+  const { agentId } = await facade.client.createAgent({
+    config: { provider: "mock", cwd: "/w" },
+    labels: {},
+  });
+  for (let i = 1; i <= rows; i++) facade.fake.emit(agentId, { kind: "reasoning", text: `r${i}` });
+  return { ...facade, agentId };
+}
+
+describe("PiStudioClient — timeline.subscribe subscribes on the daemon", () => {
+  it("two local subscribers cause one request; a later onSnapshot subscriber asks for itself, and its snapshot precedes later frames", async () => {
+    const { client, fake, agentId } = await agentWithRows();
+    const order: string[] = [];
+    const first = client.agent(agentId).timeline.subscribe(() => order.push("first-frame"));
+    const second = client.agent(agentId).timeline.subscribe(() => order.push("second-frame"));
+    await Promise.all([first.ready, second.ready]);
+    expect(sentOf(fake, "agent_stream_subscribe_request")).toHaveLength(1);
+
+    const snapshots: AgentStreamSnapshot[] = [];
+    const third = client.agent(agentId).timeline.subscribe(() => order.push("third-frame"), {
+      limit: 2,
+      onSnapshot: (snapshot) => {
+        snapshots.push(snapshot);
+        order.push("snapshot");
+      },
+    });
+    expect(sentOf(fake, "agent_stream_subscribe_request")).toHaveLength(2);
+    await third.ready;
+    fake.emit(agentId, { kind: "reasoning", text: "r4" });
+    await tick();
+
+    expect(snapshots).toHaveLength(1);
+    expect(snapshots[0]).toMatchObject({ seqStart: 2, seqEnd: 3, hasOlder: true });
+    expect(snapshots[0]?.items).toHaveLength(2);
+    // The request carried the largest limit among the local subscribers.
+    expect(sentOf(fake, "agent_stream_subscribe_request")[1]).toMatchObject({ limit: 2 });
+    expect(order).toEqual(["snapshot", "first-frame", "second-frame", "third-frame"]);
+  });
+
+  it("drops a frame whose seq the snapshot already covers", async () => {
+    const { client, fake, agentId } = await agentWithRows();
+    const seen: unknown[] = [];
+    const subscription = client
+      .agent(agentId)
+      .timeline.subscribe((_e, meta) => seen.push(meta.seq));
+    await subscription.ready; // the answer's seqEnd is 3
+    for (const seq of [2, 3, 4]) {
+      fake.push({ type: "agent_stream", agentId, event: { kind: "reasoning" }, seq });
+    }
+    fake.push({ type: "agent_stream", agentId, event: { kind: "queue_state" } }); // live-only: no seq
+    await tick();
+    expect(seen).toEqual([4, undefined]);
+  });
+
+  it("subscribes again after the connection opens again, with what it saw; unchanged calls no onSnapshot, a page calls each", async () => {
+    const { client, daemon, fake, agentId } = await agentWithRows();
+    const a: AgentStreamSnapshot[] = [];
+    const b: AgentStreamSnapshot[] = [];
+    const subscriptions = [a, b].map((into) =>
+      client.agent(agentId).timeline.subscribe(() => {}, {
+        limit: 10,
+        onSnapshot: (snapshot) => into.push(snapshot),
+      }),
+    );
+    await Promise.all(subscriptions.map((s) => s.ready));
+    fake.emit(agentId, { kind: "reasoning", text: "live" }); // seq 4, seen live
+    await tick();
+    a.length = 0;
+    b.length = 0;
+
+    fake.drop();
+    await daemon.connect();
+    await tick();
+    const resubscribed = sentOf(fake, "agent_stream_subscribe_request").at(-1);
+    expect(resubscribed).toMatchObject({ agentId });
+    expect(resubscribed?.known).toEqual({ timelineId: "tl-agent-1-1", seqEnd: 4 });
+    expect(a).toEqual([]);
+    expect(b).toEqual([]);
+
+    // A row recorded while the connection was down: the next resubscription gets a page.
+    fake.drop();
+    fake.emit(agentId, { kind: "reasoning", text: "while away" });
+    await daemon.connect();
+    await tick();
+    expect(a).toHaveLength(1);
+    expect(b).toHaveLength(1);
+    expect(a[0]).toMatchObject({ timelineId: "tl-agent-1-1", seqEnd: 5 });
+    expect(fake.subscribed()).toEqual([agentId]);
+  });
+
+  it("subscribes again without known after agent_timeline_reset; the snapshot carries the new timelineId", async () => {
+    const { client, fake, agentId } = await agentWithRows();
+    const frames: unknown[] = [];
+    const snapshots: AgentStreamSnapshot[] = [];
+    const subscription = client
+      .agent(agentId)
+      .timeline.subscribe((_e, meta) => frames.push(meta.seq), {
+        limit: 5,
+        onSnapshot: (snapshot) => snapshots.push(snapshot),
+      });
+    await subscription.ready;
+    snapshots.length = 0;
+
+    fake.resetTimeline(agentId);
+    await tick();
+    const request = sentOf(fake, "agent_stream_subscribe_request").at(-1);
+    expect(request).not.toHaveProperty("known");
+    expect(snapshots).toEqual([
+      { timelineId: "tl-agent-1-2", items: [], seqStart: 1, seqEnd: null, hasOlder: false },
+    ]);
+
+    // Sequence numbers restart with the new timeline: the old seqEnd must not swallow them.
+    fake.emit(agentId, { kind: "reasoning", text: "after the fork" });
+    await tick();
+    expect(frames).toEqual([1]);
+  });
+
+  it("a refusal rejects ready with AgentStreamError and the handler never fires", async () => {
+    const { client, fake } = await makeFacade();
+    const handler = vi.fn();
+    const subscription = client.agent("ghost").timeline.subscribe(handler);
+    await expect(subscription.ready).rejects.toBeInstanceOf(AgentStreamError);
+    await expect(subscription.ready).rejects.toMatchObject({ code: "not_found" });
+    fake.push({ type: "agent_stream", agentId: "ghost", event: { kind: "reasoning" } });
+    await tick();
+    expect(handler).not.toHaveBeenCalled();
+    // The refused subscription is gone: nothing to undo on the daemon.
+    subscription.unsubscribe();
+    expect(sentOf(fake, "agent_stream_unsubscribe_request")).toEqual([]);
+  });
+
+  it("only the last unsubscribe ends the daemon subscription", async () => {
+    const { client, fake, agentId } = await agentWithRows(0);
+    const a = client.agent(agentId).timeline.subscribe(() => {});
+    const b = client.agent(agentId).timeline.subscribe(() => {});
+    await Promise.all([a.ready, b.ready]);
+
+    a.unsubscribe();
+    a.unsubscribe();
+    expect(sentOf(fake, "agent_stream_unsubscribe_request")).toEqual([]);
+    b.unsubscribe();
+    expect(sentOf(fake, "agent_stream_unsubscribe_request")).toHaveLength(1);
+    expect(sentOf(fake, "agent_stream_unsubscribe_request")[0]).toMatchObject({ agentId });
+    await tick();
+    expect(fake.subscribed()).toEqual([]);
+
+    // A new subscriber starts a new daemon subscription.
+    const c = client.agent(agentId).timeline.subscribe(() => {});
+    await c.ready;
+    expect(sentOf(fake, "agent_stream_subscribe_request")).toHaveLength(2);
+  });
+
+  it("a subscription made before the connection opens is requested once it opens", async () => {
+    const fake = makeScriptedDaemon();
+    const daemon = new DaemonClient({
+      url: "ws://mock/ws",
+      clientId: "c1",
+      clientType: "cli",
+      transport: fake.transport,
+      rpcTimeoutMs: 1000,
+    });
+    const client = new PiStudioClient(daemon);
+    const snapshots: AgentStreamSnapshot[] = [];
+    const subscription = client.agent("agent-1").timeline.subscribe(() => {}, {
+      limit: 5,
+      onSnapshot: (snapshot) => snapshots.push(snapshot),
+    });
+    expect(fake.sent).toEqual([]);
+    await daemon.connect();
+    const { agentId } = await client.createAgent({
+      config: { provider: "mock", cwd: "/w" },
+      labels: {},
+    });
+    expect(agentId).toBe("agent-1");
+    // The agent did not exist when the subscribe request was answered: refused, not hung.
+    await expect(subscription.ready).rejects.toMatchObject({ code: "not_found" });
+    expect(snapshots).toEqual([]);
   });
 });

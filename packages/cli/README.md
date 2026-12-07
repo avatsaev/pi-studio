@@ -137,7 +137,7 @@ waiting; the turn keeps running). `--no-wait` returns as soon as the daemon acce
 With `--json` they print exactly one line at the end: `{"agentId", "status", "error"?}` (`status` is
 `idle`, `error` or `closed`; a timeout or Ctrl-C gives `{"agentId", "error": "timeout"}` /
 `"interrupted"`; `--no-wait` gives `{"agentId"}`). The answer text is not printed: use `agent logs`
-or `agent attach`. `agent attach <agentId> --until-idle` also exits non-zero when the turn failed.
+or `agent attach`. `agent attach <agentId> --until-idle` also exits non-zero when the turn failed; `attach` exits non-zero with an error line for an unknown agent. A failed turn's reason comes from the agent's timeline.
 
 Session management mirrors Pi's own slash commands — `agent session` (/session), `compact`,
 `new-session`, `resume-session`, `fork`, `fork-messages`, `clone`, `name`, `export`, `model`,

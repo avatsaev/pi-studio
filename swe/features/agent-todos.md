@@ -88,8 +88,8 @@ extension shape.
 | Member | Purpose |
 |--------|---------|
 | `AgentSession.onTodos?(cb: (list: AgentTodoList) => void): Unsubscribe` | Live snapshots from the running session |
-| `AgentSession.readTodos?(): AgentTodoList` | Reconcile: re-derive from the session's **current** native session file (re-read each call; throws on an unreadable file) |
-| `AgentClient.readTodos?(handle: PersistenceHandle): AgentTodoList` | Process-less read for a record after daemon restart, mirroring `AgentClient.hydrateTimeline` |
+| `AgentSession.readTodos?(): Promise<AgentTodoList>` | Reconcile: re-derive from the session's **current** native session file (re-read each call, in a worker thread; rejects on an unreadable file) |
+| `AgentClient.readTodos?(handle: PersistenceHandle): Promise<AgentTodoList>` | Process-less read for a record after daemon restart, mirroring `AgentClient.hydrateTimeline` |
 | `AgentCapabilityFlags.supportsTodos?: boolean` | Declared in `packages/protocol/src/provider-manifest.ts` (where the other capability flags live), not in `provider-contract.ts` |
 
 The mock provider implements all of these. It also gets a test/dev hook (`emitTodos(tasks)`) and a
@@ -161,7 +161,8 @@ on Pi event tool_execution_end where toolName == TODO_TOOL_NAME:
                                                     // is set) carry the unchanged state, harmless
 readTodos():
   file = current native session file (re-read, as agent.ts already does after fork/new_session)
-  return file ? replayTodosFromBranch(SessionManager.open(file).getBranch()) : EMPTY
+  return file ? worker thread: replayTodosFromBranch(SessionManager.open(file).getBranch()) : EMPTY
+         // a Promise: the file is parsed off the daemon's event loop (daemon-performance.md § C1)
 ```
 
 Both sources feed the same channel and the service dedupes an identical snapshot, so the pair
@@ -179,7 +180,7 @@ the next settled reconcile replays the parent's own file and corrects any pollut
 ### Daemon service (`packages/server/src/agent/agent-todos/agent-todos-service.ts`)
 
 The service is registered in **both** bootstraps, because the dev daemon is mock-only and the mock is
-the scripted producer. Its state: `Map<agentId, {seq, list, loaded, unsubscribes}>`, in memory only and
+the scripted producer. Its state: `Map<agentId, {seq, list, loaded, generation, pending, unsubscribes}>`, in memory only and
 never persisted (D16). It is provider-neutral and owns **every** reconcile trigger: it subscribes to
 the session's own multi-subscriber stream, so no provider needs a settle hook.
 
@@ -190,22 +191,29 @@ attach(agentId, session):                    // via AgentManager.onSessionAttach
   subscribe session.onTodos → publish(agentId, list, broadcast)
   subscribe session.subscribe: turn_completed | turn_failed | turn_canceled
                                | compaction(phase=completed) → reconcile(agentId)
-  publish(agentId, session.readTodos())          // seed from file; the retained list is not
+  read(agentId, session.readTodos)               // seed from file; the retained list is not
                                                  // cleared first, so an equal respawn is silent
 
+read(agentId, source, broadcast):                // asynchronous; never rejects
+  generation = ++entry.generation
+  list = await source()    // a throw: warn (agentId + message), change nothing, return
+  if entry.generation != generation: return      // a newer list was published, or a newer read began
+  publish(agentId, list, broadcast)
+
 publish(agentId, list, broadcast):
+  entry.generation++                             // invalidates every read still running
   if deepEqual(list, current.list): return       // dedupe; no seq bump, no broadcast
   current = {seq: current.seq + 1, list}
   if broadcast: send {type:"agent_todos_update", snapshot} to every active session
 
 reconcile(agentId):                              // stream-driven, plus an explicit call after a fork
-  live session ? publish(agentId, session.readTodos()) : drop the cache (next list re-reads)
+  live session ? read(agentId, session.readTodos, broadcast) : drop the cache (next list re-reads)
 
-list(agentId):
+list(agentId):                                   // asynchronous
   record unknown → {ok:false, error:"not_found"}
   loaded → snapshot
-  live session → publish-without-broadcast(readTodos()) → snapshot
-  process-less → client.readTodos?(record.persistence) → cache → snapshot   (never createSession)
+  live session → read-without-broadcast(readTodos), awaited → snapshot
+  process-less → client.readTodos?(record.persistence), awaited → cache → snapshot   (never createSession)
   any throw → log warn (agentId + error message, no task text), answer an empty snapshot; the
               failure is not remembered, so the next list retries
 

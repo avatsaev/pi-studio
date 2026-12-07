@@ -10,7 +10,7 @@ import { useLayoutStore } from "../stores/layout-store.js";
 import { useSessionStore, type SessionEntry } from "../stores/session-store.js";
 import { useTabStore, tabIds } from "../stores/tab-store.js";
 import { leafIds } from "../features/workspace/pane-tree.js";
-import { EMPTY_TIMELINE } from "../timeline/reducer.js";
+import { EMPTY_WINDOW } from "../timeline/window.js";
 import type { ExternalDragPayload } from "../features/workspace/external-drag.js";
 import { useViewerSettingsStore } from "../viewer-plugins/viewer-settings-store.js";
 import { resetLayoutStore, resetSessionStore, resetTabStore } from "../test/reset-stores.js";
@@ -31,8 +31,8 @@ function session(id: string, cwd = CWD): SessionEntry {
     title: `Chat ${id}`,
     status: "idle",
     cwd,
-    timeline: EMPTY_TIMELINE,
-    userMessageCount: 0,
+    timeline: EMPTY_WINDOW,
+    hasHistory: false,
   };
 }
 

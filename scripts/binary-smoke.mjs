@@ -13,7 +13,7 @@
 // Needs the repo built (`npm run build`): the mock agent turn, the terminal and the 1 MiB
 // upload/download run through the built `@av-pi-studio/client`.
 import { execFile } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -21,6 +21,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { WebSocket } from "ws";
 
 import {
@@ -121,6 +122,68 @@ function run(file, args, env) {
   });
 }
 
+/** The session file text the hand-written `pi` agent's history is rebuilt from. */
+export const RESTORED_QUESTION = "restored question";
+export const RESTORED_ANSWER = "restored answer";
+
+/**
+ * A `pi` agent record that was never run in this home, as a daemon restart finds one: a record
+ * under `agents/<cwd>/` whose persistence handle names a session file Pi wrote (one exchange,
+ * written by Pi's own `SessionManager`). The daemon rebuilds its timeline from that file in the
+ * session-file worker thread: no Pi process is needed. Written before the daemon starts; resolves
+ * the record's agent id.
+ */
+export async function writePiAgentRecord(studioHome, cwd) {
+  const sessionDir = await mkdtemp(join(tmpdir(), "pi-binary-smoke-session-"));
+  const sm = SessionManager.create(cwd, sessionDir);
+  const usage = {
+    input: 1,
+    output: 1,
+    cacheRead: 0,
+    cacheWrite: 0,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+  };
+  sm.appendMessage({ role: "user", content: RESTORED_QUESTION, timestamp: 1_000 });
+  sm.appendMessage({
+    role: "assistant",
+    content: [{ type: "text", text: RESTORED_ANSWER }],
+    api: "x",
+    provider: "p",
+    model: "m",
+    usage,
+    stopReason: "stop",
+    timestamp: 2_000,
+  });
+  const id = randomUUID();
+  const now = new Date().toISOString();
+  const record = {
+    id,
+    provider: "pi",
+    cwd,
+    createdAt: now,
+    updatedAt: now,
+    labels: {},
+    lastStatus: "idle",
+    persistence: { provider: "pi", sessionId: id, nativeHandle: sm.getSessionFile() },
+  };
+  const dir = join(studioHome, "agents", cwd.replace(/^[\\/]+/, "").replace(/[\\/]+/g, "-"));
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, `${id}.json`), JSON.stringify(record));
+  return { agentId: id, sessionDir };
+}
+
+/** Fetches the hand-written agent's timeline: both texts of its session file must come back. */
+async function restoredTimeline(daemon, agentId) {
+  const client = new PiStudioClient(daemon);
+  const page = await client.agent(agentId).timeline.fetch({ direction: "before", limit: 50 });
+  const text = JSON.stringify(page.items);
+  for (const expected of [RESTORED_QUESTION, RESTORED_ANSWER]) {
+    if (!text.includes(expected)) throw new Error(`the timeline has no "${expected}": ${text}`);
+  }
+  if (!page.timelineId) throw new Error("the page carries no timelineId");
+  return `${page.items.length} items from the session file`;
+}
+
 /** A free TCP port on the loopback interface. */
 function freePort() {
   return new Promise((resolvePromise, reject) => {
@@ -199,14 +262,16 @@ async function mockTurn(daemon, cwd) {
   const agent = client.agent(agentId);
   const prompt = `smoke-${randomBytes(4).toString("hex")}`;
   let seen = "";
-  const off = agent.timeline.subscribe((event) => {
+  const subscription = agent.timeline.subscribe((event) => {
     seen += `${JSON.stringify(event)}\n`;
   });
   try {
+    // The daemon sends an agent's stream to subscribers only: the prompt waits for the answer.
+    await subscription.ready;
     await agent.send(prompt);
     await waitFor(`the mock agent to answer "${prompt}"`, () => seen.includes(`echo: ${prompt}`));
   } finally {
-    off();
+    subscription.unsubscribe();
   }
   await agent.delete();
   return prompt;
@@ -278,6 +343,7 @@ export async function smoke({ folder, expectVersion }) {
   let failed = false;
   let daemonPid;
   let daemon;
+  let restored;
 
   /** One step: prints `ok   <label>[: <detail>]`, or `FAIL <label>: <reason>` and rethrows. */
   const step = async (label, body) => {
@@ -307,6 +373,7 @@ export async function smoke({ folder, expectVersion }) {
     await mkdir(studioHome, { recursive: true });
     await mkdir(env.PI_CODING_AGENT_DIR, { recursive: true });
     await writeFile(join(studioHome, "config.json"), JSON.stringify(smokeConfig()));
+    restored = await writePiAgentRecord(studioHome, home);
     console.log(`binary smoke test: ${binary} (expecting ${version}, daemon on ${host})`);
 
     await step("--version", async () => {
@@ -344,6 +411,9 @@ export async function smoke({ folder, expectVersion }) {
       await terminalEcho(daemon, home);
     });
     await step("1 MiB upload and download", async () => `sha256 ${await transfer(daemon, home)}`);
+    await step("session file read in the worker thread", () =>
+      restoredTimeline(daemon, restored.agentId),
+    );
 
     daemon.close();
     daemon = undefined;
@@ -372,6 +442,7 @@ export async function smoke({ folder, expectVersion }) {
     // moment after the daemon stops (seen on CI): retry, and never fail the test over a temp folder.
     try {
       await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+      if (restored !== undefined) await rm(restored.sessionDir, { recursive: true, force: true });
     } catch (error) {
       console.log(
         `warn temporary folder not removed: ${error instanceof Error ? error.message : error}`,

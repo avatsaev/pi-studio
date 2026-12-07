@@ -70,11 +70,7 @@ pub(super) fn status(features: Features) -> String {
         "compactionEvents": true,
         "agentTodos": true,
     });
-    for (key, on) in [
-        ("fileDownloadRanges", features.file_download_ranges),
-        ("fileTransferAck", features.file_transfer_ack),
-        ("agentStreamsMode", features.agent_streams_mode),
-    ] {
+    for (key, on) in [("fileDownloadRanges", features.file_download_ranges), ("fileTransferAck", features.file_transfer_ack)] {
         if on {
             flags[key] = json!(true);
         }

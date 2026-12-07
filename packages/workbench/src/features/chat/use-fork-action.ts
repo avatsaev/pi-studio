@@ -15,6 +15,7 @@ import {
   buildConfirmedOrdinalByRowId,
   collectConfirmedUserRows,
   correlateForkTarget,
+  messagesOfWindow,
 } from "./fork-correlation.js";
 import { canOfferFork } from "./fork-gate.js";
 
@@ -70,7 +71,11 @@ export function useForkAction(session: SessionEntry): ForkRowWiring {
         .forkMessages()
         .then(({ messages }) => {
           const confirmedTexts = collectConfirmedUserRows(session.timeline.rows);
-          const result = correlateForkTarget(confirmedTexts, ordinal, messages);
+          const result = correlateForkTarget(
+            confirmedTexts,
+            ordinal,
+            messagesOfWindow(messages, confirmedTexts.length, session.timeline.hasOlder),
+          );
           if (result.outcome === "matched") openConfirm(agentId, result.target, triggerElement);
           else openPicker(agentId, messages, triggerElement);
         })

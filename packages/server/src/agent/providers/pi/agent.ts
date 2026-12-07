@@ -38,7 +38,7 @@ import {
   type PiTransportFactory,
   resolveBinaryOnPath,
 } from "./rpc-transport.js";
-import { hydrateTimelineFromSessionFile, readTodosFromSessionFile } from "./session-hydration.js";
+import { SessionFileReader, startInlineSessionFileWorker } from "./session-file-reader.js";
 import { deriveThinkingLevels } from "./thinking-levels.js";
 import { toAgentTodos, todoDetailsFromFrame } from "./todos.js";
 import { createToolOutputCoalescer } from "./tool-output-coalescer.js";
@@ -75,6 +75,12 @@ export interface PiClientDeps {
   logger?: Pick<Console, "info" | "warn" | "error">;
   /** Injected for tests; defaults to `pgrep -P <pid>` (`hasChildProcesses`). */
   pgrep?: PgrepRunner;
+  /**
+   * Reads Pi's session files off the event loop; the daemon passes its one reader. Defaults to a
+   * reader that answers on the calling thread, which is what tests and tools running from
+   * TypeScript sources need (a worker thread cannot load them).
+   */
+  sessionFiles?: SessionFileReader;
 }
 
 export interface PiSessionLaunch {
@@ -192,6 +198,7 @@ class PiAgentSession implements AgentSession {
   private closed = false;
   private readonly exitListeners = new Set<(reason: string) => void>();
   private readonly childProcessCheck: (pid: number | undefined) => Promise<boolean>;
+  private readonly sessionFiles: SessionFileReader;
 
   constructor(
     private readonly transport: PiRpcTransport,
@@ -200,9 +207,11 @@ class PiAgentSession implements AgentSession {
       config: AgentSessionConfig;
       sessionFile?: string;
       childProcessCheck: (pid: number | undefined) => Promise<boolean>;
+      sessionFiles: SessionFileReader;
     },
   ) {
     this.childProcessCheck = opts.childProcessCheck;
+    this.sessionFiles = opts.sessionFiles;
     this.provider = opts.provider;
     this.sessionFile = opts.sessionFile;
     transport.onEvent((raw) => {
@@ -449,11 +458,11 @@ class PiAgentSession implements AgentSession {
   }
 
   /** Re-read `this.sessionFile` each call so it follows a fork/new_session rebind
-   * (`refreshSessionFile`). Throws on an unreadable file so the caller (the agent-todos service)
+   * (`refreshSessionFile`). Rejects on an unreadable file so the caller (the agent-todos service)
    * can log it with the agent id; no file at all is a legitimate empty state, not an error. */
-  readTodos(): AgentTodoList {
-    if (!this.sessionFile) return { tasks: [], truncated: false };
-    return readTodosFromSessionFile(this.sessionFile);
+  readTodos(): Promise<AgentTodoList> {
+    if (!this.sessionFile) return Promise.resolve({ tasks: [], truncated: false });
+    return this.sessionFiles.readTodos(this.sessionFile);
   }
 
   describePersistence(): PersistenceHandle | null {
@@ -675,6 +684,7 @@ export class PiAgentClient implements AgentClient {
   private readonly factory: PiTransportFactory;
   private readonly resolver: (bin: string, env?: Record<string, string | undefined>) => boolean;
   private readonly childProcessCheck: (pid: number | undefined) => Promise<boolean>;
+  private readonly sessionFiles: SessionFileReader;
 
   constructor(private readonly deps: PiClientDeps = {}) {
     this.provider = "pi";
@@ -682,6 +692,8 @@ export class PiAgentClient implements AgentClient {
     this.factory = deps.transportFactory ?? createProcessTransport;
     this.resolver = deps.binaryResolver ?? resolveBinaryOnPath;
     this.childProcessCheck = createChildProcessCheck({ run: deps.pgrep, logger: deps.logger });
+    this.sessionFiles =
+      deps.sessionFiles ?? new SessionFileReader({ spawn: startInlineSessionFileWorker });
   }
 
   isAvailable(): boolean {
@@ -723,6 +735,7 @@ export class PiAgentClient implements AgentClient {
       provider: this.provider,
       config,
       childProcessCheck: this.childProcessCheck,
+      sessionFiles: this.sessionFiles,
     });
     // Learn the JSONL file Pi picked for this fresh process (so `describePersistence()` can hand
     // back a `nativeHandle` a restarted daemon can later rehydrate the timeline from) and its
@@ -764,6 +777,7 @@ export class PiAgentClient implements AgentClient {
       config: { provider: this.provider, cwd, ...overrides },
       sessionFile,
       childProcessCheck: this.childProcessCheck,
+      sessionFiles: this.sessionFiles,
     });
     try {
       if (sessionFile) await session.switchSession(sessionFile);
@@ -855,18 +869,18 @@ export class PiAgentClient implements AgentClient {
   }
 
   /** Rebuild a timeline by reading Pi's own on-disk JSONL session file (no live process needed). */
-  hydrateTimeline(handle: PersistenceHandle): TimelineRow[] {
+  hydrateTimeline(handle: PersistenceHandle): Promise<TimelineRow[]> {
     const sessionFile = typeof handle.nativeHandle === "string" ? handle.nativeHandle : undefined;
-    if (!sessionFile) return [];
-    return hydrateTimelineFromSessionFile(sessionFile);
+    if (!sessionFile) return Promise.resolve([]);
+    return this.sessionFiles.readRows(sessionFile);
   }
 
   /** Process-less counterpart of `AgentSession.readTodos`, for a record with no live session
    * (e.g. after a daemon restart). Reads `handle.nativeHandle` directly; never spawns `pi`. */
-  readTodos(handle: PersistenceHandle): AgentTodoList {
+  readTodos(handle: PersistenceHandle): Promise<AgentTodoList> {
     const sessionFile = typeof handle.nativeHandle === "string" ? handle.nativeHandle : undefined;
-    if (!sessionFile) return { tasks: [], truncated: false };
-    return readTodosFromSessionFile(sessionFile);
+    if (!sessionFile) return Promise.resolve({ tasks: [], truncated: false });
+    return this.sessionFiles.readTodos(sessionFile);
   }
 }
 

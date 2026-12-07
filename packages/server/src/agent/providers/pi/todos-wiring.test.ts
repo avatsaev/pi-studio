@@ -208,7 +208,7 @@ describe("PiAgentSession.readTodos", () => {
     const { client } = clientWithFake(sessionFile);
     const session = await client.createSession({ provider: "pi", cwd: "/work" });
 
-    expect(session.readTodos!().tasks.map((t) => t.subject)).toEqual(["Alpha", "Beta"]);
+    expect((await session.readTodos!()).tasks.map((t) => t.subject)).toEqual(["Alpha", "Beta"]);
   });
 
   it("returns an empty list when the session has no file yet", async () => {
@@ -225,7 +225,7 @@ describe("PiAgentSession.readTodos", () => {
       binaryResolver: () => true,
     });
     const session = await client.createSession({ provider: "pi", cwd: "/work" });
-    expect(session.readTodos!()).toEqual({ tasks: [], truncated: false });
+    expect(await session.readTodos!()).toEqual({ tasks: [], truncated: false });
   });
 
   it("follows the session file rebind after switch_session", async () => {
@@ -235,7 +235,7 @@ describe("PiAgentSession.readTodos", () => {
 
     const { client } = clientWithFake(sm1.getSessionFile() as string);
     const session = await client.createSession({ provider: "pi", cwd: "/work" });
-    expect(session.readTodos!().tasks).toHaveLength(2);
+    expect((await session.readTodos!()).tasks).toHaveLength(2);
 
     const sm2 = makeSessionManager();
     const secondDetails = {
@@ -249,18 +249,18 @@ describe("PiAgentSession.readTodos", () => {
 
     await session.switchSession!(sm2.getSessionFile() as string);
 
-    expect(session.readTodos!().tasks.map((t) => t.subject)).toEqual(["Solo"]);
+    expect((await session.readTodos!()).tasks.map((t) => t.subject)).toEqual(["Solo"]);
   });
 
-  it("throws on an unreadable session file", async () => {
+  it("rejects on an unreadable session file", async () => {
     const { client } = clientWithFake("/no/such/directory/missing.jsonl");
     const session = await client.createSession({ provider: "pi", cwd: "/work" });
-    expect(() => session.readTodos!()).toThrow();
+    await expect(session.readTodos!()).rejects.toThrow();
   });
 });
 
 describe("PiAgentClient.readTodos", () => {
-  it("reads the file at handle.nativeHandle without spawning a process", () => {
+  it("reads the file at handle.nativeHandle without spawning a process", async () => {
     const { client, spawns } = clientWithFake();
     const sm = makeSessionManager();
     sm.appendMessage({ role: "user", content: "start", timestamp: Date.now() });
@@ -271,15 +271,15 @@ describe("PiAgentClient.readTodos", () => {
       nativeHandle: sm.getSessionFile() as string,
     };
 
-    const list = client.readTodos!(handle);
+    const list = await client.readTodos!(handle);
 
     expect(list.tasks.map((t) => t.subject)).toEqual(["Alpha", "Beta"]);
     expect(spawns).toHaveLength(0);
   });
 
-  it("returns an empty list for a handle with no nativeHandle", () => {
+  it("returns an empty list for a handle with no nativeHandle", async () => {
     const { client } = clientWithFake();
-    expect(client.readTodos!({ provider: client.provider, sessionId: "x" })).toEqual({
+    expect(await client.readTodos!({ provider: client.provider, sessionId: "x" })).toEqual({
       tasks: [],
       truncated: false,
     });

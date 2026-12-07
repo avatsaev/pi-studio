@@ -193,14 +193,24 @@ export class AgentTimelineStore {
   private nextSeq = 0;
   private readonly now: () => string;
   private readonly newId: () => string;
+  private readonly clock: () => number;
   private storeId: string;
+  private lastUsed: number;
 
   constructor(
-    opts: { initialRows?: TimelineRow[]; now?: () => string; newId?: () => string } = {},
+    opts: {
+      initialRows?: TimelineRow[];
+      now?: () => string;
+      newId?: () => string;
+      /** Milliseconds clock of {@link lastUsedAt}; the registry passes the daemon's. */
+      clock?: () => number;
+    } = {},
   ) {
     this.now = opts.now ?? (() => new Date().toISOString());
     this.newId = opts.newId ?? randomUUID;
+    this.clock = opts.clock ?? Date.now;
     this.storeId = this.newId();
+    this.lastUsed = this.clock();
     if (opts.initialRows && opts.initialRows.length > 0) {
       this.rows = [...opts.initialRows];
       const last = this.rows[this.rows.length - 1] as TimelineRow;
@@ -221,6 +231,7 @@ export class AgentTimelineStore {
    * returned identity is always the new event's own, which is what its live frame carries.
    */
   append(event: AgentStreamEvent): AppendedEvent {
+    this.lastUsed = this.clock();
     const seq = this.nextSeq++;
     const timestamp = this.now();
     const last = this.rows[this.rows.length - 1];
@@ -232,6 +243,19 @@ export class AgentTimelineStore {
       this.rows.push({ epoch: this.epoch, seq, seqEnd: seq, timestamp, event });
     }
     return { epoch: this.epoch, seq, timestamp };
+  }
+
+  /**
+   * When the store was last seeded, appended to, paged or touched, on the store's clock: what the
+   * registry's idle eviction compares (features/daemon-performance.md § C3).
+   */
+  get lastUsedAt(): number {
+    return this.lastUsed;
+  }
+
+  /** Counts as used at `at` (default now): a holder of the store that does not page it. */
+  touch(at: number = this.clock()): void {
+    this.lastUsed = at;
   }
 
   /** Names this store's numbering: random per store, replaced by `replaceRows`, kept by `append`. */
@@ -266,6 +290,7 @@ export class AgentTimelineStore {
    * `id`: the rows are renumbered.
    */
   replaceRows(rows: TimelineRow[]): void {
+    this.lastUsed = this.clock();
     this.storeId = this.newId();
     this.rows = [...rows];
     const last = this.rows[this.rows.length - 1];
@@ -285,6 +310,7 @@ export class AgentTimelineStore {
     cursor?: string | null;
     limit?: number;
   }): TimelinePage {
+    this.lastUsed = this.clock();
     const limit = opts.limit ?? DEFAULT_PAGE_SIZE;
     const cursorSeq = decodeCursor(opts.cursor);
     const { direction } = opts;

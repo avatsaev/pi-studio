@@ -410,7 +410,7 @@ describe("agent todos (sprint-079, task-005)", () => {
     expect(emitted.truncated).toBe(true);
     expect(emitted.tasks[0]!.subject.length).toBeLessThanOrEqual(500);
     expect(received).toEqual([emitted]);
-    expect(session.readTodos()).toEqual(emitted);
+    expect(await session.readTodos()).toEqual(emitted);
   });
 
   it("client.readTodos(handle) returns the list last emitted under that handle", async () => {
@@ -421,18 +421,18 @@ describe("agent todos (sprint-079, task-005)", () => {
     })) as MockAgentSession;
     const handle = session.describePersistence()!;
 
-    expect(client.readTodos!(handle)).toEqual({ tasks: [], truncated: false });
+    expect(await client.readTodos!(handle)).toEqual({ tasks: [], truncated: false });
 
     const emitted = session.emitTodos([{ id: 1, subject: "one task", status: "pending" }]);
-    expect(client.readTodos!(handle)).toEqual(emitted);
+    expect(await client.readTodos!(handle)).toEqual(emitted);
 
     const replaced = session.emitTodos([{ id: 2, subject: "replaced", status: "completed" }]);
-    expect(client.readTodos!(handle)).toEqual(replaced);
+    expect(await client.readTodos!(handle)).toEqual(replaced);
   });
 
-  it("client.readTodos(handle) for an unknown handle answers an empty list", () => {
+  it("client.readTodos(handle) for an unknown handle answers an empty list", async () => {
     const client = new MockAgentClient();
-    expect(client.readTodos!({ provider: "mock", sessionId: "never-emitted" })).toEqual({
+    expect(await client.readTodos!({ provider: "mock", sessionId: "never-emitted" })).toEqual({
       tasks: [],
       truncated: false,
     });

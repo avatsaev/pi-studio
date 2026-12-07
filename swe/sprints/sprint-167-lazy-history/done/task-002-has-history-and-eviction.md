@@ -1,7 +1,7 @@
 # Task 002 — `hasHistory` in the agent list; idle timelines leave memory
 
 - **Sprint:** sprints/sprint-167-lazy-history
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/protocol, packages/server, packages/client (types)
 - **Priority:** P1

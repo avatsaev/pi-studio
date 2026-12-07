@@ -1,7 +1,7 @@
 # Task 006 — CLI: `run`, `send`, `attach` and `wait` on subscriptions
 
 - **Sprint:** sprints/sprint-166-agent-stream-subscriptions
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/cli
 - **Priority:** P1

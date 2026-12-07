@@ -1,0 +1,18 @@
+{
+  "type": "agent_stream_subscribe_response",
+  "direction": "server_to_client",
+  "description": "A subscription the daemon refused: nothing was registered. `error` is `not_found` (no such agent, or an archived one) or `too_many_subscriptions` (the session already holds 64). A refusal is an answer, never an rpc_error.",
+  "since": "0.0.141",
+  "stage": 1,
+  "requiresFeature": null,
+  "volatile": ["/message/requestId"],
+  "frame": {
+    "type": "session",
+    "message": {
+      "type": "agent_stream_subscribe_response",
+      "requestId": "req-1",
+      "ok": false,
+      "error": "not_found"
+    }
+  }
+}

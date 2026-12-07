@@ -332,8 +332,10 @@ again and never trusts the client's reading).
 - **`rpcName()` for new RPCs.** New handlers must use the dotted `domain.provider.operation.direction`
   convention. Legacy flat names are accepted via aliases but never generated.
 - **Not every RPC has a schema here.** `list_agents_request`/`list_agents_response` is a real,
-  actively-used daemon RPC (`agentId`/`status`/`title`/`cwd`/`labels`/`lastActivity`/`provider`/
-  `model`) that has never been given a Zod schema — both server (`daemon/bootstrap.ts`,
+  actively-used daemon RPC (`agentId`/`status`/`title`/`cwd`/`labels`/`lastActivity`/`hasHistory`/
+  `provider`/`model`; `hasHistory` — a prompt was accepted or the record has a persistence handle —
+  was added without a schema change, in the fixture `list_agents_response.json`, sprint 167) that
+  has never been given a Zod schema — both server (`daemon/bootstrap.ts`,
   `dev-bootstrap.ts`) and client (`use-session-restore.ts`) handle it as an untyped
   `Record<string, unknown>` with a local TS interface cast. Don't assume every wire message is
   covered by this package; grep the actual handler registration before assuming a schema exists.
@@ -373,6 +375,15 @@ the contract. **A fixture's shape is the contract for clients outside this repo*
   one `agent_update`. The `CHANGELOG.md` entry records the behaviour change that is breaking for a
   client that waited on the answer. `rpc_error`'s `code` is an open string (`unknown_message_type`,
   `handler_error`, `shutting_down`, `too_many_requests` today).
+- Agent stream subscriptions (`since` 0.0.141, **`formatVersion` 3**, no feature flag):
+  `agent_stream_subscribe_request` → `agent_stream_subscribe_response` (page), `.unchanged` and
+  `.refused` (flat messages; all three share one `type`, so the page fixture is the pair's
+  `response`), `agent_stream_unsubscribe_request` → `agent_stream_unsubscribe_response`;
+  `fetch_agent_timeline_response` gained `timelineId` and `hasOlder`. `hello.agentStreams.json` was
+  removed with the hello member (an `agent_stream` frame now reaches only subscribers). The
+  `CHANGELOG.md` entry also records the behaviour changes: batched text frames and a `final` frame
+  that may carry text. Layer B's scenario subscribes before it expects `agent_stream`; its capture
+  skips an empty subscribe page so the page fixture shows an item.
 - Binary frames (sprint-096, `since` 0.0.118): ten fixtures (`file_transfer.{begin,begin.download,chunk,end,error}`,
   `terminal.{output,input,resize,snapshot,restore}`; `begin.download` is the 0.0.119 `Begin` with
   `totalBytes`/`mtimeMs`/`offset`/`length`, a second fixture for the `Begin` opcode) in the **`binary/` subdirectory** with their own

@@ -70,6 +70,11 @@ export function variantKey(frame: WireFrame): string | undefined {
     }
     case "file_download_response":
       return m.ok === true ? type : "file_download_response.rejected";
+    case "agent_stream_subscribe_response":
+      if (m.ok !== true) return `${type}.refused`;
+      if (m.unchanged === true) return `${type}.unchanged`;
+      // The page fixture shows an item: an empty page (a draft's subscription) is not it.
+      return (m.items as unknown[]).length > 0 ? type : undefined;
     case "pong":
     case "daemon_status_response":
     case "daemon_status_subscribe_response":
@@ -83,6 +88,7 @@ export function variantKey(frame: WireFrame): string | undefined {
     case "create_agent_response":
     case "agent_prompt_response":
     case "agent_deleted":
+    case "agent_stream_unsubscribe_response":
     case "agent_timeline_reset":
     case "fetch_agent_timeline_response":
     case "agent_session_stats_response":
@@ -256,6 +262,18 @@ export async function runExternalFixtureScenario(
   await client.subscribeStream(agentId, 100);
   await sendAndSettle(agentId, "hello");
   await waitFor(isStream("turn_completed"));
+
+  // Subscription answers: a page with rows (a refresh of the live subscription), the same position
+  // again (`unchanged`), an unknown agent (refused), then unsubscribe and subscribe again so the
+  // steps below still receive the stream.
+  const page = await client.subscribeStream(agentId, 100);
+  await rpc("agent_stream_subscribe_request", {
+    agentId,
+    known: { timelineId: page.timelineId, seqEnd: page.seqEnd },
+  });
+  await rpc("agent_stream_subscribe_request", { agentId: "scenario-no-such-agent" });
+  await rpc("agent_stream_unsubscribe_request", { agentId });
+  await client.subscribeStream(agentId);
 
   // Tool call with partials, then the `#stream` kinds the normal turn never produces.
   await sendAndSettle(agentId, "#tool shell");

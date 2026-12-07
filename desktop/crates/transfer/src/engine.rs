@@ -21,7 +21,7 @@
 //! * **The queue.** At most [`Limits::max_transfers`](crate::Limits::max_transfers) (3) transfers are active; the rest
 //!   wait in order and start, first in first out, as one settles. There is no limit on the queue.
 //! * **The connection.** The connector is asked for a socket when the first transfer becomes active.
-//!   The engine says `hello`, requires the daemon's three features and keeps one connection for all
+//!   The engine says `hello`, requires the daemon's two features and keeps one connection for all
 //!   transfers. 30 s after nothing is active or queued it is closed with 1000; a transfer that starts
 //!   before that keeps it. A connection that cannot open fails every transfer that waits for it
 //!   or for its turn, with the connector's code (`unauthorized`, `unreachable`, …), `unsupported_daemon`

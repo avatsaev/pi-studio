@@ -445,7 +445,9 @@ session — `interrupt_agent` applies the same reconciliation as a second line o
 An agent that did nothing for the idle period (20 minutes by default, `agents.idleTimeoutMinutes`) loses its Pi
 process: nothing is broadcast and its status does not change, and its next prompt resumes it from the saved session
 file. Running, compacting, starting and dialog-waiting agents, and agents whose Pi process has child processes (an
-MCP server, an extension's helper), are never closed.
+MCP server, an extension's helper), are never closed. An agent's in-memory timeline that nobody watches (no stream
+subscriber, no live session) is dropped after 10 idle minutes and rebuilt from the session file on the next read;
+`list_agents_response` carries `hasHistory` so a client knows whether an agent has a conversation without fetching it.
 
 For a deeper subsystem reference, see [`AGENTS.md`](AGENTS.md) in this package and the specs under
 [`swe/`](../../swe/).

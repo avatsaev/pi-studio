@@ -44,6 +44,8 @@ interface FakeOptions {
   responses?: Record<string, unknown | ((msg: Record<string, unknown>) => unknown)>;
   /** Request types that should reply with an rpc_error instead of a response. */
   rpcErrors?: Record<string, { message: string; code?: string }>;
+  /** Agents whose stream subscription the daemon refuses with `not_found`. */
+  unknownAgents?: string[];
 }
 
 interface FakeDaemon {
@@ -91,6 +93,42 @@ function makeFake(options: FakeOptions = {}): FakeDaemon {
               JSON.stringify({
                 type: "session",
                 message: { type: "rpc_error", requestId, message: err.message, code: err.code },
+              }),
+            ),
+          );
+          return;
+        }
+        if (reqType === "agent_stream_subscribe_request") {
+          const agentId = msg.agentId as string;
+          const refused = options.unknownAgents?.includes(agentId) ?? false;
+          // The subscribe family answers with a flat message, not `{ payload }`.
+          const answer = refused
+            ? { ok: false, error: "not_found" }
+            : {
+                ok: true,
+                agentId,
+                timelineId: "t1",
+                items: [],
+                seqStart: 0,
+                seqEnd: null,
+                hasOlder: false,
+              };
+          queueMicrotask(() =>
+            transport.onMessage?.(
+              JSON.stringify({
+                type: "session",
+                message: { type: "agent_stream_subscribe_response", requestId, ...answer },
+              }),
+            ),
+          );
+          return;
+        }
+        if (reqType === "agent_stream_unsubscribe_request") {
+          queueMicrotask(() =>
+            transport.onMessage?.(
+              JSON.stringify({
+                type: "session",
+                message: { type: "agent_stream_unsubscribe_response", requestId, ok: true },
               }),
             ),
           );
@@ -326,6 +364,7 @@ describe("agent commands", () => {
     const fake = makeFake();
     const { client, ctx, out } = await connectedClient(fake.transport);
     const done = attachAgent(client, ctx, "a1", { untilTurnEnd: true });
+    await untilSubscribed(fake);
     fake.push({
       type: "agent_stream",
       agentId: "a1",
@@ -352,6 +391,7 @@ describe("agent commands", () => {
       const fake = makeFake();
       const { client, ctx, out } = await connectedClient(fake.transport);
       const done = attachAgent(client, ctx, "a1", { untilTurnEnd: true });
+      await untilSubscribed(fake);
       fake.push({ type: "agent_stream", agentId: "a1", event: { kind, error: "boom" } });
       expect(await done).toBe(expected);
       expect(out).toHaveLength(1);
@@ -363,6 +403,7 @@ describe("agent commands", () => {
       const fake = makeFake();
       const { client, ctx, out } = await connectedClient(fake.transport);
       const done = attachAgent(client, ctx, "a1", { untilTurnEnd: true, json });
+      await untilSubscribed(fake);
       const partial = {
         type: "agent_stream",
         agentId: "a1",
@@ -395,22 +436,65 @@ describe("agent commands", () => {
     const { client, ctx } = await connectedClient(fake.transport);
     const controller = new AbortController();
     const done = attachAgent(client, ctx, "a1", { signal: controller.signal });
+    await untilSubscribed(fake);
     controller.abort();
     expect(await done).toBe(0);
+    await vi.waitFor(() =>
+      expect(fake.requests.map((r) => r.type)).toContain("agent_stream_unsubscribe_request"),
+    );
+  });
+
+  it("attach subscribes for live rows only, and unsubscribes when the turn ends", async () => {
+    const fake = makeFake();
+    const { client, ctx } = await connectedClient(fake.transport);
+    const done = attachAgent(client, ctx, "a1", { untilTurnEnd: true });
+    await untilSubscribed(fake);
+    fake.push({ type: "agent_stream", agentId: "a1", event: { kind: "turn_completed" } });
+    await done;
+    const subscribe = fake.requests.find((r) => r.type === "agent_stream_subscribe_request");
+    expect(subscribe?.msg).toMatchObject({ agentId: "a1", limit: 0 });
+    await vi.waitFor(() =>
+      expect(
+        fake.requests.find((r) => r.type === "agent_stream_unsubscribe_request")?.msg,
+      ).toMatchObject({
+        agentId: "a1",
+      }),
+    );
+  });
+
+  it("attach to an unknown agent exits non-zero with one error line and prints no row", async () => {
+    const fake = makeFake({ unknownAgents: ["ghost"] });
+    const { client, ctx, out, err } = await connectedClient(fake.transport);
+    expect(await attachAgent(client, ctx, "ghost", { untilTurnEnd: true })).toBe(1);
+    expect(err).toEqual(["error: agent ghost not found"]);
+    expect(out).toEqual([]);
   });
 });
 
+/** Resolves once the daemon has answered the stream subscription (frames may follow). */
+async function untilSubscribed(fake: FakeDaemon): Promise<void> {
+  await vi.waitFor(() =>
+    expect(fake.requests.map((r) => r.type)).toContain("agent_stream_subscribe_request"),
+  );
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 // ─── run / send / wait follow the turn (sprint-152) ─────────────────────────────
 
-/** A daemon that accepts create/send for agent `a1` and reports it `running` when asked. */
+/**
+ * A daemon that accepts create/send for agent `a1`, reports it `running` when asked and holds
+ * `timeline` (projected items, oldest first) as its newest rows.
+ */
 function acceptingFake(
   listing: unknown = { agents: [{ agentId: "a1", status: "running" }] },
+  timeline: unknown[] = [],
 ): FakeDaemon {
   return makeFake({
     responses: {
       [AGENT_RPC.create]: { agentId: "a1" },
       [AGENT_RPC.send]: { agentId: "a1" },
       [AGENT_RPC.list]: listing,
+      [AGENT_RPC.timeline]: { items: timeline },
     },
   });
 }
@@ -420,11 +504,18 @@ const untilWaiting = (fake: FakeDaemon): Promise<void> =>
   vi.waitFor(() => expect(fake.requests.map((r) => r.type)).toContain(AGENT_RPC.list));
 
 const settle = (status: string) => ({ type: "agent_update", agentId: "a1", status });
-const failedRow = (error: string) => ({
-  type: "agent_stream",
-  agentId: "a1",
-  event: { kind: "turn_failed", error },
+const runningListing = { agents: [{ agentId: "a1", status: "running" }] };
+const row = (event: Record<string, unknown>, sourceSeq: number) => ({
+  kind: "other",
+  event,
+  sourceSeq,
 });
+/** The rows of a turn that failed with `error`. */
+const failedTurn = (error: string): unknown[] => [
+  row({ kind: "user_message", text: "go" }, 1),
+  row({ kind: "turn_started" }, 2),
+  row({ kind: "turn_failed", error }, 3),
+];
 
 describe("run, send and wait follow the turn", () => {
   it("run prints the id before the turn ends and exits 0 after it", async () => {
@@ -441,15 +532,64 @@ describe("run, send and wait follow the turn", () => {
   });
 
   it("a failed turn exits non-zero with the turn_failed reason on stderr", async () => {
-    const fake = acceptingFake();
+    const fake = acceptingFake(runningListing, failedTurn("provider exploded"));
     const { client, ctx, out, err } = await connectedClient(fake.transport);
     const done = runAgent(client, ctx, "go", {});
     await untilWaiting(fake);
-    fake.push(failedRow("provider exploded"));
     fake.push(settle("error"));
     expect(await done).toBe(1);
     expect(out).toEqual(["a1"]);
     expect(err).toEqual(["error: provider exploded"]);
+  });
+
+  it("a turn that failed before the connection could see it still names the reason", async () => {
+    // The agent is already in `error` when the wait starts: no frame was ever seen on this connection.
+    const fake = acceptingFake(
+      { agents: [{ agentId: "a1", status: "error" }] },
+      failedTurn("no key"),
+    );
+    const { client, ctx, err } = await connectedClient(fake.transport);
+    expect(await runAgent(client, ctx, "go", {})).toBe(1);
+    expect(err).toEqual(["error: no key"]);
+    const fetch = fake.requests.find((r) => r.type === AGENT_RPC.timeline);
+    expect(fetch?.msg).toMatchObject({ agentId: "a1", direction: "before" });
+  });
+
+  it("the reason is read from the newest turn: an older turn's failure is not blamed", async () => {
+    const stale = [
+      ...failedTurn("old failure"),
+      row({ kind: "user_message", text: "again" }, 4),
+      row({ kind: "turn_started" }, 5),
+    ];
+    const fake = acceptingFake({ agents: [{ agentId: "a1", status: "error" }] }, stale);
+    const { client, ctx, err } = await connectedClient(fake.transport);
+    expect(await waitAgent(client, ctx, "a1", {})).toBe(1);
+    expect(err).toEqual(["error: agent a1 ended with status error"]);
+  });
+
+  it("the reason is found inside a grouped timeline item and the newest failure wins", async () => {
+    const grouped = [
+      row({ kind: "turn_failed", error: "first" }, 3),
+      { kind: "assistant", events: [{ kind: "assistant_message", text: "x" }] },
+      {
+        kind: "other",
+        events: [
+          { kind: "turn_failed", error: "second" },
+          { kind: "turn_failed", error: "third" },
+        ],
+      },
+    ];
+    const fake = acceptingFake({ agents: [{ agentId: "a1", status: "error" }] }, grouped);
+    const { client, ctx, err } = await connectedClient(fake.transport);
+    expect(await waitAgent(client, ctx, "a1", {})).toBe(1);
+    expect(err).toEqual(["error: third"]);
+  });
+
+  it("a settled idle turn never reads the timeline", async () => {
+    const fake = acceptingFake({ agents: [{ agentId: "a1", status: "idle" }] });
+    const { client, ctx } = await connectedClient(fake.transport);
+    expect(await waitAgent(client, ctx, "a1", {})).toBe(0);
+    expect(fake.requests.map((r) => r.type)).not.toContain(AGENT_RPC.timeline);
   });
 
   it("an error with no turn_failed row still says so on stderr", async () => {
@@ -465,9 +605,9 @@ describe("run, send and wait follow the turn", () => {
   it("run --json prints exactly one line at the end: idle, then a failure", async () => {
     for (const [events, expected] of [
       [[settle("idle")], { agentId: "a1", status: "idle" }],
-      [[failedRow("boom"), settle("error")], { agentId: "a1", status: "error", error: "boom" }],
+      [[settle("error")], { agentId: "a1", status: "error", error: "boom" }],
     ] as const) {
-      const fake = acceptingFake();
+      const fake = acceptingFake(runningListing, failedTurn("boom"));
       const { client, ctx, out } = await connectedClient(fake.transport);
       const done = runAgent(client, ctx, "go", { json: true });
       await untilWaiting(fake);
@@ -528,11 +668,10 @@ describe("run, send and wait follow the turn", () => {
     fake.push(settle("idle"));
     expect(await done).toBe(0);
 
-    const failing = acceptingFake();
+    const failing = acceptingFake(runningListing, failedTurn("no key"));
     const second = await connectedClient(failing.transport);
     const failed = sendAgent(second.client, second.ctx, "a1", "more", { json: true });
     await untilWaiting(failing);
-    failing.push(failedRow("no key"));
     failing.push(settle("error"));
     expect(await failed).toBe(1);
     expect(JSON.parse(second.out[0]!)).toEqual({ agentId: "a1", status: "error", error: "no key" });

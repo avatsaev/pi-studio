@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
+import type { Logger } from "../logging/logger.js";
 import { AgentManager } from "./agent-manager.js";
 import type { AgentClient } from "./provider-contract.js";
 import type { AgentRecord } from "../persistence/entity-schemas.js";
@@ -71,7 +72,7 @@ describe("fetch_agent_timeline_request — restart hydration fallback", () => {
       },
       listModels: () => Promise.resolve([]),
       isAvailable: () => true,
-      hydrateTimeline: () => rows,
+      hydrateTimeline: () => Promise.resolve(rows),
     };
 
     const record: AgentRecord = {
@@ -107,7 +108,7 @@ describe("fetch_agent_timeline_request — restart hydration fallback", () => {
       ...client,
       hydrateTimeline: () => {
         hydrateCalls++;
-        return rows;
+        return Promise.resolve(rows);
       },
     };
     const registry2 = new HandlerRegistry();
@@ -144,6 +145,55 @@ describe("fetch_agent_timeline_request — restart hydration fallback", () => {
     expect(resp.items).toEqual([]);
     expect(resp.hasNewer).toBe(false);
     expect(resp.hasOlder).toBe(false);
+  });
+});
+
+describe("fetch_agent_timeline_request — a history read that fails", () => {
+  it("answers an empty page, logs it, leaves no store, and reads again on the next fetch", async () => {
+    const rows: TimelineRow[] = [
+      { epoch: 1, seq: 0, seqEnd: 0, timestamp: NOW, event: { kind: "user_message", text: "hi" } },
+    ];
+    const reads: (() => Promise<TimelineRow[]>)[] = [
+      () => Promise.reject(new Error("the session file worker exited (code 1)")),
+      () => Promise.resolve(rows),
+    ];
+    const client = {
+      provider: "pi",
+      hydrateTimeline: () => reads.shift()!(),
+    } as unknown as AgentClient;
+    const record: AgentRecord = {
+      id: "agent-4",
+      provider: "pi",
+      cwd: "/work",
+      createdAt: NOW,
+      updatedAt: NOW,
+      labels: {},
+      lastStatus: "idle",
+      persistence: { provider: "pi", sessionId: "s1", nativeHandle: "/fake/session.jsonl" },
+    };
+    const manager = await makeRestartedAgentManager(record);
+    const warn = vi.fn();
+    const registry = new HandlerRegistry();
+    registerTimelineHandler(registry, {
+      manager,
+      resolveClient: () => client,
+      logger: { warn } as unknown as Logger,
+    });
+    const handler = registry.get("fetch_agent_timeline_request")!;
+
+    const failed = (await handler(fakeCtx("agent-4"))) as Record<string, unknown>;
+    expect(failed.items).toEqual([]);
+    expect(manager.timelines.get("agent-4")).toBeUndefined();
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        agentId: "agent-4",
+        err: "the session file worker exited (code 1)",
+      }),
+      expect.any(String),
+    );
+
+    const retried = (await handler(fakeCtx("agent-4"))) as { items: unknown[] };
+    expect(retried.items).toHaveLength(1);
   });
 });
 

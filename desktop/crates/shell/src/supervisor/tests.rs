@@ -17,7 +17,7 @@ use crate::{Services, process};
 const SCRIPT: &str = include_str!("../../tests/fixtures/fake-pi-studio.sh");
 
 /// The version the fake installer's archive holds, and the pin it states.
-const PIN: &str = "0.0.137";
+const PIN: &str = "0.0.141";
 
 struct Fixture {
     dir: tempfile::TempDir,
@@ -458,7 +458,7 @@ fn a_newer_binary_is_kept() {
     let f = fixture();
     place(f.dir.path());
     let installer = Arc::new(f.installer());
-    let sup = f.with_installer(&installer, "0.0.140");
+    let sup = f.with_installer(&installer, "0.0.145");
     assert_eq!(sup.carry_out(LocalRequest::Start, false), running());
     // Neither the folder nor a download was asked about: only the tidy after the start that reached running.
     assert_eq!(installer.calls(), ["tidy"]);
@@ -540,15 +540,15 @@ fn a_running_daemon_below_the_minimum_is_outdated() {
     let f = fixture();
     place(f.dir.path());
     f.daemon_is_up();
-    let sup = |reported: &'static str| Supervisor::with_env(services_reporting(reported), Limits::default(), f.env("", "0.0.140", &[]));
-    assert_eq!(sup("0.0.136").carry_out(LocalRequest::Probe, false), LocalState::Outdated { version: "0.0.136".into() });
-    assert_eq!(sup("0.0.136").carry_out(LocalRequest::Start, false), LocalState::Outdated { version: "0.0.136".into() });
-    assert_eq!(sup("0.0.137").carry_out(LocalRequest::Probe, false), running());
+    let sup = |reported: &'static str| Supervisor::with_env(services_reporting(reported), Limits::default(), f.env("", "0.0.145", &[]));
+    assert_eq!(sup("0.0.140").carry_out(LocalRequest::Probe, false), LocalState::Outdated { version: "0.0.140".into() });
+    assert_eq!(sup("0.0.140").carry_out(LocalRequest::Start, false), LocalState::Outdated { version: "0.0.140".into() });
+    assert_eq!(sup("0.0.141").carry_out(LocalRequest::Probe, false), running());
     assert_eq!(sup("not a version").carry_out(LocalRequest::Probe, false), running());
     // No hook, no answer: not turned away.
     assert_eq!(f.ok().carry_out(LocalRequest::Probe, false), running());
     let unreadable = Services { daemon_version: Some(Arc::new(|_: &str, _: u16| None)), ..process::native_services() };
-    assert_eq!(Supervisor::with_env(unreadable, Limits::default(), f.env("", "0.0.140", &[])).carry_out(LocalRequest::Probe, false), running());
+    assert_eq!(Supervisor::with_env(unreadable, Limits::default(), f.env("", "0.0.145", &[])).carry_out(LocalRequest::Probe, false), running());
 }
 
 /// An outdated daemon until it has been started again: the hook reads what the fake daemon's start log says.
@@ -603,7 +603,7 @@ fn update_is_refused_for_a_binary_at_or_above_the_pin_and_a_daemon_that_is_not_o
     place(f.dir.path());
     let installer = Arc::new(f.installer());
     // Newer than the pin, daemon stopped: the state is what is there; nothing is installed or started.
-    assert_eq!(f.with_installer(&installer, "0.0.140").carry_out(LocalRequest::Update, false), LocalState::Stopped);
+    assert_eq!(f.with_installer(&installer, "0.0.145").carry_out(LocalRequest::Update, false), LocalState::Stopped);
     // The pin's own version, daemon running and not outdated: not stopped either.
     f.daemon_is_up();
     assert_eq!(f.with_installer(&installer, PIN).carry_out(LocalRequest::Update, false), running());
@@ -627,7 +627,7 @@ fn tidy_follows_only_a_start_that_reached_running() {
     let installer = Arc::new(f.installer());
     let sup = |mode: &str| {
         let services = Services { installer: Some(installer.clone()), ..process::native_services() };
-        Supervisor::with_env(services, Limits::default(), f.env(mode, "0.0.140", &[]))
+        Supervisor::with_env(services, Limits::default(), f.env(mode, "0.0.145", &[]))
     };
     assert_eq!(sup("not_healthy").carry_out(LocalRequest::Start, false), failed(FailReason::NotHealthy));
     assert_eq!(sup("").carry_out(LocalRequest::Probe, false), LocalState::Stopped);

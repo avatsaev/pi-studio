@@ -145,3 +145,46 @@ for an older daemon must change:
 (a session may have 64 requests in flight; the 65th is refused and nothing ran). `code` is an open
 string, so a client that already treats a code it does not know as a generic failure needs no
 change. No leaf changed, no migration.
+
+## formatVersion 3 — 2026-12-07
+
+Breaking (pi-studio 0.0.141, no feature flag): an agent's `agent_stream` frames go only to the
+sessions that subscribed to the agent. Decided with the project owner
+(`swe/features/daemon-performance.md` Part B); no compatibility release.
+
+- `hello.agentStreams.json` is **removed**: `hello.agentStreams` (`"all"`/`"none"`), the
+  `server_info.features.agentStreamsMode` flag and the `agentStreams` member of a `daemon_status`
+  client entry are gone. Every connection now starts with `"none"`: it receives no `agent_stream`
+  frame until it subscribes. A client that sent `agentStreams: "none"` needs no change (a field the
+  daemon does not know is ignored); one that relied on the default `"all"` must subscribe.
+- New files (`requiresFeature: null`): `agent_stream_subscribe_request.json`
+  (`agentId`, `limit?` 0–500, `known?: {timelineId, seqEnd}`) answered by
+  `agent_stream_subscribe_response.json` (a page: `ok: true`, `timelineId`, `items` oldest first,
+  `seqStart`, `seqEnd` (`null` for an empty timeline), `hasOlder`),
+  `agent_stream_subscribe_response.unchanged.json` (`known` matched: no `items`) and
+  `agent_stream_subscribe_response.refused.json` (`ok: false`, `error` `not_found` or
+  `too_many_subscriptions`: an answer, never an `rpc_error`); `agent_stream_unsubscribe_request.json`
+  answered by `agent_stream_unsubscribe_response.json`. These are flat messages (no `payload`).
+  Migration: send `agent_stream_subscribe_request` for each agent whose stream you show; frames of
+  the agent that follow the answer have a `seq` above its `seqEnd`; subscribe again with the
+  remembered `known` after reconnecting (a new session starts with no subscription) and without
+  `known` after `agent_timeline_reset`.
+- `fetch_agent_timeline_response.json` gains required `timelineId` (`""` when the agent has no
+  timeline) and `hasOlder`. Migration: none for a reader that ignores unknown fields.
+
+Behaviour changes in the same release (no fixture leaf changed for them):
+
+- `agent_stream` frames reach only subscribers of the agent; `agent_update`, `agent_ui_*`,
+  `agent_timeline_reset` and the other broadcasts are unchanged.
+- Consecutive `assistant_message` text chunks of one message (and consecutive `reasoning` chunks)
+  are batched for up to 40 ms into one frame with the joined text; a frame for the same row still
+  arrives in order with a higher `seq`.
+- An `assistant_message` with `final: true` may now carry `text` (the last held chunks) instead of
+  being an empty close marker; a client must append its text before treating the message as closed.
+
+## Additive — 2026-12-07 (formatVersion stays 3)
+
+`list_agents_response.json` (pi-studio 0.0.141): each agent entry gains `hasHistory` (boolean): `true`
+when a prompt was accepted for the agent (the record's `lastUserMessageAt`) or the record has a
+persistence handle, `false` for a draft that never ran. A client no longer needs to fetch an
+agent's timeline to know whether it has a conversation. No leaf removed or retyped, no migration.

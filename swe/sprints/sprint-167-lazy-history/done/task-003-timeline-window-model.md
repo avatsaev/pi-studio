@@ -1,7 +1,7 @@
 # Task 003 — Workbench: a session's timeline is a window, in pure TypeScript
 
 - **Sprint:** sprints/sprint-167-lazy-history
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/workbench (timeline, session store)
 - **Priority:** P1

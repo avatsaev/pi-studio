@@ -91,7 +91,7 @@ fn protocol_error(result: Result<impl std::fmt::Debug, Error>) {
 
 #[test]
 fn hello_equals_its_fixture_without_capabilities() {
-    let fixture = fixture("hello.agentStreams");
+    let fixture = fixture("hello.platform");
     let text = outbound::hello("client-2", &text_at(&fixture, "/frame/appVersion"));
     assert_matches_fixture(&text, &fixture, &["capabilities"]);
     assert!(at(&fixture, "/frame/capabilities").is_object(), "the fixture's capabilities are what the engine leaves out");
@@ -189,27 +189,24 @@ fn reply(fixture: &Value) -> Reply {
 }
 
 #[test]
-fn server_info_reads_the_three_flags_and_a_missing_flag_is_false() {
+fn server_info_reads_the_two_flags_and_a_missing_flag_is_false() {
     let fixture = fixture("status.server_info");
-    assert_eq!(parse(&fixture), Inbound::ServerInfo(ServerInfo { file_download_ranges: false, file_transfer_ack: false, agent_streams_mode: false }));
+    assert_eq!(parse(&fixture), Inbound::ServerInfo(ServerInfo { file_download_ranges: false, file_transfer_ack: false }));
 
     let mut frame = fixture["frame"].clone();
-    for flag in ["fileDownloadRanges", "fileTransferAck", "agentStreamsMode"] {
+    for flag in ["fileDownloadRanges", "fileTransferAck"] {
         frame["payload"]["features"][flag] = json!(true);
     }
     let Ok(Inbound::ServerInfo(info)) = Inbound::parse(&frame.to_string()) else { panic!("server_info") };
-    assert_eq!(info, ServerInfo { file_download_ranges: true, file_transfer_ack: true, agent_streams_mode: true });
+    assert_eq!(info, ServerInfo { file_download_ranges: true, file_transfer_ack: true });
     assert_eq!(info.require_features(), Ok(()));
 }
 
 #[test]
 fn a_daemon_without_a_feature_is_unsupported_and_the_error_names_it() {
-    let all = ServerInfo { file_download_ranges: true, file_transfer_ack: true, agent_streams_mode: true };
-    let cases = [
-        (ServerInfo { file_download_ranges: false, ..all }, "fileDownloadRanges"),
-        (ServerInfo { file_transfer_ack: false, ..all }, "fileTransferAck"),
-        (ServerInfo { agent_streams_mode: false, ..all }, "agentStreamsMode"),
-    ];
+    let all = ServerInfo { file_download_ranges: true, file_transfer_ack: true };
+    let cases =
+        [(ServerInfo { file_download_ranges: false, ..all }, "fileDownloadRanges"), (ServerInfo { file_transfer_ack: false, ..all }, "fileTransferAck")];
     for (info, missing) in cases {
         assert_eq!(info.require_features(), Err(Error::UnsupportedDaemon { missing }));
     }
@@ -227,7 +224,7 @@ fn the_features_of_a_server_info_are_an_object_or_absent() {
         let frame = json!({"type": "status", "payload": {"status": "server_info", "features": features}});
         protocol_error(Inbound::parse(&frame.to_string()));
     }
-    let none = Inbound::ServerInfo(ServerInfo { file_download_ranges: false, file_transfer_ack: false, agent_streams_mode: false });
+    let none = Inbound::ServerInfo(ServerInfo { file_download_ranges: false, file_transfer_ack: false });
     for payload in [json!({"status": "server_info"}), json!({"status": "server_info", "features": null})] {
         let frame = json!({"type": "status", "payload": payload});
         assert_eq!(Inbound::parse(&frame.to_string()), Ok(none.clone()));

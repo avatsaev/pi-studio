@@ -130,18 +130,16 @@ async fn the_hello_the_stand_in_reads_is_the_one_the_engine_sends() {
     assert_eq!(hellos[0]["clientId"], "client-1");
     assert_eq!(hellos[0]["clientType"], "browser");
     assert_eq!(hellos[0]["platform"], "desktop");
-    assert_eq!(hellos[0]["agentStreams"], "none");
     assert_eq!(hellos[0]["protocolVersion"], 1);
     assert_eq!(hellos[0]["appVersion"], "pistudiodesktop/test");
     assert!(hellos[0].get("capabilities").is_none());
 }
 
 #[tokio::test]
-async fn a_stand_in_without_one_of_the_three_flags_is_unsupported_and_the_connection_is_closed() {
+async fn a_stand_in_without_one_of_the_two_flags_is_unsupported_and_the_connection_is_closed() {
     for (missing, features) in [
         ("fileDownloadRanges", Features { file_download_ranges: false, ..Features::default() }),
         ("fileTransferAck", Features { file_transfer_ack: false, ..Features::default() }),
-        ("agentStreamsMode", Features { agent_streams_mode: false, ..Features::default() }),
     ] {
         let daemon = StandInDaemon::start_with(Config { features, ..Config::default() }).await.unwrap();
         assert_eq!(open(&daemon, Limits::default()).await.unwrap_err(), Error::UnsupportedDaemon { missing });

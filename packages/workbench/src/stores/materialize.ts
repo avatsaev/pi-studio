@@ -141,7 +141,8 @@ export function ensureMaterialized(client: PiStudioClient, sessionId: string): P
  * leaving an empty persisted record behind forever. A record that's never closed persists
  * indefinitely by design (`use-session-restore.ts` hydrates every known agent unconditionally,
  * including an untouched draft) — this is the ONLY path that removes one short of an explicit
- * delete. A chat with any timeline row is kept (closing the tab keeps the session, as before).
+ * delete. A chat with any timeline row is kept (closing the tab keeps the session, as before),
+ * and so is one whose conversation exists but is not loaded (`hasHistory`).
  * Returns whether the session was removed, purely for tests — callers (`tab-store.ts`
  * `closeTab`) treat this as fire-and-forget. */
 export async function discardIfEmpty(
@@ -150,7 +151,9 @@ export async function discardIfEmpty(
 ): Promise<boolean> {
   const entry = useSessionStore.getState().sessions[sessionId];
   if (!entry) return false;
-  if (entry.userMessageCount > 0 || entry.timeline.rows.length > 0) return false;
+  // A conversation that is not loaded here is not an empty one: only `hasHistory` knows.
+  if (entry.hasHistory && !entry.timeline.loaded) return false;
+  if (entry.timeline.rows.length > 0) return false;
 
   // An eager materialize (`tab-store.ts` `openNewChat`) may still be in flight — await it so the
   // `agentId` it is about to bind isn't leaked (created, then never deleted because `entry`

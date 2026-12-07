@@ -20,13 +20,14 @@ import { registerAgentUiHandlers } from "../agent/agent-ui/agent-ui-rpc.js";
 import { AgentUiService } from "../agent/agent-ui/agent-ui-service.js";
 import { registerAgentTodosHandlers } from "../agent/agent-todos/agent-todos-rpc.js";
 import { AgentTodosService } from "../agent/agent-todos/agent-todos-service.js";
-import { AgentManager } from "../agent/agent-manager.js";
+import { AgentManager, hasHistory } from "../agent/agent-manager.js";
 import { AgentService } from "../agent/agent-service.js";
 import { registerAgentStreamHandlers } from "../agent/agent-stream-rpc.js";
 import { AgentStreamSubscriptions } from "../agent/agent-stream-subscriptions.js";
 import { deterministicFallback } from "../agent/structured-generation.js";
 import { SessionOperationsService } from "../agent/session-operations.js";
 import { SlashCommandOperationsService } from "../agent/slash-command-operations.js";
+import { startTimelineSweep } from "../agent/timeline-eviction-sweep.js";
 import { registerTimelineHandler } from "../agent/timeline-rpc.js";
 import { createMockClient } from "../agent/providers/mock/mock-provider.js";
 import { ProviderRegistry } from "../agent/provider-registry.js";
@@ -174,6 +175,10 @@ export function startDevDaemon(opts: DevBootstrapOptions): DevBootstrapHandle {
   const subscriptions = new SessionSubscriptions();
   const streamSubscriptions = new AgentStreamSubscriptions(subscriptions);
 
+  // Idle timelines leave memory as in production (features/daemon-performance.md § C3). The mock's
+  // sessions stay attached, so in practice only an agent whose session was closed is concerned.
+  const timelineSweep = startTimelineSweep({ manager, streams: streamSubscriptions, logger });
+
   // ── Provider resolution: mock only in dev ───────────────────────────────────
   const mockClient = createMockClient({ turnDelayMs: opts.mockTurnDelayMs });
   const resolveClient = (_provider: string): AgentClient => mockClient;
@@ -225,7 +230,7 @@ export function startDevDaemon(opts: DevBootstrapOptions): DevBootstrapHandle {
   });
   slashCommandOps.registerHandlers(registry, getActiveSessions);
 
-  registerTimelineHandler(registry, { manager, resolveClient });
+  registerTimelineHandler(registry, { manager, resolveClient, logger });
   registerAgentStreamHandlers(registry, { manager, resolveClient, streams: streamSubscriptions });
 
   registerAgentUiHandlers(registry, { service: agentUiService, logger });
@@ -298,6 +303,7 @@ export function startDevDaemon(opts: DevBootstrapOptions): DevBootstrapHandle {
       cwd: m.record.cwd,
       labels: m.record.labels ?? {},
       lastActivity: new Date(m.record.updatedAt).getTime(),
+      hasHistory: hasHistory(m.record),
       provider: m.record.provider,
       model: m.session?.getRuntimeInfo().model ?? m.record.config?.model,
       modelProvider: m.record.config?.modelProvider,
@@ -521,6 +527,7 @@ export function startDevDaemon(opts: DevBootstrapOptions): DevBootstrapHandle {
               registry.stopAccepting();
               wsHandle.stopAccepting();
               updateService.close();
+              timelineSweep.stop();
             },
           },
           { name: "agents", run: () => manager.closeAll() },

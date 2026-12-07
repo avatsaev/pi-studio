@@ -267,7 +267,7 @@ pub async fn scripted_with(limits: Limits, room: usize) -> (Arc<Connection>, Dae
     let (client, mut ws) = pair(&limits, room).await;
     let hello_and_status = async {
         let _hello = ws.next().await;
-        let status = json!({ "type": "status", "payload": { "status": "server_info", "features": { "fileDownloadRanges": true, "fileTransferAck": true, "agentStreamsMode": true } } });
+        let status = json!({ "type": "status", "payload": { "status": "server_info", "features": { "fileDownloadRanges": true, "fileTransferAck": true } } });
         ws.send(Message::text(status.to_string())).await.expect("the pipe takes the status");
     };
     let (opened, ()) = tokio::join!(Connection::open(DaemonSocket::new(client), &APP, limits), hello_and_status);

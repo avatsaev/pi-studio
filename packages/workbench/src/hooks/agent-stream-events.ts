@@ -27,6 +27,8 @@ export interface ApplyAgentStreamEventArgs {
   event: AgentStreamEvent;
   /** Daemon-owned timestamp of this event's timeline row, forwarded from the SDK's stream meta. */
   timestamp?: string;
+  /** The event's timeline sequence number (absent for an event the daemon does not record). */
+  seq?: number;
   client: PiStudioClient;
   queryClient: QueryClient;
 }
@@ -35,11 +37,12 @@ export function applyAgentStreamEvent({
   sessionId,
   event,
   timestamp,
+  seq,
   client,
   queryClient,
 }: ApplyAgentStreamEventArgs): void {
   const sessionStore = useSessionStore.getState();
-  sessionStore.applyStreamEvent(sessionId, event, timestamp);
+  sessionStore.applyStreamEvent(sessionId, event, { seq, timestamp });
   sessionStore.applyStatusSignal(sessionId, { source: "stream", event });
   switch (event.kind) {
     case "compaction":

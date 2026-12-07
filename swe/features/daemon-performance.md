@@ -268,10 +268,10 @@ unsubscribe of the agent's last local subscriber: agent_stream_unsubscribe_reque
 A frame that arrives before the answer cannot exist (the daemon registers at the answer). A frame whose
 `seq` is not above the remembered `seqEnd` is dropped.
 
-B8. CLI. `attach` subscribes and prints live rows. `run` subscribes after the create answer with a
-snapshot and prints the turn from its first row. `send` subscribes before it sends. The reason of a
-failed turn is read from the timeline's newest rows when the turn settles in `error`, not from frames
-seen on the connection.
+B8. CLI. `attach` subscribes (live rows only, `limit` 0) and prints them; a refusal is a non-zero exit.
+`run`, `send` and `wait` subscribe to nothing: they print the agent id (sprint-152 contract) and follow
+`agent_update`. The reason of a failed turn is read from the timeline's newest rows (back to the turn's
+own start) when the turn settles in `error`, not from frames seen on the connection.
 
 B9. Desktop transfer connection (`desktop/crates/transfer`). Its `hello` no longer carries `agentStreams`
 and it no longer requires `agentStreamsMode`: a connection that never subscribes receives no stream.
