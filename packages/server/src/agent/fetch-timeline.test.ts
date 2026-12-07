@@ -5,6 +5,7 @@ import { AgentManager } from "./agent-manager.js";
 import { AgentService } from "./agent-service.js";
 import { MockAgentClient } from "./providers/mock/mock-provider.js";
 import { registerTimelineHandler } from "./timeline-rpc.js";
+import { noStreams } from "../test-support/stream-sink.js";
 import { HandlerRegistry } from "../ws/router.js";
 
 const NOW = "2026-06-11T12:00:00.000Z";
@@ -23,6 +24,7 @@ async function setupAgentWithTurns(
     manager,
     resolveClient: () => client,
     broadcast: () => {},
+    streams: noStreams(),
     now: () => NOW,
   });
   const registry = new HandlerRegistry();

@@ -219,6 +219,7 @@ async function liveAgent(): Promise<string> {
     const m = messageOf(f);
     return m.type === "agent_update" && m.agentId === agentId && m.status === "idle";
   });
+  await client.subscribeStream(agentId);
   return agentId;
 }
 
@@ -379,12 +380,16 @@ function streamFramesOf(agentId: string, from: number): number[] {
 
 /**
  * Sends the request fixture `file` (volatile ids filled from `live`) and checks the contract the
- * answer fixtures describe: the answer arrives before the first `agent_stream` frame of the
- * turn, and the turn then ends in exactly one `agent_update` of `idle` or `error`.
+ * answer fixtures describe: the answer arrives before the turn's end, and the turn then ends in
+ * exactly one `agent_update` of `idle` or `error`. With `watched` (a send to an agent the
+ * connection subscribed to) the answer also precedes the first `agent_stream` frame of the turn.
+ * A create has no agent id to subscribe to beforehand, so its connection receives no stream frame
+ * until it subscribes: the snapshot it then gets holds the whole turn.
  */
 async function expectAnsweredBeforeTurn(
   file: string,
   live: Record<string, unknown>,
+  watched: boolean,
 ): Promise<void> {
   const entry = manifest.messages.find((e) => e.file === file);
   const fixture = loadFixture(file);
@@ -405,23 +410,34 @@ async function expectAnsweredBeforeTurn(
     );
   };
   await client.waitFor(settled);
-
-  const answeredAt = client.frames.indexOf(reply);
-  const streamAt = streamFramesOf(agentId, from);
-  expect(streamAt.length, "the turn sent agent_stream frames").toBeGreaterThan(0);
-  expect(Math.min(...streamAt), "the first agent_stream frame follows the answer").toBeGreaterThan(
-    answeredAt,
-  );
   expect(client.frames.filter(settled), "one settling agent_update").toHaveLength(1);
+
+  const streamAt = streamFramesOf(agentId, from);
+  if (watched) {
+    const answeredAt = client.frames.indexOf(reply);
+    expect(streamAt.length, "the turn sent agent_stream frames").toBeGreaterThan(0);
+    expect(
+      Math.min(...streamAt),
+      "the first agent_stream frame follows the answer",
+    ).toBeGreaterThan(answeredAt);
+    return;
+  }
+  expect(streamAt, "an unsubscribed connection receives no agent_stream frame").toEqual([]);
+  const snapshot = await client.subscribeStream(agentId, 100);
+  const items = snapshot.items as Array<{ kind: string; event?: { kind: string } }>;
+  const kinds = items.map((item) => item.event?.kind ?? item.kind);
+  expect(kinds, "the snapshot holds the whole turn").toEqual(
+    expect.arrayContaining(["user_message", "turn_completed"]),
+  );
 }
 
 describe("create and send answer at acceptance", () => {
-  it("create_agent_request answers before the turn's first agent_stream frame", async () => {
-    await expectAnsweredBeforeTurn("create_agent_request.json", {});
+  it("create_agent_request answers before the turn ends, and streams to no one until subscribed", async () => {
+    await expectAnsweredBeforeTurn("create_agent_request.json", {}, false);
   });
 
   it("send_agent_prompt answers before the turn's first agent_stream frame", async () => {
-    await expectAnsweredBeforeTurn("send_agent_prompt.json", { agentId: await liveAgent() });
+    await expectAnsweredBeforeTurn("send_agent_prompt.json", { agentId: await liveAgent() }, true);
   });
 });
 

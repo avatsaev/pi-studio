@@ -96,6 +96,9 @@ describe("fetch_agent_timeline_request — restart hydration fallback", () => {
     expect(Array.isArray(resp.items)).toBe(true);
     expect((resp.items as unknown[]).length).toBeGreaterThan(0);
     expect(resp.hasNewer).toBe(false);
+    expect(resp.hasOlder).toBe(false);
+    expect(resp.timelineId).toBe(manager.timelines.get("agent-1")?.id);
+    expect(resp.timelineId).not.toBe("");
 
     // A second fetch must NOT re-invoke hydrateTimeline — the rows are seeded once into the
     // in-memory store, matching a live agent's behavior for all subsequent pages.
@@ -140,6 +143,7 @@ describe("fetch_agent_timeline_request — restart hydration fallback", () => {
     const resp = (await handler(fakeCtx("agent-2"))) as Record<string, unknown>;
     expect(resp.items).toEqual([]);
     expect(resp.hasNewer).toBe(false);
+    expect(resp.hasOlder).toBe(false);
   });
 });
 

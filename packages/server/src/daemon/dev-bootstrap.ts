@@ -22,6 +22,8 @@ import { registerAgentTodosHandlers } from "../agent/agent-todos/agent-todos-rpc
 import { AgentTodosService } from "../agent/agent-todos/agent-todos-service.js";
 import { AgentManager } from "../agent/agent-manager.js";
 import { AgentService } from "../agent/agent-service.js";
+import { registerAgentStreamHandlers } from "../agent/agent-stream-rpc.js";
+import { AgentStreamSubscriptions } from "../agent/agent-stream-subscriptions.js";
 import { deterministicFallback } from "../agent/structured-generation.js";
 import { SessionOperationsService } from "../agent/session-operations.js";
 import { SlashCommandOperationsService } from "../agent/slash-command-operations.js";
@@ -167,6 +169,11 @@ export function startDevDaemon(opts: DevBootstrapOptions): DevBootstrapHandle {
     logger,
   });
 
+  // Per-session push subscriptions (terminals and the `agent_stream` subscriptions), released
+  // when a session closes (`onSessionClose`).
+  const subscriptions = new SessionSubscriptions();
+  const streamSubscriptions = new AgentStreamSubscriptions(subscriptions);
+
   // ── Provider resolution: mock only in dev ───────────────────────────────────
   const mockClient = createMockClient({ turnDelayMs: opts.mockTurnDelayMs });
   const resolveClient = (_provider: string): AgentClient => mockClient;
@@ -177,6 +184,7 @@ export function startDevDaemon(opts: DevBootstrapOptions): DevBootstrapHandle {
   manager.subscribe((event) => {
     if (event.type === "agent_archived" || event.type === "agent_deleted") {
       broadcast(getActiveSessions(), { type: "session", message: event });
+      streamSubscriptions.dropAgent(event.agentId);
       agentUiService.sweep(event.agentId, "aborted");
       agentTodosService.sweep(event.agentId);
     }
@@ -192,6 +200,7 @@ export function startDevDaemon(opts: DevBootstrapOptions): DevBootstrapHandle {
     manager,
     resolveClient,
     broadcast,
+    streams: streamSubscriptions,
     logger,
     generateAgentTitle: async ({ prompt }) => deterministicFallback("agent_title", { prompt }),
   });
@@ -202,6 +211,7 @@ export function startDevDaemon(opts: DevBootstrapOptions): DevBootstrapHandle {
     resolveClient,
     service: agentService,
     broadcast,
+    streams: streamSubscriptions,
   });
   sessionOps.registerHandlers(registry, getActiveSessions);
 
@@ -209,12 +219,14 @@ export function startDevDaemon(opts: DevBootstrapOptions): DevBootstrapHandle {
     manager,
     resolveClient,
     broadcast,
+    streams: streamSubscriptions,
     logger,
     onTimelineReset: (agentId) => agentTodosService.reconcile(agentId),
   });
   slashCommandOps.registerHandlers(registry, getActiveSessions);
 
   registerTimelineHandler(registry, { manager, resolveClient });
+  registerAgentStreamHandlers(registry, { manager, resolveClient, streams: streamSubscriptions });
 
   registerAgentUiHandlers(registry, { service: agentUiService, logger });
   registerAgentTodosHandlers(registry, { service: agentTodosService });
@@ -402,14 +414,13 @@ export function startDevDaemon(opts: DevBootstrapOptions): DevBootstrapHandle {
 
   // ── Terminals: manager + control RPCs + binary stream (same wiring as production) ──────────
   const terminalManager = new TerminalManager({ logger });
-  const terminalSubscriptions = new SessionSubscriptions();
   registerTerminalHandlers(
     registry,
     {
       manager: terminalManager,
       broadcast,
       projectConfigPath: (cwd: string) => join(cwd, "pi-studio.json"),
-      subscriptions: terminalSubscriptions,
+      subscriptions,
     },
     getActiveSessions,
   );
@@ -473,7 +484,7 @@ export function startDevDaemon(opts: DevBootstrapOptions): DevBootstrapHandle {
       sendUpdateStatus(session);
     },
     onSessionClose: (session) => {
-      terminalSubscriptions.disposeSession(session);
+      subscriptions.disposeSession(session);
       daemonStatusService.disposeSession(session);
       daemonLogsService.disposeSession(session);
       fileTransfer.disposeSession(session);

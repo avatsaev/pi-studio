@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CLIENT_CAPS } from "@av-pi-studio/protocol";
 import { agentCalls } from "../test-support/answer-then-run.js";
+import { noStreams, watchAllStreams } from "../test-support/stream-sink.js";
 import type { Session } from "../ws/session.js";
 import { AgentManager } from "./agent-manager.js";
 import { AgentService } from "./agent-service.js";
@@ -28,6 +29,7 @@ function makeService(): {
     manager,
     resolveClient: () => client,
     broadcast: (_, msg) => broadcasts.push(msg),
+    streams: watchAllStreams((msg) => broadcasts.push(msg)),
     now: () => NOW,
   });
   return { service, manager, broadcasts };
@@ -124,6 +126,7 @@ describe("create_agent_request", () => {
         return client;
       },
       broadcast: () => {},
+      streams: noStreams(),
       now: () => NOW,
     });
 

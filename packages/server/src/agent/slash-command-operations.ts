@@ -2,6 +2,7 @@ import type { Session } from "../ws/session.js";
 import type { HandlerRegistry } from "../ws/router.js";
 import type { Logger } from "../logging/logger.js";
 import type { AgentManager } from "./agent-manager.js";
+import type { AgentStreamSubscriptions } from "./agent-stream-subscriptions.js";
 import { appendStreamEvent, ensureSession, timelineFor } from "./agent-service.js";
 import type {
   AgentClient,
@@ -31,6 +32,8 @@ export interface SlashCommandOpsDeps {
   manager: AgentManager;
   resolveClient: (provider: string) => AgentClient;
   broadcast: (sessions: Iterable<Session>, message: unknown) => void;
+  /** Who receives each agent's `agent_stream` frames. */
+  streams: AgentStreamSubscriptions;
   logger?: Logger;
   /**
    * Called after a fork rebinds the agent's native session and the timeline is reset (the same
@@ -181,7 +184,7 @@ export class SlashCommandOperationsService {
       if (event.kind !== "compaction") return;
       if (event.phase === "started") openId = event.compactionId;
       else terminalSeen = true;
-      appendStreamEvent(agentId, timeline, event, this.deps.broadcast, getSessions());
+      appendStreamEvent(agentId, timeline, event, this.deps.streams);
     });
     let payload: AgentCompactResult;
     try {
@@ -199,8 +202,7 @@ export class SlashCommandOperationsService {
             phase: "failed",
             error: err instanceof Error ? err.message : String(err),
           },
-          this.deps.broadcast,
-          getSessions(),
+          this.deps.streams,
         );
       }
       throw err;

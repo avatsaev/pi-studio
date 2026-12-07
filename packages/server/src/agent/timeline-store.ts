@@ -1,6 +1,9 @@
 /**
  * Append-only per-agent timeline store (features/timeline-streaming.md § Timeline model,
- * § Behavior). Rows persist alongside the agent record in `agents/{cwd}/{id}.json`.
+ * § Behavior). Rows live in memory only: a store is rebuilt from the provider's own history
+ * (`ensureTimelineSeeded`) after a daemon restart, and its sequence numbers restart with it.
+ * `AgentTimelineStore.id` names one numbering: a client compares it to know whether the sequence
+ * numbers it holds still mean anything.
  *
  * Key concepts:
  *  - **Epoch** — each run (`startTurn`) increments the epoch; rows within one epoch are ordered by
@@ -21,6 +24,8 @@
  *    comes back whole. A page's `seqStart`/`seqEnd` are the lowest `seq` and highest `seqEnd` of its
  *    rows, so a client that keeps live frames with `seq > seqEnd` loses and repeats nothing.
  */
+
+import { randomUUID } from "node:crypto";
 
 import type { AgentStreamEvent } from "@av-pi-studio/protocol";
 
@@ -172,6 +177,8 @@ export interface TimelinePage {
   sourceSeqRanges: SourceSeqRange[];
   collapsed: boolean;
   hasNewer: boolean;
+  /** Whether the store holds a row before the page's first one; `false` for an empty page. */
+  hasOlder: boolean;
   startCursor: string | null;
   endCursor: string | null;
 }
@@ -185,9 +192,15 @@ export class AgentTimelineStore {
   private epoch = 0;
   private nextSeq = 0;
   private readonly now: () => string;
+  private readonly newId: () => string;
+  private storeId: string;
 
-  constructor(opts: { initialRows?: TimelineRow[]; now?: () => string } = {}) {
+  constructor(
+    opts: { initialRows?: TimelineRow[]; now?: () => string; newId?: () => string } = {},
+  ) {
     this.now = opts.now ?? (() => new Date().toISOString());
+    this.newId = opts.newId ?? randomUUID;
+    this.storeId = this.newId();
     if (opts.initialRows && opts.initialRows.length > 0) {
       this.rows = [...opts.initialRows];
       const last = this.rows[this.rows.length - 1] as TimelineRow;
@@ -221,6 +234,16 @@ export class AgentTimelineStore {
     return { epoch: this.epoch, seq, timestamp };
   }
 
+  /** Names this store's numbering: random per store, replaced by `replaceRows`, kept by `append`. */
+  get id(): string {
+    return this.storeId;
+  }
+
+  /** The last row's `seqEnd`; `null` when the store holds no row. */
+  lastSeq(): number | null {
+    return this.rows.at(-1)?.seqEnd ?? null;
+  }
+
   currentEpoch(): number {
     return this.epoch;
   }
@@ -239,9 +262,11 @@ export class AgentTimelineStore {
    * replaces, including when the store is already populated, and accepts an empty array as a
    * legitimate result (forking to before the first user message). Epoch/seq continue from the
    * installed rows' maximum so the next `startEpoch()`/`append()` never collides with or rewinds
-   * below them; an empty replacement resets both back to their initial state.
+   * below them; an empty replacement resets both back to their initial state. The store gets a new
+   * `id`: the rows are renumbered.
    */
   replaceRows(rows: TimelineRow[]): void {
+    this.storeId = this.newId();
     this.rows = [...rows];
     const last = this.rows[this.rows.length - 1];
     this.epoch = last?.epoch ?? 0;
@@ -289,6 +314,7 @@ export class AgentTimelineStore {
         sourceSeqRanges: [],
         collapsed: false,
         hasNewer: false,
+        hasOlder: false,
         startCursor: null,
         endCursor: null,
       };
@@ -302,6 +328,9 @@ export class AgentTimelineStore {
 
     // hasNewer: true when the store holds events past the page's last one.
     const hasNewer = (this.rows[this.rows.length - 1] as TimelineRow).seqEnd > maxSeq;
+
+    // hasOlder: true when the store holds a row before the page's first one.
+    const hasOlder = (this.rows[0] as TimelineRow).seq < minSeq;
 
     // sourceSeqRanges: contiguous runs of source seqs covered by this page.
     const pageRows = this.rows.filter((r) => r.seq >= minSeq && r.seqEnd <= maxSeq);
@@ -319,6 +348,7 @@ export class AgentTimelineStore {
       sourceSeqRanges,
       collapsed,
       hasNewer,
+      hasOlder,
       startCursor: encodeCursor(minSeq),
       endCursor: encodeCursor(maxSeq),
     };

@@ -95,16 +95,13 @@ describe("attachRelaySession", () => {
     const conn = fakeConn("c1");
     attach(conn);
 
-    conn.emitText(
-      hello("client-a", { platform: "desktop", appVersion: "9.9", agentStreams: "none" }),
-    );
+    conn.emitText(hello("client-a", { platform: "desktop", appVersion: "9.9" }));
     expect(opened).toHaveLength(1);
     const session = opened[0]!;
     expect(session.transport).toBe("relay");
     expect(session.clientId).toBe("client-a");
     expect(session.platform).toBe("desktop");
     expect(session.appVersion).toBe("9.9");
-    expect(session.agentStreams).toBe("none");
 
     const status = JSON.parse(conn.texts[0]!);
     expect(status.type).toBe("status");

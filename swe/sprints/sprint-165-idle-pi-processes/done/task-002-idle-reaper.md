@@ -1,7 +1,7 @@
 # Task 002 — The daemon closes idle Pi processes
 
 - **Sprint:** sprints/sprint-165-idle-pi-processes
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/server (agent manager, config, bootstrap)
 - **Priority:** P1

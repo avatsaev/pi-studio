@@ -137,9 +137,10 @@ describe("daemon log stream redaction (sprint-085/task-004)", () => {
 
     const created = await client.rpc("create_agent_request", {
       config: { provider: "mock", cwd: "/tmp" },
-      initialPrompt: PROMPT,
     });
     const agentId = (created.payload as { agentId: string }).agentId;
+    await client.subscribeStream(agentId);
+    await client.rpc("send_agent_prompt", { agentId, prompt: PROMPT });
     await client.waitFor((f) => {
       const m = messageOf(f);
       return m.type === "agent_stream" && (m.event as { kind?: string }).kind === "turn_completed";

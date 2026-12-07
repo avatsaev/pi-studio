@@ -14,6 +14,12 @@ import {
   persistExtensionPacks,
   persistUpdateAutoCheck,
 } from "./daemon-config.js";
+import type { PersistedConfig } from "./daemon-config.js";
+
+function idle(config: PersistedConfig, value?: string): number {
+  return overlayEnv(config, { PI_STUDIO_AGENT_IDLE_TIMEOUT_MINUTES: value }).agents
+    .idleTimeoutMinutes;
+}
 
 function catchError(run: () => unknown): unknown {
   try {
@@ -126,6 +132,29 @@ describe("env overlay (env wins)", () => {
     expect(
       overlayEnv(base, { PI_STUDIO_EXTENSIONS_AUTOSYNC: "yes" }).daemon.extensions.autoSync,
     ).toBe(true);
+  });
+
+  it("agents.idleTimeoutMinutes: default 20, the file sets it, a valid env value wins, a bad one is ignored", () => {
+    const base = persistedConfigSchema.parse({});
+    const fromFile = persistedConfigSchema.parse({ agents: { idleTimeoutMinutes: 5 } });
+
+    expect(idle(base)).toBe(20);
+    expect(idle(fromFile)).toBe(5);
+    expect(idle(fromFile, "0")).toBe(0);
+    expect(idle(base, " 1.5 ")).toBe(1.5);
+    for (const bad of ["", "abc", "-1", "NaN", "Infinity"]) expect(idle(fromFile, bad)).toBe(5);
+  });
+
+  it("agents.idleTimeoutMinutes in the file must be a number >= 0", () => {
+    expect(persistedConfigSchema.safeParse({ agents: { idleTimeoutMinutes: -1 } }).success).toBe(
+      false,
+    );
+    expect(persistedConfigSchema.safeParse({ agents: { idleTimeoutMinutes: "20" } }).success).toBe(
+      false,
+    );
+    expect(
+      persistedConfigSchema.parse({ agents: { idleTimeoutMinutes: 0 } }).agents.idleTimeoutMinutes,
+    ).toBe(0);
   });
 
   it("PI_STUDIO_UPDATE_AUTOCHECK: env wins over the file; 'false'/'0' disable", () => {

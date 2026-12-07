@@ -56,13 +56,6 @@ export const helloSchema = z.object({
    * predate the field ignore it, so it is safe to send to any daemon.
    */
   platform: z.string().max(PLATFORM_MAX_LENGTH).optional().catch(undefined),
-  /**
-   * Which `agent_stream` frames this connection receives: `"all"` (the default) or `"none"`. Fixed
-   * for the life of the connection. Any other value is treated as `"all"` (the handshake still
-   * succeeds, and a client built for a later mode never gets less than it asked for); daemons
-   * without the `agentStreamsMode` feature ignore the field and send every stream.
-   */
-  agentStreams: z.enum(["all", "none"]).optional().catch(undefined),
   appVersion: z.string().optional(),
   capabilities: z.record(z.string(), z.boolean()).optional(),
 });
@@ -418,16 +411,104 @@ export const fetchAgentTimelineResponseSchema = z.object({
   type: z.literal("fetch_agent_timeline_response"),
   requestId: z.string(),
   agentId: z.string().optional(),
+  /** The timeline's id; sequence numbers are comparable only within one id. `""` when the agent has no timeline. */
+  timelineId: z.string(),
   items: z.array(z.unknown()),
   seqStart: z.number(),
   seqEnd: z.number(),
   sourceSeqRanges: z.array(sourceSeqRangeSchema),
   collapsed: z.boolean(),
   hasNewer: z.boolean(),
+  /** Whether the timeline holds a row before this page's first one. */
+  hasOlder: z.boolean(),
   startCursor: z.string().nullable().optional(),
   endCursor: z.string().nullable().optional(),
 });
 export type FetchAgentTimelineResponse = z.infer<typeof fetchAgentTimelineResponseSchema>;
+
+// ===========================================================================
+// Agent stream subscriptions: a session receives `agent_stream` frames only for the agents it
+// subscribed to. Subscribing answers with the newest page (or `unchanged`) and registers the
+// session in one step, so the page plus the frames after it hold every row exactly once.
+// ===========================================================================
+
+/** Most `agent_stream` subscriptions one session may hold. */
+export const AGENT_STREAM_SUBSCRIPTIONS_MAX = 64;
+/** Largest `limit` of a subscribe request (rows in the answered page). */
+export const AGENT_STREAM_SUBSCRIBE_LIMIT_MAX = 500;
+
+export const agentStreamSubscribeRequestSchema = z
+  .object({
+    type: z.literal("agent_stream_subscribe_request"),
+    requestId: z.string().optional(),
+    agentId: z.string(),
+    /** Newest rows wanted in the answered page; `0` (the default) answers with no row. */
+    limit: z.number().int().min(0).max(AGENT_STREAM_SUBSCRIBE_LIMIT_MAX).optional(),
+    /** What the caller already holds; matching the timeline's id and last sequence number answers `unchanged`. */
+    known: z.object({ timelineId: z.string(), seqEnd: z.number().nullable() }).optional(),
+  })
+  .passthrough();
+export type AgentStreamSubscribeRequest = z.infer<typeof agentStreamSubscribeRequestSchema>;
+
+export const agentStreamSubscribeRefusalSchema = z.enum(["not_found", "too_many_subscriptions"]);
+export type AgentStreamSubscribeRefusal = z.infer<typeof agentStreamSubscribeRefusalSchema>;
+
+/** The three answers share one `type`, so they are a union, not separate session union members. */
+export const agentStreamSubscribeResponseSchema = z.union([
+  z
+    .object({
+      type: z.literal("agent_stream_subscribe_response"),
+      requestId: z.string().optional(),
+      ok: z.literal(true),
+      agentId: z.string(),
+      timelineId: z.string(),
+      /** The newest `limit` projected items, oldest first. */
+      items: z.array(z.unknown()),
+      seqStart: z.number(),
+      /** The timeline's last sequence number; `null` when it has no row. */
+      seqEnd: z.number().nullable(),
+      hasOlder: z.boolean(),
+    })
+    .passthrough(),
+  z
+    .object({
+      type: z.literal("agent_stream_subscribe_response"),
+      requestId: z.string().optional(),
+      ok: z.literal(true),
+      agentId: z.string(),
+      timelineId: z.string(),
+      seqEnd: z.number().nullable(),
+      unchanged: z.literal(true),
+    })
+    .passthrough(),
+  z
+    .object({
+      type: z.literal("agent_stream_subscribe_response"),
+      requestId: z.string().optional(),
+      ok: z.literal(false),
+      error: agentStreamSubscribeRefusalSchema,
+    })
+    .passthrough(),
+]);
+export type AgentStreamSubscribeResponse = z.infer<typeof agentStreamSubscribeResponseSchema>;
+
+export const agentStreamUnsubscribeRequestSchema = z
+  .object({
+    type: z.literal("agent_stream_unsubscribe_request"),
+    requestId: z.string().optional(),
+    agentId: z.string(),
+  })
+  .passthrough();
+export type AgentStreamUnsubscribeRequest = z.infer<typeof agentStreamUnsubscribeRequestSchema>;
+
+export const agentStreamUnsubscribeResponseSchema = z
+  .object({
+    type: z.literal("agent_stream_unsubscribe_response"),
+    requestId: z.string().optional(),
+    ok: z.literal(true),
+  })
+  .passthrough();
+export type AgentStreamUnsubscribeResponse = z.infer<typeof agentStreamUnsubscribeResponseSchema>;
 
 // ===========================================================================
 // Tool-call permissions — RETIRED (sprint-086): schemas kept (append-only), never read or
@@ -1402,8 +1483,6 @@ export const daemonClientInfoSchema = z
     appVersion: z.string().optional(),
     /** The hello's `platform`, when the client sent one. */
     platform: z.string().optional(),
-    /** The connection's `hello.agentStreams` mode; present only when it is not `"all"`. */
-    agentStreams: z.string().optional(),
     connectedAt: z.number(),
     remoteAddress: z.string().optional(),
     transport: z.enum(["direct", "relay"]),
@@ -2387,10 +2466,12 @@ export type RpcError = z.infer<typeof rpcErrorSchema>;
 // ===========================================================================
 
 /**
- * The discriminated union of session messages defined so far. Later feature sprints extend this
- * union with workspace/git/terminal families.
+ * The discriminated union of the session messages defined so far, except
+ * `agent_stream_subscribe_response`: its three answers share one `type` and a discriminated union
+ * accepts only plain objects, so `sessionMessageSchema` adds them beside this union. Later feature
+ * sprints extend this union with workspace/git/terminal families.
  */
-export const sessionMessageSchema = z.discriminatedUnion("type", [
+export const sessionMessageUnionSchema = z.discriminatedUnion("type", [
   createAgentRequestSchema,
   createAgentResponseSchema,
   sendAgentPromptRequestSchema,
@@ -2403,6 +2484,9 @@ export const sessionMessageSchema = z.discriminatedUnion("type", [
   agentStreamSchema,
   fetchAgentTimelineRequestSchema,
   fetchAgentTimelineResponseSchema,
+  agentStreamSubscribeRequestSchema,
+  agentStreamUnsubscribeRequestSchema,
+  agentStreamUnsubscribeResponseSchema,
   agentPermissionRequestSchema,
   agentPermissionResolvedSchema,
   respondToPermissionRequestSchema,
@@ -2518,6 +2602,11 @@ export const sessionMessageSchema = z.discriminatedUnion("type", [
   agentTodosUpdateSchema,
   fileUploadCompleteSchema,
   rpcErrorSchema,
+]);
+/** Every session message: the discriminated union plus the three `agent_stream_subscribe_response` answers. */
+export const sessionMessageSchema = z.union([
+  sessionMessageUnionSchema,
+  agentStreamSubscribeResponseSchema,
 ]);
 export type SessionMessage = z.infer<typeof sessionMessageSchema>;
 

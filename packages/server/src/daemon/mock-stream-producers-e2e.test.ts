@@ -40,6 +40,7 @@ async function boot(): Promise<{ client: TestClient; agentId: string }> {
     const m = messageOf(frame);
     return m.type === "agent_update" && m.agentId === agentId && m.status === "idle";
   });
+  await client.subscribeStream(agentId);
   return { client, agentId };
 }
 

@@ -21,6 +21,7 @@ import {
   pingSchema,
   pongSchema,
   sessionMessageSchema,
+  sessionMessageUnionSchema,
   statusSchema,
   topLevelEnvelopeSchema,
 } from "./messages.js";
@@ -80,12 +81,16 @@ describe("manifest", () => {
   it("only marks a fixture as an exception when its type has a Zod schema", () => {
     for (const entry of manifest.messages.filter((m) => m.exception !== undefined)) {
       expect(
-        sessionMessageSchema.optionsMap.has(entry.type),
+        hasSessionSchema(entry.type),
         `${entry.file}: a schema-less type cannot be a Layer-B exception`,
       ).toBe(true);
     }
   });
 });
+
+/** `agent_stream_subscribe_response` is a union beside the discriminated one (see `sessionMessageSchema`). */
+const hasSessionSchema = (type: string): boolean =>
+  sessionMessageUnionSchema.optionsMap.has(type) || type === "agent_stream_subscribe_response";
 
 describe("fixture shape and schema validation", () => {
   for (const entry of manifest.messages) {
@@ -119,7 +124,7 @@ describe("fixture shape and schema validation", () => {
       if (frame.type !== "session") {
         const schema = TOP_LEVEL_SCHEMAS[frame.type as keyof typeof TOP_LEVEL_SCHEMAS];
         expect(schema.safeParse(frame).success, "top-level schema").toBe(true);
-      } else if (sessionMessageSchema.optionsMap.has(fx.type)) {
+      } else if (hasSessionSchema(fx.type)) {
         const parsed = sessionMessageSchema.safeParse(message);
         expect(parsed.success, parsed.success ? "" : parsed.error.message).toBe(true);
       }

@@ -29,6 +29,8 @@ import type {
   Unsubscribe,
 } from "../../provider-contract.js";
 import type { TimelineRow } from "../../timeline-store.js";
+import { createChildProcessCheck } from "./child-processes.js";
+import type { PgrepRunner } from "./child-processes.js";
 import { createPiEventMapper } from "./event-mapper.js";
 import {
   createProcessTransport,
@@ -71,6 +73,8 @@ export interface PiClientDeps {
   binaryResolver?: (bin: string, env?: Record<string, string | undefined>) => boolean;
   /** Operational logger, forwarded to every spawned `pi` process transport. */
   logger?: Pick<Console, "info" | "warn" | "error">;
+  /** Injected for tests; defaults to `pgrep -P <pid>` (`hasChildProcesses`). */
+  pgrep?: PgrepRunner;
 }
 
 export interface PiSessionLaunch {
@@ -187,11 +191,18 @@ class PiAgentSession implements AgentSession {
   /** Set by `close()`: the exit that follows is requested, so it reports nothing. */
   private closed = false;
   private readonly exitListeners = new Set<(reason: string) => void>();
+  private readonly childProcessCheck: (pid: number | undefined) => Promise<boolean>;
 
   constructor(
     private readonly transport: PiRpcTransport,
-    opts: { provider: string; config: AgentSessionConfig; sessionFile?: string },
+    opts: {
+      provider: string;
+      config: AgentSessionConfig;
+      sessionFile?: string;
+      childProcessCheck: (pid: number | undefined) => Promise<boolean>;
+    },
   ) {
+    this.childProcessCheck = opts.childProcessCheck;
     this.provider = opts.provider;
     this.sessionFile = opts.sessionFile;
     transport.onEvent((raw) => {
@@ -453,6 +464,10 @@ class PiAgentSession implements AgentSession {
     };
   }
 
+  hasChildProcesses(): Promise<boolean> {
+    return this.childProcessCheck(this.transport.pid);
+  }
+
   interrupt(): Promise<void> {
     this.transport.notify("abort", {});
     return Promise.resolve();
@@ -659,12 +674,14 @@ export class PiAgentClient implements AgentClient {
   private readonly command: string[];
   private readonly factory: PiTransportFactory;
   private readonly resolver: (bin: string, env?: Record<string, string | undefined>) => boolean;
+  private readonly childProcessCheck: (pid: number | undefined) => Promise<boolean>;
 
   constructor(private readonly deps: PiClientDeps = {}) {
     this.provider = "pi";
     this.command = deps.command ?? piCommand(PI_RPC_ARGS) ?? ["pi", ...PI_RPC_ARGS];
     this.factory = deps.transportFactory ?? createProcessTransport;
     this.resolver = deps.binaryResolver ?? resolveBinaryOnPath;
+    this.childProcessCheck = createChildProcessCheck({ run: deps.pgrep, logger: deps.logger });
   }
 
   isAvailable(): boolean {
@@ -702,7 +719,11 @@ export class PiAgentClient implements AgentClient {
       env: this.buildEnv(launchContext, options),
       logger: this.deps.logger,
     });
-    const session = new PiAgentSession(transport, { provider: this.provider, config });
+    const session = new PiAgentSession(transport, {
+      provider: this.provider,
+      config,
+      childProcessCheck: this.childProcessCheck,
+    });
     // Learn the JSONL file Pi picked for this fresh process (so `describePersistence()` can hand
     // back a `nativeHandle` a restarted daemon can later rehydrate the timeline from) and its
     // current model (sprint-042 — see `discoverState`'s doc comment for why).
@@ -742,6 +763,7 @@ export class PiAgentClient implements AgentClient {
       provider: this.provider,
       config: { provider: this.provider, cwd, ...overrides },
       sessionFile,
+      childProcessCheck: this.childProcessCheck,
     });
     try {
       if (sessionFile) await session.switchSession(sessionFile);

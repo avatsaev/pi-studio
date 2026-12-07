@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { AgentRecord } from "../persistence/entity-schemas.js";
 import { agentCalls } from "../test-support/answer-then-run.js";
+import { watchAllStreams } from "../test-support/stream-sink.js";
 import type { Session } from "../ws/session.js";
 import { AgentManager } from "./agent-manager.js";
 import { AgentService } from "./agent-service.js";
@@ -131,6 +132,9 @@ async function setup(
     manager,
     resolveClient: () => client,
     broadcast,
+    streams: watchAllStreams((message) =>
+      frames.push({ sessions: [], message: message as Record<string, unknown> }),
+    ),
   });
   const active: Session[] = [];
   return {
@@ -154,7 +158,7 @@ function compactionRows(manager: AgentManager, agentId: string): AgentStreamEven
 }
 
 describe("agent_compact_request — recording", () => {
-  it("appends started + completed to the timeline and broadcasts both to the active sessions", async () => {
+  it("appends started + completed to the timeline and sends both to the agent's subscribers", async () => {
     const rec = record();
     const { manager, ops, agentId, active, frames } = await setup(rec);
     manager.attachSession(
@@ -171,7 +175,6 @@ describe("agent_compact_request — recording", () => {
       .filter((f) => f.inner?.type === "agent_stream");
     expect(streamFrames).toHaveLength(2);
     for (const f of streamFrames) {
-      expect([...f.sessions]).toEqual(active);
       expect(f.inner.agentId).toBe(agentId);
       expect(typeof f.inner.seq).toBe("number");
       expect(typeof f.inner.timestamp).toBe("string");
@@ -404,6 +407,7 @@ describe("compaction during a turn (automatic path)", () => {
       manager,
       resolveClient: () => ({}) as AgentClient,
       broadcast: (_, m) => frames.push(m),
+      streams: watchAllStreams((m) => frames.push(m)),
       now: () => NOW,
     });
 

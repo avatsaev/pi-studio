@@ -4,6 +4,7 @@ import type { AgentStreamEvent } from "@av-pi-studio/protocol";
 import { describe, expect, it } from "vitest";
 
 import { answerThenRun } from "../test-support/answer-then-run.js";
+import { watchAllStreams } from "../test-support/stream-sink.js";
 import { AgentManager } from "./agent-manager.js";
 import { AgentService } from "./agent-service.js";
 import type { CreateAgentAnswer, SendPromptAnswer } from "./agent-service.js";
@@ -112,6 +113,7 @@ function harness(client: AgentClient) {
     manager,
     resolveClient: () => client,
     broadcast: (_, message) => frames.push(message),
+    streams: watchAllStreams((message) => frames.push(message)),
     now: () => NOW,
   });
   const noteAnswer = (): void => {

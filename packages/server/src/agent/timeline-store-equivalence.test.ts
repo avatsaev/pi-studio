@@ -164,6 +164,7 @@ class ReferenceStore {
         sourceSeqRanges: [],
         collapsed: false,
         hasNewer: false,
+        hasOlder: false,
         startCursor: null,
         endCursor: null,
       };
@@ -182,6 +183,7 @@ class ReferenceStore {
         item.kind === "other" ? false : item.sourceSeqStart !== item.sourceSeqEnd,
       ),
       hasNewer: this.rows.some((r) => r.seq > maxSeq),
+      hasOlder: this.rows.some((r) => r.seq < minSeq),
       startCursor: encodeCursor(minSeq),
       endCursor: encodeCursor(maxSeq),
     };

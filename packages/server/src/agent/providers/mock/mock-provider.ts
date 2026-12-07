@@ -631,6 +631,11 @@ export class MockAgentSession implements AgentSession {
     for (const cb of listeners) cb(reason);
   }
 
+  /** A mock session has no runtime to hold child processes. */
+  hasChildProcesses(): Promise<boolean> {
+    return Promise.resolve(false);
+  }
+
   close(): Promise<void> {
     // A turn still running ends as `turn_canceled`, so a `run()` waiting on it resolves.
     if (this.activeTurn) {

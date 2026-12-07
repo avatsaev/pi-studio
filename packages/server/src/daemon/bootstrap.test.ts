@@ -387,6 +387,7 @@ describe("production daemon bootstrap", () => {
       });
       const agentId = (created.payload as { agentId?: string })?.agentId as string;
       expect(agentId).toBeTruthy();
+      await client.rpc({ type: "agent_stream_subscribe_request", agentId });
       await client.rpc({ type: "send_agent_prompt", agentId, prompt });
 
       const deadline = Date.now() + 4000;
@@ -1813,7 +1814,6 @@ describe("relay transport end-to-end (real relay server, protocol 2, real E2EE +
       transport: string;
       appVersion: string | undefined;
       remoteAddress: string | undefined;
-      agentStreams: string;
     }> = [];
     const spy = vi
       .spyOn(SessionSubscriptions.prototype, "disposeSession")
@@ -1822,7 +1822,6 @@ describe("relay transport end-to-end (real relay server, protocol 2, real E2EE +
           transport: session.transport,
           appVersion: session.appVersion,
           remoteAddress: session.remoteAddress,
-          agentStreams: session.agentStreams,
         });
       });
     try {
@@ -1831,7 +1830,6 @@ describe("relay transport end-to-end (real relay server, protocol 2, real E2EE +
       await first.hello({
         clientId: "relay-meta-first/1",
         appVersion: "first/1",
-        agentStreams: "none",
       });
       expect(disposed).toHaveLength(0);
       // A second client on the same session id gets its OWN session; nothing is replaced.
@@ -1839,7 +1837,6 @@ describe("relay transport end-to-end (real relay server, protocol 2, real E2EE +
       await second.hello({
         clientId: "relay-meta-second/2",
         appVersion: "second/2",
-        agentStreams: "bogus",
       });
       expect(disposed).toHaveLength(0);
 
@@ -1852,8 +1849,6 @@ describe("relay transport end-to-end (real relay server, protocol 2, real E2EE +
           transport: "relay",
           appVersion: "first/1",
           remoteAddress: undefined,
-          // The relay `hello` path carries the mode too (a bad value reads as "all").
-          agentStreams: "none",
         },
       ]);
 
@@ -1863,6 +1858,63 @@ describe("relay transport end-to-end (real relay server, protocol 2, real E2EE +
     } finally {
       spy.mockRestore();
     }
+  }, 20000);
+
+  it("sends an agent's stream over the relay to the subscribed client only (features/daemon-performance.md § B2)", async () => {
+    const rig = await bootRelayDaemon("relay-agent-stream");
+    const [watcher, bystander] = await Promise.all([openRelayClient(rig), openRelayClient(rig)]);
+    await Promise.all([
+      watcher.hello({ clientId: "relay-stream-watcher" }),
+      bystander.hello({ clientId: "relay-stream-bystander" }),
+    ]);
+    const created = await watcher.rpc("stream-create", {
+      type: "create_agent_request",
+      config: { provider: "mock", cwd: rig.home },
+    });
+    const agentId = (created.payload as { agentId: string }).agentId;
+
+    const subscribed = await watcher.rpc("stream-subscribe", {
+      type: "agent_stream_subscribe_request",
+      agentId,
+      limit: 20,
+    });
+    expect(subscribed).toMatchObject({
+      type: "agent_stream_subscribe_response",
+      ok: true,
+      agentId,
+    });
+    await watcher.rpc("stream-send", { type: "send_agent_prompt", agentId, prompt: "hello" });
+
+    await vi.waitFor(
+      () =>
+        expect(
+          watcher.messages.some(
+            (m) =>
+              m.type === "agent_stream" && (m.event as { kind?: string }).kind === "turn_completed",
+          ),
+        ).toBe(true),
+      { timeout: 4000 },
+    );
+    // A reply on the bystander's own channel proves it has received everything sent before it.
+    await bystander.rpc("stream-after", { type: "list_agents_request" });
+    expect(bystander.messages.some((m) => m.type === "agent_stream")).toBe(false);
+    expect(bystander.messages.some((m) => m.type === "agent_update" && m.agentId === agentId)).toBe(
+      true,
+    );
+
+    // Closing the watcher's channel runs the session cleanup: a later turn sends it nothing.
+    watcher.channel.close();
+    await watcher.closed;
+    await bystander.rpc("stream-subscribe-b", {
+      type: "agent_stream_subscribe_request",
+      agentId,
+    });
+    await bystander.rpc("stream-send-b", { type: "send_agent_prompt", agentId, prompt: "again" });
+    await vi.waitFor(
+      () => expect(bystander.messages.some((m) => m.type === "agent_stream")).toBe(true),
+      { timeout: 4000 },
+    );
+    bystander.channel.close();
   }, 20000);
 
   it("terminal create/subscribe/input/output round-trips as encrypted BINARY frames over the same relay channel", async () => {

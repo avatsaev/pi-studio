@@ -436,6 +436,7 @@ published — hence name-based lookup and no CLI.
 |`PI_STUDIO_APP_BASE_URL`|`https://app.molagent.ai`|Pairing link origin (`pi-studio daemon pair`); self-hosted deployments should point this at their own reachable web-client URL|
 |`PI_STUDIO_EXTENSIONS_AUTOSYNC`|`true`|Master switch for preinstalled-extensions sync (`daemon.extensions.autoSync`). `"false"`/`"0"` disables it — the daemon never touches pi's `settings.json` on boot/selection-change; a manual sync still works|
 |`PI_STUDIO_UPDATE_AUTOCHECK`|`true`|Daemon self-update checks (`daemon.update.autoCheck`): `"false"`/`"0"` means no check at start, none when a client connects and no 6 h timer; "Check now" still works. Env wins over `config.json`; the `daemon_update_set_auto_check_request` RPC writes the file only|
+|`PI_STUDIO_AGENT_IDLE_TIMEOUT_MINUTES`|`20`|Minutes without activity after which an agent's Pi process is closed (`agents.idleTimeoutMinutes` in `config.json`); the next prompt resumes it. `0` never closes; a value that is not a number ≥ 0 is ignored. Env wins over `config.json`. An agent that is running, compacting, starting, waiting on an `agent_ui` dialog or whose Pi process has child processes is never closed|
 |`PI_STUDIO_DEV_UPDATE`|_(unset)_|Dev daemon only (`npm run dev:daemon`, `packages/server/src/update/dev-update-script.ts`): `available`, `cannot`, `fail` or `rollback` scripts the whole daemon-update flow with no npm and no helper process; unset: install kind `source`, never offers an update. The production daemon ignores it|
 |`PI_STUDIO_EXTENSION_PACKS`|_(unset, i.e. `core` only)_|CSV of extra audience pack slugs to select, additive to the always-implicit `core` (`daemon.extensions.packs`)|
 
@@ -768,6 +769,10 @@ All communication uses a **single WebSocket connection** per client.
   (offset, length, `ifUnchanged`, `signal`, `onProgress`); the browser host builds Blobs from the
   chunks. The external fixtures took their first breaking bump, `formatVersion` 2.
 - **Agent stream mode and CLI `--json` (sprint-098, `swe/features/desktop-client-protocol-followups-2.md`).**
+  **Replaced in sprint 166 (`swe/features/daemon-performance.md` § B):** `hello.agentStreams`, `agentStreamsMode`,
+  `Session.agentStreams`, `agentStreamRecipients()`, the `daemon_status` `agentStreams` member and the fixture
+  `hello.agentStreams.json` are gone; a connection receives an agent's `agent_stream` frames only after
+  `agent_stream_subscribe_request`. The text below describes the retired mechanism (the CLI `--json` part still holds).
   `hello.agentStreams?: "all" | "none"` (server feature flag `agentStreamsMode`, 0.0.119; other values
   mean `"all"`) is fixed per connection on both the direct and relay `hello` paths
   (`Session.agentStreams`). A `"none"` session gets no `agent_stream` frame (all five send sites go

@@ -221,6 +221,7 @@ All optional.
 | `PI_STUDIO_RELAY_PUBLIC_USE_TLS` | `false` | TLS setting for the client-facing relay address (independent of the outbound dial) |
 | `PI_STUDIO_APP_BASE_URL` | `https://app.molagent.ai` | Pairing link origin (`daemon pair`) — set to your own web-client URL for self-hosted/local pairing |
 | `PI_STUDIO_UPDATE_AUTOCHECK` | `true` | Daemon self-update checks (`daemon.update.autoCheck`): `false`/`0` means no check at start and no 6 h timer; "Check now" still works. Env wins over `config.json` |
+| `PI_STUDIO_AGENT_IDLE_TIMEOUT_MINUTES` | `20` | Minutes without activity after which an agent's Pi process is closed (`agents.idleTimeoutMinutes`); its next prompt resumes it. `0` never closes; a value that is not a number ≥ 0 is ignored. An agent whose Pi process has child processes is never closed. Env wins over `config.json` |
 | `PI_STUDIO_INSTALL_KIND` | _(detected)_ | `npm-global`, `docker`, `source`, `binary` or `unknown`; wins over detection and decides whether the daemon can update itself. The Docker image sets `docker`. The compiled single binary is detected as `binary` without it |
 | `PI_STUDIO_DAEMON_UPDATE_URL` | `https://github.com/avatsaev/pi-studio/releases/download/daemon-updates/latest.json` | Where a single-binary daemon reads the newest release; for tests and private release channels |
 | `PI_STUDIO_DEV_UPDATE` | _(unset)_ | Dev daemon only: `available`, `cannot`, `fail` or `rollback` scripts the update flow with no npm |
@@ -295,8 +296,9 @@ All communication rides a **single WebSocket connection** per client.
 ### Text frames — JSON envelopes discriminated by `type`
 
 - `hello` (Client→Server, first frame) — handshake with `clientId`, `clientType`
-  (`mobile`/`browser`/`cli`/`mcp`), `protocolVersion`, optional `capabilities`, `platform` and `agentStreams`
-  (`"all"` default, or `"none"` to receive no `agent_stream` frames).
+  (`mobile`/`browser`/`cli`/`mcp`), `protocolVersion`, optional `capabilities` and `platform`. A
+  connection receives `agent_stream` frames only for the agents it subscribed to
+  (`agent_stream_subscribe_request`, which answers with the newest page of the agent's timeline).
 - `status` (Server→Client) — `server_info` payload sent right after a successful hello.
 - `ping` / `pong` — **JSON** liveness (not RFC 6455 ping, which browsers/RN can't send). Separately,
   the daemon sends an RFC 6455 ping to every direct socket every 30 s and closes one that showed no
@@ -439,6 +441,11 @@ call site. Archiving soft-deletes (sets `archivedAt`). On startup, persisted rec
 rehydrated with no live session re-attached; any record still stuck at `running`/`initializing`
 (daemon killed mid-turn) is reconciled back to `idle` since neither status is valid without a
 session — `interrupt_agent` applies the same reconciliation as a second line of defense.
+
+An agent that did nothing for the idle period (20 minutes by default, `agents.idleTimeoutMinutes`) loses its Pi
+process: nothing is broadcast and its status does not change, and its next prompt resumes it from the saved session
+file. Running, compacting, starting and dialog-waiting agents, and agents whose Pi process has child processes (an
+MCP server, an extension's helper), are never closed.
 
 For a deeper subsystem reference, see [`AGENTS.md`](AGENTS.md) in this package and the specs under
 [`swe/`](../../swe/).

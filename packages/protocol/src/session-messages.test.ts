@@ -222,12 +222,14 @@ describe("fetch_agent_timeline_response paging fields", () => {
     const result = fetchAgentTimelineResponseSchema.safeParse({
       type: "fetch_agent_timeline_response",
       requestId: "r1",
+      timelineId: "t1",
       items: [{ any: "row" }],
       seqStart: 1,
       seqEnd: 10,
       sourceSeqRanges: [{ start: 1, end: 10 }],
       collapsed: false,
       hasNewer: true,
+      hasOlder: false,
       startCursor: "c0",
       endCursor: "c10",
     });
@@ -239,14 +241,36 @@ describe("fetch_agent_timeline_response paging fields", () => {
       fetchAgentTimelineResponseSchema.safeParse({
         type: "fetch_agent_timeline_response",
         requestId: "r1",
+        timelineId: "t1",
         items: [],
         seqStart: 1,
         seqEnd: 10,
         // sourceSeqRanges missing
         collapsed: false,
         hasNewer: false,
+        hasOlder: false,
       }).success,
     ).toBe(false);
+  });
+
+  it("rejects an answer without timelineId or hasOlder", () => {
+    const page = {
+      type: "fetch_agent_timeline_response",
+      requestId: "r1",
+      timelineId: "t1",
+      items: [],
+      seqStart: 1,
+      seqEnd: 10,
+      sourceSeqRanges: [],
+      collapsed: false,
+      hasNewer: false,
+      hasOlder: true,
+    };
+    expect(fetchAgentTimelineResponseSchema.safeParse(page).success).toBe(true);
+    const { timelineId: _t, ...noId } = page;
+    const { hasOlder: _h, ...noOlder } = page;
+    expect(fetchAgentTimelineResponseSchema.safeParse(noId).success).toBe(false);
+    expect(fetchAgentTimelineResponseSchema.safeParse(noOlder).success).toBe(false);
   });
 });
 
@@ -2258,5 +2282,85 @@ describe("pi_packages_* (Settings → Extensions → Installed packages)", () =>
         enabled: "no",
       }).success,
     ).toBe(false);
+  });
+});
+
+const parse = (message: unknown): boolean => sessionMessageSchema.safeParse(message).success;
+
+describe("agent stream subscription messages", () => {
+  const page = {
+    type: "agent_stream_subscribe_response",
+    requestId: "r1",
+    ok: true,
+    agentId: "a1",
+    timelineId: "t1",
+    items: [{ any: "row" }],
+    seqStart: 3,
+    seqEnd: 7,
+    hasOlder: true,
+  };
+
+  it("parses a subscribe request and bounds its limit to 0..500", () => {
+    const base = { type: "agent_stream_subscribe_request", requestId: "r1", agentId: "a1" };
+    expect(parse(base)).toBe(true);
+    expect(parse({ ...base, limit: 0 })).toBe(true);
+    expect(parse({ ...base, limit: 500 })).toBe(true);
+    expect(parse({ ...base, limit: 501 })).toBe(false);
+    expect(parse({ ...base, limit: -1 })).toBe(false);
+    expect(parse({ ...base, limit: 1.5 })).toBe(false);
+    expect(parse({ type: base.type, requestId: "r1" })).toBe(false);
+  });
+
+  it("accepts known with a null seqEnd and rejects a malformed known", () => {
+    const base = { type: "agent_stream_subscribe_request", agentId: "a1" };
+    expect(parse({ ...base, known: { timelineId: "t1", seqEnd: null } })).toBe(true);
+    expect(parse({ ...base, known: { timelineId: "t1", seqEnd: 9 } })).toBe(true);
+    expect(parse({ ...base, known: { timelineId: "t1" } })).toBe(false);
+    expect(parse({ ...base, known: { seqEnd: 9 } })).toBe(false);
+  });
+
+  it("parses the page answer, an empty timeline's null seqEnd, and needs timelineId and hasOlder", () => {
+    expect(parse(page)).toBe(true);
+    expect(parse({ ...page, items: [], seqStart: 0, seqEnd: null, hasOlder: false })).toBe(true);
+    const { timelineId: _t, ...noId } = page;
+    const { hasOlder: _h, ...noOlder } = page;
+    expect(parse(noId)).toBe(false);
+    expect(parse(noOlder)).toBe(false);
+  });
+
+  it("parses an unchanged answer without items and a refusal without items", () => {
+    expect(
+      parse({
+        type: "agent_stream_subscribe_response",
+        ok: true,
+        agentId: "a1",
+        timelineId: "t1",
+        seqEnd: 7,
+        unchanged: true,
+      }),
+    ).toBe(true);
+    expect(
+      parse({
+        type: "agent_stream_subscribe_response",
+        ok: true,
+        agentId: "a1",
+        timelineId: "t1",
+        seqEnd: 7,
+      }),
+    ).toBe(false);
+    for (const error of ["not_found", "too_many_subscriptions"]) {
+      expect(parse({ type: "agent_stream_subscribe_response", ok: false, error })).toBe(true);
+    }
+    expect(parse({ type: "agent_stream_subscribe_response", ok: false, error: "nope" })).toBe(
+      false,
+    );
+    expect(parse({ type: "agent_stream_subscribe_response", ok: false })).toBe(false);
+  });
+
+  it("parses unsubscribe, which needs an agentId, and its ok answer", () => {
+    expect(parse({ type: "agent_stream_unsubscribe_request", agentId: "a1" })).toBe(true);
+    expect(parse({ type: "agent_stream_unsubscribe_request" })).toBe(false);
+    expect(parse({ type: "agent_stream_unsubscribe_response", ok: true })).toBe(true);
+    expect(parse({ type: "agent_stream_unsubscribe_response", ok: false })).toBe(false);
   });
 });

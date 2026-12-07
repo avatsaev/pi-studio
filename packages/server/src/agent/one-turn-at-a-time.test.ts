@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { AgentRecord } from "../persistence/entity-schemas.js";
 import { agentCalls } from "../test-support/answer-then-run.js";
+import { watchAllStreams } from "../test-support/stream-sink.js";
 import type { Session } from "../ws/session.js";
 import { AgentManager } from "./agent-manager.js";
 import { AgentService } from "./agent-service.js";
@@ -103,22 +104,26 @@ async function setup() {
   const client = {
     resumeSession: () => Promise.reject(new Error("must not resume")),
   } as unknown as AgentClient;
+  const streams = watchAllStreams((frame) => frames.push(frame as Record<string, unknown>));
   const service = new AgentService({
     manager,
     resolveClient: () => client,
     broadcast,
+    streams,
     now: () => NOW,
   });
   const slash = new SlashCommandOperationsService({
     manager,
     resolveClient: () => client,
     broadcast,
+    streams,
   });
   const ops = new SessionOperationsService({
     manager,
     resolveClient: () => client,
     service,
     broadcast,
+    streams,
     now: () => NOW,
   });
   const streamKinds = (): string[] =>

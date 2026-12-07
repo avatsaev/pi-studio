@@ -1,7 +1,7 @@
 # Task 002 — The timeline store has an id and reports `hasOlder`
 
 - **Sprint:** sprints/sprint-166-agent-stream-subscriptions
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/server (timeline store)
 - **Priority:** P1

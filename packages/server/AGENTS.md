@@ -172,7 +172,47 @@ src/
                                    `deleteAgent` (as the agent leaves memory), cascades included,
                                    evict the agent's store (sprint-150/task-004). No idle eviction:
                                    a rebuild restarts numbering, which would make an open tab drop
-                                   live events it already has.
+                                   live events it already has. Idle clock
+                                   (`touch`, `lastActivityAt`, `isClaimed`, `isSpawning`; `clock` dep)
+                                   and `closeIdleSession(id)`: see "Idle Pi processes".
+    agent-stream-subscriptions.ts AgentStreamSubscriptions (sprint-166) — which sessions watch which
+                                   agent's `agent_stream` frames: `subscribe(session, agentId)`
+                                   (registers under `SessionSubscriptions` key `agent_stream:<id>`;
+                                   a repeat replaces), `unsubscribe`, `of(agentId)`, `count`,
+                                   `dropAgent` (archive/delete, wired in both bootstraps'
+                                   `manager.subscribe`), `isFull(session, agentId)` (cap
+                                   `AGENT_STREAM_SUBSCRIPTIONS_MAX` = 64 per session). A closed
+                                   session leaves every set through `disposeSession`.
+    agent-stream-rpc.ts           registerAgentStreamHandlers — `agent_stream_subscribe_request` /
+                                   `agent_stream_unsubscribe_request`, registered in BOTH
+                                   bootstraps. Subscribe: unknown or archived agent →
+                                   `{ok:false, error:"not_found"}`; the cap →
+                                   `too_many_subscriptions` (domain answers, never `rpc_error`);
+                                   else the store is seeded (`timelineFor`; an empty store for a
+                                   live agent with no history) and, in ONE synchronous step, the
+                                   answer is sent and the session registered. The handler sends the
+                                   answer itself and returns `undefined`: returning it would put
+                                   it a microtask behind a frame recorded in between. `known`
+                                   matching `(store.id, store.lastSeq())` answers `unchanged` (no
+                                   `items`); else the newest `limit` items (`limit` 0: none;
+                                   `seqStart` is then `lastSeq + 1`), `seqEnd` = the store's last
+                                   seq (`null` when empty), `hasOlder`.
+    stream-delta-batcher.ts       createStreamDeltaBatcher({deliver, schedule?}) → {accept, flush}
+                                   (sprint-166/task-004, § B6): one per turn in `executeTurn`, in
+                                   front of `appendStreamEvent`. Joins consecutive text chunks
+                                   (`assistant_message` of one `messageId`, or `reasoning`, the
+                                   held one not final) and delivers them as ONE event at most
+                                   `STREAM_BATCH_MS` = 40 after the first (unref'd timer); a
+                                   `final` chunk delivers the batch at once (the event carries
+                                   text and `final: true`); any other event, or a chunk of another
+                                   message/kind, delivers the held text first. `executeTurn`
+                                   flushes it in the `finally` after `session.run` settles (so
+                                   before `recordTurnFailure` and `settleTurn`). Rows are
+                                   unchanged (`mergeChunk`); a message spends fewer seq numbers.
+                                   A steer row recorded while text is held can precede it by
+                                   up to 40 ms.
+    idle-session-reaper.ts        startIdleSessionReaper — the 60 s sweep that closes idle Pi
+                                   processes (`null`, no timer, when the period is 0).
     agent-service.ts              AgentService — RPC handler wiring for agent operations;
                                    ensureSession / spawnOrResumeSession — the one spawn path;
                                    `manager.timelines.reset(agentId, rows)` (sprint-071/task-002) —
@@ -180,12 +220,17 @@ src/
                                    `seed`, which no-ops once a store exists) — the entry
                                    point `handleFork`'s post-fork resync installs the hydrated
                                    forked branch through (skipped for an archived agent).
-                                   appendStreamEvent(agentId, timeline, event,
-                                   broadcast, sessions) (sprint-074) — the one append-to-timeline +
-                                   `agent_stream` broadcast path, used by `beginTurn`/`executeTurn` and by any
-                                   operation that subscribes outside a turn (compaction). Ephemeral
+                                   appendStreamEvent(agentId, timeline, event, streams)
+                                   (sprint-074, subscribers from sprint-166) — the one
+                                   append-to-timeline + `agent_stream` send path, used by
+                                   `beginTurn`/`executeTurn`, the steer row (`session-operations.ts`)
+                                   and by any operation that subscribes outside a turn
+                                   (compaction): the event is appended, then serialised ONCE and
+                                   sent to `streams.of(agentId)`; with no subscriber nothing is
+                                   serialised (`JSON.stringify` is not called). Every `agent_stream`
+                                   send site MUST go through it. Ephemeral
                                    branch (sprint-058): a `tool_call` with `partial` and every
-                                   `queue_update` are broadcast with a daemon `timestamp`, no `seq`,
+                                   `queue_update` are sent with a daemon `timestamp`, no `seq`,
                                    and are never appended to the timeline (so never fetched);
                                    ensureTimelineSeeded(agentId, manager, resolveClient) — seeds a
                                    store-less agent from `hydrateTimeline`;
@@ -281,7 +326,16 @@ src/
                                    numbering from the installed rows' maximum. The former
                                    truncateBeforeMessage (the dead rewind RPC's only caller) was
                                    removed in sprint-071/task-001.
-    timeline-rpc.ts               fetch_agent_timeline handler (seeds via ensureTimelineSeeded);
+                                   `id` (sprint-166/task-002): random per store (injectable
+                                   `newId`), replaced by `replaceRows`, kept by `append` — a
+                                   client compares it to know whether the seq numbers it holds
+                                   still mean anything (restart, fork). `lastSeq()` is the last
+                                   row's `seqEnd` (`null` when empty). `TimelinePage.hasOlder`:
+                                   the store holds a row before the page's first (`false` for an
+                                   empty page). Rows are in memory only.
+    timeline-rpc.ts               fetch_agent_timeline handler (seeds via ensureTimelineSeeded),
+                                   answers `timelineId` (the store's id; `""` when there is no
+                                   timeline) and `hasOlder`;
                                    rejects a `direction` other than `before`/`after` (absent =
                                    `after`). `timeline-store-equivalence.test.ts` pins the merged
                                    store against the per-chunk reference kept in the test.
@@ -324,7 +378,10 @@ src/
                                    PARTIAL_MIN_INTERVAL_MS (200) and PARTIAL_OUTPUT_CAP_BYTES
                                    (65536); injected clock/timers for tests.
         rpc-transport.ts          Spawn + JSONL RPC transport (stdin/stdout): per-request timeouts,
-                                   `close()` SIGTERM→SIGKILL, UTF-8 decoding across chunks.
+                                   `close()` SIGTERM→SIGKILL, UTF-8 decoding across chunks;
+                                   `pid` of the spawned process.
+        child-processes.ts        createChildProcessCheck — `pgrep -P <pid>` behind
+                                   `AgentSession.hasChildProcesses` (injectable runner).
         session-hydration.ts      hydrateTimelineFromSessionFile — rebuild a timeline by reading
                                    Pi's own on-disk JSONL session file (no live process needed);
                                    `readTodosFromSessionFile` (throws on an unreadable file).
@@ -338,7 +395,8 @@ src/
       mock/
         mock-provider.ts          MockAgentClient — in-process stub, no credentials needed;
                                    `MockAgentSession.emitUiRequest`/`uiResponses` (sprint-066) let
-                                   tests script the generic UI channel with no `pi` process.
+                                   tests script the generic UI channel with no `pi` process;
+                                   `hasChildProcesses()` answers `false`.
                                    `emitTodos`/`readTodos` + `#todo …` recipes (sprint-079).
         todo-script.ts            Pure `#todo` recipe parser + builders (dev daemon).
         todo-script.test.ts
@@ -360,9 +418,17 @@ src/
                                    `create_agent_response` frame, for e2e tests.
     daemon-test-client.ts         Shared raw-`ws` test client (sprint-083): `connectTestClient(port,
                                    {clientType?, appVersion?, capabilities?})` → `{ws, frames, status,
-                                   send, rpc, rpcFrame, waitFor, close}`; `listeningPort(server)`,
+                                   send, rpc, rpcFrame, subscribeStream, waitFor, close}`;
+                                   `subscribeStream(agentId, limit?)` subscribes the connection to an
+                                   agent's `agent_stream` frames (a connection gets none before it
+                                   does); `listeningPort(server)`,
                                    `messageOf(frame)`, `WireFrame`. Compiled into `dist` (so the
                                    recorder script can import it) but not exported from the barrel.
+    stream-sink.ts                `noStreams()` (an `AgentStreamSubscriptions` nobody watches) and
+                                   `watchAllStreams(onEnvelope?)` (one fake session subscribed to
+                                   every agent, parsed envelopes in send order) for service tests
+                                   that construct `AgentService` / `SessionOperationsService` /
+                                   `SlashCommandOperationsService` with the required `streams` dep.
     recording-logger.ts           `recordingLogger()` → `{logger, lines}`: a `Logger` that records every line (children share the list).
     update-check-rig.ts           `updateCheckRig()` → `{seams, clock, registry, asked}`: `updateTestSeams` for the daemon tests of the
                                    check on connect (a clock and a release channel the test moves, the other probes answered as an
@@ -390,7 +456,9 @@ src/
                                    `registry.stopAccepting()` makes every later request an
                                    `rpc_error` `shutting_down`.
     session-subscriptions.ts      SessionSubscriptions — per-session subscription registry,
-                                   disposes all subscriptions on socket close.
+                                   disposes all subscriptions on socket close (the daemon's single
+                                   instance also holds the `agent_stream:<agentId>` entries of
+                                   `AgentStreamSubscriptions`).
     capability-store.ts           CapabilityStore — persist client capability flags by clientId.
     index.ts
 
@@ -409,6 +477,8 @@ src/
   config/
     daemon-config.ts              DaemonConfig — env + config.json merge, listen/home/password/…;
                                    ConfigUnreadableError, readRawConfig (a damaged file is never read as {}).
+                                   `agents.idleTimeoutMinutes` (default 20) / env
+                                   `PI_STUDIO_AGENT_IDLE_TIMEOUT_MINUTES`.
     project-config.ts             Per-project config (.pi-studio/config.json).
     index.ts
 
@@ -951,7 +1021,7 @@ reconnect after a 1013 close and after the daemon's own cut-off).
 - Wraps one WebSocket connection.
 - `session.send(msg)` — sends a JSON-serialised message; `session.sendText(text)` sends text that is already serialised (a broadcast stringifies once and hands every session the same text); `session.sendBinary(bytes)`. All three first look at the socket's queue: above `MAX_SEND_QUEUE_BYTES` (16 MiB) the session is cut off (socket `close(1013, "send queue full")` then `terminate()`, a warn log naming the client, nothing more is sent), see "Slow clients" under the socket limits.
 - `session.supports(flag)` — checks a `CLIENT_CAPS` flag stored by `CapabilityStore`.
-- `session.clientId`, `session.clientType`, `session.platform` (the hello's optional `platform`, `undefined` when absent or dropped; reported on `daemon_status` client entries; nothing branches on it), `session.agentStreams` (`"all"` | `"none"`, from `hello.agentStreams`, fixed for the connection, set on both the direct and the relay `hello` path; `"none"` receives no `agent_stream` frame — **every** send site of one passes its audience through `agentStreamRecipients(sessions)` in `session.ts` (both branches of `appendStreamEvent` and the two `user_message` sites in `agent-service.ts`, one in `session-operations.ts`'s steer/follow-up); a new `agent_stream` send site must do the same; the event is appended to the timeline regardless; advertised as `agentStreamsMode`; reported on `daemon_status` client entries only when not `"all"`), `session.capabilities`.
+- `session.clientId`, `session.clientType`, `session.platform` (the hello's optional `platform`, `undefined` when absent or dropped; reported on `daemon_status` client entries; nothing branches on it), `session.capabilities`. A session receives `agent_stream` frames only for the agents it subscribed to (`agent_stream_subscribe_request`, sprint-166; `hello.agentStreams` and `agentStreamsMode` are gone, an old client's field is ignored).
 - `session.bufferedAmount` (the socket's unflushed bytes — a direct socket's, or a relay connection's data socket's; `undefined` only for a stand-in socket that cannot say) and `session.isOpen` (`readyState`; a socket with none counts as open): bulk senders pace on them, see `file-transfer.ts` below.
 - Connection metadata (optional ctor opts; defaults `connectedAt = Date.now()`, `transport = "direct"`): `connectedAt`, `appVersion` (hello's, verbatim), `remoteAddress` (direct sessions only), `transport`. Connection facts, not capabilities: never written to the capability store. A closed relay session runs the same `SessionSubscriptions.disposeSession` a direct close does.
 
@@ -1356,6 +1426,30 @@ creation" above.
   `close()` (archive, delete, shutdown) sets `closed`, drops the listeners and never reports; a
   turn still running ends as `turn_canceled` first (never `turn_failed`), so `run()` resolves, and
   a slash prompt's pending ack rejected by the close is not a failure. The mock does the same.
+- **Idle Pi processes** (features/daemon-performance.md Part A; production bootstrap only, the dev
+  daemon's mock sessions stay). `agents.idleTimeoutMinutes` (default 20; env
+  `PI_STUDIO_AGENT_IDLE_TIMEOUT_MINUTES` wins, a value that is not a number ≥ 0 is ignored; `0`
+  starts no timer). `AgentManager` keeps a last-activity time per agent: restarted by
+  `attachSession`, by taking and by releasing a claim, and by `touch(id)`, which `ensureSession`
+  calls when it hands out the attached session. Read-only requests (`agent_session_stats_request`,
+  `agent_thinking_levels_request`, model/thinking changes) go through `requireSession`/the live
+  session and neither touch nor start a process. `startIdleSessionReaper` (`idle-session-reaper.ts`,
+  unref'd 60 s timer, `idleSweepPeriodMs` test seam on `DaemonOptions`) closes an agent when it has a
+  session, has been idle for the period, holds no claim, has no spawn in flight, is not
+  `running`/`initializing`, has no pending `agent_ui` dialog (`AgentUiService.listPending`) and
+  `session.hasChildProcesses()` answers `false` (absent member: never closed; the answer is awaited,
+  then eligibility is checked again against the same session). `closeIdleSession(id)` saves the
+  handle on the record (`updatedAt` untouched, so the list order does not move), sets
+  `managed.session = null` and closes the session in the background (a failure is `warn`ed); a
+  prompt that arrives during the close resumes a new process through `ensureSession` instead of
+  being refused with `busy`, and the closed session's exit is ignored by `detachDeadSession`.
+  Nothing is broadcast and the status does not change; the agent's retained extension UI is swept.
+  One `info` line per closed process (`agentId`, `idleMinutes`). Pi's `hasChildProcesses` runs
+  `pgrep -P <pid>` (`providers/pi/child-processes.ts`): exit 0 `true`, exit 1 `false`; no pid, no
+  `pgrep`, Windows or any other status answers `true` with one `warn` per daemon process. An idle
+  Pi has no child with the `core` or `science` packs (probed on Linux, sprint 165).
+  Tests: `idle-session-reaper.test.ts`, `daemon/idle-sessions-e2e.test.ts`,
+  `providers/pi/child-processes.test.ts`.
 - **`AgentSession.onExit?(cb)`** (`provider-contract.ts`) is the dead-session signal: called once
   with the reason when the runtime ends without `close()`; a session already dead reports at once.
   Pi implements it; the mock implements it with a `crash(reason)` test hook (turn in progress →
@@ -2676,7 +2770,8 @@ kill switch every future viewer plugin reads. Invariants:
   the CLI derives its `daemon stop` wait (`SHUTDOWN_DEADLINE_MS` + 5 s) from the constant without
   loading the rest of `daemon/`. The module imports only a logger type; keep it that way.
 - **Production order** (`bootstrap.ts`): `stop accepting` (registry `shutting_down`, WS upgrades 503,
-  relay dials ignored, update timers) → `agents` (`manager.closeAll()`, 7 s per session, in parallel)
+  relay dials ignored, update timers) → `idle sweep` (stops the idle reaper's timer) → `agents`
+  (`manager.closeAll()`, 7 s per session, in parallel)
   → `terminals` (`killAll()`: SIGKILL after 2 s for a shell that ignores SIGTERM) → `installs`
   (`extensionsService.close()` + `resourceService.close()`) → `login flows`
   (`providerAuthService.close()`) → `transfers` (`fileTransfer.close()`) → `file watch` →
@@ -2865,8 +2960,10 @@ reported, retyped/missing/literal-changed values fail, `volatile` pointers compa
 client-input fixtures are sent with live ids and must get the paired response shape; a fixture with
 no scenario producer fails the coverage guard, and a manifest `exception` fixture must stay
 unproduced). The `create_agent_request` and `send_agent_prompt` fixtures are also sent in a dedicated
-test that proves the answer precedes the turn's first `agent_stream` frame and the turn ends in
-exactly one `agent_update` (`idle`/`error`). A daemon change that alters a fixtured shape fails here: update the fixture per the
+test that proves the answer precedes the turn's end and the turn ends in exactly one `agent_update`
+(`idle`/`error`); `send_agent_prompt` is sent to an agent the connection subscribed to and its answer
+precedes the first `agent_stream` frame, while a `create` (no agent id to subscribe to beforehand)
+streams to no one until the connection subscribes and its snapshot holds the whole turn. A daemon change that alters a fixtured shape fails here: update the fixture per the
 bump + note rule (protocol AGENTS.md). `scripts/record-external-fixtures.ts` runs the same scenario
 and prints candidates (`--write <dir> [--force]`); it imports the built `dist`, so run
 `npm run build:server` first. Not run in CI. The scenario also drives file transfer (whole-file and ranged download by path with live `ifUnchanged`, a rejected download, a cancel on an idle stream,

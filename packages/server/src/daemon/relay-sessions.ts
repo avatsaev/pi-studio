@@ -122,7 +122,6 @@ export function attachRelaySession(conn: RelayConnection, deps: RelaySessionDeps
       clientId: hello.data.clientId,
       clientType: hello.data.clientType,
       platform: hello.data.platform,
-      agentStreams: hello.data.agentStreams,
       capabilities,
       socket: socketFacade(conn),
       appVersion: hello.data.appVersion,

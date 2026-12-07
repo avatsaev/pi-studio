@@ -2,6 +2,7 @@ import type { AgentStreamEvent } from "@av-pi-studio/protocol";
 import { describe, expect, it } from "vitest";
 
 import { agentCalls, type AgentCalls } from "../test-support/answer-then-run.js";
+import { watchAllStreams } from "../test-support/stream-sink.js";
 import { HandlerRegistry } from "../ws/router.js";
 import { AgentManager } from "./agent-manager.js";
 import { AgentService } from "./agent-service.js";
@@ -41,10 +42,11 @@ async function setup(): Promise<{
   const service = new AgentService({
     manager,
     resolveClient: () => client,
-    broadcast: (_sessions, msg) => {
+    broadcast: () => {},
+    streams: watchAllStreams((msg) => {
       const message = (msg as { message?: { type?: string } }).message;
       if (message?.type === "agent_stream") frames.push(message as unknown as StreamFrame);
-    },
+    }),
     now: () => NOW,
   });
   const registry = new HandlerRegistry();
