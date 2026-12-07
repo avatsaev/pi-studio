@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="packages/cli/assets/icon.svg" alt="Pi-Studio icon" width="128">
+</p>
+
 # Pi-Studio
 
 Pi-Studio drives [**Pi**](https://pi.dev) — the terminal coding agent by Earendil — **locally or

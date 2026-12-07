@@ -7,7 +7,7 @@ permissive licence: `ISC`, `MIT`, `BSD-2-Clause`, `BSD-3-Clause`, `Apache-2.0`, 
 
 | Path | Title | Author | Source | Licence |
 |---|---|---|---|---|
-| `apps/pistudiodesktop/src-tauri/icons/` | Placeholder application icon (a check mark on a rounded square) | The project template | Generated for the template | CC0-1.0 |
+| `apps/pistudiodesktop/src-tauri/icons/` | Application icon (π with an orbiting dot on a charcoal rounded square; `icon.svg` is the source of every size) | The project | Drawn for the project (2026-12-07) | The project's own |
 | built frontend, `assets/CascadiaMono*.woff2` | Cascadia Mono and Cascadia Mono NF (the terminal font) | Microsoft Corporation | Bundled by the workbench: `packages/workbench/src/fonts/` (licence text beside the files) | OFL-1.1 |
 | built frontend, `assets/KaTeX_*` | KaTeX fonts (math in messages) | Khan Academy and contributors | npm `katex`, through the workbench | MIT |
 | built frontend, `assets/welcome-*.webp` | Welcome screen images (stills: screenshots of the app, 1440 × 810, of a demo project with an authored conversation; no third-party content) | The project | Captured for the project (2026-12-07): `packages/workbench/src/features/onboarding/assets/` | The project's own; same licence as the workbench (AGPL-3.0, see below) |
@@ -31,5 +31,9 @@ The rows marked "built frontend" come with the workbench (`@av-pi-studio/workben
 app bundles; the browser client ships the same files. The workbench and `@av-pi-studio/ui-library`
 are themselves AGPL-3.0, which is also not on the list above: the app's licence is undecided.
 
-Replace the placeholder icon before release: `npm run tauri icon <your-1024px.png>` in
-`apps/pistudiodesktop` regenerates every size.
+To change the icon, edit `apps/pistudiodesktop/src-tauri/icons/icon.svg` and run
+`npx tauri icon src-tauri/icons/icon.svg -o <scratch folder>` in `apps/pistudiodesktop`, then copy
+the five files `tauri.conf.json` lists, and `icon.png`, into `src-tauri/icons/` (the command also makes Android,
+iOS and Windows Store sizes the app does not use). Copy `icon.svg` to the web favicon
+(`packages/web-client/public/favicon.svg`), the README icon (`packages/cli/assets/icon.svg`) and the docs
+favicon (`fern/assets/favicon.svg`), and update the icon inlined in `fern/assets/logo-*.svg`.

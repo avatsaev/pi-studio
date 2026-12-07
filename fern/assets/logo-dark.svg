@@ -1,5 +1,34 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 168 40" fill="none">
-  <rect x="0" y="0" width="40" height="40" rx="9" fill="#2e5cb8"/>
-  <text x="20" y="28" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,sans-serif" font-size="20" font-weight="700" fill="#ffffff">Pi</text>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 168 40" fill="none">
+  <!-- The app icon (desktop/apps/pistudiodesktop/src-tauri/icons/icon.svg), cropped to its rounded square, then the wordmark. -->
+  <svg x="0" y="0" width="40" height="40" viewBox="64 64 896 896">
+    <defs>
+      <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#27272a"/>
+        <stop offset="1" stop-color="#0c0c0e"/>
+      </linearGradient>
+      <radialGradient id="glow">
+        <stop offset="0" stop-color="#fafafa" stop-opacity=".55"/>
+        <stop offset="1" stop-color="#fafafa" stop-opacity="0"/>
+      </radialGradient>
+      <g id="pi">
+        <path d="M300 342 H724"/>
+        <path d="M432 342 V682"/>
+        <path d="M600 342 V610 Q600 682 672 682"/>
+      </g>
+      <!-- Cuts a gap around π out of the orbit, so the orbit passes behind it. -->
+      <mask id="behind-pi" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+        <rect width="1024" height="1024" fill="#ffffff"/>
+        <use xlink:href="#pi" href="#pi" transform="translate(512 512) scale(.8) translate(-512 -512)" fill="none" stroke="#000000" stroke-width="136" stroke-linecap="round" stroke-linejoin="round"/>
+      </mask>
+    </defs>
+    <rect x="64" y="64" width="896" height="896" rx="208" fill="url(#bg)"/>
+    <rect x="66" y="66" width="892" height="892" rx="206" fill="none" stroke="#ffffff" stroke-opacity=".1" stroke-width="4"/>
+    <g mask="url(#behind-pi)">
+      <ellipse cx="512" cy="512" rx="340" ry="130" transform="rotate(-30 512 512)" fill="none" stroke="#a1a1aa" stroke-opacity=".6" stroke-width="26"/>
+    </g>
+    <use xlink:href="#pi" href="#pi" transform="translate(512 512) scale(.8) translate(-512 -512)" fill="none" stroke="#fafafa" stroke-width="88" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="766" cy="314" r="110" fill="url(#glow)"/>
+    <circle cx="766" cy="314" r="46" fill="#fafafa"/>
+  </svg>
   <text x="52" y="28" font-family="system-ui,-apple-system,Segoe UI,sans-serif" font-size="22" font-weight="650" letter-spacing="-0.3" fill="#f4f4f5">Pi-Studio</text>
 </svg>

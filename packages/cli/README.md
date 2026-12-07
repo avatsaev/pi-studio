@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/icon.svg" alt="Pi-Studio icon" width="128">
+</p>
+
 # `@av-pi-studio/cli`
 
 Pi-Studio's job is to drive [Pi](https://pi.dev) — the terminal coding agent by Earendil — locally
