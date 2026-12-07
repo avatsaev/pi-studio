@@ -190,8 +190,11 @@ Each sprint ends in a buildable, testable state. Tests run per-file with Vitest
 | 162 | `sprint-162-onboarding-ui` | workbench: **Onboarding, part 4 — the screens.** The flow as pure TypeScript; welcome screens, images and the tour; the onboarding in place of the shell with the persona; the daemon step; finish, persona, provider step, summary and the pack toast. | 5 |
 | 163 | `sprint-163-onboarding-close` | versions + desktop + docs: **Onboarding, part 5 — close.** The version floor and `MIN_CLI_VERSION`; the Linux live check; macOS and Windows runners; documents and spec close. | 4 |
 | 164 | `sprint-164-science-work-step` | workbench + desktop + docs: **Onboarding, addition (grill round 6).** "Scientist" runs pi-molagent's `/molagent:onboarding` in a step of its own through a temporary agent (deleted after), waiting for the `science` install; the summary names the kind of work and `/molagent:init`; the app is named "MolAgent" in the toolbar and window title after "Scientist". | 5 |
+| 165 | `sprint-165-idle-pi-processes` | server: **Daemon performance, part 1 — idle Pi processes.** A provider session says whether it has child processes (probed first against the curated packs); an idle clock, a config key and a sweep close a Pi process after 20 idle minutes unless it is busy, has a pending dialog or has children; live check on a real Pi and the documents. | 3 |
+| 166 | `sprint-166-agent-stream-subscriptions` | protocol + server + client + cli + desktop: **Daemon performance, part 2 — stream subscriptions.** `agent_stream_subscribe`/`unsubscribe` replace `hello.agentStreams` (breaking); a timeline id and `hasOlder`; frames to subscribers only, with a gap-free newest page at subscribe; text deltas batched for 40 ms; the SDK subscribes and resubscribes; the CLI on subscriptions; fixtures `formatVersion` 3, the desktop transfer handshake, the version floor; live check with frame and byte counts. | 8 |
+| 167 | `sprint-167-lazy-history` | server + protocol + workbench + versions: **Daemon performance, part 3 — lazy history.** Pi's session file read in a worker thread; `hasHistory` in the agent list and idle timelines evicted; the workbench's timeline as a window (pure TypeScript); nothing fetched at connect and a tab loading its newest page; older pages on scroll-up; the version floor, a measured live check and the spec close. | 6 |
 
-Total: **158 sprints, 797 tasks** (bumped by 164, +1/+5, 2026-12-06; by 159–163, +5/+24, 2026-11-30; by 157–158, +2/+9, 2026-11-25; by 151–156, +6/+30, 2026-11-25), recomputed from the table above when sprints 082–087 were added
+Total: **161 sprints, 814 tasks** (bumped by 165–167, +3/+17, 2026-12-07; by 164, +1/+5, 2026-12-06; by 159–163, +5/+24, 2026-11-30; by 157–158, +2/+9, 2026-11-25; by 151–156, +6/+30, 2026-11-25), recomputed from the table above when sprints 082–087 were added
 (2026-11-13), bumped by 088–090 (+3/+15, 2026-11-14), by 091–096 (+6/+30, 2026-11-14), by 097–098 (+2/+11, 2026-11-15), by 099–101 (+3/+15, 2026-11-15), by 102–106 (+5/+25, 2026-11-20), by 107–111 (+5/+26, 2026-11-20), by two CI tasks in 106 and 111 (+0/+2, 2026-11-20), by 112–117 (+6/+32, 2026-11-21), by the design task 112/t008 (+0/+1, 2026-11-22), by 118–123 (+6/+27, 2026-11-22), by dropping 123/t002–t003 (+0/−2, 2026-11-22), by adding 123/t005 (+0/+1, 2026-11-22), by 124–130 (+7/+27, 2026-11-22), by 131–134 (+4/+14, 2026-11-23), by 135–138 (+4/+19, 2026-11-23), by 139–145 (+7/+29, 2026-11-24) and by 146–150 (+5/+27, 2026-11-24), less 140/t002 (dropped: pi-background-tasks left the baseline, +0/−1, 2026-11-24; the table sums to 144/729). The previous hand-maintained figure (79/420) had drifted. Numbers 028, 031, 033 and
 034 were never used (no folder exists), and 048/049 exist on disk but have no rows (gap below).
 Recompute from the table rather than trusting a hand-maintained figure.
@@ -4104,6 +4107,58 @@ t001 and t003 in parallel; t002 after t001; t004 last. Owner gates recorded in t
 
 t001, t002 and t003 in parallel; t004 after t001 and t002; t005 last.
 
+> **Daemon performance** (`features/daemon-performance.md`; audit and owner choices O1–O4 of 2026-12-07).
+> Planned on 2026-12-07 as sprints 165–167. **165 runs beside 166; 167 follows 166.** 165 and 166 meet in
+> `daemon/bootstrap.ts`, `agent/agent-service.ts` (`ensureSession`) and `packages/server/AGENTS.md`.
+> 166 is a breaking wire change with no compatibility path: `packages/client` and `packages/cli` tests
+> that drive a real daemon are red between its task-003 and task-006, and the full gate is expected green
+> from task-006 on. Each of 166 and 167 raises the version floor and `MIN_CLI_VERSION` in its own pull
+> request. Three tasks probe a risk before they build and go to `blocked/` if it holds: s165/t001 (an
+> idle Pi with the curated packs has no child process), s167/t001 (a worker thread in the compiled
+> binary), s167/t005 (a stable scroll position when rows are added above). Live checks never touch the
+> owner's daemon, and copy only the `litellm` API key.
+
+### sprint-165-idle-pi-processes
+> **What it ships.** A conversation left alone for 20 minutes stops costing a Pi process; the next prompt resumes it.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | A provider session can say whether it has child processes | feature | none | A3, A4, O2, P2 |
+| task-002 | The daemon closes idle Pi processes | feature | task-001 | A1, A2, A5, A6, O2, O3, P1 |
+| task-003 | Live check of idle closing, and the documents | test | task-002 | § Acceptance Part A |
+
+Sequential.
+
+### sprint-166-agent-stream-subscriptions
+> **What it ships.** An agent's stream goes only to the clients watching it, in fewer frames, and attaching to a running turn loses and repeats nothing.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Protocol: the stream subscription messages; `hello.agentStreams` removed | feature | none | B1, B2, P3, P4 |
+| task-002 | The timeline store has an id and reports `hasOlder` | feature | none | B4, P6 |
+| task-003 | The daemon sends an agent's stream to its subscribers only | feature | task-001, task-002 | B1, B2, B5, P5, P7 |
+| task-004 | Text and reasoning deltas are batched for 40 ms | feature | task-003 | B6, P8 |
+| task-005 | SDK: `timeline.subscribe` subscribes on the daemon | feature | task-003 | B3, B7 |
+| task-006 | CLI: `run`, `send`, `attach` and `wait` on subscriptions | feature | task-005 | B8 |
+| task-007 | External fixtures, the desktop transfer handshake, the version floor | chore | task-003, task-005 | B1, B9, fixtures `formatVersion` 3 |
+| task-008 | Live check of stream subscriptions, and the documents | test | task-004, task-006, task-007 | § Acceptance Part B |
+
+t001 and t002 in parallel; t003; then t004 beside t005; t006 beside t007; t008.
+
+### sprint-167-lazy-history
+> **What it ships.** Connecting costs one agent list; a chat opens with its newest page and loads the rest on scroll; reading a long session file no longer stalls the daemon.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Pi's session file is read in a worker thread | refactor | sprint-166/task-003 | C1, P9 |
+| task-002 | `hasHistory` in the agent list; idle timelines leave memory | feature | task-001, sprint-166/task-003 | C2, C3, P10, P11 |
+| task-003 | Workbench: a session's timeline is a window, in pure TypeScript | feature | sprint-166/task-005 | C2, C5, C6, P12 |
+| task-004 | Workbench: nothing is fetched at connect; a tab loads its newest page | feature | task-002, task-003 | C4, C5, C7, O4 |
+| task-005 | Workbench: older pages load when the user scrolls up | feature | task-004 | C6, O4 |
+| task-006 | Version floor, live check with measurements, documents, spec close | test | task-002, task-005 | § Acceptance Part C, § Measurements |
+
+t001 beside t003; t002 after t001; t004 after t002 and t003; t005; t006.
+
 ## Coverage check
 
 Every feature and architecture scope is covered by at least one task, with **two deliberate
@@ -4292,6 +4347,7 @@ and is planned by sprints 107–111; see its row at the end of the table.
 | features/desktop-onboarding.md (grill `grills/desktop-onboarding.md`) | s161/t001-005 (host types + form; setting + classification + cleanup + select; shell stage, parts, requests, menu; app flag, probe gate, commands, Help item; desktop host), s162/t001-005 (flow model; welcome + tour; shell gate + persona; daemon step; finish, persona, provider, summary, toast), s163/t002-004 (Linux live — **blocked** on the SSH choice, the Help item and a credentialed provider step, the rest seen 2026-11-30; runners — **blocked** on a pull-request run; documents). **Built 2026-11-30.** Not turned into tasks, by decision: the grill's Deferred list (an "open a folder" step, theme choice, resume, video, usage data, stored persona, background download, re-running the whole onboarding, "Choose another" while waiting) |
 | features/desktop-onboarding.md § Addition 2026-12-06 (grill round 6, D28–D34) | s164/t001-005 (flow and summary rows; runner, cleanup and sidebar filter; app name; step screen; live check and documents). **Built 2026-12-06.** Not turned into tasks, by decision: `/molagent:init` in the onboarding (D31), an Appearance switch for the app name (D34) |
 | architecture/workbench-host-adapter.md § `onboarding` (2026-11-30) | s161/t001 (types), s161/t005 (desktop host), s163/t004 (folded into the main contract); `setAppName` s164/t003 |
+| features/daemon-performance.md (performance audit and owner choices O1–O4, 2026-12-07) | Part A: s165/t001-003 (child-process check with the pack probe; idle clock, config and sweep; live check and documents). Part B: s166/t001-008 (wire; timeline id; subscriptions on the daemon; delta batching; SDK; CLI; fixtures, desktop transfer handshake and floor; live check). Part C: s167/t001-006 (session-file worker; `hasHistory` and idle eviction; window model; lazy restore and tab load; older pages on scroll; floor, measured live check, close). **Planned 2026-12-07.** Not turned into tasks, by decision: native ciphers for the relay channel, a cheaper `page()`, the terminal's headless grid (measured, not bottlenecks); a daemon-owned timeline file (not adopted 2026-11-25) |
 
 ## Open questions — TODO(verify)
 Carried from the scope; resolve against the live source while implementing the owning task.
@@ -4555,3 +4611,10 @@ Carried from the scope; resolve against the live source while implementing the o
       (s161/t003); whether direct and relay failures reach the page with codes (s162/t004); `pi remove`
       for an absent git source and whether a removal fires `skills_changed` (s159/t004); whether anything
       calls `setConfig("molviewer", …)` (s160/t001); pi-molagent's repository public before the release (owner, D9).
+- [ ] Daemon performance (`features/daemon-performance.md` § TODO(verify)): whether an idle Pi with the
+      `core` or `science` pack has child processes — if it does, O2 closes almost nothing and the owner
+      decides again (s165/t001); whether a background job started through Pi's bash tool survives the
+      close of its Pi process, and how long a large session takes to resume (s165/t003); whether a worker
+      thread in the compiled binary loads the Pi SDK (s167/t001); which workbench features need more than
+      the loaded window — the fork action reads local user rows (s167/t003); P11, a draft whose `/` menu
+      was opened now counts as having history (owner, s167/t002).
