@@ -67,9 +67,13 @@ beforeEach(() => {
 });
 
 describe("viewer-settings-store", () => {
-  it("fresh store: unhydrated, and everything reads as enabled", () => {
+  it("fresh store: unhydrated; molviewer reads off, pdfviewer and unknown ids read on", () => {
     const state = useViewerSettingsStore.getState();
     expect(state.loaded).toBe(false);
+    expect(state.isViewerEnabled("molviewer")).toBe(false);
+    expect(isViewerEnabled("molviewer")).toBe(false);
+    expect(state.isViewerEnabled("pdfviewer")).toBe(true);
+    expect(isViewerEnabled("pdfviewer")).toBe(true);
     expect(state.isViewerEnabled("anything")).toBe(true);
     expect(isViewerEnabled("anything")).toBe(true);
   });
@@ -91,7 +95,7 @@ describe("viewer-settings-store", () => {
     expect(state.isViewerEnabled("other")).toBe(true);
   });
 
-  it("hydrate() against a capability-free daemon issues no RPC and leaves everything enabled", async () => {
+  it("hydrate() against a capability-free daemon issues no RPC and keeps the defaults", async () => {
     const fake = makeFakeClient({ capable: false });
     let getCalls = 0;
     fake.setGetResult(async () => {
@@ -106,10 +110,11 @@ describe("viewer-settings-store", () => {
     const state = useViewerSettingsStore.getState();
     expect(state.capable).toBe(false);
     expect(state.loaded).toBe(true);
-    expect(state.isViewerEnabled("molviewer")).toBe(true);
+    expect(state.isViewerEnabled("molviewer")).toBe(false);
+    expect(state.isViewerEnabled("pdfviewer")).toBe(true);
   });
 
-  it("hydrate() on RPC failure degrades to all-enabled but still sets loaded — a failed fetch must not wedge tab restore", async () => {
+  it("hydrate() on RPC failure keeps the defaults but still sets loaded — a failed fetch must not wedge tab restore", async () => {
     const fake = makeFakeClient();
     fake.setGetResult(async () => {
       throw new Error("network error");
@@ -120,7 +125,50 @@ describe("viewer-settings-store", () => {
 
     const state = useViewerSettingsStore.getState();
     expect(state.loaded).toBe(true);
-    expect(state.isViewerEnabled("molviewer")).toBe(true);
+    expect(state.isViewerEnabled("molviewer")).toBe(false);
+    expect(state.isViewerEnabled("pdfviewer")).toBe(true);
+  });
+
+  it("hydrate() with an empty document keeps the defaults; an explicit row wins", async () => {
+    const fake = makeFakeClient();
+    useConnectionStore.setState({ client: fake.client });
+    await useViewerSettingsStore.getState().hydrate();
+    expect(useViewerSettingsStore.getState().isViewerEnabled("molviewer")).toBe(false);
+    expect(useViewerSettingsStore.getState().isViewerEnabled("pdfviewer")).toBe(true);
+
+    useViewerSettingsStore.getState().applyUpdate({
+      version: 1,
+      viewers: { molviewer: { enabled: true }, pdfviewer: { enabled: false } },
+    });
+    expect(useViewerSettingsStore.getState().isViewerEnabled("molviewer")).toBe(true);
+    expect(useViewerSettingsStore.getState().isViewerEnabled("pdfviewer")).toBe(false);
+  });
+
+  it("setConfig with no row sends the viewer's default enabled, never leaving it to the daemon", async () => {
+    const fake = makeFakeClient();
+    useConnectionStore.setState({ client: fake.client });
+
+    await useViewerSettingsStore.getState().setConfig("molviewer", { a: 1 });
+    await useViewerSettingsStore.getState().setConfig("pdfviewer", { b: 2 });
+
+    expect(fake.setCalls).toEqual([
+      { molviewer: { enabled: false, config: { a: 1 } } },
+      { pdfviewer: { enabled: true, config: { b: 2 } } },
+    ]);
+  });
+
+  it("setConfig keeps an existing row's enabled value", async () => {
+    const fake = makeFakeClient();
+    useConnectionStore.setState({ client: fake.client });
+    useViewerSettingsStore.setState({
+      loaded: true,
+      capable: true,
+      viewers: { molviewer: { enabled: true } },
+    });
+
+    await useViewerSettingsStore.getState().setConfig("molviewer", { a: 1 });
+
+    expect(fake.setCalls).toEqual([{ molviewer: { enabled: true, config: { a: 1 } } }]);
   });
 
   it("applyUpdate replaces viewers wholesale — a row present locally but absent from the push is gone", () => {

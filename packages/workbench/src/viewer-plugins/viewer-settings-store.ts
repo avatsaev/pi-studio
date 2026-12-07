@@ -13,9 +13,10 @@
  * daemon the first time a phone toggles a viewer.
  *
  * Two decisions this shape encodes:
- * - `isViewerEnabled(id) = viewers[id]?.enabled ?? true`. Absent row, an unhydrated store, and a
- *   capability-free daemon all mean *enabled* — the degrade direction always offers the viewer,
- *   never hides the user's file behind a daemon version.
+ * - `isViewerEnabled(id) = viewers[id]?.enabled ?? VIEWER_DEFAULTS[id] ?? true`. Absent row, an
+ *   unhydrated store, and a capability-free daemon all mean the viewer's default: off for the
+ *   molecule viewer, on for every other id. `setConfig` always sends `enabled` so a config write
+ *   never lets the daemon create a default-off viewer's row enabled.
  * - `loaded` is a real field, not derived from `Object.keys(viewers).length`: an empty document
  *   is a legitimate hydrated state, and the layout replay (task-005) waits on this flag.
  */
@@ -52,11 +53,19 @@ export interface ViewerSettingsState {
 
 const UNHYDRATED = { loaded: false, capable: false, viewers: {} } as const;
 
+/** Per-viewer default for "no stored row" — the one place a viewer reads off by default. Any id
+ *  not listed (pdfviewer, unknown ids) reads on. */
+const VIEWER_DEFAULTS: Readonly<Record<string, boolean>> = { molviewer: false };
+
+function defaultEnabled(id: string): boolean {
+  return VIEWER_DEFAULTS[id] ?? true;
+}
+
 export const useViewerSettingsStore = create<ViewerSettingsState>()((set, get) => ({
   ...UNHYDRATED,
 
   isViewerEnabled(id) {
-    return get().viewers[id]?.enabled ?? true;
+    return get().viewers[id]?.enabled ?? defaultEnabled(id);
   },
 
   async hydrate() {
@@ -70,7 +79,7 @@ export const useViewerSettingsStore = create<ViewerSettingsState>()((set, get) =
       const settings = await client.getViewerSettings();
       set({ loaded: true, capable: true, viewers: settings.viewers });
     } catch {
-      // A failed fetch must not wedge tab restore: degrade to all-enabled. `capable` stays true —
+      // A failed fetch must not wedge tab restore: degrade to the client defaults. `capable` stays true —
       // the daemon DID advertise the feature; only this one fetch failed.
       set({ loaded: true, capable: true, viewers: {} });
     }
@@ -97,12 +106,13 @@ export const useViewerSettingsStore = create<ViewerSettingsState>()((set, get) =
   async setConfig(id, config) {
     const client = useConnectionStore.getState().client;
     const previous = get().viewers[id];
-    set((state) => ({
-      viewers: { ...state.viewers, [id]: { enabled: previous?.enabled ?? true, config } },
-    }));
+    // Always send `enabled`: a config write must never let the daemon create the row with its own
+    // "absent = enabled" default, which would flip a default-off viewer on.
+    const enabled = previous?.enabled ?? defaultEnabled(id);
+    set((state) => ({ viewers: { ...state.viewers, [id]: { enabled, config } } }));
     if (!client) return;
     try {
-      const settings = await client.setViewerSettings({ [id]: { config } });
+      const settings = await client.setViewerSettings({ [id]: { enabled, config } });
       set({ viewers: settings.viewers });
     } catch {
       rollback(set, id, previous);

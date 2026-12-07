@@ -116,7 +116,7 @@ async function rpcSet(
 }
 
 describe("extension_packs_list_request", () => {
-  it("on a fresh daemon: autoSync true, selected [], one PackInfo for core with three entries, lastSync absent", async () => {
+  it("on a fresh daemon: autoSync true, selected [], core (pending) and science (not_selected), syncInProgress false, lastSync absent", async () => {
     const home = await tempHome();
     const config = configWithPiHome(home);
     const piHomeKey = effectivePiHomeKey(config);
@@ -127,9 +127,43 @@ describe("extension_packs_list_request", () => {
     expect(res.autoSync).toBe(true);
     expect(res.selected).toEqual([]);
     expect(res.lastSync).toBeUndefined();
-    expect(res.packs).toHaveLength(1);
-    expect(res.packs[0]?.id).toBe("core");
+    expect(res.syncInProgress).toBe(false);
+    expect(res.packs.map((p) => p.id)).toEqual(["core", "science"]);
     expect(res.packs[0]?.packages).toHaveLength(3);
+    expect(res.packs[1]?.packages.map((p) => [p.identity, p.status])).toEqual([
+      ["github.com/avatsaev/pi-molagent", "not_selected"],
+    ]);
+  });
+
+  it("an unselected pack's entry is left_installed when its identity is in settings.json", async () => {
+    const home = await tempHome();
+    const config = configWithPiHome(home);
+    await seedSettings(effectivePiHomeKey(config), ["git:github.com/avatsaev/pi-molagent"]);
+    const { registry } = boot(home, config);
+
+    const res = await rpcList(registry);
+    expect(res.packs[1]?.packages.map((p) => p.status)).toEqual(["left_installed"]);
+  });
+
+  it("syncInProgress is true while a sync holds the mutex, false otherwise", async () => {
+    const home = await tempHome();
+    const config = configWithPiHome(home);
+    await seedSettings(effectivePiHomeKey(config), []);
+    const gate = Promise.withResolvers<void>();
+    const running = Promise.withResolvers<void>();
+    const blocking: InstallSpawn = async () => {
+      running.resolve();
+      await gate.promise;
+      return { exitCode: 0, stderr: "" };
+    };
+    const { registry, service } = boot(home, config, blocking);
+
+    const sync = service.sync("manual");
+    await running.promise;
+    expect((await rpcList(registry)).syncInProgress).toBe(true);
+    gate.resolve();
+    await sync;
+    expect((await rpcList(registry)).syncInProgress).toBe(false);
   });
 
   it("after a sync with a failure, reports that entry failed with lastError, and lastSync present", async () => {
@@ -413,5 +447,81 @@ describe("extension_packs_set_request", () => {
     // state, is a noop re-plan — never the same report object.
     const outcomes = [setResult.report?.outcome, bootReport.outcome].toSorted();
     expect(outcomes).toEqual(["noop", "ok"]);
+  });
+});
+
+describe("extension_packs_set_request — removal on deselect", () => {
+  const MOLAGENT = "git:github.com/avatsaev/pi-molagent";
+
+  async function bootWithScience(
+    spawn: InstallSpawn,
+  ): Promise<{ registry: HandlerRegistry; home: string }> {
+    const home = await tempHome();
+    const config = persistedConfigSchema.parse({
+      daemon: { piHome: join(home, "pihome"), extensions: { packs: ["science"] } },
+    });
+    const piHomeKey = effectivePiHomeKey(config);
+    await seedSettings(piHomeKey, [MOLAGENT]);
+    await saveExtensionsState(home, {
+      version: 1,
+      piHomes: {
+        [piHomeKey]: {
+          offered: {
+            "github.com/avatsaev/pi-molagent": {
+              installedSpec: MOLAGENT,
+              atVersion: "0.0.1",
+              at: "t",
+            },
+          },
+          failures: {},
+        },
+      },
+    });
+    return { registry: boot(home, config, spawn).registry, home };
+  }
+
+  it("dropping science answers a schema-valid report naming what was removed; the list then shows science off", async () => {
+    const commands: string[][] = [];
+    const { registry } = await bootWithScience(async ({ command }) => {
+      commands.push(command.slice(-2));
+      return { exitCode: 0, stderr: "" };
+    });
+
+    const res = await rpcSet(registry, { packs: [] });
+
+    expect(res.ok).toBe(true);
+    expect(commands.filter(([verb]) => verb === "remove")).toEqual([["remove", MOLAGENT]]);
+    expect(res.report?.removed).toEqual([MOLAGENT]);
+    // Removals run first, then core's three installs.
+    expect(commands.map(([verb]) => verb)).toEqual(["remove", "install", "install", "install"]);
+    expect(res.selected).toEqual([]);
+  });
+
+  it("a failing remove answers ok:true with the failure carrying action remove", async () => {
+    const { registry } = await bootWithScience(async ({ command }) =>
+      command.includes("remove") ? { exitCode: 1, stderr: "boom" } : { exitCode: 0, stderr: "" },
+    );
+
+    const res = await rpcSet(registry, { packs: [] });
+
+    expect(res.ok).toBe(true);
+    expect(res.report?.failures).toMatchObject([
+      { pack: "science", action: "remove", reason: "remove_failed", message: "boom" },
+    ]);
+    const science = res.packs.find((p) => p.id === "science");
+    expect(science?.packages[0]?.status).toBe("left_installed");
+  });
+
+  it("a manual sync (no packs) never removes", async () => {
+    const commands: string[][] = [];
+    const { registry } = await bootWithScience(async ({ command }) => {
+      commands.push(command.slice(-2));
+      return { exitCode: 0, stderr: "" };
+    });
+    await rpcSet(registry, { packs: [] }); // the drop itself removes
+    commands.length = 0;
+
+    await rpcSet(registry, {});
+    expect(commands.filter(([verb]) => verb === "remove")).toEqual([]);
   });
 });

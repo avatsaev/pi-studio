@@ -74,6 +74,18 @@ The katex stylesheet is imported by the workbench's markdown renderer as a plain
 
 ## A custom shell
 
+On the desktop host (`host.onboarding` present, stage not `"done"`) `Workbench` shows the lazy-loaded
+onboarding instead of the shell and the boot sequence until it ends; a host without the member (the
+browser) is unaffected. A custom shell does not get the onboarding.
+
+The onboarding (`features/onboarding/`) is the desktop's first launch: five welcome screens, the choice of
+work (Coding or Scientist), where the daemon runs (this machine, SSH, address, pairing link, each started
+only on the person's choice), an optional model-provider step, for "Scientist" a step that runs MolAgent's `/molagent:onboarding` in a temporary agent (deleted afterwards), and a summary; the Help menu's "Show the
+Welcome Tour" replays the welcome through `onboarding.onTourRequest`. The persona selects extension packs,
+which Settings → Extensions (`features/extensions/`, shown when the daemon reports the extension-pack
+feature) lists and changes later: every pack with its state, install or uninstall on a switch, and live
+updates when another client changes a pack.
+
 `Workbench` is exactly `WorkbenchProvider` + `WorkbenchBoot` + `WorkspaceShell`. To lay the app out
 yourself, compose the provider, the boot component (mount exactly one) and the regions you want:
 
@@ -151,6 +163,7 @@ render; the first host wins (a later different one is ignored, with a developmen
 | `updates?` | Optional self-update (`HostUpdates`): `current()` gives an `AppUpdateState` (`idle`, `checking`, `up_to_date`, `available`, `downloading`, `restart_needed`, `cannot_install`, `failed`), `subscribe`, `check()`, `install()`, `restart()`. The connection bar shows a pill at its far right ("Update 0.3.1", "Updating 42%", "Restart to update", "0.3.1 available", "Update failed"); a click installs, restarts, retries or opens the release page through `links.openExternal`. Absent in a browser: nothing is drawn |
 | `zoom?` | Optional window zoom (`HostZoom`): `set(factor)` applies native page zoom (1 = 100%, the workbench sends levels from 0.5 to 2). The workbench stores the level, applies it at start and on each change, shows it in Settings → Appearance and binds Ctrl/Cmd + = / − / 0. Absent in a browser: its own zoom is left alone |
 | `usageData?` | Optional anonymous usage data (`HostUsageData`): `current()` gives `{enabled, sending, blocked?, id?}`, `setEnabled(enabled)` resolves once saved or rejects with the error. Its presence adds a Settings → Privacy category with the switch, the list of what is sent, why this run sends nothing (`blocked`: `build`, `do_not_track`, `ci`, `scripted`) and the anonymous ID. Absent in a browser: no category |
+| `onboarding?` | Optional first-run onboarding (`HostOnboarding`): `current()` gives `{stage, forced, localDownloadBytes?}`, plus `setAttempt(id)`, `select(id)`, `finish()` and `onTourRequest(listener)`. Absent in a browser: no onboarding |
 | `app.minDaemonVersion?` | Optional oldest daemon version the shell expects; an older daemon still connects and gets a notice (a toast whose "Open Daemons" button opens the Daemons screen when the host has `daemons`). Read by the connection bar |
 
 `createBrowserHost({ saveTarget })` lets a shell own where a saved file goes while keeping the

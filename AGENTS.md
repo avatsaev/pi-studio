@@ -62,16 +62,19 @@ desktop/            Pi Studio Desktop: a Cargo workspace (Tauri app, crates, xta
                     (`model`, `store`, `secrets`, `engine`, `shell`, `net`, `transfer`, `relay`, `ssh`) hold the daemon registry, the settings,
                     the stored workbench state, the command registry, the secret store (OS keychain, else a 0600
                     file; no secret in daemons.json) and the sockets, and run this machine's daemon from the `pi-studio` binary
-                    the app downloads and checks on first use (`crates/install`; pinned in `desktop/daemon-pin.json`, compiled in;
+                    the app downloads and checks once the person chooses "This machine" in the onboarding, or on first use on an existing install (`crates/install`; pinned in `desktop/daemon-pin.json`, compiled in;
                     no CLI to install) or a remote SSH host's (the app sends the same binary over the SSH session). Milestones 1 to 4 are built; milestones 1 to 3 were checked on Linux
                     (milestone 3 on 2026-11-22); on macOS and Windows only the automated
                     checks of milestones 1 and 2 have run, and milestones 3 and 4 are not checked there (desktop/docs/platform-checks.md). The app's
-                    `minDaemonVersion` is 0.0.127, the release that carries the daemon's upload changes. Milestone 5, the
+                    `minDaemonVersion` is 0.0.137, the release that carries the `science` pack and the uninstall. Milestone 5, the
                     app's own self-update (the Tauri updater plug-in; update files signed with the key of the GitHub
                     environment `desktop-release`; the release's `update-check` job and `promote` in desktop-release.yml),
                     is built and was checked live on Linux and in a pull request's run on all three systems; the first
                     publishing run follows the merge. Milestone 6, the daemon as one compiled binary the app installs
                     locally and over SSH, and the optional command-line tool install from the daemon's Settings, is built.
+                    The first-launch onboarding (welcome, Coding or Scientist, where the daemon runs, optional provider;
+                    nothing downloads before the choice; `--onboarding` forces it in a scripted run) is built (sprints 159-163),
+                    checked on Linux; macOS and Windows runs are pending (desktop/docs/platform-checks.md).
 swe/                Technical specifications (MAIN-SCOPE.md is the entry point).
 specs/              Additional spec documents.
 docs/               Monorepo-wide documentation (build layering, validation conventions, agent
@@ -618,18 +621,32 @@ All communication uses a **single WebSocket connection** per client.
   echo — and broadcasts it to every session including the caller **before** the response. The
   daemon knows nothing about plugins: `viewers` is an open record keyed by whatever id a client
   sends, an unknown id is a legal row, and `config` is an opaque blob (the `agent_ui_request`
-  `payload` posture). Every degrade direction means *enabled*: an absent row, a capability-absent
-  client, and a damaged state file all offer every viewer (`viewers/viewer-settings-state.ts`'s
-  loader sets a damaged file aside as `.corrupt-<timestamp>`, logs an error and returns all-enabled
-  defaults — deliberately not `extensions-state.ts`'s `"unreadable"` sentinel; logged lazily per read, not at boot).
+  `payload` posture). The daemon stores only rows a user has touched and applies no defaults; the
+  client decides what an absent row means (`VIEWER_DEFAULTS` in the workbench, sprint-160: `molviewer`
+  off, every other id on). A capability-absent client, a failed fetch and a damaged state file all
+  leave the document with no rows, so every viewer takes its client default (`viewers/viewer-settings-state.ts`'s
+  loader sets a damaged file aside as `.corrupt-<timestamp>`, logs an error and returns an empty
+  document — deliberately not `extensions-state.ts`'s `"unreadable"` sentinel; logged lazily per read, not at boot).
   Advertised via the `viewerSettings` feature flag; registered in both bootstraps. Consumed by
   `PiStudioClient` (`getViewerSettings`/`setViewerSettings`/`onViewerSettingsUpdate`/
   `hasViewerSettingsCapability`) and web-client's `viewer-plugins/viewer-settings-store.ts` +
   Settings → Viewers category (`isViewerEnabled(id)` is both a store state method and a
   module-level export for non-React callers). Rows are keyed by whatever id a client sends; the
   web-client reads two today: `molviewer` and `pdfviewer` (sprint-078, PDF file preview — a
-  file-kind viewer gated through the file-viewer registry rather than a tab kind; absent row =
-  enabled, so it ships on by default with no daemon change).
+  file-kind viewer gated through the file-viewer registry rather than a tab kind; a client default
+  of on, with no daemon change). The molecule viewer is OFF by default in the workbench (sprint-160):
+  with no row a molecule file opens as text, and Settings → Viewers turns it on by writing an
+  `enabled: true` row; the daemon's record and wire are unchanged.
+- **Extension packs** (sprints 159–160, `swe/features/extension-packs-settings.md`):
+  `extension_packs_list_request` lists EVERY catalog pack (selected or not) with each entry's
+  status and `syncInProgress`; the `science` pack (pi-molagent) replaced the old `molagent` slug
+  (an old slug in a selection is reported as unknown). Deselecting a pack REMOVES what Pi Studio
+  installed from it and the person left unchanged (`pi remove`; a changed or personally installed
+  entry is reported `kept`), reported in the sync report's `removed`/`kept`. The daemon broadcasts
+  `extension_packs_changed` (`reason` `selection` / `sync`) to every session, direct and relay, so
+  a second client re-lists. Consumed by `PiStudioClient` (`listExtensionPacks`/`setExtensionPacks`/
+  `syncExtensionPacks`/`onExtensionPacksChanged`), `pi-studio extensions` and the workbench's
+  Settings → Extensions panel (`extension-packs` capability `extensionPacks`).
 - **`compaction` stream event** (sprint-074, `swe/features/context-compaction.md`) makes every
   context compaction visible: a real `agentStreamEventSchema` kind with phases `started` /
   `completed` / `failed` / `canceled`, a `reason` (`manual` / `threshold` / `overflow`), and a
@@ -826,7 +843,7 @@ extensions-state.json Preinstalled-extensions sync bookkeeping: per-pi-home offe
                        lastSync (features/preinstalled-extensions.md § State file)
 viewer-settings.json Daemon-backed per-viewer kill switch + opaque config for the viewer plugin
                        registry (viewers/ subsystem); a damaged file is set aside as
-                       `viewer-settings.json.corrupt-<timestamp>` and loads as all-enabled defaults
+                       `viewer-settings.json.corrupt-<timestamp>` and loads as an empty document (client defaults)
 pending-uploads.json  Temporary files of the uploads in progress (`.pistudio-upload-<hex>.part`);
                        the next daemon removes every listed file at start, then this file
 logs/                 Rotating NDJSON log files (pino)

@@ -10,11 +10,19 @@ subtitle: Install the desktop app or the CLI, log in to a model provider, and ru
    Intel), Windows x64 (`-setup.exe` or `.msi`) or Linux x64 (`.deb`, `.rpm` or `.AppImage`). The builds are
    not signed with a real identity: on macOS allow the app in System Settings → Privacy & Security; on
    Windows choose "More info", then "Run anyway".
-2. Open it. On macOS and Linux the app downloads its own `pi-studio` daemon the first time it needs one and
-   starts it; there is no Node, npm or CLI to install. Windows has no local daemon: add a daemon on another
-   machine or in WSL2 from the Daemons screen (an address, an SSH host or a relay pairing link).
-3. Log in to a model provider: Settings (the gear) → Model Providers.
-4. Open a workspace, a project folder on the daemon's machine, and start a session.
+2. Open it. The first launch shows a short welcome (five screens; Help → Show the Welcome Tour replays it)
+   and asks what kind of work you do: Coding or Scientist, which picks the extension packs to install. You
+   can change it later in Settings → Extensions. The molecule viewer is off by default. With Scientist, the
+   app is named MolAgent from then on, and once the science tools are installed the onboarding asks
+   MolAgent's own questions about your kind of work (a step you answer or dismiss; it needs a connected
+   daemon). Set up this machine's programs and cluster later with `/molagent:init` in a chat.
+3. Choose where the daemon runs: this machine, an SSH host, an address or a pairing link. Nothing is
+   downloaded before you choose. "This machine" (macOS and Linux) downloads the app's own `pi-studio`
+   daemon and starts it; there is no Node, npm or CLI to install. Windows has no local daemon: choose a
+   daemon on another machine or in WSL2.
+4. Log in to a model provider, in the optional step that follows or later in Settings (the gear) → Model
+   Providers.
+5. Open a workspace, a project folder on the daemon's machine, and start a session.
 
 The app's Daemons screen also installs, starts and updates the daemon on an SSH host, and its settings can
 put a `pi-studio` command on your `PATH` (`~/.local/bin/pi-studio`).

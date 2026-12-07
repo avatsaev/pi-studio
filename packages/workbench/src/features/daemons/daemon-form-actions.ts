@@ -19,7 +19,11 @@ import {
 
 export type SubmitOutcome =
   /** Saved (or, for an edit with nothing changed, nothing to save). */
-  | { status: "saved"; reconnect: boolean }
+  | {
+      status: "saved";
+      reconnect: boolean;
+      /** Add only: the entry the host created. */ added?: DaemonEntryView;
+    }
   /** Stopped in the form or refused by the host: the form stays open with these messages. */
   | { status: "refused"; errors: FormErrors };
 
@@ -28,8 +32,8 @@ export async function submitAdd(daemons: HostDaemons, fields: FormFields): Promi
   const built = buildNewDaemon(fields);
   if (!built.ok) return { status: "refused", errors: built.errors };
   try {
-    await daemons.add(built.value);
-    return { status: "saved", reconnect: false };
+    const added = await daemons.add(built.value);
+    return { status: "saved", reconnect: false, added };
   } catch (error) {
     return { status: "refused", errors: refusalErrors(daemonFailureOf(error)) };
   }

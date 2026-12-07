@@ -10,6 +10,7 @@
 import { lazy } from "react";
 import {
   Atom,
+  Blocks,
   KeyRound,
   Palette,
   Puzzle,
@@ -28,6 +29,8 @@ export interface SettingsCategoryCapabilities {
   skills: boolean;
   /** sprint-137: `server_info.features.daemonUpdate` — gates the Daemon category. */
   daemonUpdate: boolean;
+  /** sprint-160: `server_info.features.extensionPacks` — gates the Extensions category. */
+  extensionPacks: boolean;
   /** sprint-157: the host has a `usageData` member (the desktop app) — gates Privacy. */
   usageData: boolean;
 }
@@ -48,6 +51,10 @@ const ModelProvidersPanel = lazy(() =>
 
 const SkillsPanel = lazy(() =>
   import("../skills/SkillsPanel.js").then((m) => ({ default: m.SkillsPanel })),
+);
+
+const ExtensionsPanel = lazy(() =>
+  import("../extensions/ExtensionsPanel.js").then((m) => ({ default: m.ExtensionsPanel })),
 );
 
 const DaemonSettingsPanel = lazy(() =>
@@ -94,6 +101,15 @@ export const SETTINGS_CATEGORIES: SettingsCategory[] = [
     available: (caps) => caps.skills,
   },
   {
+    // sprint-160/task-003 — capability-gated like Skills: a daemon without the `extensionPacks`
+    // flag has no packs to list, so the category is hidden.
+    id: "extensions",
+    label: "Extensions",
+    icon: Blocks,
+    component: ExtensionsPanel,
+    available: (caps) => caps.extensionPacks,
+  },
+  {
     // Capability-independent (sprint-073/task-006): the row this panel renders degrades to
     // read-only against a capability-free daemon rather than hiding the category — see
     // ViewersPanel.tsx and AGENTS.md § Invariants "Viewer-disable gate".
@@ -133,6 +149,7 @@ export function buildSettingsCategoryCapabilities(
   return {
     providerAuth: Boolean(features?.["providerAuth"]),
     skills: Boolean(features?.["skills"]),
+    extensionPacks: Boolean(features?.["extensionPacks"]),
     daemonUpdate: Boolean(features?.["daemonUpdate"]),
     usageData: host.usageData,
   };

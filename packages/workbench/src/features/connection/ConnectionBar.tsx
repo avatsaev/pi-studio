@@ -81,6 +81,7 @@ export function ConnectionBar() {
 
   const host = useUiStore((s) => s.host);
   const setHost = useUiStore((s) => s.setHost);
+  const appTitle = useUiStore((s) => s.appTitle);
   const leftSidebarCollapsed = useUiStore((s) => s.leftSidebarCollapsed);
   const toggleLeftSidebar = useUiStore((s) => s.toggleLeftSidebar);
   const rightSidebarCollapsed = useUiStore((s) => s.rightSidebarCollapsed);
@@ -165,7 +166,7 @@ export function ConnectionBar() {
   return (
     <div className={styles.bar}>
       <span className={styles.title}>
-        <span className={styles.brand}>{app.title}</span>
+        <span className={styles.brand}>{appTitle}</span>
         {app.version && <span className={styles.version}>v{app.version}</span>}
       </span>
 

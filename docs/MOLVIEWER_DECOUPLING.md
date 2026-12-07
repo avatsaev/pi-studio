@@ -421,21 +421,26 @@ Rules:
 - **The daemon knows nothing about plugins.** It stores rows keyed by whatever id a client sends
   and never validates the id against a list — plugin knowledge is a client-edge concern (§3's
   dependency rule, applied across the wire). An unknown id is a valid row.
-- **Absent row = enabled.** Defaults are never written; the file only contains rows a user has
-  touched. This is what makes a fresh daemon and an old daemon look identical to a client.
+- **Absent row = no choice made; the client supplies the default.** Defaults are never written;
+  the file only contains rows a user has touched, and the daemon applies none. *Amended in
+  sprint-160:* the workbench's `VIEWER_DEFAULTS` makes the molecule viewer **off** with no row
+  (`pdfviewer` and unknown ids stay on); Settings → Viewers writes an `enabled: true` row to turn
+  it on. The daemon's record and wire are unchanged. A fresh daemon and an old daemon still look
+  identical to a client.
 - **`config` is an opaque blob per viewer** — the daemon and the protocol never interpret it;
   only the owning plugin's `settings.component` (§4.1) reads/writes it. Same posture as
   `agent_ui_request`'s `payload`.
 - **Last write wins; the broadcast converges.** No merge semantics beyond per-viewer patch.
-- **Capability-gated, degrade to enabled.** A client that does not see
-  `server_info.features.viewerSettings` treats every viewer as enabled and shows the Viewers
+- **Capability-gated, degrade to the client defaults.** A client that does not see
+  `server_info.features.viewerSettings` treats every viewer as at its default (molecule off, others on) and shows the Viewers
   category's rows read-only with a "requires a newer daemon" note (§7). Files are never
   unreachable because of a daemon version.
 - **Replay ordering.** `reopenClientTabs`'s `isViewerEnabled` predicate reads this store, so the
   layout replay in `use-pane-layout.ts` waits for `loaded === true` in addition to
   `status === "open"` (§9 risk row). Pre-hydration UI (context menu, "+" menu) may briefly show
-  a viewer that is about to be reported disabled; acceptable — the window is one RPC round-trip
-  and it errs on the side of offering, never hiding, a viewer.
+  a viewer that is about to be reported disabled; acceptable — the window is one RPC round-trip.
+  Since sprint-160 the pre-hydration state is the client defaults, so the molecule viewer is not
+  offered before hydration unless a row turns it on.
 
 ---
 
@@ -464,8 +469,8 @@ win and its gate logic survives into phase 3 as the registry's enabled-filter.
    hydrated from `viewer_settings_get_request` once the connection reports `open`, replaced
    wholesale by every `viewer_settings_update` broadcast, and reset to `loaded: false` on
    disconnect. `setEnabled(id, bool)` is optimistic with rollback on RPC rejection.
-   `isViewerEnabled(id)` = `viewers[id]?.enabled ?? true` (absent row = enabled; pre-hydration =
-   enabled). Only one viewer id exists yet (`"molviewer"`), but the store is keyed by id so
+   `isViewerEnabled(id)` = `viewers[id]?.enabled ?? VIEWER_DEFAULTS[id] ?? true` (absent row = the
+   client default; sprint-160: `molviewer` off, all others on; pre-hydration = the defaults). Only one viewer id exists yet (`"molviewer"`), but the store is keyed by id so
    phase 1 touches nothing.
 2. Gate the five dispatch points on `isViewerEnabled("molviewer")`:
    - `openFileTab` (`open-file-tab.ts`): disabled → always `openTextTab`.
@@ -719,8 +724,8 @@ Daemon side (`packages/server`), mirroring `extensions-state.test.ts` / `extensi
   knowledge — the client decides what a row means).
 - Protocol: `client-capabilities.test.ts`'s sorted flag list gains `viewerSettings`.
 
-Client side additions: `viewer-settings-store.test.ts` — pre-hydration default is all-enabled
-with `loaded: false`; `viewer_settings_update` from another session replaces local state;
+Client side additions: `viewer-settings-store.test.ts` — pre-hydration state is the client defaults
+(molecule off, others on) with `loaded: false`; `viewer_settings_update` from another session replaces local state;
 `setEnabled` is optimistic and rolls back when the RPC rejects.
 
 Final gate: `npm run typecheck`, `npm test`, `npm run lint`, plus a manual smoke of the full
@@ -815,10 +820,11 @@ Four independently shippable chunks; the app works after each. (Deliberately not
   tasks in dependency order (protocol → daemon → SDK → store → gates → settings UI → live E2E and
   root docs), indexed in `swe/sprints/PLAN.md`. Grounding the tasks against the tree settled three
   things this section had left open. **(a)** The state loader takes the **soft-fallback** contract
-  (`loadStore` → all-enabled defaults on a corrupt file), deliberately *not*
+  (`loadStore` → an empty document on a corrupt file), deliberately *not*
   `extensions-state.ts`'s `"unreadable"` sentinel: extensions must not silently re-offer packages
-  after a bad read, whereas an unreadable viewer setting must degrade toward *offering* the
-  viewer — the same direction as every other degrade path here. **(b)** `dev-bootstrap.ts` gets
+  after a bad read, whereas an unreadable viewer setting must degrade to the client defaults
+  (since sprint-160 the molecule viewer is off by default, so this is no longer "offer everything";
+  files stay reachable as text). **(b)** `dev-bootstrap.ts` gets
   the handlers too (using the `/tmp/pi-studio-dev` home `AgentManager` already uses at `:94`),
   which is the inverse of the extensions subsystem's production-only registration — the web client
   is developed against the dev daemon, and without it every dev session runs the
@@ -836,7 +842,8 @@ Four independently shippable chunks; the app works after each. (Deliberately not
   open panel in place (a reload marker set in A survived); the setting persisted across both a UI
   reload and a daemon restart on the same home; an already-open viewer tab kept rendering after
   the kill switch flipped, and after a reload the persisted tab replayed as a **text** tab; a
-  deliberately corrupted state file degraded to all-enabled defaults with one pino warn per read,
+  deliberately corrupted state file degraded to an empty document (every viewer at its client default; the molecule viewer is off by
+  default since sprint-160) with one pino warn per read,
   and the daemon left the corrupt file byte-identical. The relay-transport variant of the
   convergence step was **not run** — the sprint spec explicitly excludes standing up a relay;
   direct-WS convergence exercises the same broadcast path. Implementation deviations from this

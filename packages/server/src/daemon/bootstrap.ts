@@ -296,17 +296,6 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
   // The PID file is written once `listen` has succeeded (see the "listening" handler below).
   logger.info({ home, configPath, serverId }, "daemon starting");
 
-  // ── Preinstalled-extensions sync (constructed here; kicked off after the WS server is
-  // accepting connections — see the fire-and-forget block right before `return` below) ─────────
-  const extensionsLogger = logger.child({ component: "extensions-sync" });
-  const extensionsService = new ExtensionsService({
-    home,
-    config,
-    logger: extensionsLogger,
-    spawn: opts.extensionsInstallSpawn,
-    configPath,
-  });
-
   // ── Real provider resolution (pi spawns `pi --mode rpc`; mock is opt-in) ─────
   const resolveClient = (provider: string): AgentClient =>
     resolveProviderClient(provider, config, { logger });
@@ -315,6 +304,20 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
   const relayCapabilityStore = createInMemoryCapabilityStore();
   const sessionsHolder: { sessions: Iterable<Session> } = { sessions: [] };
   const getActiveSessions = (): Session[] => [...sessionsHolder.sessions, ...relaySessions];
+
+  // ── Preinstalled-extensions sync (constructed here; kicked off after the WS server is
+  // accepting connections — see the fire-and-forget block right before `return` below). Every
+  // persisted selection and every ended sync is pushed to all active sessions, like `skills_changed`.
+  const extensionsLogger = logger.child({ component: "extensions-sync" });
+  const extensionsService = new ExtensionsService({
+    home,
+    config,
+    logger: extensionsLogger,
+    spawn: opts.extensionsInstallSpawn,
+    configPath,
+    onChanged: (reason) =>
+      broadcast(getActiveSessions(), { type: "extension_packs_changed", reason }),
+  });
 
   // ── Extension UI bridge (features/extension-ui-rpc.md) — constructed before the manager so
   // `onSessionAttached` below can close over it.

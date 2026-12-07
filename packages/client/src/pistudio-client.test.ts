@@ -677,6 +677,22 @@ describe("PiStudioClient — skills (sprint-075)", () => {
     expect(seen).toHaveLength(1);
   });
 
+  it("onExtensionPacksChanged fires only for its broadcast; unsubscribe stops delivery", async () => {
+    const { client, fake } = await makeFacade();
+    const seen: string[] = [];
+    const unsubscribe = client.onExtensionPacksChanged((reason) => seen.push(reason));
+
+    fake.push({ type: "skills_changed", reason: "mutation" });
+    fake.push({ type: "extension_packs_changed", reason: "selection" });
+    await flushProviderAuthMicrotasks();
+    expect(seen).toEqual(["selection"]);
+
+    unsubscribe();
+    fake.push({ type: "extension_packs_changed", reason: "sync_finished" });
+    await flushProviderAuthMicrotasks();
+    expect(seen).toHaveLength(1);
+  });
+
   it("removeSkill sends skills_remove_request with path and the REMOVE_SKILL_TIMEOUT_MS timeout", async () => {
     const { client, daemon, fake } = await makeFacade();
     const spy = vi.spyOn(daemon, "request");

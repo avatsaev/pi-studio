@@ -18,6 +18,7 @@
 import { useEffect, useRef } from "react";
 import type { AgentUpdateMessage, PiStudioClient } from "@av-pi-studio/client";
 import { daemonHomeDir, useConnectionStore } from "../lib/connection/connection-store.js";
+import { withoutScienceAgents } from "../features/onboarding/science-agents.js";
 import { applyPendingAgentDeepLink } from "../features/sessions/apply-agent-deep-link.js";
 import { useDeepLinkStore } from "../stores/deep-link-store.js";
 import { useSessionStore } from "../stores/session-store.js";
@@ -54,6 +55,8 @@ interface RestoredAgent {
    * `record.config.thinkingOptionId` (daemon `list_agents` projection). */
   thinkingLevel?: string;
   provider?: string;
+  /** The agent's labels; the science step's temporary agent is told by one (`science-agents.ts`). */
+  labels?: Record<string, string>;
 }
 
 /** Exported for direct unit testing — this project's vitest config runs `.test.ts` under a plain
@@ -158,7 +161,8 @@ async function restoreAgents(client: PiStudioClient): Promise<void> {
       "list_agents_request",
       { all: false },
     );
-    agents = result.agents ?? [];
+    // The science step's temporary agent is never a session (S7), whichever window left it.
+    agents = withoutScienceAgents(result.agents ?? []);
   } catch {
     agents = [];
   }

@@ -7,12 +7,14 @@
 
 mod address_rule;
 mod cli_tool;
+mod onboarding;
 pub mod pairing;
 pub mod pin;
 mod registry;
 
 pub use address_rule::{address_matches, normalize_daemon_url};
 pub use cli_tool::CliToolState;
+pub use onboarding::{AppName, Onboarding, Stage};
 pub use registry::{
     DEFAULT_DAEMON_PORT, EntryV3, EntryView, FailReason, Kind, LocalState, MAX_ADDRESS_CHARS, MAX_ENTRIES, MAX_HOST_CHARS, MAX_IDENTITY_FILE_CHARS,
     MAX_JUMP_CHARS, MAX_LINK_CHARS, MAX_NAME_CHARS, MAX_PASSWORD_CHARS, MAX_USER_CHARS, MigratedSecret, NewEntry, REGISTRY_V3, RegistryError, RegistryV3,
@@ -146,6 +148,14 @@ pub struct Settings {
     /// The stored usage ID (a lower-case v4 UUID). No command sets it; the shell writes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage_id: Option<String>,
+    /// The first-run onboarding's stage and unconnected attempt. No command sets it; the app
+    /// writes it. An unreadable stored value reads as `None`.
+    #[serde(default, deserialize_with = "onboarding::lenient", skip_serializing_if = "Option::is_none")]
+    pub onboarding: Option<Onboarding>,
+    /// The name the window title and the toolbar show. Only `molagent` is stored; absent (or any
+    /// other value) reads as `PiStudio`. No command sets it; the app writes it.
+    #[serde(default, deserialize_with = "onboarding::lenient_app_name", skip_serializing_if = "AppName::is_default")]
+    pub app_name: AppName,
     /// The workbench's global keys.
     #[serde(default)]
     pub workbench: BTreeMap<String, String>,
@@ -165,6 +175,8 @@ impl Default for Settings {
             check_for_updates: true,
             share_usage_data: true,
             usage_id: None,
+            onboarding: None,
+            app_name: AppName::PiStudio,
             workbench: BTreeMap::new(),
             unknown: Map::new(),
         }
@@ -414,6 +426,7 @@ mod tests {
         let none: Value = serde_json::from_slice(&encode_settings(&Settings::default())).unwrap();
         assert!(none.get("usageId").is_none());
         assert_eq!(none["shareUsageData"], json!(true));
+        assert!(none.get("onboarding").is_none());
     }
 
     #[test]
@@ -445,5 +458,85 @@ mod tests {
         // Not even a wrong type or an over-long value stops the file from loading.
         assert!(decode_settings(br#"{"version":1,"cliPath":7}"#).is_ok());
         assert!(decode_settings(format!(r#"{{"version":1,"cliPath":"{}"}}"#, "a".repeat(5000)).as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn onboarding_is_stored_camel_case_and_set_refuses_it() {
+        let id = "3f2b8a40-1111-4222-8333-444455557777";
+        let src = format!(r#"{{"version":1,"onboarding":{{"stage":"new","attempt":"{id}"}},"future":1}}"#);
+        let loaded = decode_settings(src.as_bytes()).unwrap();
+        assert_eq!(loaded.onboarding, Some(Onboarding { stage: Stage::New, attempt: EntryId::parse(id).ok() }));
+        let back: Value = serde_json::from_slice(&encode_settings(&loaded)).unwrap();
+        assert_eq!(back["onboarding"], json!({"stage": "new", "attempt": id}));
+        assert_eq!(back["future"], json!(1));
+        for stage in ["new", "existing", "done"] {
+            let doc = format!(r#"{{"version":1,"onboarding":{{"stage":"{stage}"}}}}"#);
+            let loaded = decode_settings(doc.as_bytes()).unwrap();
+            assert_eq!(loaded.onboarding.as_ref().map(|o| o.attempt.is_none()), Some(true));
+            let back: Value = serde_json::from_slice(&encode_settings(&loaded)).unwrap();
+            assert_eq!(back["onboarding"], json!({"stage": stage}), "no attempt key without an attempt");
+        }
+        let mut s = Settings::default();
+        let before = s.clone();
+        assert_eq!(s.set("onboarding", &json!({"stage": "done"})), Err(SettingError::UnknownKey("onboarding".into())));
+        assert_eq!(s, before);
+    }
+
+    #[test]
+    fn app_name_is_stored_only_as_molagent_and_set_refuses_it() {
+        let loaded = decode_settings(br#"{"version":1,"appName":"molagent","future":1}"#).unwrap();
+        assert_eq!(loaded.app_name, AppName::MolAgent);
+        let back: Value = serde_json::from_slice(&encode_settings(&loaded)).unwrap();
+        assert_eq!((&back["appName"], &back["future"]), (&json!("molagent"), &json!(1)));
+        let default: Value = serde_json::from_slice(&encode_settings(&Settings::default())).unwrap();
+        assert!(default.get("appName").is_none(), "the default is not written");
+        let mut s = Settings::default();
+        let before = s.clone();
+        assert_eq!(s.set("appName", &json!("molagent")), Err(SettingError::UnknownKey("appName".into())));
+        assert_eq!(s, before);
+    }
+
+    #[test]
+    fn an_unreadable_app_name_reads_as_pi_studio() {
+        for bad in ["7", "null", r#""pi-studio""#, r#""MolAgent""#, r#"["molagent"]"#, r#"{"name":"molagent"}"#, r#""""#] {
+            let loaded = decode_settings(format!(r#"{{"version":1,"appName":{bad}}}"#).as_bytes()).unwrap();
+            assert_eq!(loaded.app_name, AppName::PiStudio, "{bad}");
+        }
+        assert_eq!(decode_settings(br#"{"version":1}"#).unwrap().app_name, AppName::PiStudio);
+    }
+
+    #[test]
+    fn the_title_is_molagent_or_the_product_name() {
+        assert_eq!(AppName::MolAgent.title("Pi Studio"), "MolAgent");
+        assert_eq!(AppName::PiStudio.title("Pi Studio"), "Pi Studio");
+        assert_eq!(
+            (AppName::parse("molagent"), AppName::parse("pi-studio"), AppName::parse("MolAgent")),
+            (Some(AppName::MolAgent), Some(AppName::PiStudio), None)
+        );
+    }
+
+    #[test]
+    fn an_unreadable_onboarding_value_reads_as_absent() {
+        for bad in [r#"7"#, r#""new""#, r#"null"#, r#"[]"#, r#"{}"#, r#"{"stage":"later"}"#, r#"{"stage":1}"#, r#"{"attempt":"local"}"#] {
+            let doc = format!(r#"{{"version":1,"onboarding":{bad}}}"#);
+            let loaded = decode_settings(doc.as_bytes()).unwrap();
+            assert_eq!(loaded.onboarding, None, "{bad}");
+        }
+        // A valid stage keeps its value when the attempt is not an entry id.
+        let loaded = decode_settings(br#"{"version":1,"onboarding":{"stage":"existing","attempt":"../x"}}"#).unwrap();
+        assert_eq!(loaded.onboarding, Some(Onboarding::at(Stage::Existing)));
+    }
+
+    #[test]
+    fn classification_uses_each_fact_of_prior_use_alone() {
+        let id = EntryId::parse("3f2b8a40-1111-4222-8333-444455557777").unwrap();
+        let fresh = RegistryV3::default();
+        assert_eq!(Stage::classify(&fresh, 0, false), Stage::New);
+        assert_eq!(Stage::classify(&fresh, 1, false), Stage::Existing, "a workbench key");
+        assert_eq!(Stage::classify(&fresh, 0, true), Stage::Existing, "a file in daemon-state");
+        let used = RegistryV3 { last_used_id: Some(EntryId::local()), ..RegistryV3::default() };
+        assert_eq!(Stage::classify(&used, 0, false), Stage::Existing, "lastUsedId");
+        let added = fresh.add(id, NewEntry::Relay { name: "Relay".to_owned() }).unwrap();
+        assert_eq!(Stage::classify(&added, 0, false), Stage::Existing, "a non-local entry");
     }
 }

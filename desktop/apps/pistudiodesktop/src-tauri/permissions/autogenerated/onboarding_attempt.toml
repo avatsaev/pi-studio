@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-onboarding-attempt"
+description = "Enables the onboarding_attempt command without any pre-configured scope."
+commands.allow = ["onboarding_attempt"]
+
+[[permission]]
+identifier = "deny-onboarding-attempt"
+description = "Denies the onboarding_attempt command without any pre-configured scope."
+commands.deny = ["onboarding_attempt"]

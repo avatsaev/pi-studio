@@ -9,7 +9,11 @@
 
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Button, Select, TextInput } from "@av-pi-studio/ui-library";
-import { type HostDaemons, type SshHostSuggestion } from "../../host/types.js";
+import {
+  type DaemonEntryView,
+  type HostDaemons,
+  type SshHostSuggestion,
+} from "../../host/types.js";
 import { submitAdd, submitEdit } from "./daemon-form-actions.js";
 import {
   DEFAULT_DAEMON_PORT,
@@ -17,9 +21,11 @@ import {
   chooseSshHost,
   formView,
   initialAddFields,
+  initialPrefillName,
   initialEditFields,
   linkReplaced,
   sshPlaceholders,
+  withAddress,
   withoutError,
   type FormErrors,
   type FormField,
@@ -38,20 +44,39 @@ export function DaemonForm({
   mode,
   onClose,
   onSaved,
+  kind,
+  initialName,
+  formId,
 }: {
   daemons: HostDaemons;
   mode: FormMode;
   onClose: () => void;
   /** The change was saved. `reconnect`: the current entry now dials something else. */
-  onSaved: (reconnect: boolean) => void;
+  onSaved: (reconnect: boolean, added?: DaemonEntryView) => void;
+  /** Add only: fixes the kind and hides the kind selector (an embedding screen). */
+  kind?: FormKind;
+  /** Add only: the name the form starts with; an embedded relay form defaults to "Paired daemon". */
+  initialName?: string;
+  /**
+   * The embedding screen submits the form itself, by this id (`form.requestSubmit()`): the form then
+   * has no heading, Cancel or submit button of its own, only a hidden submit that keeps Enter working.
+   */
+  formId?: string;
 }) {
-  const [fields, setFields] = useState<FormFields>(() =>
-    mode.type === "edit" ? initialEditFields(mode.entry) : initialAddFields(),
-  );
+  const embedded = mode.type === "add" && kind !== undefined;
+  const [fields, setFields] = useState<FormFields>(() => {
+    if (mode.type === "edit") return initialEditFields(mode.entry);
+    const initial = initialAddFields(kind);
+    return embedded
+      ? { ...initial, name: initialPrefillName(initial.kind, initialName) }
+      : { ...initial, name: initialName ?? "" };
+  });
+  // Typing in the name stops the address from filling it in.
+  const [nameTouched, setNameTouched] = useState(initialName !== undefined);
   const [errors, setErrors] = useState<FormErrors>({});
   const [saving, setSaving] = useState(false);
   const [suggestions, setSuggestions] = useState<SshHostSuggestion[]>([]);
-  const view = formView(mode, fields);
+  const view = formView(mode, fields, embedded);
   const placeholders = sshPlaceholders(fields.host, suggestions);
 
   // The config's hosts, once an SSH form is open. A config that does not parse gives no list.
@@ -89,7 +114,7 @@ export function DaemonForm({
       if (mode.type === "edit" && linkReplaced(mode.entry, fields)) {
         useDaemonsStore.getState().clearLinkInvalid(mode.entry.id);
       }
-      onSaved(outcome.reconnect);
+      onSaved(outcome.reconnect, outcome.added);
       return;
     }
     setErrors(outcome.errors);
@@ -98,13 +123,17 @@ export function DaemonForm({
 
   return (
     <form
+      id={formId}
       className={styles.form}
-      aria-labelledby={`${ID}-title`}
+      aria-labelledby={formId === undefined ? `${ID}-title` : undefined}
+      aria-label={formId === undefined ? undefined : view.title}
       onSubmit={(event) => void handleSubmit(event)}
     >
-      <h3 className={styles.heading} id={`${ID}-title`} title={view.title}>
-        {view.title}
-      </h3>
+      {formId === undefined && (
+        <h3 className={styles.heading} id={`${ID}-title`} title={view.title}>
+          {view.title}
+        </h3>
+      )}
       {errors.form && (
         <div className={styles.fieldError} role="alert">
           {errors.form}
@@ -131,7 +160,10 @@ export function DaemonForm({
           autoComplete="off"
           aria-invalid={errors.name !== undefined || undefined}
           aria-describedby={errors.name === undefined ? undefined : `${ID}-name-error`}
-          onChange={(event) => change("name", { name: event.target.value })}
+          onChange={(event) => {
+            setNameTouched(true);
+            change("name", { name: event.target.value });
+          }}
         />
       </FormRow>
       {view.showSsh && (
@@ -240,7 +272,13 @@ export function DaemonForm({
             autoComplete="off"
             aria-invalid={errors.address !== undefined || undefined}
             aria-describedby={errors.address === undefined ? undefined : `${ID}-address-error`}
-            onChange={(event) => change("address", { address: event.target.value })}
+            onChange={(event) => {
+              const address = event.target.value;
+              if (embedded && !nameTouched) {
+                setFields((current) => withAddress(current, address, false));
+                setErrors((current) => withoutError(withoutError(current, "name"), "address"));
+              } else change("address", { address });
+            }}
           />
         </FormRow>
       )}
@@ -270,14 +308,19 @@ export function DaemonForm({
           />
         </FormRow>
       )}
-      <div className={styles.formActions}>
-        <Button size="sm" variant="ghost" type="button" onClick={onClose} disabled={saving}>
-          Cancel
-        </Button>
-        <Button size="sm" type="submit" disabled={saving}>
-          {view.submitLabel}
-        </Button>
-      </div>
+      {formId === undefined ? (
+        <div className={styles.formActions}>
+          <Button size="sm" variant="ghost" type="button" onClick={onClose} disabled={saving}>
+            Cancel
+          </Button>
+          <Button size="sm" type="submit" disabled={saving}>
+            {view.submitLabel}
+          </Button>
+        </div>
+      ) : (
+        // The embedding screen's own button submits; this one keeps Enter in a field submitting.
+        <button type="submit" hidden />
+      )}
     </form>
   );
 }

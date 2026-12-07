@@ -1,5 +1,9 @@
 # App Navigation & Screens — Clean Room Scope
 
+> **Onboarding replaced (2026-11-30):** the `/welcome` route and the onboarding behaviour described here
+> were never built; the desktop app's first-launch onboarding is specified in
+> [desktop-onboarding.md](desktop-onboarding.md). The browser client has no onboarding.
+
 > Part of: [MAIN-SCOPE.md](../MAIN-SCOPE.md)
 > Related scopes: [../architecture/client-app-runtime.md](../architecture/client-app-runtime.md),
 > [../architecture/design-system.md](../architecture/design-system.md),

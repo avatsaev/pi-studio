@@ -568,6 +568,41 @@ export interface HostUsageData {
   setEnabled(enabled: boolean): Promise<void>;
 }
 
+/** The onboarding's stage (`swe/features/desktop-onboarding.md` § Public contract 3). */
+export type OnboardingStage = "new" | "existing" | "done";
+
+export interface OnboardingView {
+  stage: OnboardingStage;
+  /** `--onboarding` forced this run. */
+  forced: boolean;
+  /** The pinned local daemon archive's size; absent where this system cannot run a local daemon. */
+  localDownloadBytes?: number;
+}
+
+/** The name the app shows in its window title and toolbar (`swe/features/desktop-onboarding.md` N1, N4). */
+export type AppName = "pi-studio" | "molagent";
+
+/**
+ * Optional. The first-run onboarding (desktop only). The workbench shows it in place of the shell
+ * while `current().stage` is not `"done"`. Absent (the browser): no onboarding.
+ */
+export interface HostOnboarding {
+  current(): OnboardingView;
+  /** Record the entry the onboarding added and has not connected yet; `null` clears it. */
+  setAttempt(id: string | null): Promise<void>;
+  /** Make the entry current without a page reload; the host adopts the entry's stored keys. */
+  select(id: string): Promise<void>;
+  /** Mark the onboarding done; `current().stage` is `"done"` after it resolves. */
+  finish(): Promise<void>;
+  /**
+   * Store the name the window title and the toolbar show, and title the window at once. The host
+   * answers `boot`'s `app.title` with it from then on. Rejects with the command's error.
+   */
+  setAppName(name: AppName): Promise<void>;
+  /** The Help menu asked for the welcome tour. Returns the unsubscribe function. */
+  onTourRequest(listener: () => void): () => void;
+}
+
 /**
  * The one object an embedding shell supplies to the workbench for everything browser-bound
  * (`swe/architecture/workbench-host-adapter.md`). `web-client` passes `createBrowserHost(...)`; a
@@ -620,4 +655,8 @@ export interface WorkbenchHost {
    * Optional. Anonymous usage data (desktop only). Absent (the browser): no Privacy category.
    */
   usageData?: HostUsageData;
+  /**
+   * Optional. The first-run onboarding (desktop only). Absent (the browser): none.
+   */
+  onboarding?: HostOnboarding;
 }

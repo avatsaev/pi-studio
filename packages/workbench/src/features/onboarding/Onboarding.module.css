@@ -1,0 +1,10 @@
+/* The onboarding fills the window like the shell does (D17); each step scrolls its own content. */
+
+.root {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  min-height: 0;
+  background: var(--pi-color-background);
+  color: var(--pi-color-foreground);
+}

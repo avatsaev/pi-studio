@@ -24,6 +24,8 @@ const ENTRY_STATUS_TO_WIRE: Record<PlannerEntryStatus, string> = {
   user_removed: "user_removed",
   user_modified: "user_modified",
   deprecated: "deprecated",
+  not_selected: "not_selected",
+  left_installed: "left_installed",
 };
 
 /** Nothing leaves the daemon unredacted: `lastError.message` may come from a state file an earlier

@@ -15,14 +15,14 @@ use std::path::{Path, PathBuf};
 #[cfg(not(target_arch = "wasm32"))]
 use pistudiodesktop_model::decode_registry_any;
 use pistudiodesktop_model::{
-    EntryId, EntryState, LimitError, MAX_KEY_BYTES, MigratedSecret, NewEntry, RegistryV3, Scope, Secret, Settings, Update, check_put, encode_entry_state,
-    encode_registry_v3, encode_settings, scope_of,
+    AppName, EntryId, EntryState, LimitError, MAX_KEY_BYTES, MigratedSecret, NewEntry, Onboarding, RegistryV3, Scope, Secret, Settings, Stage, Update,
+    check_put, encode_entry_state, encode_registry_v3, encode_settings, scope_of,
 };
 use serde_json::Value;
 
 use crate::secret::STORE_FAILED;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::secret::Vault;
+use crate::secret::{Slot, Vault};
 use crate::{EngineError, Result};
 
 const SETTINGS_FILE: &str = "settings.json";
@@ -116,7 +116,8 @@ impl Default for Storage {
         let registry = RegistryV3::default();
         Storage {
             dir: None,
-            settings: Settings::default(),
+            // A session without a folder has no prior use.
+            settings: Settings { onboarding: Some(Onboarding::at(Stage::New)), ..Settings::default() },
             settings_unwritten: false,
             entry: Some(current_of(&registry)),
             registry,
@@ -139,10 +140,8 @@ impl Storage {
     pub(crate) fn open(dir: PathBuf, vault: &Vault) -> (Storage, Vec<Notice>) {
         use pistudiodesktop_store::Loaded;
         let mut notices = Vec::new();
-        let mut storage = Storage::default();
-        if let Some(settings) = load(&dir, SETTINGS_FILE, |bytes| pistudiodesktop_model::decode_settings(bytes).ok(), &mut notices) {
-            storage.settings = settings;
-        }
+        let settings = load(&dir, SETTINGS_FILE, |bytes| pistudiodesktop_model::decode_settings(bytes).ok(), &mut notices).unwrap_or_default();
+        let mut storage = Storage { settings, ..Storage::default() };
         // The registry is the one file written at open: when missing, or when reading it changed
         // it (normalising, or version 1 to 2), so the file on disk always has a `local` entry.
         let mut rewrite = true;
@@ -167,13 +166,133 @@ impl Storage {
         if rewrite && let Err(e) = write_private_file(&dir, REGISTRY_FILE, &encode_registry_v3(&storage.registry)) {
             log::warn!("cannot write {REGISTRY_FILE}: {e}");
         }
+        storage.dir = Some(dir.clone());
+        storage.settle_onboarding(vault, &mut notices);
         let entry = current_of(&storage.registry);
         if let Some(state) = load(&dir, &entry_file(&entry), |bytes| pistudiodesktop_model::decode_entry_state(bytes).ok(), &mut notices) {
             storage.entry_state = state;
         }
         storage.entry = Some(entry);
-        storage.dir = Some(dir);
         (storage, notices)
+    }
+
+    /// The onboarding's two steps at open, before the current entry is chosen (O2, O5): classify
+    /// the folder when no stage is stored, then, while the stage is not `Done`, remove the entry
+    /// of an attempt that never connected (as `daemon.remove` does) and clear the attempt. A
+    /// failed write keeps the value in memory and is logged; a removal that fails keeps the
+    /// attempt for the next start.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn settle_onboarding(&mut self, vault: &Vault, notices: &mut Vec<Notice>) {
+        let classified = self.settings.onboarding.is_none();
+        let mut next = match self.settings.onboarding.clone() {
+            Some(stored) => stored,
+            None => Onboarding::at(Stage::classify(&self.registry, self.settings.workbench.len(), self.has_state_files())),
+        };
+        if !next.is_done()
+            && let Some(attempt) = next.attempt.clone()
+            && (attempt.as_str() == pistudiodesktop_model::LOCAL_ENTRY || self.remove_attempt(&attempt, vault, notices))
+        {
+            next.attempt = None;
+        }
+        if classified || self.settings.onboarding.as_ref() != Some(&next) {
+            self.settings.onboarding = Some(next);
+            self.mark_unwritten(Scope::Global);
+            if self.write(Scope::Global).is_err() {
+                log::warn!("onboarding_not_written: the stage is kept for this run only");
+            }
+        }
+    }
+
+    /// Whether `daemon-state/` holds any file (the entries' stored workbench keys).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn has_state_files(&self) -> bool {
+        let Some(dir) = &self.dir else { return false };
+        std::fs::read_dir(dir.join(ENTRY_DIR)).is_ok_and(|mut files| files.any(|f| f.is_ok_and(|f| f.file_type().is_ok_and(|t| !t.is_dir()))))
+    }
+
+    /// Remove the entry an unconnected attempt added: the registry, its stored keys and its
+    /// secrets. `true` when the attempt no longer names an entry (removed, or none by that id).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn remove_attempt(&mut self, id: &EntryId, vault: &Vault, notices: &mut Vec<Notice>) -> bool {
+        let Some(kind) = self.registry.get(id.as_str()).map(|e| e.kind) else { return true };
+        if let Err(code) = self.plan_remove(id.as_str()).and_then(|next| self.commit(next)) {
+            log::warn!("the onboarding's unconnected entry was not removed: {code}");
+            return false;
+        }
+        self.forget_entry(id.as_str());
+        let failed = Slot::all_of(kind).iter().filter(|&&slot| vault.delete(id, slot).is_err()).count();
+        if failed > 0 {
+            notices.push(Notice::SecretNotRemoved { entry: id.as_str().to_owned() });
+        }
+        true
+    }
+
+    /// The onboarding setting: always set once storage exists (classified at open).
+    pub(crate) fn onboarding(&self) -> Option<&Onboarding> {
+        self.settings.onboarding.as_ref()
+    }
+
+    fn current_onboarding(&self) -> Onboarding {
+        self.settings.onboarding.clone().unwrap_or_else(|| Onboarding::at(Stage::New))
+    }
+
+    /// Record (or clear) the entry the onboarding added and has not connected, and write
+    /// `settings.json` before returning. The error is a wire code: `done` (the stage is `Done`),
+    /// `not_found` (no such entry) or `write_failed`; on error nothing has changed.
+    pub(crate) fn set_onboarding_attempt(&mut self, attempt: Option<EntryId>) -> std::result::Result<(), &'static str> {
+        let current = self.current_onboarding();
+        if current.is_done() {
+            return Err("done");
+        }
+        if let Some(id) = &attempt
+            && self.registry.get(id.as_str()).is_none()
+        {
+            return Err("not_found");
+        }
+        let before = self.settings.onboarding.replace(Onboarding { attempt, ..current });
+        let was_unwritten = self.settings_unwritten;
+        self.mark_unwritten(Scope::Global);
+        self.write(Scope::Global).map_err(|_| {
+            self.settings.onboarding = before;
+            self.settings_unwritten = was_unwritten;
+            "write_failed"
+        })
+    }
+
+    /// End the onboarding: stage `Done`, no attempt. `false` when it was done already. A write
+    /// that fails keeps the value for this run (a flush tries again) and is logged.
+    pub(crate) fn finish_onboarding(&mut self) -> bool {
+        let done = Onboarding::at(Stage::Done);
+        if self.settings.onboarding.as_ref() == Some(&done) {
+            return false;
+        }
+        self.settings.onboarding = Some(done);
+        self.mark_unwritten(Scope::Global);
+        if self.write(Scope::Global).is_err() {
+            log::warn!("onboarding_not_written: the stage is kept for this run only");
+        }
+        true
+    }
+
+    /// Store the app's name and write `settings.json` before returning (an unchanged name writes
+    /// nothing). When the write fails the previous name is back and the error is `write_failed`.
+    pub(crate) fn set_app_name(&mut self, name: AppName) -> std::result::Result<(), &'static str> {
+        if self.settings.app_name == name {
+            return Ok(());
+        }
+        let before = std::mem::replace(&mut self.settings.app_name, name);
+        let was_unwritten = self.settings_unwritten;
+        self.mark_unwritten(Scope::Global);
+        self.write(Scope::Global).map_err(|_| {
+            self.settings.app_name = before;
+            self.settings_unwritten = was_unwritten;
+            "write_failed"
+        })
+    }
+
+    /// The current entry's stored workbench keys (without the global ones).
+    pub(crate) fn entry_keys(&self) -> BTreeMap<String, String> {
+        self.entry_state.keys.clone()
     }
 
     pub(crate) fn registry(&self) -> &RegistryV3 {
@@ -483,7 +602,7 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_directory_gives_defaults_and_only_the_registry_is_written() {
+    fn an_empty_directory_gives_defaults_and_the_registry_and_the_stage_are_written() {
         let dir = tempfile::tempdir().unwrap();
         let (mut s, notices) = open(dir.path());
         assert!(notices.is_empty());
@@ -491,7 +610,7 @@ mod tests {
         assert!(s.storage_snapshot().is_empty());
         assert!(!s.storage_unwritten());
         s.storage_flush().unwrap();
-        assert_eq!(names(dir.path()), ["daemons.json"]);
+        assert_eq!(names(dir.path()), ["daemons.json", "settings.json"]);
     }
 
     #[test]
@@ -543,7 +662,7 @@ mod tests {
         s.storage_set("pi-studio-appearance", "dark").unwrap();
         s.storage_set("pi-studio-pane-layout", "{\"a\":1}").unwrap();
         assert!(s.storage_unwritten());
-        assert_eq!(names(dir.path()), ["daemons.json"], "nothing else is written until a flush");
+        assert_eq!(names(dir.path()), ["daemons.json", "settings.json"], "nothing else is written until a flush");
         s.storage_flush().unwrap();
         assert!(!s.storage_unwritten());
 
@@ -566,7 +685,7 @@ mod tests {
         let (mut s, _) = open(dir.path());
         s.storage_set("pi-studio-pane-layout", "x").unwrap();
         s.storage_flush().unwrap();
-        assert_eq!(names(dir.path()), ["daemon-state", "daemons.json"]);
+        assert_eq!(names(dir.path()), ["daemon-state", "daemons.json", "settings.json"]);
         s.storage_set("pi-studio-pane-layout", "x").unwrap();
         assert!(!s.storage_unwritten());
     }
@@ -613,7 +732,10 @@ mod tests {
         assert_eq!(file, "settings.json");
         assert!(kept.starts_with("settings.json.corrupt-"), "{kept}");
         assert_eq!(std::fs::read(dir.path().join(kept)).unwrap(), b"{ not json");
-        assert!(!dir.path().join("settings.json").exists());
+        assert_eq!(
+            decode_settings(&std::fs::read(dir.path().join("settings.json")).unwrap()).unwrap().onboarding.map(|o| o.stage),
+            Some(pistudiodesktop_model::Stage::New)
+        );
         assert_eq!(notices[0].to_json(), json!({"kind": "file_reset", "file": "settings.json", "keptAs": kept}));
     }
 
@@ -647,6 +769,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (mut s, _) = open(dir.path());
         // A non-empty directory where the file goes: the rename over it fails.
+        std::fs::remove_file(dir.path().join("settings.json")).unwrap();
         std::fs::create_dir_all(dir.path().join("settings.json")).unwrap();
         std::fs::write(dir.path().join("settings.json/keep"), b"k").unwrap();
         s.storage_set("pi-studio-appearance", "dark").unwrap();
@@ -667,6 +790,7 @@ mod tests {
     fn a_setting_that_cannot_be_written_is_an_error_and_is_not_kept() {
         let dir = tempfile::tempdir().unwrap();
         let (mut s, _) = open(dir.path());
+        std::fs::remove_file(dir.path().join("settings.json")).unwrap();
         std::fs::create_dir_all(dir.path().join("settings.json")).unwrap();
         std::fs::write(dir.path().join("settings.json/keep"), b"k").unwrap();
         assert!(s.execute("settings.set", json!({"key": "autoStartLocalDaemon", "value": false})).is_err());
@@ -678,6 +802,7 @@ mod tests {
     fn a_check_for_updates_change_that_cannot_be_written_is_rolled_back() {
         let dir = tempfile::tempdir().unwrap();
         let (mut s, _) = open(dir.path());
+        std::fs::remove_file(dir.path().join("settings.json")).unwrap();
         std::fs::create_dir_all(dir.path().join("settings.json")).unwrap();
         std::fs::write(dir.path().join("settings.json/keep"), b"k").unwrap();
         assert!(s.execute("settings.set", json!({"key": "checkForUpdates", "value": false})).is_err());
@@ -689,6 +814,7 @@ mod tests {
     fn a_usage_switch_or_id_that_cannot_be_written_is_rolled_back() {
         let dir = tempfile::tempdir().unwrap();
         let (mut s, _) = open(dir.path());
+        std::fs::remove_file(dir.path().join("settings.json")).unwrap();
         std::fs::create_dir_all(dir.path().join("settings.json")).unwrap();
         std::fs::write(dir.path().join("settings.json/keep"), b"k").unwrap();
         assert!(s.execute("settings.set", json!({"key": "shareUsageData", "value": false})).is_err());
@@ -718,5 +844,381 @@ mod tests {
         s.execute("settings.set", json!({"key": "checkForUpdates", "value": false})).unwrap();
         let on_disk: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.path().join("settings.json")).unwrap()).unwrap();
         assert_eq!(on_disk["future"], json!({"a": 1}));
+    }
+
+    mod onboarding {
+        use std::path::Path;
+        use std::sync::Arc;
+
+        use pistudiodesktop_model::{AppName, EntryId, Onboarding, RegistryV3, Stage, encode_registry_v3};
+        use serde_json::{Value, json};
+
+        use crate::test_store::FakeStore;
+        use crate::{EngineError, Session};
+
+        const ATTEMPT: &str = "11111111-1111-4111-8111-111111111111";
+
+        fn open_with(dir: &Path, store: &Arc<FakeStore>) -> Session {
+            Session::with_config_dir(dir, store.clone()).0
+        }
+
+        fn stored(dir: &Path) -> Value {
+            serde_json::from_slice::<Value>(&std::fs::read(dir.join("settings.json")).unwrap()).unwrap()["onboarding"].clone()
+        }
+
+        /// The stage of a folder prepared by `setup`, opened once.
+        fn stage_after(setup: impl FnOnce(&Path)) -> Stage {
+            let dir = tempfile::tempdir().unwrap();
+            setup(dir.path());
+            let s = open_with(dir.path(), &Arc::new(FakeStore::default()));
+            let stage = s.onboarding().unwrap().stage;
+            let word = match stage {
+                Stage::New => "new",
+                Stage::Existing => "existing",
+                Stage::Done => "done",
+            };
+            assert_eq!(stored(dir.path()), json!({"stage": word}), "the result is stored at open");
+            stage
+        }
+
+        fn add_direct(s: &mut Session, name: &str) -> String {
+            let answer = s.execute("daemon.add", json!({"kind": "direct", "name": name, "address": "10.0.0.9:8080", "password": "pw"})).unwrap();
+            answer["id"].as_str().unwrap().to_owned()
+        }
+
+        /// A folder whose onboarding has `stage` and `attempt`, with the attempt's entry added
+        /// (a password in the store, keys in `daemon-state/`), as a closed session left it.
+        fn left_behind(dir: &Path, store: &Arc<FakeStore>, stage: &str) -> String {
+            let mut s = open_with(dir, store);
+            let id = add_direct(&mut s, "Attempt");
+            s.select_for_onboarding(&id).unwrap();
+            s.storage_set("pi-studio-tabs", "mine").unwrap();
+            s.storage_flush().unwrap();
+            s.set_onboarding_attempt(Some(EntryId::parse(&id).unwrap())).unwrap();
+            drop(s);
+            let mut doc: Value = serde_json::from_slice(&std::fs::read(dir.join("settings.json")).unwrap()).unwrap();
+            doc["onboarding"]["stage"] = json!(stage);
+            std::fs::write(dir.join("settings.json"), serde_json::to_vec(&doc).unwrap()).unwrap();
+            id
+        }
+
+        #[test]
+        fn no_fact_of_prior_use_is_new() {
+            assert_eq!(stage_after(|_| {}), Stage::New);
+        }
+
+        #[test]
+        fn each_fact_of_prior_use_alone_is_existing() {
+            let entry = stage_after(|dir| {
+                let mut s = open_with(dir, &Arc::new(FakeStore::default()));
+                add_direct(&mut s, "Home");
+                std::fs::remove_file(dir.join("settings.json")).unwrap();
+            });
+            assert_eq!(entry, Stage::Existing, "an entry other than This machine");
+            let used = stage_after(|dir| {
+                let registry = RegistryV3 { last_used_id: Some(EntryId::local()), ..RegistryV3::default() };
+                std::fs::write(dir.join("daemons.json"), encode_registry_v3(&registry)).unwrap();
+            });
+            assert_eq!(used, Stage::Existing, "lastUsedId");
+            let file = stage_after(|dir| {
+                std::fs::create_dir_all(dir.join("daemon-state")).unwrap();
+                std::fs::write(dir.join("daemon-state/local.json"), b"{}").unwrap();
+            });
+            assert_eq!(file, Stage::Existing, "a file in daemon-state");
+            let key = stage_after(|dir| {
+                std::fs::write(dir.join("settings.json"), br#"{"version":1,"workbench":{"pi-studio-appearance":"dark"}}"#).unwrap();
+            });
+            assert_eq!(key, Stage::Existing, "a workbench key");
+            let empty_dir = stage_after(|dir| std::fs::create_dir_all(dir.join("daemon-state")).unwrap());
+            assert_eq!(empty_dir, Stage::New, "an empty daemon-state is no use");
+        }
+
+        #[test]
+        fn a_stored_stage_is_never_classified_again() {
+            let dir = tempfile::tempdir().unwrap();
+            for stage in ["new", "done"] {
+                let doc = json!({"version": 1, "onboarding": {"stage": stage}, "workbench": {"pi-studio-appearance": "dark"}});
+                std::fs::write(dir.path().join("settings.json"), doc.to_string()).unwrap();
+                let s = open_with(dir.path(), &Arc::new(FakeStore::default()));
+                assert_eq!(s.onboarding().map(|o| o.stage), Some(if stage == "new" { Stage::New } else { Stage::Done }));
+                assert_eq!(stored(dir.path()), json!({"stage": stage}));
+            }
+        }
+
+        #[test]
+        fn an_invalid_stored_value_is_treated_as_absent() {
+            for bad in [json!("done"), json!({"stage": "later"}), json!({"stage": 1}), json!(7), json!({"attempt": ATTEMPT})] {
+                let dir = tempfile::tempdir().unwrap();
+                let doc = json!({"version": 1, "onboarding": bad, "workbench": {"pi-studio-appearance": "dark"}});
+                std::fs::write(dir.path().join("settings.json"), doc.to_string()).unwrap();
+                let s = open_with(dir.path(), &Arc::new(FakeStore::default()));
+                assert_eq!(s.onboarding(), Some(&Onboarding::at(Stage::Existing)), "{bad}");
+                assert_eq!(stored(dir.path()), json!({"stage": "existing"}), "{bad}");
+            }
+        }
+
+        #[test]
+        fn a_reset_settings_file_is_classified_again() {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::create_dir_all(dir.path().join("daemon-state")).unwrap();
+            std::fs::write(dir.path().join("daemon-state/local.json"), br#"{"version":1}"#).unwrap();
+            std::fs::write(dir.path().join("settings.json"), b"{ not json").unwrap();
+            let (s, notices) = Session::with_config_dir(dir.path(), Arc::new(FakeStore::default()));
+            assert_eq!(notices.len(), 1);
+            assert_eq!(s.onboarding().map(|o| o.stage), Some(Stage::Existing));
+        }
+
+        #[test]
+        fn an_unconnected_attempt_is_removed_at_open_while_not_done() {
+            for stage in ["new", "existing"] {
+                let dir = tempfile::tempdir().unwrap();
+                let store = Arc::new(FakeStore::default());
+                let id = left_behind(dir.path(), &store, stage);
+                assert!(store.has(&format!("{id}/password")));
+                assert!(dir.path().join(format!("daemon-state/{id}.json")).is_file());
+
+                let mut s = open_with(dir.path(), &store);
+                assert!(s.registry().get(&id).is_none(), "{stage}: the entry is removed");
+                assert!(!store.has(&format!("{id}/password")), "{stage}: and its secret");
+                assert!(!dir.path().join(format!("daemon-state/{id}.json")).exists(), "{stage}: and its keys");
+                assert_eq!(s.onboarding().map(|o| (o.stage, o.attempt.is_none())), Some((if stage == "new" { Stage::New } else { Stage::Existing }, true)));
+                assert_eq!(stored(dir.path()), json!({"stage": stage}));
+                assert_eq!(s.current_entry_id().map(EntryId::as_str), Some("local"), "the removed entry was lastUsedId");
+                assert!(!s.storage_snapshot().contains_key("pi-studio-tabs"));
+                assert_eq!(s.execute("daemon.list", json!({})).unwrap()["entries"].as_array().unwrap().len(), 1);
+            }
+        }
+
+        #[test]
+        fn this_machine_is_never_removed_as_an_attempt() {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Arc::new(FakeStore::default());
+            let mut s = open_with(dir.path(), &store);
+            s.set_onboarding_attempt(Some(EntryId::local())).unwrap();
+            drop(s);
+            let s = open_with(dir.path(), &store);
+            assert!(s.registry().get("local").is_some());
+            assert_eq!(s.onboarding(), Some(&Onboarding::at(Stage::New)));
+            assert_eq!(stored(dir.path()), json!({"stage": "new"}));
+        }
+
+        #[test]
+        fn an_attempt_that_names_no_entry_is_cleared() {
+            let dir = tempfile::tempdir().unwrap();
+            let doc = json!({"version": 1, "onboarding": {"stage": "new", "attempt": ATTEMPT}});
+            std::fs::write(dir.path().join("settings.json"), doc.to_string()).unwrap();
+            let s = open_with(dir.path(), &Arc::new(FakeStore::default()));
+            assert_eq!(s.onboarding(), Some(&Onboarding::at(Stage::New)));
+            assert_eq!(stored(dir.path()), json!({"stage": "new"}));
+        }
+
+        #[test]
+        fn nothing_is_removed_once_the_onboarding_is_done() {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Arc::new(FakeStore::default());
+            let id = left_behind(dir.path(), &store, "done");
+            let s = open_with(dir.path(), &store);
+            assert!(s.registry().get(&id).is_some());
+            assert!(store.has(&format!("{id}/password")));
+            assert_eq!(s.onboarding().map(|o| (o.stage, o.attempt.as_ref().map(EntryId::as_str))), Some((Stage::Done, Some(id.as_str()))));
+        }
+
+        #[test]
+        fn an_entry_that_cannot_be_removed_keeps_its_attempt_for_the_next_start() {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Arc::new(FakeStore::default());
+            let id = left_behind(dir.path(), &store, "new");
+            // A version 1 file whose secrets the store refuses is held back: the registry is not
+            // rewritten, so the entry cannot be removed this run.
+            let v1 = json!({"version": 1, "entries": [{"id": "local", "kind": "local", "name": "This machine"},
+                {"id": id, "kind": "direct", "name": "A", "address": "h:1", "password": "pw"}]});
+            std::fs::write(dir.path().join("daemons.json"), v1.to_string()).unwrap();
+            store.fail_all();
+            let s = open_with(dir.path(), &store);
+            assert!(s.registry().get(&id).is_some(), "not removed");
+            assert_eq!(s.onboarding().and_then(|o| o.attempt.as_ref()).map(EntryId::as_str), Some(id.as_str()), "the attempt stays for the next start");
+        }
+
+        #[test]
+        fn the_attempt_is_set_cleared_and_refused() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut s = open_with(dir.path(), &Arc::new(FakeStore::default()));
+            let id = add_direct(&mut s, "Home");
+            let entry = EntryId::parse(&id).unwrap();
+            s.set_onboarding_attempt(Some(entry.clone())).unwrap();
+            assert_eq!(stored(dir.path()), json!({"stage": "new", "attempt": id}));
+            assert_eq!(s.set_onboarding_attempt(Some(EntryId::parse(ATTEMPT).unwrap())), Err("not_found"));
+            assert_eq!(s.onboarding().and_then(|o| o.attempt.clone()), Some(entry));
+            s.set_onboarding_attempt(None).unwrap();
+            assert_eq!(stored(dir.path()), json!({"stage": "new"}));
+            s.finish_onboarding();
+            assert_eq!(s.set_onboarding_attempt(None), Err("done"));
+            assert_eq!(s.set_onboarding_attempt(Some(EntryId::local())), Err("done"));
+        }
+
+        #[test]
+        fn an_attempt_that_cannot_be_written_is_rolled_back() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut s = open_with(dir.path(), &Arc::new(FakeStore::default()));
+            std::fs::remove_file(dir.path().join("settings.json")).unwrap();
+            std::fs::create_dir_all(dir.path().join("settings.json")).unwrap();
+            std::fs::write(dir.path().join("settings.json/keep"), b"k").unwrap();
+            assert_eq!(s.set_onboarding_attempt(Some(EntryId::local())), Err("write_failed"));
+            assert_eq!(s.onboarding(), Some(&Onboarding::at(Stage::New)));
+            assert!(!s.storage_unwritten());
+        }
+
+        #[test]
+        fn finishing_stores_done_drops_the_attempt_and_is_idempotent() {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Arc::new(FakeStore::default());
+            let mut s = open_with(dir.path(), &store);
+            let id = add_direct(&mut s, "Home");
+            s.set_onboarding_attempt(Some(EntryId::parse(&id).unwrap())).unwrap();
+            let _ = s.take_registry_changed();
+            s.finish_onboarding();
+            assert!(s.take_registry_changed(), "the menus follow the stage");
+            assert_eq!(s.onboarding(), Some(&Onboarding::at(Stage::Done)));
+            assert_eq!(stored(dir.path()), json!({"stage": "done"}));
+            s.finish_onboarding();
+            assert!(!s.take_registry_changed());
+            drop(s);
+            let s = open_with(dir.path(), &store);
+            assert_eq!(s.onboarding(), Some(&Onboarding::at(Stage::Done)));
+            assert!(s.registry().get(&id).is_some());
+        }
+
+        #[test]
+        fn a_finish_that_cannot_be_written_holds_for_this_run() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut s = open_with(dir.path(), &Arc::new(FakeStore::default()));
+            std::fs::remove_file(dir.path().join("settings.json")).unwrap();
+            std::fs::create_dir_all(dir.path().join("settings.json")).unwrap();
+            std::fs::write(dir.path().join("settings.json/keep"), b"k").unwrap();
+            s.finish_onboarding();
+            assert_eq!(s.onboarding().map(|o| o.stage), Some(Stage::Done));
+            assert!(s.storage_unwritten(), "a flush tries again");
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn a_stage_that_cannot_be_written_at_open_is_kept_in_memory() {
+            use std::os::unix::fs::PermissionsExt;
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+            let probe_writes = std::fs::write(dir.path().join("probe"), b"x").is_ok();
+            let s = open_with(dir.path(), &Arc::new(FakeStore::default()));
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+            if probe_writes {
+                return; // running as a user that ignores directory modes
+            }
+            assert_eq!(s.onboarding(), Some(&Onboarding::at(Stage::New)));
+            assert!(!dir.path().join("settings.json").exists());
+        }
+
+        #[test]
+        fn settings_set_refuses_onboarding_and_settings_get_does_not_answer_it() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut s = open_with(dir.path(), &Arc::new(FakeStore::default()));
+            let before = std::fs::read(dir.path().join("settings.json")).unwrap();
+            let e = s.execute("settings.set", json!({"key": "onboarding", "value": {"stage": "done"}})).unwrap_err();
+            assert!(matches!(e, EngineError::BadParams(_)), "{e}");
+            assert_eq!(s.onboarding().map(|o| o.stage), Some(Stage::New));
+            assert_eq!(std::fs::read(dir.path().join("settings.json")).unwrap(), before);
+            assert!(s.execute("settings.get", json!({})).unwrap().get("onboarding").is_none());
+        }
+
+        #[test]
+        fn the_app_name_is_written_only_as_molagent_and_survives_a_reopen() {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Arc::new(FakeStore::default());
+            let mut s = open_with(dir.path(), &store);
+            let settings_file = |dir: &Path| serde_json::from_slice::<Value>(&std::fs::read(dir.join("settings.json")).unwrap()).unwrap();
+            assert!(settings_file(dir.path()).get("appName").is_none());
+            s.set_app_name(AppName::MolAgent).unwrap();
+            assert_eq!(settings_file(dir.path())["appName"], json!("molagent"));
+            assert_eq!(open_with(dir.path(), &store).settings().app_name, AppName::MolAgent);
+            s.set_app_name(AppName::PiStudio).unwrap();
+            assert!(settings_file(dir.path()).get("appName").is_none(), "the default is not written");
+            assert_eq!(open_with(dir.path(), &store).settings().app_name, AppName::PiStudio);
+        }
+
+        #[test]
+        fn the_app_name_is_set_in_every_stage_and_keeps_the_stage() {
+            for stage in ["new", "existing", "done"] {
+                let dir = tempfile::tempdir().unwrap();
+                std::fs::write(dir.path().join("settings.json"), json!({"version": 1, "onboarding": {"stage": stage}}).to_string()).unwrap();
+                let mut s = open_with(dir.path(), &Arc::new(FakeStore::default()));
+                let before = s.onboarding().cloned();
+                s.set_app_name(AppName::MolAgent).unwrap();
+                assert_eq!(s.settings().app_name, AppName::MolAgent, "{stage}");
+                assert_eq!(s.onboarding().cloned(), before, "{stage}");
+            }
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn a_failed_write_of_the_app_name_leaves_the_name_as_it_was() {
+            use std::os::unix::fs::PermissionsExt;
+            let dir = tempfile::tempdir().unwrap();
+            let mut s = open_with(dir.path(), &Arc::new(FakeStore::default()));
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+            let probe_writes = std::fs::write(dir.path().join("probe"), b"x").is_ok();
+            let result = s.set_app_name(AppName::MolAgent);
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+            if probe_writes {
+                return; // running as a user that ignores directory modes
+            }
+            assert_eq!(result, Err("write_failed"));
+            assert_eq!(s.settings().app_name, AppName::PiStudio);
+        }
+
+        #[test]
+        fn settings_set_refuses_the_app_name() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut s = open_with(dir.path(), &Arc::new(FakeStore::default()));
+            let before = std::fs::read(dir.path().join("settings.json")).unwrap();
+            let e = s.execute("settings.set", json!({"key": "appName", "value": "molagent"})).unwrap_err();
+            assert!(matches!(e, EngineError::BadParams(_)), "{e}");
+            assert_eq!(s.settings().app_name, AppName::PiStudio);
+            assert_eq!(std::fs::read(dir.path().join("settings.json")).unwrap(), before);
+        }
+
+        #[test]
+        fn selecting_makes_the_entry_current_and_answers_its_keys() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut s = open_with(dir.path(), &Arc::new(FakeStore::default()));
+            let id = add_direct(&mut s, "Home");
+            let _ = s.take_registry_changed();
+            assert_eq!(s.select_for_onboarding(&id).unwrap(), Default::default());
+            assert!(s.take_registry_changed());
+            assert_eq!(s.current_entry_id().map(EntryId::as_str), Some(id.as_str()));
+            assert_eq!(s.registry().last_used_id.as_ref().map(EntryId::as_str), Some(id.as_str()));
+            let on_disk = pistudiodesktop_model::decode_registry_v3(&std::fs::read(dir.path().join("daemons.json")).unwrap()).unwrap();
+            assert_eq!(on_disk.last_used_id.as_ref().map(EntryId::as_str), Some(id.as_str()));
+            s.storage_set("pi-studio-tabs", "home").unwrap();
+            s.storage_set("pi-studio-appearance", "dark").unwrap();
+
+            let local = s.select_for_onboarding("local").unwrap();
+            assert!(local.is_empty(), "only the entry's own keys: {local:?}");
+            let back = s.select_for_onboarding(&id).unwrap();
+            assert_eq!(back.get("pi-studio-tabs").map(String::as_str), Some("home"), "the left entry's keys were kept");
+            assert_eq!(back.len(), 1);
+            assert_eq!(s.select_for_onboarding(&id).unwrap().len(), 1, "the current entry again");
+        }
+
+        #[test]
+        fn selecting_is_refused_for_an_unknown_entry_and_once_done() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut s = open_with(dir.path(), &Arc::new(FakeStore::default()));
+            let id = add_direct(&mut s, "Home");
+            assert_eq!(s.select_for_onboarding(ATTEMPT), Err("not_found"));
+            assert_eq!(s.select_for_onboarding("nope"), Err("not_found"));
+            assert_eq!(s.current_entry_id().map(EntryId::as_str), Some("local"));
+            s.finish_onboarding();
+            assert_eq!(s.select_for_onboarding(&id), Err("done"));
+            assert_eq!(s.select_for_onboarding(ATTEMPT), Err("done"));
+            assert_eq!(s.current_entry_id().map(EntryId::as_str), Some("local"));
+        }
     }
 }

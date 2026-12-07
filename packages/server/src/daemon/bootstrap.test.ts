@@ -67,12 +67,20 @@ afterEach(async () => {
 interface Client {
   ws: WebSocket;
   rpc: (message: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  /** Every session-envelope payload received so far, in arrival order (pushes and responses). */
+  received: Record<string, unknown>[];
   close: () => void;
+}
+
+/** The `extension_packs_changed` pushes a client has received, in arrival order. */
+function packChanges(client: Client): unknown[] {
+  return client.received.filter((m) => m.type === "extension_packs_changed");
 }
 
 async function connect(port: number, capabilities?: Record<string, boolean>): Promise<Client> {
   const ws = new WebSocket(`ws://127.0.0.1:${port}`);
   const pending = new Map<string, (msg: Record<string, unknown>) => void>();
+  const received: Record<string, unknown>[] = [];
 
   await new Promise<void>((resolve, reject) => {
     ws.once("open", () => {
@@ -90,6 +98,7 @@ async function connect(port: number, capabilities?: Record<string, boolean>): Pr
       if (isBinary) return; // file-transfer and terminal frames are not RPC traffic
       const env = JSON.parse(data.toString("utf8"));
       if (env.type === "status") resolve();
+      if (env.type === "session") received.push(env.message);
       if (env.type === "session" && env.message?.requestId) {
         pending.get(env.message.requestId)?.(env.message);
       }
@@ -110,7 +119,7 @@ async function connect(port: number, capabilities?: Record<string, boolean>): Pr
       ws.send(JSON.stringify({ type: "session", message: { ...message, requestId } }));
     });
 
-  return { ws, rpc, close: () => ws.close() };
+  return { ws, rpc, received, close: () => ws.close() };
 }
 
 /**
@@ -895,6 +904,51 @@ describe("extension packs RPC (sprint-057)", () => {
     expect(raw.daemon.extensions.packs).toEqual([]);
 
     client.close();
+  }, 15000);
+
+  it("a set request and a manual sync push extension_packs_changed to every session, the caller included, before the answer", async () => {
+    const home = mkdtempSync(join(tmpdir(), "pi-studio-ext-changed-"));
+    writeFileSync(
+      join(home, "config.json"),
+      JSON.stringify({ daemon: { piHome: join(home, "pihome"), extensions: { autoSync: false } } }),
+      "utf8",
+    );
+    handle = startDaemon({
+      host: "127.0.0.1",
+      port: 0,
+      home,
+      logger: silentLogger(),
+      extensionsInstallSpawn: succeedAlwaysSpawn,
+    });
+    const port = await listeningPort(handle.httpServer);
+    const caller = await connect(port);
+    const watcher = await connect(port);
+
+    const set = extensionPacksSetResponseSchema.parse(
+      await caller.rpc({ type: "extension_packs_set_request", packs: ["science"] }),
+    );
+    expect(set.ok).toBe(true);
+    await vi.waitFor(() => expect(packChanges(watcher)).toHaveLength(2));
+    expect(packChanges(watcher)).toEqual([
+      { type: "extension_packs_changed", reason: "selection" },
+      { type: "extension_packs_changed", reason: "sync" },
+    ]);
+    // The caller sees both before its own set response.
+    expect(packChanges(caller)).toEqual(packChanges(watcher));
+    const responseIdx = caller.received.findIndex((m) => m.type === "extension_packs_set_response");
+    const lastChangeIdx = caller.received.findLastIndex(
+      (m) => m.type === "extension_packs_changed",
+    );
+    expect(lastChangeIdx).toBeLessThan(responseIdx);
+
+    // A manual sync (no `packs`) yields exactly one more `sync` on both sessions.
+    await caller.rpc({ type: "extension_packs_set_request" });
+    await vi.waitFor(() => expect(packChanges(watcher)).toHaveLength(3));
+    expect(packChanges(watcher)[2]).toEqual({ type: "extension_packs_changed", reason: "sync" });
+    expect(packChanges(caller)).toHaveLength(3);
+
+    caller.close();
+    watcher.close();
   }, 15000);
 
   it("full round trip: list -> set(with packs) -> set(without packs, one seeded failure) -> list (task-006)", async () => {

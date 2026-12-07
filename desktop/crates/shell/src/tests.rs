@@ -16,7 +16,7 @@ fn the_view_is_the_ui_state_the_settings_and_the_generated_menu_bar() {
     let mut app = app();
     let view = control::view(&mut app);
     assert_eq!(view["ui"], json!({"status": ""}));
-    assert_eq!(view["settings"], json!({"autoStartLocalDaemon": true, "checkForUpdates": true, "shareUsageData": true}));
+    assert_eq!(view["settings"], json!({"autoStartLocalDaemon": true, "checkForUpdates": true, "shareUsageData": true, "appName": "pi-studio"}));
     assert_eq!(view["menus"][0]["label"], "Daemons");
     assert_eq!(view["menus"].as_array().unwrap().len(), 2);
     assert_eq!(view["menus"][1]["label"], "Help");
@@ -403,7 +403,7 @@ mod updates {
         let labels: Vec<&str> = bar.iter().map(|m| m.label.as_str()).collect();
         assert_eq!(labels, ["Daemons", "Help"]);
         let help = &bar[1];
-        assert_eq!(help.items.len(), 1);
+        assert_eq!(help.items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["update.check", "onboarding.tour"], "the tour follows Check for Updates");
         let item = &help.items[0];
         assert_eq!((item.id.as_str(), item.label.as_str(), item.enabled, item.shortcut.is_none()), ("update.check", "Check for Updates…", true, true));
         assert_eq!(menus::UPDATE_CHECK_ID, "update.check");

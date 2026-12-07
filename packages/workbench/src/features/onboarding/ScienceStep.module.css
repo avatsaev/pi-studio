@@ -1,0 +1,12 @@
+.card {
+  width: 100%;
+  max-width: 640px;
+}
+
+.status {
+  display: flex;
+  align-items: center;
+  gap: var(--pi-spacing-8);
+  font-size: var(--pi-font-size-sm);
+  color: var(--pi-color-foregroundMuted);
+}

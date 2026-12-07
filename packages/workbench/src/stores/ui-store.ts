@@ -10,6 +10,7 @@
  */
 
 import { create } from "zustand";
+import { getHost, onHostInstalled } from "../host/install.js";
 
 export const MIN_SIDEBAR_WIDTH = 100;
 export const MAX_SIDEBAR_WIDTH = 480;
@@ -23,10 +24,17 @@ function clampSidebarWidth(width: number): number {
 export interface UiStoreState {
   host: string;
   cwd: string;
+  /**
+   * The brand the toolbar shows: the host's `app.title`, which the onboarding changes when it ends
+   * ("MolAgent" for the Scientist). Re-read from the host the shell installs.
+   */
+  appTitle: string;
 
   cwdPickerOpen: boolean;
   /** Settings dialog (gear at the ConnectionBar's top-right, sprint-065). */
   settingsOpen: boolean;
+  /** The category the dialog was asked to open on (`openSettings(category)`); `null`: the first available. */
+  settingsCategory: string | null;
   /** The daemon update dialog, opened by the connection bar's daemon update pill. */
   daemonUpdateDialogOpen: boolean;
   sessionMenu: { sessionId: string; x: number; y: number } | null;
@@ -56,10 +64,13 @@ export interface UiStoreState {
   rightSidebarWidth: number;
 
   setHost(host: string): void;
+  setAppTitle(title: string): void;
   setCwd(cwd: string): void;
   openCwdPicker(): void;
   closeCwdPicker(): void;
   openSettings(): void;
+  /** Opens the dialog on the `SETTINGS_CATEGORIES` entry `category` (the first available one when the daemon does not offer it). */
+  openSettingsAt(category: string): void;
   closeSettings(): void;
   openDaemonUpdateDialog(): void;
   closeDaemonUpdateDialog(): void;
@@ -93,9 +104,11 @@ export interface UiStoreState {
 export const useUiStore = create<UiStoreState>()((set) => ({
   host: "",
   cwd: "~",
+  appTitle: getHost().app.title,
 
   cwdPickerOpen: false,
   settingsOpen: false,
+  settingsCategory: null,
   daemonUpdateDialogOpen: false,
   sessionMenu: null,
   workspaceMenu: null,
@@ -109,11 +122,13 @@ export const useUiStore = create<UiStoreState>()((set) => ({
   rightSidebarWidth: DEFAULT_RIGHT_SIDEBAR_WIDTH,
 
   setHost: (host) => set({ host }),
+  setAppTitle: (appTitle) => set({ appTitle }),
   setCwd: (cwd) => set({ cwd }),
   openCwdPicker: () => set({ cwdPickerOpen: true }),
   closeCwdPicker: () => set({ cwdPickerOpen: false }),
-  openSettings: () => set({ settingsOpen: true }),
-  closeSettings: () => set({ settingsOpen: false }),
+  openSettings: () => set({ settingsOpen: true, settingsCategory: null }),
+  openSettingsAt: (category) => set({ settingsOpen: true, settingsCategory: category }),
+  closeSettings: () => set({ settingsOpen: false, settingsCategory: null }),
   openDaemonUpdateDialog: () => set({ daemonUpdateDialogOpen: true }),
   closeDaemonUpdateDialog: () => set({ daemonUpdateDialogOpen: false }),
   openSessionMenu: (sessionId, x, y) => set({ sessionMenu: { sessionId, x, y } }),
@@ -143,3 +158,6 @@ export const useUiStore = create<UiStoreState>()((set) => ({
   resizeRightSidebar: (deltaX) =>
     set((s) => ({ rightSidebarWidth: clampSidebarWidth(s.rightSidebarWidth + deltaX) })),
 }));
+
+// The title was read at module load, from the fallback host. Re-read it from the host the shell installs.
+onHostInstalled((host) => useUiStore.setState({ appTitle: host.app.title }));

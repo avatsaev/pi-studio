@@ -25,7 +25,7 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::{WebSocketStream, accept_hdr_async, client_async};
 
 use super::{built_app_stored, invoke};
-use crate::bridge::{Launch, idle_update};
+use crate::bridge::{Launch, idle_update, scripted_onboarding};
 use crate::transport::{self, origin_of};
 
 /// A password nobody would pick: if it appears anywhere but the daemon's upgrade it leaked.
@@ -252,6 +252,7 @@ impl Fixture {
             resume: Arc::default(),
             transfers: TransfersMode::Engine,
             update: idle_update(),
+            onboarding: scripted_onboarding(),
         };
         let as_store: Arc<dyn SecretStore> = Arc::clone(&store) as Arc<dyn SecretStore>;
         let app = built_app_stored(dir.path(), Services::default(), launch, as_store);
@@ -504,14 +505,16 @@ fn closing_the_last_window_closes_every_proxied_connection_with_1001_as_the_app_
         resume: Arc::default(),
         transfers: TransfersMode::Engine,
         update: idle_update(),
+        onboarding: scripted_onboarding(),
     };
     let app = built_app_stored(dir.path(), Services::default(), launch, Arc::new(MemoryStore::new()));
     let daemon = Daemon::start(None);
     let running = daemon.clone();
-    // The runtime creates the configured window when it runs; closing the last one ends the app,
+    // The window is created as `main` does when the runtime is ready; closing the last one ends the app,
     // as in the real one, and `main` hands `Exit` to `transport::on_run_event`.
     app.run(move |handle, event| {
         if matches!(event, RunEvent::Ready) {
+            crate::create_main_window(handle, "Pi Studio").unwrap();
             let window = handle.get_webview_window("main").unwrap();
             let params = json!({"kind": "direct", "name": "D", "address": format!("127.0.0.1:{}", running.port)});
             let added = invoke(&window, "engine_command", json!({"id": "daemon.add", "params": params})).unwrap();

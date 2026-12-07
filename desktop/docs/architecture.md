@@ -128,12 +128,14 @@ navigation rule admits exactly `pi-preview://localhost`, because WebKitGTK runs 
 | Windows (WebView2) | `inert` | no; would also need `http://pi-preview.localhost` |
 
 The page has exactly these Tauri commands (`apps/pistudiodesktop/src-tauri/src/commands.rs`) and
-listens for four events: `daemons_changed` (the registry view, sent after any request that changed
+listens for six events: `daemons_changed` (the registry view, sent after any request that changed
 the registry, the local daemon state or a setting), `connection_resume` (`{ reason }`, § Resume
-signals), `transfer_progress` (`{ id, state, done, total }`, § Threads, the transfer engine) and
-`update_changed` (the update's state, as `boot`'s `update`, on every change; see below).
+signals), `transfer_progress` (`{ id, state, done, total }`, § Threads, the transfer engine),
+`update_changed` (the update's state, as `boot`'s `update`, on every change; see below), `daemons_manage`
+(the native "Manage Daemons…" was clicked) and `onboarding_tour` (no payload; the native Help → "Show the Welcome
+Tour" was clicked, once the first-run onboarding is finished).
 Tauri cannot scope `core:event:allow-listen` to names, so the page could listen to any
-event; the app emits only `daemons_changed`, `daemons_manage`, `connection_resume`, `transfer_progress` and `update_changed`:
+event; the app emits only `daemons_changed`, `daemons_manage`, `onboarding_tour`, `connection_resume`, `transfer_progress` and `update_changed`:
 
 | Command | Does |
 |---|---|
@@ -151,6 +153,10 @@ event; the app emits only `daemons_changed`, `daemons_manage`, `connection_resum
 | `transfer_cancel({id})` → `{cancelled}` | `{cancelled: true}` for a transfer that was queued, waiting or running (its own command answers `cancelled`), `{cancelled: false}` for any other id. A cancel that reaches Rust before its transfer is not lost: when no transfer has the `id`, the cancel is remembered for 10 s (at most 64 ids, the oldest dropped first, ids longer than 64 bytes not at all), and a `transfer_upload` or `transfer_save` of that id that arrives within it settles as `cancelled`, its save discarded and its handle spent. Under `--transfers page` all three transfer commands answer `engine_off` |
 | `transfers_set(count)` | The page's count of uploads and saves in flight. Closing the window while it is above zero asks first ("N file transfer(s) are still running. Quit anyway?") |
 | `window_set_zoom(factor)` | Sets the window's page zoom (`Webview::set_zoom`, 1 = 100%), the native zoom a browser's Ctrl/Cmd + and − apply. The workbench owns the level (Settings → Appearance, Ctrl/Cmd + = / − / 0), stores it with its other keys and sends it at start and on each change; a factor outside 0.5 to 2 is refused |
+| `onboarding_attempt({id})` | The first-run onboarding's record of the entry it added and has not connected (`null` clears it; the next start removes one that is still recorded). Answers `null`; refused `done` or `not_found`. A `Request::Onboarding(Op::Attempt)` to the owner thread, answered by `shell::onboarding` |
+| `onboarding_select({id})` | Makes the entry current without reloading the page; answers `{storage}`, the entry's workbench keys, which the page adopts. Refused `done`, `not_found` or `busy` (a daemon transport, an SSH session or a transfer is open) |
+| `onboarding_finish()` | Ends the onboarding: `done` is stored and the native menu's Daemons items and Welcome Tour are enabled. Answers `null`; never refused, idempotent. It opens `bridge::OnboardingGate` before it asks the owner thread, so the menu the owner's change redraws is already the unlocked one |
+| `onboarding_app_name({name})` | Stores the name the window title and the toolbar show (`name`: `pi-studio` or `molagent`; N1) and titles the window at once. The onboarding sends it when it ends: `molagent` for "Scientist", `pi-studio` for "Coding". Allowed in every stage, also in a forced run on a `done` folder. Answers `null`; refused `write_failed` (`settings.json` could not be written, nothing changed) or `unknown_name`. A `Request::Onboarding(Op::AppName)` to the owner thread, which answers `{title}`; the command sets the window's title from it |
 | `preview_mount(html)` → `{url}` | Mounts an HTML document at the preview origin. An error on an `inert` platform or past the caps; the error never contains the document |
 | `preview_release(url)` | Drops a mounted document; an unknown URL is ignored |
 | `engine_command(id, params?)` | Runs one of the allowed engine ids (`shell::daemons::PAGE_COMMANDS`: `daemon.list/add/update/remove`, `daemon.local.*` (including `update`), `daemon.remote.start/refresh/update`, settings, `update.*`); anything else, including `daemon.switch` and `command.list`, is refused |
@@ -265,7 +271,7 @@ binary that does not answer the pin, or a `current` that cannot be switched is `
 output; a `PI_STUDIO_HOME` that is not a folder is `failed(install_failed)` too. A start or restart whose last line is `{"up":false,"error":"unprotected_bind"}` or `"config_unreadable"` (the daemon refused to start; the CLI's own codes) is `failed(unprotected_bind)` or `failed(config_unreadable)`, the second with the path of `<home>/config.json` in `output`; any other `error`, or none, is `failed(not_healthy)`. Without an installer (the headless CLI,
 tests) the binary in place is run as it is, and none is `failed(spawn_failed)`. After a Start, Restart or Update that
 reached `running` the installer tidies: version folders other than `current` and the previous one are removed, and the
-archive cache keeps the pin's only. A running daemon older than 0.0.127, which `GET /api/health` tells (`pi-studio daemon status` has no
+archive cache keeps the pin's only. A running daemon older than 0.0.137, which `GET /api/health` tells (`pi-studio daemon status` has no
 version), is `outdated {version}`: that is how an npm daemon that was running before the app is found, through the binary's
 `daemon status` (the PID file and the folder are shared), and used as it is when it is current. Each call has its own
 limit (`--version` 15 s, `status` 5 s, `start` and `restart` 90 s, `stop` 20 s, which exceeds the CLI's own 15 s wait for the daemon to exit; a download has a 60 s stall limit and no
@@ -297,7 +303,51 @@ workflow's `version` job overwrites the runner's copy from `daemon-updates/lates
 `stopped`, `starting`, `stopping`, `updating`, `running {host, port}` and `failed {reason, output?}` with the
 reasons `not_healthy`, `timeout`, `bad_output`, `spawn_failed`, `download_failed`, `checksum_mismatch`,
 `install_failed`, `unprotected_bind` and `config_unreadable` (`snake_case` JSON, pinned by tests; the page reads it). The settings are
-`autoStartLocalDaemon` and `checkForUpdates`: an old file's `cliPath` is an unknown field, ignored and kept.
+`autoStartLocalDaemon` and `checkForUpdates`: an old file's `cliPath` is an unknown field, ignored and kept. Two more keys of
+`settings.json` are written by the app only and `settings.set` refuses them: `usageId`, `appName` (`"molagent"`, else absent,
+which is "Pi Studio"; `model::AppName`, any other stored value reads as absent; the title the window and the toolbar show,
+`AppName::title`, and what `boot.app.title` says; `Session::set_app_name` writes it and a failed write leaves it as it was) and `onboarding`
+(`{stage: "new" | "existing" | "done", attempt?: <entry id>}`, `model::Onboarding`; an unreadable value reads as absent).
+`Storage::open` classifies a folder with no stored stage once (`Stage::classify`: an entry other than "This machine", a
+`lastUsedId`, any file in `daemon-state/`, or any `workbench` key gives `existing`, else `new`), stores it, and while the stage
+is not `done` removes the entry of an `attempt` that never connected (registry, stored keys and secrets, as `daemon.remove`
+does) and clears it; a failed write keeps the value in memory and logs `onboarding_not_written`. The session offers
+`onboarding()`, `set_onboarding_attempt(Option<EntryId>)` and `select_for_onboarding(id)` (the switch without a page
+reload, answering the entry's keys), refused with `done` or `not_found`, and `finish_onboarding()` (idempotent).
+
+**The onboarding in the shell** (`crates/shell/src/onboarding.rs`; `swe/features/desktop-onboarding.md` O3, O4, O6, O7,
+O13-O15). The stored stage is the engine's; this run's *effective* stage is `AppShell::onboarding`
+(`OnboardingRun::at_launch(&session, &Launch{scripted, forced, state_files, local_download_bytes})`, built before the shell
+so the app can ask `launch_probe_allowed()` first): `done` for a scripted run that is not forced, the stored stage
+otherwise, and for a forced run on a stored `done` the folder classified again (`Stage::classify`) without storing it.
+`boot.onboarding` is `{stage, forced, localDownloadBytes?}` (the size of the pinned archive for this system, from
+`download_bytes(&pin)`, absent where local is unsupported) and `ui.inspect.onboarding` is `{stage, forced, attempt?}`
+(an entry id only). `Request::Onboarding(Op::Attempt | Select | Finish)` is the page's three requests, never from
+automation; refusals are codes: `done` (the effective stage is `done`), `not_found`, and for select `busy` while the
+app's hooks report a daemon transport, an SSH session or a transfer (queued, active or an open bulk connection). Select
+answers `{storage}` and clears `awaiting_boot`, as `boot` would. A forced run on a stored `done` folder records no
+attempt (nothing would remove it) and selects by `daemon.switch`, since the engine's `select_for_onboarding` refuses a
+stored `done`. `finish` writes `done` and ends the effective onboarding; `daemons::take_change` then tells the menus.
+`menus::model` disables the Daemons menu's entries, "Manage Daemons…" and the local actions, and the Help item
+`onboarding.tour` ("Show the Welcome Tour"), while the effective stage is not `done` (`menus::daemons_menu_gated`;
+`daemons_menu` is the same menu with everything allowed).
+
+**The onboarding in the app** (`apps/pistudiodesktop/src-tauri`; O3, O7, O8, O13, O14). `--onboarding` (env
+`PISTUDIODESKTOP_ONBOARDING`) is `onboarding::Launch.forced`, `Args::scripted()` (`--control` or `--config-dir`) is
+`scripted`, and `daemons::LOCAL_SUPPORTED` with the pin gives `local_download_bytes`. `bridge::spawn_owner` opens the
+session, reads the folder's `daemon-state/` only for a forced run, builds `OnboardingRun::at_launch` and queues the launch's
+`daemon.local.refresh` only when `launch_probe_allowed()`: with the stage `new` the local state stays `checking` (nothing
+downloads) until the page starts it. The four Tauri commands (`commands.rs`, in `build.rs` and `capabilities/default.json`;
+tests in `commands/tests.rs` run them through Tauri's IPC) forward to `Request::Onboarding`; `onboarding_app_name` also sets the
+window's title from the owner's answer. The main window is not created by Tauri's pass over `tauri.conf.json` (`"create": false`):
+`create_main_window` builds it from that entry in the `RunEvent::Ready` handler, titled by `onboarding::stored_app_name(config_dir)`
+(`settings.json`'s `appName`, read before the session thread has opened the folder), so "Pi Studio" never shows first. Dialogs and
+the menus keep the product name. The native menu is redrawn
+from the owner thread, which cannot ask itself, so it reads `bridge::OnboardingGate`, an atomic the owner
+sets from the effective stage at launch and `onboarding_finish` opens first; `menu::bar` draws the Daemons menu with
+`menus::daemons_menu_gated` and the tour item with the same flag. "Show the Welcome Tour" follows "Check for Updates…" in
+Help on Linux and Windows and sits alone in a Help menu after Window on macOS; a click (ignored while the stage is not
+`done`) brings the window forward and emits `onboarding_tour`.
 
 **The command-line tool.** `cli_tool.state` and `cli_tool.install` (`engine/src/cli_tool_cmds.rs`; ids and answers in
 `control-protocol.md` § Command-line tool commands) are the one pair of commands that answer with what the machine
@@ -328,7 +378,7 @@ app holds, into `cat > <path>` on the host; the app's `ssh_session.rs`), `remote
 through a direct-tcpip channel to the daemon's loopback port, `Session::daemon_health`: the page's handshake is not
 visible to Rust) and `Services::archives` (the trait `ArchiveSource`, which the app's `LocalInstaller` implements over the
 same archive cache as the local install). The scripts are in `remote_supervisor/scripts.rs` and run as `/bin/sh -c '<script>'`.
-A probe: a daemon the last open reached is `running`, or `outdated` below 0.0.127; otherwise one facts script (`pi-studio-fact:` lines:
+A probe: a daemon the last open reached is `running`, or `outdated` below 0.0.137; otherwise one facts script (`pi-studio-fact:` lines:
 `uname`, musl, the home folder `$PI_STUDIO_HOME` or `~/.pi-studio`, the installed binary's `--version`) gives `unsupported`
 (Windows, musl, an unknown CPU, no `uname`; the host's words, sanitised, in `system`), `not_installed` or `stopped`. Start runs
 `<folder>/bin/current/pi-studio --json -H 127.0.0.1:<daemonPort> daemon start` (90 s), read by `cli_answers`
@@ -355,6 +405,7 @@ entry does nothing (Rust cannot see the page's connection); on another entry it 
 switch as the page (`daemon_switch`); Stop asks first when the current entry is the local one;
 "Manage Daemons…" brings the window forward and emits `daemons_manage`. The native items have no
 tooltips, so a disabled item's reason is only in the model.
+The Help menu's "Show the Welcome Tour" (`onboarding.tour`) is drawn by the app (`menu.rs`) and disabled, like the Daemons items, until the onboarding is finished; a click emits `onboarding_tour`.
 
 **Secrets.** A direct (or local) entry's password, a relay entry's pairing link and an SSH entry's
 three secrets (the daemon's password, the SSH account's password and the passphrase of its key file)
@@ -484,7 +535,7 @@ lives, what runs off the owner thread, which windows exist).
 |---|---|---|
 | Where the UI and its state live | In the workbench, in TypeScript | One UI for the browser and the desktop; the limits that motivate this app are in the browser sandbox, not in the components (`docs/desktop-client-handoff.md` at the repository root) |
 | How the frontend gets the workbench | From source, through Vite aliases to `packages/*/src`, as `packages/web-client` does | A workbench change shows up without building it, and `vite build` needs no package's `dist` |
-| Which host the window uses | The desktop host: the browser host with storage, dialogs, links, save-to-disk, preview, the registry, the transport (`connection.createTransport`, through Rust, for every kind of current entry) and `files` (a picker, uploads and saves through the transfer engine: `src/host/transfers.ts`, chosen once when the host is built from `boot.transfers`) replaced by Rust-backed members; the timers, the view URLs, a dropped file and `--transfers page` stay the browser host's. Outside Tauri, the plain browser host | Rust replaces host members one at a time; the snapshot tool and a dev-server browser have no Rust to ask |
+| Which host the window uses | The desktop host: the browser host with storage, dialogs, links, save-to-disk, preview, the registry, the transport (`connection.createTransport`, through Rust, for every kind of current entry) `files` (a picker, uploads and saves through the transfer engine: `src/host/transfers.ts`, chosen once when the host is built from `boot.transfers`) and `onboarding` (`src/host/onboarding.ts`: `boot.onboarding`, the three `onboarding_*` commands, the `onboarding_tour` event; `select` makes the storage adopt the answered keys) replaced by Rust-backed members; the timers, the view URLs, a dropped file and `--transfers page` stay the browser host's. Outside Tauri, the plain browser host | Rust replaces host members one at a time; the snapshot tool and a dev-server browser have no Rust to ask |
 | Local daemon | The app installs the `pi-studio` binary it is pinned to (`daemon-pin.json`, downloaded on first use into `$PI_STUDIO_HOME/bin/`) and supervises that: `pi-studio --json daemon start\|stop\|restart\|status`; it no longer looks for an installed CLI | The daemon needs no Node and no npm on the machine (`swe/features/single-binary-daemon.md`); the lifecycle code is still the CLI's, in the binary. A newer binary in place is used as it is, and a running npm daemon is found through the binary's `daemon status`. Windows has no local daemon (POSIX-only, no binary) and connects to remote or WSL2 daemons |
 | Where a secret-store call runs | The session never calls the store on the thread that owns it, except at launch. A read is split in two: the session's `plan_dial` (pure, on the owner thread) answers with a `DialPlan` that is already final (`Ready`), names the item to read for a relay entry (`PairingLink { entry }`), or, for a local or direct entry, carries a `BridgePlan` (`Open`: the entry, the address, where the password is); the caller finishes it (`DialPlan::finish(&dyn SecretStore)`) on its own thread, and that reads the store for a pairing link only, never for a password (`Dial::Connect` has no password field: the page is told the address). The supervisor's `OwnerAccess` holds the session's `Arc<dyn SecretStore>` (`Session::secret_store()`). The bridge's dial reads the password the same way: `Session::plan_bridge` answers that `BridgePlan` (entry, url, `BridgePassword::{None, Held, Stored}`) and `BridgePlan::read_password(&dyn SecretStore)` runs on the blocking pool (`OwnerAccess::bridge_plan` / `bridge_password`). Migration of a version 1 `daemons.json` runs once in `Session::with_config_dir`, before the owner thread has answered anything. `daemon.add`, `daemon.update` and `daemon.remove` are split the same way into a `SecretJob`: `Session::plan_secret_command` (pure, validates, builds the job), `SecretJob::store` (the calls that come before the file: set a secret, delete a cleared password; caller's thread), `Session::commit_secret_job` (planned again against the registry as it is then, written; under the lock) and `SecretJob::finish` (the calls after it: a removed entry's items, or taking back an added entry's secret when the file would not write; caller's thread). The owner loop (`shell/src/deferred.rs`) runs the store steps on worker threads and answers the asker when the job is done, so the page, the control socket and `OwnerAccess` need no change; `execute_unlocked(&Mutex<Session>, ..)` does the same for the CLI. `Session::execute` still runs the steps in a row (blocking) for a caller that owns its thread. A delete that fails on remove is logged with the entry id and the store's code, and the answer carries `notices: [{kind: "secret_not_removed", entry}]`; the entry is removed all the same | A keychain call can block on a system prompt, and the owner thread must keep answering storage writes, the control socket and dialogs meanwhile. A plan that names the item keeps the engine free of a thread or a hook it would have to wait on, and the owner never waits: a store that blocks 3 s holds up nothing, and an `add`/`update`/`remove` against a slow store answers other requests meanwhile (`owner_access.rs` tests). A direct entry's page dial makes no store call at all, so a connect asks a keychain once (for `transport_open`), not twice. Committing against the registry as it is then, not as it was planned, keeps two commands that overlap from overwriting each other's file write; the owner loop polls every 20 ms only while a store step is outstanding, and at quit waits up to 30 s for those |
 | A migration the store refuses | The version 1 file is left byte for byte as it was, this run serves its secrets from memory, and one `secrets_not_moved` notice is returned. While they are held, `daemon.add`, `.update` and `.remove` answer `secret_store_failed` and a switch does not rewrite the file | A version 2 file would claim secrets that only this run has: writing it would lose them when the app closes. The next launch tries again |

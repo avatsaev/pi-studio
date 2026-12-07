@@ -15,6 +15,9 @@
 > "never write `settings.json` directly" is amended to "never hand-edit `settings.json`; mutate
 > only through Pi's own code (spawned CLI or in-process `SettingsManager`)". Phase A (curated-pack
 > panel) is unchanged.
+>
+> **Phase A replaced (2026-11-30, not built):** the Extensions panel is specified, with pack switches and
+> uninstall, in [extension-packs-settings.md](extension-packs-settings.md). Nothing in this file is planned.
 
 ## Purpose
 

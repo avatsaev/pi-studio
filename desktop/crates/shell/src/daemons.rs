@@ -80,10 +80,13 @@ pub fn secret_store_kind(app: &AppShell) -> &'static str {
     }
 }
 
-/// The view to send the page when the registry, the local state or a setting changed since the
-/// last call; `None` when nothing did. The one place that decides who is told.
+/// The view to send the page when the registry, the local state, a setting or the onboarding's
+/// effective stage (the menus' gate) changed since the last call; `None` when nothing did. The one
+/// place that decides who is told.
 pub fn take_change(app: &mut AppShell) -> Option<Value> {
-    app.session.take_registry_changed().then(|| view(app))
+    // Both are taken, so that neither is left to tell the next time.
+    let (registry, onboarding) = (app.session.take_registry_changed(), app.onboarding.take_changed());
+    (registry || onboarding).then(|| view(app))
 }
 
 /// Run an engine command for the page, if it is on [`PAGE_COMMANDS`].
@@ -487,6 +490,6 @@ mod tests {
 
     #[test]
     fn the_minimum_daemon_version_is_the_clis() {
-        assert_eq!(min_daemon_version(), "0.0.127");
+        assert_eq!(min_daemon_version(), "0.0.137");
     }
 }

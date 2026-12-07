@@ -444,6 +444,11 @@ src/
                                     place. attachLastErrors(entries, state) — attaches each entry's
                                     last recorded failure (DescribedEntry), shared by
                                     ExtensionsService.describe() and the CLI's `--local` path.
+                                    describeUnselected — `not_selected`/`left_installed` entries
+                                    for catalog packs that are not selected (read-only).
+                                    planRemovals — the removal half of a selection sync (removals /
+                                    kept / forget for the dropped packs; same status rule as
+                                    planSync via one shared helper); settingsHasIdentity.
     wire.ts                        toExtensionPackInfoList(catalog, entries) — the ONE mapping from
                                     DescribedEntry[] to the wire's ExtensionPackInfo[] shape
                                     (task-001), shared by extensions-rpc.ts and the CLI's `--local`
@@ -455,7 +460,13 @@ src/
     sync-executor.ts               executePlan — spawns `pi install <spec>` per planned action via
                                     the required InstallSpawn seam (no default: callers pass
                                     `InstallProcesses.spawn` or a fake); one package failing never
-                                    aborts the run; state persisted after every action. An aborted
+                                    aborts the run; state persisted after every action. With
+                                    `deps.removals` (a RemovalPlan, selection syncs only) it first
+                                    forgets records, names `kept`, then spawns `pi remove
+                                    <installedSpec>` per removal BEFORE the installs (a non-zero
+                                    exit with the identity absent from settings.json is a success);
+                                    SyncReport gains `removed?`/`kept?`, failures gain `action`
+                                    (`install`|`remove`), reasons gain `remove_failed`. An aborted
                                     `signal` (shutdown) stops the loop, does not record the package
                                     the kill interrupted and rejects with the abort reason. Also
                                     updateInstalledExtensions — bundled `pi update --extensions`
@@ -480,12 +491,23 @@ src/
                                     child started outside it (the update helper) is not touched.
     extensions-service.ts          ExtensionsService — orchestration only: reads settings.json +
                                     state, calls the planner/executor, persists lastSync, logs the
-                                    summary line, persists a pack selection (setSelectedPacks). In-
+                                    summary line, persists a pack selection (setSelectedPacks,
+                                    which resolves to the packs it dropped). `sync(reason, dropped)`:
+                                    `dropped` feeds planRemovals for `selection` only. In-
                                     process mutex (createLimiter(1)) serializes concurrent sync()
                                     calls. configPath dep (defaults to <home>/config.json).
                                     `installSpawn` is the spawn its installs run through (the update
                                     pipeline reuses it); `close()` aborts the sync in flight and the
                                     queued ones, stops the install children and waits for the mutex.
+                                    `onChanged(reason)` dep (bootstrap.ts wires it to an
+                                    `extension_packs_changed` broadcast to every active session,
+                                    direct + relay): fires `"selection"` once a selection is
+                                    persisted (setSelectedPacks; not when config.json is
+                                    unreadable) and `"sync"` after EVERY sync ends (noop/skipped/
+                                    bootstrap included) AFTER the mutex is released, so a re-list
+                                    sees the true `syncInProgress`; not after a sync refused by
+                                    close(). A throwing hook is logged, never propagated. A set
+                                    request therefore pushes selection then sync before its answer.
     extensions-rpc.ts              registerExtensionsHandlers — extension_packs_list_request /
                                     extension_packs_set_request (bootstrap.ts only). Thin: maps
                                     ExtensionsService.describe()/sync() to wire types via wire.ts;
@@ -501,7 +523,7 @@ src/
                                    (docs/MOLVIEWER_DECOUPLING.md § 4.4).
     viewer-settings-state.ts       viewer-settings.json store: viewerSettingsPath/
                                     loadViewerSettings(home, logger) (a damaged file is set aside, then
-                                    all-enabled — deliberately NOT extensions-state.ts's "unreadable"
+                                    an empty document — deliberately NOT extensions-state.ts's "unreadable"
                                     sentinel)/saveViewerSettings + the pure applyViewerSettingsPatch merge.
     viewer-settings-rpc.ts         registerViewerSettingsHandlers — viewer_settings_get/_set,
                                     serialized read-modify-write, broadcasts viewer_settings_update
@@ -2137,13 +2159,14 @@ daemon versions.
 `ExtensionsService` keeps the bundled Pi's global `settings.json` stocked with a curated set of
 recommended extensions (features/preinstalled-extensions.md). Invariants:
 
-- **Additive only, forever.** Sync only installs an identity it has never successfully installed
-  before (`offered` records intent, not presence) **and** that isn't already present in
-  `settings.json` under any form — `pi install` matches by version-insensitive identity and
-  rewrites an existing entry in place, so installing over a pre-existing user entry would destroy
-  it even before Pi-Studio ever offered that identity. A user's `pi remove`, hand-edit, or
-  pre-existing install permanently transfers ownership — the planner never plans an action for that
-  identity again.
+- **Additive except on an explicit deselection.** Sync only installs an identity it has never
+  successfully installed before (`offered` records intent, not presence) **and** that isn't
+  already present in `settings.json` under any form — `pi install` matches by version-insensitive
+  identity and rewrites an existing entry in place, so installing over a pre-existing user entry
+  would destroy it even before Pi-Studio ever offered that identity. A user's `pi remove`,
+  hand-edit, or pre-existing install permanently transfers ownership — the planner never plans an
+  action for that identity again. The one removal is "Removal on deselect" below: only for what
+  Pi Studio installed and the person left unchanged.
 - **Sources stay unpinned.** `pi update` skips pinned npm specs, so a version/ref pin in
   `curated-packs.ts` would exclude that extension from the user's own updater forever — the guard
   test (`curated-packs.test.ts`) makes this mechanically unbreakable.
@@ -2173,7 +2196,11 @@ recommended extensions (features/preinstalled-extensions.md). Invariants:
   consumer must never pull in.
 - **RPC surface (`extensions-rpc.ts`, sprint-057/task-003).** `extension_packs_list_request` maps
   `ExtensionsService.describe()`'s dry run to the wire `PackInfo[]` shape via `wire.ts`'s
-  `toExtensionPackInfoList` — never a second status derivation.
+  `toExtensionPackInfoList` — never a second status derivation. `describe()` lists **every**
+  catalog pack in catalog order: `core` and selected packs carry the planner's statuses, every
+  other pack's entries come from `describeUnselected` (`sync-planner.ts`): `not_selected` (identity
+  absent from pi's `settings.json`) or `left_installed` (present). `syncInProgress` is true while
+  the service mutex is held or has waiters (`activeCount`/`pendingCount`); both responses carry it.
   `extension_packs_set_request`: `packs` absent ⇒ ungated `sync("manual")`, no persistence, no
   validation (this is what `pi-studio extensions sync` sends, and why it still works with
   `autoSync: false`); `packs` present but **not an array of strings** ⇒ `{ ok: false, error }`,
@@ -2184,9 +2211,42 @@ recommended extensions (features/preinstalled-extensions.md). Invariants:
   (updates the in-memory selection *and* persists via `persistExtensionPacks`, in that order; a
   `config.json` that cannot be read (`ConfigUnreadableError`) restores the previous selection
   and answers `{ ok: false, error }` naming the file, with no sync, the file untouched) then
-  `sync("selection")` (gated by `autoSync`, unlike manual). Both branches respond with fields
+  `sync("selection", dropped)` (gated by `autoSync`, unlike manual; `dropped` is what
+  `setSelectedPacks` returned, see "Removal on deselect"). Both branches respond with fields
   recomputed from a fresh `describe()` call *after* the triggered sync completes, never a stale
   pre-sync view.
+- **Removal on deselect (`sync("selection", dropped)`, sprint-159/task-004).** The ONLY thing that
+  ever runs `pi remove`. `setSelectedPacks` resolves to `dropped` = previous selection − new −
+  `core` (unknown slugs from a stale config included — they have no entries) and the set handler
+  hands it to `sync("selection", dropped)`; `bootstrap`/`manual` ignore `dropped`, `core` is never
+  in it, and `runSync` drops any slug a later queued request selected again. With `autoSync` off
+  `runSync` returns `noop` before anything is read, so the drop persists and nothing is spawned or
+  forgotten. `planRemovals` (planner, pure) applies `planSync`'s own statuses to every
+  non-deprecated entry of a dropped pack: offered and byte-matching in `settings.json`
+  (`installed`) → `removals` (`pi remove <offered.installedSpec>`); `user_modified`, or present
+  without ever being offered (the person's own) → `kept`; every entry that is not removed →
+  `forget`. A deprecated entry is a tombstone and is skipped entirely (records included). The
+  executor runs removals BEFORE installs under the same mutex, `piSpawnEnv` and 180 s limit:
+  success deletes `offered[identity]` and `failures[identity]` and adds the redacted `installedSpec`
+  to `report.removed`; failure keeps `offered`, records `failures[identity]` and adds a report
+  failure with `action: "remove"` and reason `remove_failed` (non-zero exit), `timeout`, or
+  `spawn_failed` (the seam threw). `forget` deletes the records of everything else so re-selecting
+  installs again instead of reading `user_removed`. `report.removed`/`report.kept` are present only
+  when non-empty; every install failure now carries `action: "install"`; `outcome` is `noop` when
+  nothing was installed, removed or failed.
+- **`pi remove` of an absent package exits 1 — that is success here.** Probed against the bundled
+  pi (`@earendil-works/pi-coding-agent` 1.4.0) on a scratch pi-home (no network):
+  `pi remove git:github.com/avatsaev/pi-molagent` with
+  the package absent from `settings.json` prints `No matching package found for <spec>` to stderr
+  and exits 1; present in `settings.json` (folder absent) it exits 0 and drops the entry; it
+  accepts the exact spec `pi install` was given and matches by identity (a pinned or object-form
+  entry is removed by the unpinned spec). So on a non-zero exit (not a timeout) the executor
+  re-reads `settings.json` and treats "identity absent and the file readable" as removed.
+- **No `skills_changed` from the extensions service.** A `pi remove` (like a sync's `pi install`)
+  rewrites `settings.json`, which `ResourceService`'s watcher (started by the first `skills_*`
+  RPC, so it exists whenever a Skills panel has ever listed) already turns into
+  `skills_changed("external")`: Settings → Skills re-lists without a hook between the services,
+  and a daemon nobody has asked about skills has no panel to update.
 - **Never rewrite a corrupt `extensions-state.json`.** `loadExtensionsState` returns the literal
   string `"unreadable"` rather than defaults; every caller's fail-safe is to do nothing and log
   once, never reset the file.
@@ -2510,19 +2570,21 @@ kill switch every future viewer plugin reads. Invariants:
   whatever id a client sends; an unknown id is a valid row, never an error, never validated
   against a list. `config` is an opaque `z.unknown()` blob the daemon never interprets — the
   same posture as `agent_ui_request`'s `payload`.
-- **Absent row means enabled.** Defaults are never written to disk, so a fresh daemon's file
-  (or a daemon with no file at all) looks identical to a client as a daemon that has always had
-  every viewer enabled.
+- **Absent row means "no choice made".** Defaults are never written to disk and the daemon applies
+  none: a fresh daemon's file (or no file at all) is an empty document, and the client picks each
+  viewer's default (workbench `VIEWER_DEFAULTS`, sprint-160: `molviewer` off, others on). `set`
+  creating a row with no `enabled` stores `true`, so a client writing only `config` for a
+  default-off viewer must send `enabled` too (the workbench does).
 - **Soft-fallback on a damaged file, deliberately NOT `extensions-state.ts`'s `"unreadable"`
-  sentinel.** `loadViewerSettings(home, logger)` is `loadStore`: a missing file is the all-enabled
-  defaults, silently; a file that is not JSON or fails the schema is set aside as
-  `viewer-settings.json.corrupt-<timestamp>`, logged as an error, and loads as the all-enabled
-  defaults, so the next `set` writes a fresh file and never overwrites the damaged one. A file that
+  sentinel.** `loadViewerSettings(home, logger)` is `loadStore`: a missing file is the empty
+  document, silently; a file that is not JSON or fails the schema is set aside as
+  `viewer-settings.json.corrupt-<timestamp>`, logged as an error, and loads as the empty
+  document, so the next `set` writes a fresh file and never overwrites the damaged one. A file that
   cannot be read at all (permissions, a directory) throws, so `set` cannot replace it and `get`
-  answers an error, which a client treats like any failed fetch (every viewer enabled) — extensions
+  answers an error, which a client treats like any failed fetch (every viewer at its client default) — extensions
   must not silently re-offer a package after a corrupt read, whereas an unreadable viewer setting
-  must degrade toward *offering* the viewer. A corrupt file must never end up hiding a file behind
-  a "which viewer can open this" decision.
+  must degrade to the client defaults. A corrupt file must never make a file unreachable: a
+  disabled viewer always falls back to the plain file view.
 - **`set` serializes its read-modify-write.** Two clients toggling different viewer ids
   concurrently must not lose a row: `registerViewerSettingsHandlers` chains every `set` onto a
   module-local promise queue. "Last write wins" is the semantic rule for a single boolean; a

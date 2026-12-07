@@ -1,0 +1,6 @@
+/* `Dialog` caps its card at 70vh; the five screens need more room. The doubled selector outranks
+   the primitive's own rule whatever the order of the stylesheets. The content scrolls inside. */
+
+.tour.tour {
+  max-height: 90vh;
+}

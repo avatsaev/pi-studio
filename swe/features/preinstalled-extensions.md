@@ -17,6 +17,11 @@
 >
 > **Added 2026-11-24:** the opt-in pack `molagent` (one extension, `git:github.com/avatsaev/pi-molagent`).
 > It is installed only where a user selects it (`daemon.extensions.packs` / `PI_STUDIO_EXTENSION_PACKS`).
+>
+> **Renamed and settled (specified 2026-11-30, not built):** `molagent` becomes `science`, an explicit
+> deselection uninstalls what Pi Studio installed for that pack (the "Open decision" below), and every pack
+> is listed with `syncInProgress` and an `extension_packs_changed` broadcast — see
+> [extension-packs-settings.md](extension-packs-settings.md).
 
 ## Purpose
 

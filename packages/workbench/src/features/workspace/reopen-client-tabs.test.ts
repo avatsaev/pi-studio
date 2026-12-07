@@ -6,6 +6,10 @@
 
 import { beforeEach, describe, expect, it } from "vitest";
 import { reopenClientTabs, tabFromIdentity } from "./reopen-client-tabs.js";
+import {
+  isViewerEnabled,
+  useViewerSettingsStore,
+} from "../../viewer-plugins/viewer-settings-store.js";
 import { tabIdentity, useTabStore } from "../../stores/tab-store.js";
 import { useLayoutStore } from "../../stores/layout-store.js";
 import type { ValidatedWorkspaceLayout } from "../../lib/pane-layout-persistence.js";
@@ -15,6 +19,7 @@ const CWD = "/work";
 beforeEach(() => {
   useTabStore.setState({ tabs: [], activeTabId: null, activeWorkspaceCwd: null });
   useLayoutStore.setState({ layouts: {} });
+  useViewerSettingsStore.getState().reset();
 });
 
 function twoPaneRecord(placement: Record<string, string>): Map<string, ValidatedWorkspaceLayout> {
@@ -104,6 +109,13 @@ describe("tabFromIdentity", () => {
     });
   });
 
+  it("with no viewer row at all, a saved molecule identity reopens as a file tab", () => {
+    useViewerSettingsStore.getState().reset();
+    const tab = tabFromIdentity("molecule:/a/structure.cif", CWD, isViewerEnabled);
+    expect(tab).toEqual(tabFromIdentity("file:/a/structure.cif", CWD, isViewerEnabled));
+    expect(tab!.kind).toBe("file");
+  });
+
   it("with the viewer disabled, every non-molecule identity is unaffected", () => {
     for (const identity of ["file:/a/b.ts", "diff:staged:/a/b.ts", "diff:worktree:/a/b.ts"]) {
       const enabled = tabFromIdentity(identity, CWD, () => true);
@@ -141,6 +153,8 @@ describe("reopenClientTabs", () => {
   });
 
   it("replays every workspace in the record, not just one", () => {
+    // The molecule viewer is off by default; the replay reads the store, so enable it explicitly.
+    useViewerSettingsStore.setState({ viewers: { molviewer: { enabled: true } } });
     const loaded = twoPaneRecord({ "file:/work/a.ts": "P0" });
     loaded.set("/other", {
       tree: { kind: "leaf", id: "Q0" },

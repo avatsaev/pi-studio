@@ -22,6 +22,7 @@ const good = {
   transfers: "engine",
   daemons,
   usage: { enabled: true, sending: false, blocked: "ci" },
+  onboarding: { stage: "new", forced: false, localDownloadBytes: 1000 },
 };
 
 describe("parseBootSnapshot", () => {
@@ -42,6 +43,16 @@ describe("parseBootSnapshot", () => {
       { enabled: true, sending: false, id: 3 },
     ]) {
       expect(parseBootSnapshot({ ...good, usage })).toBeNull();
+    }
+  });
+  it("parses onboarding; a missing or malformed part fails the boot", () => {
+    expect(parseBootSnapshot(good)?.onboarding).toEqual({ stage: "new", forced: false, localDownloadBytes: 1000 });
+    expect(parseBootSnapshot({ ...good, onboarding: { stage: "done", forced: true } })?.onboarding).toEqual({
+      stage: "done",
+      forced: true,
+    });
+    for (const onboarding of [undefined, null, {}, { stage: "later", forced: false }, { stage: "new", forced: 0 }]) {
+      expect(parseBootSnapshot({ ...good, onboarding })).toBeNull();
     }
   });
   it("accepts the expected shape", () => {

@@ -41,6 +41,8 @@ for (const required of [
 }
 const fonts = files.filter((f) => rel(f).startsWith("fonts/") && f.endsWith(".woff2"));
 if (fonts.length === 0) problems.push("no font files under fonts/");
+const webps = files.filter((f) => rel(f).startsWith("assets/") && f.endsWith(".webp"));
+if (webps.length === 0) problems.push("no image files under assets/");
 const chunks = files.filter((f) => rel(f).startsWith("chunks/") && f.endsWith(".js"));
 if (chunks.length === 0) problems.push("no lazy chunks under chunks/");
 

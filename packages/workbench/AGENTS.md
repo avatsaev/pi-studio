@@ -76,6 +76,14 @@ Spec: `swe/architecture/workbench-host-adapter.md`. `src/host/`:
   § 6): gates Settings → Privacy (`SettingsCategoryCapabilities.usageData`, passed by `SettingsDialog`
   and `ConnectionBar` as the second argument of `buildSettingsCategoryCapabilities`). Absent (the browser)
   → no Privacy category. `test-host.ts` takes `usageData` (e.g. `createTestUsageData`).
+  Optional `onboarding` (`HostOnboarding`: `current()` `{stage: "new"|"existing"|"done", forced,
+  localDownloadBytes?}`, `setAttempt(id|null)`, `select(id)`, `finish()`, `setAppName("pi-studio"|"molagent")` (stores the name
+  the window title and toolbar show; `AppName`), `onTourRequest(listener)`;
+  desktop only, `swe/features/desktop-onboarding.md` § 3). Absent (the browser) → no onboarding.
+  `DaemonForm` takes optional `kind` (fixes the kind, hides the selector; name prefill: address → its host
+  until the name is edited, link → "Paired daemon"), `initialName` and `formId` (an embedding screen
+  submits the form itself by that id: no heading, Cancel or submit button, only a hidden submit that keeps
+  Enter working); `onSaved(reconnect, added?)` gets the added `DaemonEntryView` on add.
 - `browser-files.ts` — the browser `files` (upload hands the `File` itself to the SDK, which slices and
   paces it, so nothing is held in memory, and passes it `onProgress` and `signal`;
   the SDK's `downloadTo` chunks collected straight into a `Blob` (never concatenated into one array first) for
@@ -160,8 +168,14 @@ src/
     WorkbenchBoot.tsx      Boot hooks in their load-bearing order; renders nothing. Only the first
                            mounted instance runs them (released on unmount, StrictMode-safe); a
                            second warns once and is a no-op.
-    Workbench.tsx          Provider + boot + shell; a second mounted instance warns once.
-    WorkspaceShell.tsx     Default 3-column shell (+ `.module.css`); mounts ToastViewport/Announcer.
+    Workbench.tsx          Provider + content; a second mounted instance warns once. The content is the lazy
+                           `Onboarding` while the host's `onboarding` member says the stage (read once at mount,
+                           `onboarding-gate.ts`) is `new`/`existing`, then `WorkbenchBoot` + `WorkspaceShell`.
+                           Neither is mounted during the onboarding, so `useConnectionBoot`, `useResumeSignal`
+                           and the daemon lifecycle reactions are idle and nothing connects (O10, D17). No
+                           member (the browser) or stage `done`: boot + shell as before.
+    onboarding-gate.ts     `onboardingRunStage(host)`: the stage to run or `null` (+ test).
+    WorkspaceShell.tsx     Default 3-column shell (+ `.module.css`); mounts ToastViewport/Announcer and `WelcomeTourMount` (the tour replay).
     regions.tsx            The public region components: guarded wrappers over the internal ones.
     hooks.ts               `useConnection`, `useShellLayout`, `useSettingsDialog` (shallow views over
                            the private connection/ui stores).
@@ -175,6 +189,7 @@ src/
                        `test-updates.ts` — a scripted `HostUpdates` (`createTestUpdates`).
   design-tokens.test.ts  Token guard over this package's sources.
   css-modules.d.ts     Ambient `*.module.css` / `*.css` typings.
+  asset-modules.d.ts   Ambient `*.webp` typing (the bundler resolves an import to a URL).
 vite/index.ts          `pdfjsAssetsPlugin()` — Node-side Vite plugin serving/emitting pdf.js data
                        under `<base>/pdfjs/`; typed structurally (no `vite` type import). Published as
                        `./vite` (`dist/vite/index.{js,d.ts}`); web-client imports it by relative path.
@@ -187,7 +202,8 @@ tsconfig.json          Declarations for `src` only (`emitDeclarationOnly`), `rea
                        `src/test` excluded, no Node types.
 tsconfig.vite.json     Declarations for `vite/` with Node types (kept apart from the UI sources).
 scripts/check-dist.mjs Asserts `dist`: required files; no inlined fonts / large base64; no `?worker`,
-                       `import.meta.env`, `__APP_VERSION__`, `__BRAND_TITLE__`; dynamic imports ≥
+                       `import.meta.env`, `__APP_VERSION__`, `__BRAND_TITLE__`; the font and image
+                       files are there; dynamic imports ≥
                        the sources'; `react/jsx-runtime` used; every class selector anchored on
                        `piwb-`. Prints file count and size. Last step of `build`; `npm run
                        check-dist -w @av-pi-studio/workbench [-- <dir>]` runs it alone.
@@ -204,8 +220,9 @@ scripts/check-dist.mjs`) emits `index.js`/`index.d.ts`, `styles.css`, `fonts.css
 Always build through the package's own `vite` devDependency (Vite 6): the repo root
 `node_modules/vite` is 5.x. Packaging rules established by the spike
 (`swe/notes/workbench-packaging-spike.md`): any third-party module the workbench imports must be a
-`dependency` so it stays external; assets referenced from bundled CSS get inlined as base64, so fonts
-are copied verbatim instead.
+`dependency` so it stays external; assets referenced from bundled CSS or imported by a module get
+inlined as base64, so fonts are copied verbatim and the `*.webp` imports are emitted as files under
+`dist/assets/` by the config's `emitWebpAssets()` plugin (each import becomes a URL relative to its chunk).
 
 ## Development workflow
 
@@ -321,7 +338,8 @@ src/
                            `pi-studio-zoom`, applied through `host.zoom` at install and on change;
                            Ctrl/Cmd + = / − / 0 bound in use-shortcuts' capture phase, only when
                            the host has `zoom`, so a focused terminal cannot swallow Ctrl+−).
-                           Zustand slices: ui-store (fileMenu carries a `background` flag for the
+                           Zustand slices: ui-store (`appTitle`: the toolbar's brand, read from `host.app.title`
+                           when the host is installed and changed by the onboarding's end; fileMenu carries a `background` flag for the
                            Files tree's empty-space context menu; `collapsedWorkspaces` seeded in
                            bulk via setCollapsedWorkspaces, not just toggled one at a time;
                            `daemonUpdateDialogOpen` + `openDaemonUpdateDialog`/`closeDaemonUpdateDialog`
@@ -455,7 +473,8 @@ src/
                            unit testing) (+ test), use-session-restore (session directory restore
                            — pages each agent's timeline to completion via lib/protocol/timeline-paging,
                            reopens EVERY hydrated chat a persisted pane still claims (falling back to
-                           the most recent one when nothing is claimed),
+                           the most recent one when nothing is claimed; the science step's labelled
+                           temporary agent is never hydrated — `withoutScienceAgents`),
                            + a connection-lifetime `agent_update` listener (`applyAgentUpdate`, exported
                            for tests) that keeps session-store.model live on an explicit `/model` set
                            and applies the update's `status` through `applyStatusSignalByAgentId`), use-session-stats
@@ -659,7 +678,7 @@ src/
                             a reconnect reuses the first handshake's `serverInfo`; its "Open Daemons"
                             toast action (`noticeToastOptions`, only with `host.daemons`) opens the
                             Daemons screen, where Update is) (+ tests)
-                            ConnectionBar (the 42px top row: brand/version, status pill, url+password
+                            ConnectionBar (the 42px top row: brand (`ui-store.appTitle`)/version, status pill, url+password
                             fields, one primary connect/disconnect action, the two panel toggles —
                             design spec § 08; replaced Toolbar + ConnectionStatus),
                             connection-presentation.ts (+ test — `connectionBarView`/
@@ -825,7 +844,9 @@ src/
                             over `zoom-store`) when the host has `zoom`, else a line pointing to the
                             browser's zoom keys), Skills
                             (`available: (caps) => caps.skills`, capability-gated — sprint-075/
-                            task-006; `skills/` below), Viewers (`available: () => true`,
+                            task-006; `skills/` below), Extensions (`available: (caps) =>
+                            caps.extensionPacks` = `server_info.features.extensionPacks`, right after
+                            Skills — sprint-160/task-003; `extensions/` below), Viewers (`available: () => true`,
                             capability-INDEPENDENT — ViewersPanel (+ module.css) degrades its
                             Molecule Viewer and PDF Viewer toggle rows (a constant `VIEWER_ROWS`
                             table, one `ViewerRow` each) to disabled-reading-on with a "Requires a
@@ -885,6 +906,31 @@ src/
                             provider-auth-store.ts (the one-flow-at-a-time hand-off between the
                             panel's action and the dialog: pending login + `AbortController` +
                             `attempt`, which `LoginDialog` keys on so a retry remounts clean)
+    extensions/             Settings → Extensions (sprint-160, `swe/features/extension-packs-settings.md`
+                            § Public contract 4). extensions-presentation.ts (+ test — pure: `statusView`
+                            status → label/tone, `reportLines`, `packState`, `autoSyncNote`,
+                            `lastSyncLine`; shared with the onboarding summary), use-extension-packs.ts
+                            (+ test — `useExtensionPacksQuery` over `listExtensionPacks()` under
+                            `rpcKeys.extensionPacks()`, invalidated by `onExtensionPacksChanged` while
+                            the connection is open and re-listed after a reconnect;
+                            `useExtensionPackOperations`: ONE request at a time (`setPack` →
+                            `setExtensionPacks(selection)`, `syncNow` → `syncExtensionPacks()`), the
+                            SDK's 15-minute limit so a long install neither times out nor re-enables
+                            the controls early, the answer replaces the cached list (a transport
+                            error keeps it and re-lists: the daemon finishes anyway); the pure
+                            `nextSelection`, `turnOffConfirmText`, `asListResponse`,
+                            `controlsDisabled`/`syncRunningElsewhere`, `switchChecked`,
+                            `operationLabel`, `describeOutcome`), ExtensionsPanel.tsx (+ module.css,
+                            lazy): header note when `autoSync` is off and the last sync, "A sync is
+                            running on this daemon" (only when no request of this panel is in flight;
+                            switches disabled), a section per pack in answer order (`core` shows
+                            "Always on", the others a Switch — off asks `getHost().dialogs.confirm`
+                            first; "Installing…"/"Removing…" with "This can take several minutes"
+                            while its request runs), entry rows (source, status badge,
+                            expandable `lastError` for `failed`), the request's report lines inline
+                            (dismissible), "Sync now" and the "Changes apply to newly started agent
+                            sessions." footnote. No component tests (project policy); the category
+                            registration is covered in `settings-categories.test.ts`.
     skills/                 SkillsPanel (+ module.css — sprint-075/task-006 list+toggle, sprint-076/
                             task-007 remove+update-all, sprint-077/task-007 toolbar Install
                             skill…: search box, a toolbar Update all with confirm/busy/dismissible
@@ -946,6 +992,157 @@ src/
                             `InstallSkillDialog` can render its results step);
                             `applyOptimisticSkillToggle` exported standalone, same no-jsdom
                             convention as `login-flow.ts`.
+    onboarding/             onboarding-flow.ts (+ test — the desktop onboarding's decisions, no React,
+                            `swe/features/desktop-onboarding.md`: `onboardingReducer` over the steps
+                            `welcome-1..5 | persona | daemon | provider | science | summary` (events continue,
+                            back, skipIntro, choosePersona, chooseKind, submitted, stateChanged,
+                            providersChecked, scienceEligibility, scienceEnded, retry, chooseAnother,
+                            finish; the existing stage waits for its own daemon instead of choosing one,
+                            and `exit: "handover"` is D26; the provider step is left for `science` only when
+                            `state.science.eligible` — S2, set by the page with `scienceEligibility` —
+                            else for the summary; in `science` only `scienceEnded{outcome:
+                            ScienceOutcome}` leaves, every other event is ignored, D32),
+                            `daemonOutcome` (`waiting{text}` | `failed{reason, retry}` | `connected` from
+                            the local/remote states, a coded transport failure and the run's clock:
+                            15 s `DIAL_LIMIT_MS` from the first dial for an address or pairing link and
+                            from `running` without `open` for local and SSH, otherwise the host's own
+                            states), `daemonAutoAction` (SSH install/update/start, a look at an `unknown`
+                            SSH state, and connect, P4), `canChooseAnother` (a failed new-stage attempt only, D27),
+                            `shouldShowProviderStep` (P5), `personaPlan`, `packSelectionWith`),
+                            welcome-screens.ts (+ welcome-assets.test.ts — the five welcome topics'
+                            placeholder texts, alt text and imported `assets/welcome-<n>.webp` stills
+                            (1440 × 810 screenshots of the app on a demo project, the project's own, see
+                            `desktop/ATTRIBUTION.md`), `welcomeImageSources` (the optional `animated`
+                            file unless `prefers-reduced-motion: reduce`, then the still; a broken one
+                            falls to the next), `welcomeKeyAction` (←/→, Alt+Left, Enter, none in a text
+                            field); the test enforces O16: each file ≤ 400 KiB, all ≤ 2 MiB, 1440 × 810),
+                            WelcomeScreens.tsx (controlled: `step`, `onStep` for dots/←/→/Back/Continue,
+                            `onFinish` for "Get started", optional `onSkip`; owns the welcome screens'
+                            keys and focuses the headline; a broken image keeps its 16:9 box; the content
+                            scrolls at 480 × 320), WelcomeTour.tsx (the modal replay in a ui-library
+                            `Dialog`; closes on Esc, Close, "Get started"; step in local state, so each
+                            opening starts at screen 1) and WelcomeTourMount.tsx (mounted in
+                            `WorkspaceShell`: subscribes to `getHost().onboarding?.onTourRequest`, loads
+                            `WelcomeTour` lazily on the first request; nothing without the member),
+                            Onboarding.tsx (+ `.module.css`; lazy-loaded by `Workbench`, so the browser
+                            bundle never loads the onboarding: fills the window, `begin`s the store, renders
+                            `WelcomeScreens` for welcome-1..5 — `onStep` becomes `continue`/`back` events
+                            via `welcome-moves.ts` (+ test), `onFinish` → `continue`, `onSkip` → `skipIntro`;
+                            Enter/Alt+Left are not bound again there — and the step component of
+                            `STEP_COMPONENTS` for the rest; mounts `useDaemonFollower` for the whole run
+                            (the existing stage connects while the screens are read); calls `onEnd` once the store's hand-over is
+                            done), onboarding-store.ts (+ test; zustand: `flow` = the reducer's state, so the
+                            chosen persona is `flow.persona` and the way out `flow.exit` (kept after the
+                            hand-over), `begin(stage)` (idempotent; the existing stage calls `connectCurrent`
+                            at once, the new stage connects to nothing), `dispatch(event)`, `finishHost()`
+                            = `getHost().onboarding.finish()` once per run; on an exit it awaits `finishHost`,
+                            then `setAppName(appNameOf(persona))` (app-name.ts: Scientist → `molagent`, Coding →
+                            `pi-studio`; a failure is logged, the title stays) and `ui-store.setAppTitle`
+                            (the host call is made once per run: `recordAppName(persona)`, called with
+                            `finishHost` when the chosen daemon connects so a quit after "done" keeps the
+                            name; the exit calls it again only after a failure), then clears `useDaemonsStore.open`, or sets it on `"handover"` (D26), then
+                            `ended`; `begin` also resets the persona run and the science run and an exit calls `endPersonaRun`),
+                            onboarding-steps.tsx (`STEP_COMPONENTS`: persona, daemon, provider, science, summary),
+                            step-props.ts (`StepProps` `{flow, dispatch}`), StepFrame.tsx (+ `.module.css`:
+                            the frame of a non-welcome step: `data-onboarding-step` root, title focused on
+                            entry, scrolling content, footer with `actions`, Back and the primary button —
+                            no footer when a step passes none, and `primary` is optional —;
+                            Enter and Alt+Left via step-keys.ts (+ test: `stepKeyAction`, `stepKeyTarget` —
+                            a radio card is not a text field)), PersonaStep.tsx (+ `.module.css`: two cards
+                            as a native radio group, "Coding" preselected), DaemonStep.tsx (+ `.module.css`:
+                            the daemon step — four cards as a radio group, each input carrying
+                            `data-onboarding-choice="local|ssh|direct|relay"` and, when disabled (no
+                            `localDownloadBytes`, P8), `aria-disabled="true"`; below them the chosen kind's
+                            `DaemonForm` (kind fixed, `formId` set, submitted by the footer's Connect) or
+                            nothing for "This machine" (Continue); then the progress, or the failure with
+                            Retry and "Choose another" (D21, D27); the existing stage shows the progress
+                            only), daemon-step.ts (+ test; pure: `daemonCards`, `daemonPrimaryLabel`,
+                            `transportFailureOf` — the connection store's `error` while the status is not
+                            `idle` becomes a coded failure: the relay's `errorReason`, or a direct message
+                            matched like `shortConnectionReason` (auth, certificate, host name), else the
+                            message as written —, `dialClockRunning` (the 15 s clock: first dial for an
+                            address/link, `running` for local/SSH), `followedOutcome` (+ what
+                            `connectCurrent` rejected with), `daemonStateKey`, `autoActionKey`) and
+                            use-daemon-step.ts (+ test; `useDaemonFollower`, mounted by `Onboarding` for the
+                            whole run: dispatches `stateChanged` from the registry snapshot, the connection
+                            store and the clock, runs `daemonAutoAction` once per run and state, ignores a
+                            failure the state still shows from before the run began (until the state has
+                            left it: `staleFailureKey`), and on `open` with
+                            `server_info` calls `setAttempt(null)`, `finishHost()` (O6, D16) and `recordAppName`, and applies
+                            the persona through `persona-apply.ts` once the persona step is past;
+                            `submitLocal` (`select("local")`, `submitted`, then `daemons.local.start()` —
+                            always, since the launch probe is skipped on the new stage), `submitAttempt`
+                            (`setAttempt(id)`, `select(id)`, `submitted`, then `connectCurrent` for an
+                            address/link; SSH is driven by the follower), `retryDaemon`,
+                            `chooseAnotherDaemon` (closes the connection, removes the entry, clears the
+                            attempt — kept recorded when the removal failed), `runDaemonAction`). After a
+                            hand-over from the new
+                            stage `useConnectionBoot` finds the connection open and does not dial again.
+                            persona-apply.ts (+ test; no React: `personaDue(flow)` — the chosen daemon is
+                            connected and the persona step is behind, which on the existing stage is later
+                            than the connection —, `applyPersonaWhenConnected(persona, daemonId)` once per
+                            run: waits for an open connection to that registry entry, hydrates
+                            `viewer-settings-store` (the boot hook is not mounted), turns `molviewer` on
+                            unless the daemon has no capability or it is already on, then starts the pack
+                            request; "Coding" sends nothing; `endPersonaRun` marks the pack store ended and,
+                            on the D26 hand-over, keeps the "Scientist" choice waiting for the daemon that
+                            could not be reached; `resetPersonaRun`), pack-install-store.ts (module-level
+                            zustand, reset per run, outlives the onboarding: `start(client, ["science"])`
+                            lists the selection first and sends `setExtensionPacks([...selected, "science"])`
+                            — nothing when it is already selected, but it then polls the list every
+                            `SYNC_POLL_MS` while a sync is running —, `retry` = `syncExtensionPacks`; an
+                            answer from an earlier run is dropped; a request settling after `markEnded`
+                            gives a toast with "Open Settings" → `useUiStore.openSettingsAt("extensions")`),
+                            pack-install.ts (+ test; the summary's line per `PackState` and the toast),
+                            science-agents.ts (+ test; pure decisions on the science step's temporary agent:
+                            `SCIENCE_AGENT_LABEL` `{key: "pi-studio.purpose", value: "onboarding-science"}`,
+                            `isScienceAgent`, `withoutScienceAgents` — the sessions filter, applied by
+                            `use-session-restore.ts` —, `leftoverScienceAgents(agents, runningId)`, and
+                            `wasDismissed(resolved)`: a run's resolved dialog that ended other than answered,
+                            or a select/confirm answered with no value, i.e. cancelled; a cancelled `input`
+                            reads as answered because the SDK never retains an input's answer),
+                            science-work-store.ts (+ test; module-level zustand, reset per run:
+                            `run(client, homeDir)` creates a labelled `pi` agent in the home folder,
+                            `listCommands`, `send("/molagent:onboarding")`, waits for the agent's settle —
+                            `agent_update` idle/error, archive/delete notice, or after a reconnect the
+                            daemon's list — and sets `outcome` `answered | dismissed | unavailable | failed`
+                            (`phase` `idle | starting | asking | ending | ended`, `agentId` for the dialogs
+                            by `useAgentUiPending`); the agent is deleted in every outcome (a failed delete
+                            is only logged); one run at a time; `reset` deletes a run still going and reports
+                            nothing; re-exports `SCIENCE_AGENT_LABEL`), science-leftovers.ts (+ test;
+                            `deleteScienceLeftovers(client)` lists agents and deletes the labelled ones
+                            except the running step's, logging failures; hooks/use-science-leftovers.ts runs
+                            it on each connection open, mounted by `Onboarding` and `WorkbenchBoot`),
+                            provider-step.ts (+ test; `providerStepShows` = P5's skip rule + pending/error,
+                            `providerConfigured`, `providerLine`), ProviderStep.tsx (+ `.module.css`: checks
+                            the list, then `ModelProvidersPanel` + its own `LoginDialog` — Settings is not
+                            mounted —, Continue once a provider is configured, Skip; a login in flight is
+                            cancelled on leaving), summary-step.ts (+ test; `summaryView`: daemon name, kind,
+                            version, provider, the pack's line for "Scientist" followed by S8's "Kind of
+                            work" and "Machine setup" rows from `input.science` (`ScienceOutcome | null`),
+                            and C1's outdated-daemon warning from
+                            `outdatedDaemonNotice(app.minDaemonVersion, version)`; `scienceWait` maps the
+                            pack request to `installing | ready | failed` for the science step, S3/S4; an
+                            answered request whose entries are still pending is `failed`, the store having
+                            waited out a running sync) and
+                            SummaryStep.tsx (+ `.module.css`: "Start using Pi Studio" = `finish`, Retry on a
+                            failed pack, `science: flow.science.outcome` into `summaryView`), science-step.ts
+                            (+ test; pure: `scienceEligible` — S2: persona "Scientist", the daemon connected
+                            and not after an exit, `extensionUi`, a known `homeDir` —, `scienceEligibilityToSend`
+                            — the answer to dispatch, only on the daemon and provider steps, so a dropped
+                            connection in the step does not end it (S9) —, `scienceStepPlan(pack, phase,
+                            outcome)` → `installing | start | run | end`: a run that began or ended decides
+                            first, else `scienceWait`: installing, failed → `end unavailable` (S4), ready →
+                            `start`), use-science-eligibility.ts (`useScienceEligibility`, mounted by
+                            `Onboarding`: dispatches `scienceEligibility` in a layout effect, so the answer is
+                            in the flow before ProviderStep's own effect can leave it) and ScienceStep.tsx
+                            (+ `.module.css`: `data-onboarding-step="science"`, "Your science work"; no
+                            footer at all — no Skip, Back, Continue, and Enter does nothing (D32) —; the
+                            plan's text with a spinner while installing or between questions; once the pack
+                            is installed it calls `useScienceWorkStore.run(client, homeDir)` once (re-read
+                            `phase === "idle"` in the effect) and shows the temporary agent's first pending
+                            dialog as an `AskCard` (`sessionTitle` "MolAgent", focused, keyed by request id,
+                            `connector` false); at `phase: "ended"` it dispatches `scienceEnded`).
     chat/                   ChatPanel, Timeline (+ onboarding-nudge.ts — sprint-065/task-006's
                             pure `shouldShowProviderOnboardingNudge`: the empty-timeline slot
                             doubles as the "connect a model provider" CTA when the daemon has the
@@ -1437,7 +1634,13 @@ client`'s `parsePairingUrl` and switches to `createRelayTransport` when the link
   `viewer-plugins/viewer-settings-store.ts`'s `isViewerEnabled(id)` is the single predicate every
   molviewer dispatch point reads before offering the viewer; a `false` row hides the affordance or
   reroutes the open to the plain-file path, NEVER refuses the file outright — disabling a viewer
-  degrades toward the file-branch tab, not toward an error. Five call sites, each already covered
+  degrades toward the file-branch tab, not toward an error. **Defaults live in the client
+  (sprint-160, `swe/features/molecule-viewer-default.md`):** `VIEWER_DEFAULTS = { molviewer: false }`,
+  `isViewerEnabled(id) = viewers[id]?.enabled ?? VIEWER_DEFAULTS[id] ?? true`, so with no row (fresh
+  daemon, pre-hydration, capability-absent daemon, failed fetch) the molecule viewer is OFF and
+  `pdfviewer`/unknown ids are on; `setConfig` always sends `enabled` (row value, else the default)
+  so a config write cannot flip a default-off viewer on; the molecule row in Settings → Viewers
+  says "Off by default." Five call sites, each already covered
   by an existing invariant/tree entry above:
   `open-file-tab.ts`'s `openFileTab` (row click/Open action/pane-drop dispatch), its
   `openMoleculeTab` forced-open (menu entry hidden, not merely disabled, when the viewer is off),
@@ -2123,8 +2326,8 @@ mimePrefixes?, liveRefresh }`. `liveRefresh` is a **required** field: a new `Vie
   that can render inside an ordinary `file` tab.
 - **PDF viewer (sprint-078, `swe/features/pdf-file-preview.md`).** `.pdf` is the `pdf`
   `ViewerKind` inside an ordinary `file` tab (no tab kind of its own, so tab identity stays
-  `file:<path>`), on by default through the `pdfviewer` viewer-settings row (absent row = enabled —
-  no daemon change); disabled falls back to `binary`'s download card. Rules a change must not break:
+  `file:<path>`), on by default through the `pdfviewer` viewer-settings row (`VIEWER_DEFAULTS` has no entry, so an
+  an absent row = enabled — no daemon change); disabled falls back to `binary`'s download card. Rules a change must not break:
   1. **`pdfjs-runtime.ts` is the only `pdfjs-dist` import site; the worker and the data base URL
      come from the host (sprint-093).** `web-client`'s `main.tsx` builds the worker (`?worker`
      import → emitted as a `.js` asset, so no static server needs a `.mjs` MIME mapping) and passes
@@ -2909,7 +3112,10 @@ typecheck` never covers it; only the full `npm run build` (which runs `vite buil
   been opened, latched by a local `settingsEverOpened` boolean. That boolean is an `useEffect` on
   `ui-store`'s shared `settingsOpen` field, not a side effect of the gear button's `onClick` —
   `openSettings()` called from anywhere else (`Timeline`'s onboarding nudge is the first other
-  caller) must also trigger the first-mount import and render the dialog `open`. A latch owned
+  caller) must also trigger the first-mount import and render the dialog `open`.
+  `openSettingsAt(category)` opens it on a `SETTINGS_CATEGORIES` id (the pack toast's
+  `"extensions"`): `ui-store`'s `settingsCategory`, read by `SettingsDialog` at mount and on change,
+  ignored when the daemon does not offer the category; `closeSettings` clears it. A latch owned
   only by the click handler would leave the nudge's `openSettings()` silently no-op the first time
   a session never touches the gear.
 - **Settings gear reachability: "any category available," not "provider auth available"

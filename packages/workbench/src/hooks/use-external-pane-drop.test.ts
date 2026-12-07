@@ -12,6 +12,7 @@ import { useTabStore, tabIds } from "../stores/tab-store.js";
 import { leafIds } from "../features/workspace/pane-tree.js";
 import { EMPTY_TIMELINE } from "../timeline/reducer.js";
 import type { ExternalDragPayload } from "../features/workspace/external-drag.js";
+import { useViewerSettingsStore } from "../viewer-plugins/viewer-settings-store.js";
 import { resetLayoutStore, resetSessionStore, resetTabStore } from "../test/reset-stores.js";
 
 const CWD = "/work";
@@ -20,6 +21,7 @@ beforeEach(() => {
   resetLayoutStore();
   resetTabStore();
   resetSessionStore();
+  useViewerSettingsStore.getState().reset();
 });
 
 function session(id: string, cwd = CWD): SessionEntry {
@@ -98,13 +100,23 @@ describe("dropping something with no tab yet", () => {
 
   it("opens a file, choosing the viewer kind the path implies", () => {
     const pane = seedOnePaneWithChat("s1");
+    useViewerSettingsStore.setState({ viewers: { molviewer: { enabled: true } } });
 
     applyExternalDrop(pathDrag("/work/a.ts"), CWD, pane, "bottom", null);
     applyExternalDrop(pathDrag("/work/mol.cif"), CWD, pane, "center", null);
 
-    // `.cif` is a molecule extension, `.ts` is not — the shared `openFileTab` dispatch decides, so a
-    // dragged path and a clicked row can never disagree about which panel opens.
+    // `.cif` is a molecule extension, `.ts` is not — the shared `openFileTab` dispatch decides (the
+    // molecule viewer is off by default, so the row above enables it), so a dragged path and a
+    // clicked row can never disagree about which panel opens.
     expect(tabIdsInStore()).toEqual(["chat-s1", "file-/work/a.ts", "mol-/work/mol.cif"]);
+  });
+
+  it("opens a molecule file as text while the molecule viewer is at its default (off)", () => {
+    const pane = seedOnePaneWithChat("s1");
+
+    applyExternalDrop(pathDrag("/work/mol.cif"), CWD, pane, "center", null);
+
+    expect(tabIdsInStore()).toEqual(["chat-s1", "file-/work/mol.cif"]);
   });
 
   it("ignores a chat whose session is gone", () => {
@@ -177,6 +189,7 @@ describe("dropping something already open", () => {
 
   it("finds a path already open as a molecule tab", () => {
     const pane = seedOnePaneWithChat("s1");
+    useViewerSettingsStore.setState({ viewers: { molviewer: { enabled: true } } });
     applyExternalDrop(pathDrag("/work/mol.cif"), CWD, pane, "center", null);
     expect(tabIdsInStore()).toEqual(["chat-s1", "mol-/work/mol.cif"]);
 
