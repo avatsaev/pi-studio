@@ -4,6 +4,12 @@
 > sprint 098 (agent stream mode, CLI JSON), both built and live-checked.** See `swe/sprints/PLAN.md`.
 > Follows [desktop-client-protocol-followups.md](desktop-client-protocol-followups.md) (sprint 096,
 > shipped in 0.0.118); the code is first carried by 0.0.119.
+>
+> **Replaced (sprint 166, 0.0.141; [daemon-performance.md](daemon-performance.md) § B):** § 2 "Agent stream
+> mode" (`hello.agentStreams`, `server_info.features.agentStreamsMode`, the `daemon_status` member, the
+> SDK option and the fixture `hello.agentStreams.json`) is no longer the wire. A connection receives an
+> agent's `agent_stream` frames only after `agent_stream_subscribe_request`. The sections below stay as
+> built in sprint 098.
 
 > Part of: [../MAIN-SCOPE.md](../MAIN-SCOPE.md)
 > Dependencies: [../architecture/websocket-protocol.md](../architecture/websocket-protocol.md)
@@ -207,6 +213,8 @@ The token request, the token types and the retry-on-expired path are deleted fro
 | Old | New | The token request gets `rpc_error` `unknown_message_type`; downloads fail. Uploads and everything else work |
 
 ### 2. Agent stream mode
+
+> Replaced in sprint 166: see the note at the top of this document.
 
 Advertised as `server_info.features.agentStreamsMode`.
 

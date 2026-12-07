@@ -254,8 +254,8 @@ The reducer above folds `AgentStreamEvent`s into `TimelineRow`s
    needs its own row-producing case to actually render.
 4. Add a case to `hooks/agent-stream-events.ts` only if the kind needs a session-status or
    query-cache side effect beyond rendering a row.
-5. Decide persisted vs. ephemeral. The default is persisted (appended to the timeline, broadcast
-   with `seq`). A live-only kind must be added to the ephemeral condition in `appendStreamEvent`
+5. Decide persisted vs. ephemeral. The default is persisted (appended to the timeline, sent to the
+   sessions subscribed to the agent with `seq`). A live-only kind must be added to the ephemeral condition in `appendStreamEvent`
    (`packages/server/src/agent/agent-service.ts`) — the single rule site — and, if a provider
    emits it in bulk, throttled before it gets there (as `tool-output-coalescer.ts` does for
    partials). Also check the CLI's `agent attach` subscription site, which prints one line

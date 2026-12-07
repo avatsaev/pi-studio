@@ -1,7 +1,7 @@
 # Task 008 — Live check of stream subscriptions, and the documents
 
 - **Sprint:** sprints/sprint-166-agent-stream-subscriptions
-- **Status:** backlog
+- **Status:** done
 - **Type:** test
 - **Area:** packages/*, docs
 - **Priority:** P1
@@ -48,10 +48,10 @@ this sprint beyond two call sites, so it must look and behave as before.
 macOS and Windows; the desktop app's window beyond what `cargo xtask ci` covers (state both as not run).
 
 ## Acceptance criteria
-- [ ] The results file holds the numbers of steps 1–3 and the observations of steps 4–7.
-- [ ] No document in the list describes `hello.agentStreams`, `agentStreamsMode` or a broadcast of
+- [x] The results file holds the numbers of steps 1–3 and the observations of steps 4–7.
+- [x] No document in the list describes `hello.agentStreams`, `agentStreamsMode` or a broadcast of
       `agent_stream` to every session as current behaviour.
-- [ ] The spec's Part B criteria are ticked or carry the reason they are not.
+- [x] The spec's Part B criteria are ticked or carry the reason they are not.
 
 ## Test / verification plan
 - The live run above (orchestrator, after the wave gate).

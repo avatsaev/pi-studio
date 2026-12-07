@@ -41,7 +41,7 @@ way to see what you can rely on today. Plan of record: `swe/sprints/PLAN.md`.
 | 095 | Release wiring (`scripts/publish.sh` order, `packages/workbench/RELEASING.md`, dry-run rehearsal in a throwaway worktree), repo docs | **Milestone 1 can start** once the branch is merged and released | **Done** on `feat/workbench` (merge and release pending the npm Trusted Publisher registration) |
 | 096 | `hello.platform`, paced transfers, upload acknowledgement, file and terminal fixtures (JSON and binary) | A pinned wire contract for the Rust transfer engine (milestone 3) | **Done** on `feat/desktop-protocol-followups` (merge after `feat/workbench`; the next release, 0.0.118, carries it). Live-checked against an isolated production daemon: 600 MiB upload from the browser UI, 600 MiB download to a paused client, a `desktop`-platform session in `daemon_status` |
 | 097 | Download by path (token removed), byte ranges with `ifUnchanged` resume, size and mtime in the response and `Begin`, response before the stream, `file_download_cancel_request`, per-session download stream ids, SDK `downloadTo`, browser-host Blobs from chunks, fixtures `formatVersion` 2 | Everything the Rust transfer engine needs for downloads: resume, seek, cancel, progress against a known size | **Done** on `feat/desktop-protocol-followups-2` (first carried by 0.0.119). Live measurements: see "Measured (sprint 097)" in § 2 |
-| 098 | `hello.agentStreams`, CLI `--json` for daemon start/restart/pair/stop | A quiet bulk connection that is not flooded with `agent_stream` frames, and a machine-readable daemon supervisor for the native shell | **Done** on `feat/desktop-protocol-followups-2` (first carried by 0.0.119) |
+| 098 | `hello.agentStreams`, CLI `--json` for daemon start/restart/pair/stop | A quiet bulk connection that is not flooded with `agent_stream` frames, and a machine-readable daemon supervisor for the native shell | **Done** on `feat/desktop-protocol-followups-2` (first carried by 0.0.119). `hello.agentStreams` was replaced in sprint 166 (0.0.141) by per-agent stream subscriptions; see "Agent streams" in § 2 |
 
 Milestone 2 (the Rust transport bridge) depends only on the existing `Transport` interface and the
 published SDK. It can be prototyped before the first release, against `web-client`'s behaviour, but it
@@ -269,29 +269,21 @@ Rules the bridge must honour:
   daemon answered `server_info` to a `hello` carrying it); a daemon from this release on reports it
   in `daemon_status` client entries. The workbench sends it when the host's `app.platform` is set.
   Nothing branches on it.
-- **Agent streams.** `hello.agentStreams` is optional, `"all"` (default) or `"none"`; any other
-  value is treated as `"all"`, and the handshake still succeeds. It is fixed for the life of the
-  connection. A `"none"` session gets no `agent_stream` frame (sequenced events, partial
-  `tool_call`/`queue_update` and `user_message`, whoever started the turn). Everything else still
-  arrives: RPC replies, `agent_update`, `agent_ui_*`, `agent_timeline_reset`, `agent_todos_update`,
-  `terminals_update`, workspace and skills pushes, per-session subscriptions and
-  `fetch_agent_timeline_request`. The timeline is appended to regardless. The Rust-owned bulk
-  connection should send `"none"`; the SDK option is `DaemonClientOptions.agentStreams` (sent only
-  when set; a daemon older than 0.0.119 ignores the field and the streams arrive). It learns
-  "turn ended" from `agent_update.status` (`running` to `idle`/`error`) and "agent waiting for the
-  user" from `agent_ui_request`/`agent_ui_resolved`. The detailed outcome (`turn_completed`,
-  `turn_failed`, `turn_canceled`) exists only in the stream and in fetched history, so a quiet
-  connection that needs it fetches the timeline. `daemon_status` client entries report
-  `agentStreams` only when it is not `"all"`. The workbench does not send the option: its connection
-  needs the streams. **Live-checked (sprint 098, isolated production daemon, mock provider, SDK
-  connections in Node):** a quiet connection (`agentStreams: "none"`) that itself started a
-  `#tool shell` turn received `agent_update` `running` and `idle` and 0 `agent_stream` frames, while
-  a normal connection received 9 (`user_message`, `turn_started`, `tool_call` including partials,
-  `assistant_message`, `turn_completed`); `fetch_agent_timeline_request` from the quiet connection
-  returned the 5 stored rows; `daemon_status` showed `agentStreams: "none"` for it and no such field
-  for the other; a `hello` with `agentStreams: "some"` completed the handshake. Not run: a real Pi
-  provider turn (no credentials were used) and the relay transport (covered by a unit test that the
-  relay `hello` carries the mode).
+- **Agent streams.** A connection receives an agent's `agent_stream` frames (sequenced events, partial
+  `tool_call`/`queue_update` and `user_message`, whoever started the turn) only after it sent
+  `agent_stream_subscribe_request { agentId, limit?, known? }` (SDK: `timeline.subscribe`); a connection
+  that never subscribes receives none, so the Rust-owned bulk connection subscribes to nothing. The answer
+  is the newest `limit` timeline items, or `unchanged` when `known` is the timeline's id and last sequence
+  number, or a refusal (`not_found`, `too_many_subscriptions`: 64 per session); it is on the wire before any
+  frame of the subscription. Everything else reaches every connection: RPC replies, `agent_update`,
+  `agent_ui_*`, `agent_timeline_reset`, `agent_todos_update`, `terminals_update`, workspace and skills
+  pushes, per-session subscriptions and `fetch_agent_timeline_request`. The timeline is appended to
+  regardless. A connection without the stream learns "turn ended" from `agent_update.status` (`running` to
+  `idle`/`error`) and "agent waiting for the user" from `agent_ui_request`/`agent_ui_resolved`. The
+  detailed outcome (`turn_completed`, `turn_failed`, `turn_canceled`) exists only in the stream and in
+  fetched history, so such a connection fetches the timeline when it needs it. This replaced sprint 098's
+  `hello.agentStreams: "all" | "none"` (feature flag `agentStreamsMode`, 0.0.119), removed in 0.0.141: a
+  `hello` that still carries the field is accepted and the field is ignored.
 - **Timers.** `ReconnectionManager` takes injected `setTimer`/`clearTimer`. `web-client` passes
   Web Worker timers to survive hidden-tab throttling. Supply timers from Rust, or have Rust signal
   "socket closed", "network back" and "system woke" so the webview reconnects at once.
@@ -653,7 +645,7 @@ view state in TypeScript, so the scaffold's own `AGENTS.md` had to change. State
    `swe/grills/desktop-transfer-engine.md`, decisions D1–D20; spec
    `swe/features/desktop-transfer-engine.md`; branch `feat/desktop-transfer-engine`, not merged).
    Uploads from a native picker and saves to disk run in Rust on a second connection opened on
-   demand (`agentStreams: "none"`, closed 30 s after the last transfer), up to three at once and
+   demand (it subscribes to no agent, closed 30 s after the last transfer), up to three at once and
    the rest queued, for `local` and `direct` entries. A save is written to a temporary file and
    resumes from its bytes after a dropped connection (`ifUnchanged` guards it); an upload starts
    again. The engine waits for the connection with a backoff of 1 s doubling to 30 s and no limit

@@ -22,6 +22,16 @@ All are optional.
 | `PI_STUDIO_UPDATE_AUTOCHECK` | `true` | Check for a newer daemon (npm, or the `daemon-updates` release for the single binary) at start, every 6 h, and when a client connects whose last check is over 10 minutes old (`config.json` `daemon.update.autoCheck`); `false` or `0` turns the automatic check off, "Check now" still works. The environment wins over `config.json` |
 | `PI_STUDIO_INSTALL_KIND` | _(detected)_ | `npm-global`, `docker`, `source`, `binary` or `unknown`; wins over detection and decides whether the daemon can update itself. The Docker image sets `docker`; the single binary is detected as `binary` |
 | `PI_STUDIO_DAEMON_UPDATE_URL` | the `daemon-updates` release's `latest.json` | Where a single-binary daemon reads the newest release; for tests and private release channels |
+| `PI_STUDIO_AGENT_IDLE_TIMEOUT_MINUTES` | `20` | Minutes without activity after which an agent's Pi process is closed (`config.json` `agents.idleTimeoutMinutes`); `0` never closes. A value that is not a number ≥ 0 is ignored. The environment wins over `config.json` |
+
+An agent that did nothing for the idle period loses its Pi process (about 125–165 MiB each when idle); the next
+prompt starts a new one from the saved session, the state every agent is in after a daemon restart. The daemon checks
+once a minute, so a process closes between the period and one minute after it. A running, compacting or starting agent,
+an agent waiting on a dialog and an agent whose Pi process has child processes (an MCP server, an extension's helper)
+is never closed; a background job that is no longer a child of Pi (`cmd &` in the bash tool) does not keep it open and
+is not stopped by the close. What lives only in the Pi process is lost, as at a restart: a closed agent's status bar
+shows no context or token figures and its thinking level is not shown. The check for child processes uses `pgrep`;
+where it is missing (a minimal Linux image, Windows) nothing is closed and the daemon logs one warning.
 
 Example — run on a different port with a password and an isolated home:
 

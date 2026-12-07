@@ -29,7 +29,8 @@ normalization on load.
   app: { baseUrl },
   agents: {
     providers: { pi?: ProviderOverride },   # only `pi`; other keys are a config error
-    metadataGeneration: { providers: [{ provider, model?, thinkingOptionId? }] }
+    metadataGeneration: { providers: [{ provider, model?, thinkingOptionId? }] },
+    idleTimeoutMinutes?: number,            # idle period after which an agent's Pi process is closed; default 20, 0 never; env PI_STUDIO_AGENT_IDLE_TIMEOUT_MINUTES wins
   }
 }
 ```

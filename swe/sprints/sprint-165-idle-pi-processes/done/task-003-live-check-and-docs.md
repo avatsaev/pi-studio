@@ -1,7 +1,7 @@
 # Task 003 — Live check of idle closing, and the documents
 
 - **Sprint:** sprints/sprint-165-idle-pi-processes
-- **Status:** backlog
+- **Status:** done
 - **Type:** test
 - **Area:** packages/server, docs
 - **Priority:** P1
@@ -47,9 +47,9 @@ macOS and Windows runs (state them as not run). Fixing what step 5 shows, unless
 this sprint.
 
 ## Acceptance criteria
-- [ ] The results file holds the observations of steps 1–5 with numbers.
-- [ ] Every document in the list names the key, the variable and the default 20.
-- [ ] The spec's Part A criteria are ticked or carry the reason they are not.
+- [x] The results file holds the observations of steps 1–5 with numbers.
+- [x] Every document in the list names the key, the variable and the default 20.
+- [x] The spec's Part A criteria are ticked or carry the reason they are not.
 
 ## Test / verification plan
 - The live run above (orchestrator, after the wave gate).

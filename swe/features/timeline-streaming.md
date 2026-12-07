@@ -57,41 +57,52 @@ on fetch_agent_timeline_request:
 
 ### Client sync planning
 ```
-# resume WITH a known cursor
-fetch direction="after" from cursor
-while response.hasNewer: fetch next page from endCursor   # complete only at hasNewer=false
-# do NOT replace with a latest-tail page (would skip middle of a long background run)
+# connect (the workbench)
+list_agents_request only; each agent gets an unloaded window and its `hasHistory`
 
-# first load / resume WITHOUT a cursor
-fetch latest tail page (bounded)
-older history is user-driven via upward scroll
+# a chat tab mounts or opens again
+agent_stream_subscribe_request { limit: 100, known: { timelineId, seqEnd } of the window it holds }
+    page      -> replaces the window (rows, timelineId, seqStart, seqEnd, hasOlder)
+    unchanged -> keeps the window as it is
+# the daemon registers the session for the agent's frames in the same step: no gap, no repeat
+
+# older history is user-driven via upward scroll
+near the top of a window with hasOlder: fetch direction="before", cursor=seqStart, limit=100, one at a time
+a page of another timelineId is dropped and the tab subscribes again
+
+# reconnect or agent_timeline_reset (the SDK, not the workbench)
+subscribe again for every watched agent with the remembered `known` (reset: without `known`)
+never fetch a whole timeline again
 
 # live
-apply agent_stream rows immediately; reconcile against authoritative fetch by sequence
+apply agent_stream rows with seq above the window's seqEnd; drop the others
 ```
 
-- **Catch-up is paged but complete.** Bounded pages avoid exceeding relay frame limits; bounded ≠
-  partial. The cursor advances by sequence ranges so clients can skip delta rows without rendering
-  them.
+- **A window is the newest rows, not the whole history.** A tab that was behind a long background run
+  takes the newest page instead of paging forward from its old cursor; the rows in between are read by
+  scrolling up. Bounded pages avoid exceeding relay frame limits. The cursor advances by sequence ranges
+  so clients can skip delta rows without rendering them.
 - **Presence is not delivery.** Client heartbeat (device type, app visibility, focused agent, last
   activity) is for notification routing only and must never gate live-stream delivery or hide rows.
 
 ## Data & Persistence
 - The timeline is **not persisted by the daemon**. It lives in memory as one row per message (chunks of
   a streamed message merge on append; every event the daemon records takes its own sequence number, and a
-  batch of provider deltas is one event), is evicted on
-  archive and delete, and after a restart is rebuilt from Pi's own session file (seeded before the
-  first append). The store assigns epochs + sequence numbers; numbering after a rebuild restarts. See
+  batch of provider deltas is one event), is evicted on archive and delete and after 10 minutes in which
+  the agent had no live session, no subscriber and no read, and is rebuilt from Pi's own session file
+  (read in a worker thread, seeded before the first append) after a restart or an eviction. The store
+  assigns epochs + sequence numbers and has an id that changes whenever its rows are renumbered (a rebuild,
+  a fork); numbering after a rebuild restarts, so a client that holds the old id is answered with a page. See
   [../architecture/agent-timeline-persistence.md](../architecture/agent-timeline-persistence.md) (a file design, not adopted).
 
 ## Error Handling & Edge Cases
 | Condition | Expected behavior |
 |-----------|-------------------|
-| Response too large for relay frame | Use bounded paging; client pages to completion |
-| `hasNewer: true` | Client immediately fetches next page from `endCursor` |
+| Response too large for relay frame | Use bounded paging |
+| `hasOlder: true` | The client fetches the next older page only when the user scrolls near the top |
 | Duplicate live + fetched row | Deduped by source sequence number |
 | Stale focus heartbeat | Affects notifications only; rows still delivered |
-| Long background run + later open | Resume-with-cursor pages forward; no tail-only skip |
+| Long background run + later open | The subscribe answers with the newest page (or `unchanged`); earlier rows load on scroll |
 | Multi-source tool-call lifecycle | Collapsed into one projected item |
 
 ## Dependencies
@@ -99,8 +110,8 @@ apply agent_stream rows immediately; reconcile against authoritative fetch by se
 - External: WebSocket transport.
 
 ## Acceptance Criteria
-- [ ] After reconnect with a cursor, the client fetches `after` pages until `hasNewer:false`.
-- [ ] A first load without a cursor fetches a bounded latest tail page.
+- [x] A first load fetches no timeline for an agent with no open tab; an open tab loads a bounded newest page. (Live, sprint 167)
+- [x] After a reconnect with nothing new the subscribe answers `unchanged` and no whole timeline is fetched. (Live, sprint 167)
 - [ ] A tool-call spanning many source sequences appears as exactly one projected item.
 - [ ] Live and authoritative paths converge on identical content (dedup by sequence).
 - [ ] Row timestamps are daemon-owned regardless of provider replay timestamps.

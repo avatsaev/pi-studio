@@ -1,7 +1,7 @@
 # Task 006 — Version floor, live check with measurements, documents, spec close
 
 - **Sprint:** sprints/sprint-167-lazy-history
-- **Status:** backlog
+- **Status:** done
 - **Type:** test
 - **Area:** versions, packages/*, desktop, docs
 - **Priority:** P1

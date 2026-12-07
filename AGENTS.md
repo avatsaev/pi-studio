@@ -504,8 +504,9 @@ All communication uses a **single WebSocket connection** per client.
   (sprint-071, `packages/server/src/agent/slash-command-operations.ts`'s `handleFork`) is the same
   no-subscribe-RPC variant: `{ type: "agent_timeline_reset", agentId, reason }` broadcasts to
   **every** active session whenever a successful fork rebinds the agent's native session handle
-  (persistence handle actually changed, not merely row count), telling every client to drop its
-  cached timeline for `agentId` and refetch from scratch; `reason` is currently always `"fork"`. An
+  (persistence handle actually changed, not merely row count), telling clients that hold its timeline
+  to replace it (a subscribed SDK subscribes again without `known`, so a page answers; the workbench's
+  open tab takes the newest page); `reason` is currently always `"fork"`. An
   extension-cancelled fork rebinds nothing and emits neither the reset nor the broadcast.
   **Sprint-072 gave `web-client` the row/menu fork affordance and dialog** that actually emits
   `agent_fork_request` (`packages/workbench/AGENTS.md`'s "Conversation fork" invariant) —
@@ -768,6 +769,19 @@ All communication uses a **single WebSocket connection** per client.
   `server_info.features.fileDownloadRanges`. SDK: `FileTransferClient.downloadTo`/`download`
   (offset, length, `ifUnchanged`, `signal`, `onProgress`); the browser host builds Blobs from the
   chunks. The external fixtures took their first breaking bump, `formatVersion` 2.
+- **Lazy history (sprint-167, `swe/features/daemon-performance.md` § C).** A client loads an agent's
+  history only when it shows it. `agent_stream_subscribe_request { agentId, limit?, known? }` answers with
+  the newest `limit` projected items plus `timelineId`, `seqStart`, `seqEnd`, `hasOlder` (or `unchanged`
+  when `known` is still current) and registers the session for that agent's `agent_stream` frames in the
+  same step; older rows come from `fetch_agent_timeline_request { direction: "before", cursor }`.
+  `list_agents_response.agents[].hasHistory` (a prompt was accepted, `lastUserMessageAt`, or the record has
+  a persistence handle) tells a client whether an agent with nothing loaded is empty. The workbench sends
+  `list_agents_request` and nothing else at connect, subscribes with `limit: 100` when a chat tab mounts,
+  and loads one older page of 100 when the user scrolls near the top. The daemon reads a Pi session file
+  (timeline rows, todo list) in one worker thread (`SessionFileReader`, ends after 30 s without work; an
+  extra entry of the single binary's build) so a 10 MB file does not block the event loop, and a timeline
+  that is unwatched, has no live session and was not used for 10 minutes leaves memory (a later read
+  rebuilds it with a new `timelineId`).
 - **Agent stream mode and CLI `--json` (sprint-098, `swe/features/desktop-client-protocol-followups-2.md`).**
   **Replaced in sprint 166 (`swe/features/daemon-performance.md` § B):** `hello.agentStreams`, `agentStreamsMode`,
   `Session.agentStreams`, `agentStreamRecipients()`, the `daemon_status` `agentStreams` member and the fixture
@@ -819,6 +833,10 @@ All communication uses a **single WebSocket connection** per client.
   RPCs/broadcast (`*_terminal_request`/`_response`, `terminals_update`), `since` 0.0.118 (sprint-096);
   sprint-097 reshaped the download fixtures (`formatVersion` 2, `since` 0.0.119; see the sprint-097
   bullet above) and added the range, rejected and cancel fixtures.
+  Sprint 166 (`formatVersion` 3, `since` 0.0.141) removed `hello.agentStreams.json`, added the six stream
+  subscribe/unsubscribe fixtures (`agent_stream_subscribe_request`, `_response` with its `.unchanged` and
+  `.refused` variants, `agent_stream_unsubscribe_request`/`_response`) and gave
+  `fetch_agent_timeline_response.json` `timelineId` and `hasOlder`.
   The ten file-transfer/terminal **binary frames** (including `file_transfer.begin.download`) are fixtured in the `binary/` subdirectory (own
   manifest and `formatVersion`, round-trip-tested against the real codecs by
   `external-binary-fixtures.test.ts`); a subdirectory because the dashboard's vendored test rejects
@@ -845,6 +863,20 @@ TUI. A remote client without shell access reaches the same underlying Pi auth en
 WebSocket instead — the `provider_auth_*` RPC family (§ Protocol overview above,
 `packages/server/AGENTS.md`'s "Provider auth" subsystem section); both paths write to the same
 `auth.json`/`models.json` a daemon-spawned `pi --mode rpc` process reads (`resolvePiAuthPaths`).
+
+**Idle Pi processes.** A `pi` agent whose process has seen no activity for `agents.idleTimeoutMinutes` (default **20**;
+env `PI_STUDIO_AGENT_IDLE_TIMEOUT_MINUTES` wins; `0` never closes) loses its process: the production daemon sweeps once a
+minute (`packages/server/src/agent/idle-session-reaper.ts`), so a process closes between the period and one minute
+after it. Never closed: an agent that is running, compacting or starting, one with a pending `agent_ui` dialog, and one
+whose Pi process has child processes (`pgrep -P <pid>`; no `pgrep`, no pid or Windows means "cannot tell" and nothing
+is closed, one `warn` per daemon). The handle is saved on the record, nothing is broadcast and the status stays `idle`: a
+closed agent is an agent after a daemon restart, and the next prompt (or any `ensureSession` caller) resumes it from
+the saved session (`turn_started` about 0.25 s after the request, also for a 10 MB session). What lives only in the Pi
+process is lost: the live model/thinking-level/context figures (a closed agent has no session, so
+`agent_session_stats_request` and `agent_thinking_levels_request` answer `rpc_error`, which the workbench shows as
+an empty status bar and an unmarked thinking menu). A background job started by the bash tool is reparented away from
+Pi when the tool's shell exits, so it neither keeps the agent open nor dies with the close (live check
+`packages/server/docs/idle-processes-live-results.md`). The dev daemon (mock sessions) never closes.
 
 ---
 
@@ -877,7 +909,7 @@ pending-uploads.json  Temporary files of the uploads in progress (`.pistudio-upl
 logs/                 Rotating NDJSON log files (pino)
 agents/
   <sanitized-cwd>/
-    <agentId>.json    Agent record (status, config, labels, persistence handle, …); no timeline rows; a damaged record is set
+    <agentId>.json    Agent record (status, config, labels, persistence handle, `lastUserMessageAt` stamped when a prompt is accepted, …); no timeline rows; a damaged record is set
                        aside as `<agentId>.json.corrupt-<timestamp>`; an unreadable entry (dangling symlink) is logged and skipped
 projects/
   projects.json       Project registry (a record that fails its schema is dropped; the rest are kept, the original set aside as `.corrupt-<timestamp>`)
