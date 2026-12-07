@@ -524,7 +524,7 @@ fn storm(seed: u64, request: &Req) -> Vec<Message> {
         .collect()
 }
 
-const STATUS: &str = r#"{"type":"status","payload":{"status":"server_info","serverId":"x","hostname":"h","version":"0","homeDir":"/","capabilities":{},"features":{"fileDownloadRanges":true,"fileTransferAck":true,"agentStreamsMode":true}}}"#;
+const STATUS: &str = r#"{"type":"status","payload":{"status":"server_info","serverId":"x","hostname":"h","version":"0","homeDir":"/","capabilities":{},"features":{"fileDownloadRanges":true,"fileTransferAck":true}}}"#;
 const STATUS_NO_FEATURES: &str =
     r#"{"type":"status","payload":{"status":"server_info","serverId":"x","hostname":"h","version":"0","homeDir":"/","capabilities":{},"features":{}}}"#;
 

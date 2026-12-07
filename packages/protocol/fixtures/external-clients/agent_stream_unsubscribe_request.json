@@ -1,0 +1,17 @@
+{
+  "type": "agent_stream_unsubscribe_request",
+  "direction": "client_to_server",
+  "description": "Stop this session's agent_stream frames for one agent.",
+  "since": "0.0.141",
+  "stage": 1,
+  "requiresFeature": null,
+  "volatile": ["/message/requestId", "/message/agentId"],
+  "frame": {
+    "type": "session",
+    "message": {
+      "type": "agent_stream_unsubscribe_request",
+      "requestId": "req-1",
+      "agentId": "agent-1"
+    }
+  }
+}

@@ -188,8 +188,10 @@ src/
                                    bootstraps. Subscribe: unknown or archived agent →
                                    `{ok:false, error:"not_found"}`; the cap →
                                    `too_many_subscriptions` (domain answers, never `rpc_error`);
-                                   else the store is seeded (`timelineFor`; an empty store for a
-                                   live agent with no history) and, in ONE synchronous step, the
+                                   else the store is seeded (`await timelineFor`; an empty store for a
+                                   live agent with no history) and, in ONE synchronous step that
+                                   re-checks the agent (archived meanwhile → `not_found`), the
+                                   session (closed meanwhile → nothing registered) and the cap, the
                                    answer is sent and the session registered. The handler sends the
                                    answer itself and returns `undefined`: returning it would put
                                    it a microtask behind a frame recorded in between. `known`
@@ -213,6 +215,17 @@ src/
                                    up to 40 ms.
     idle-session-reaper.ts        startIdleSessionReaper — the 60 s sweep that closes idle Pi
                                    processes (`null`, no timer, when the period is 0).
+    timeline-eviction-sweep.ts    startTimelineSweep — the 60 s unref'd timer (both bootstraps) that
+                                   calls `TimelineRegistry.evictIdle`: a store unused for
+                                   `TIMELINE_IDLE_EVICT_MS` (10 min) leaves memory unless
+                                   `timelineIsHeld` — a live session, a stream subscriber, a claim, a
+                                   spawn in flight, a seed in flight (the registry's own check), or a
+                                   record with no persistence handle (nothing could rebuild it). A
+                                   held store counts as used at each pass, so its idle time starts
+                                   when the last holder leaves. One `debug` line per eviction
+                                   (`agentId`); stopped by the `idle sweep` shutdown step (dev:
+                                   `stop accepting`). A rebuilt store has a new `timelineId`, so a
+                                   client holding the old one gets a page, not `unchanged`.
     agent-service.ts              AgentService — RPC handler wiring for agent operations;
                                    ensureSession / spawnOrResumeSession — the one spawn path;
                                    `manager.timelines.reset(agentId, rows)` (sprint-071/task-002) —
@@ -232,21 +245,31 @@ src/
                                    branch (sprint-058): a `tool_call` with `partial` and every
                                    `queue_update` are sent with a daemon `timestamp`, no `seq`,
                                    and are never appended to the timeline (so never fetched);
-                                   ensureTimelineSeeded(agentId, manager, resolveClient) — seeds a
-                                   store-less agent from `hydrateTimeline`;
+                                   ensureTimelineSeeded(agentId, manager, resolveClient) — ASYNC:
+                                   seeds a store-less agent from `hydrateTimeline` (a promise: the Pi
+                                   file is read in a worker thread), one read per agent at a time
+                                   (`TimelineRegistry.seedOnce`); rejects when the read itself failed,
+                                   leaving no store so the next call reads again;
                                    timelineFor({manager, resolveClient}, agentId) (sprint-150/task-001)
-                                   — the one way to get a store to append to: seeds first, then
-                                   get-or-create (used by `acceptPrompt`, so every turn, and
-                                   `handleCompact`;
+                                   — ASYNC; the one way to get a store to append to: seeds first, then
+                                   get-or-create (used by `acceptPrompt`, so every turn — a prompt
+                                   accepted while a seed is in flight waits for it, so history is in
+                                   the store before the turn's first row — and `handleCompact`;
                                    `timeline-rpc.ts` seeds via `ensureTimelineSeeded`), so a send
                                    before any fetch after a restart keeps the history. Throws for
                                    an agent that is gone or archived (sprint-150/task-004), so an
                                    operation racing an archive or delete cannot bring the evicted
                                    store back; a turn still ending appends to the store object it
-                                   holds, which nothing registers again. A fetch for an archived
+                                   holds, which nothing registers again (checked before and after
+                                   the seed). A fetch for an archived
                                    agent still rebuilds from the Pi file (`ensureTimelineSeeded`).
     timeline-registry.ts          TimelineRegistry — the per-manager map of agentId ->
                                    AgentTimelineStore: get / getOrCreate / seed (no-op if present) /
+                                   seedOnce (one async load per agent at a time; waiters share it;
+                                   an evict or reset while it runs wins over its result) /
+                                   isSeeding / evictIdle(isHeld, now) (drops stores unused for
+                                   `TIMELINE_IDLE_EVICT_MS`; `AgentTimelineStore.lastUsedAt` is
+                                   stamped by seed, append, page, replaceRows and `touch`) /
                                    reset / evict / size (sprint-150/task-004). Replaces the old
                                    module-global map in agent-service.ts. The agent record no longer
                                    has a `timeline` field (an old file that has one still loads: the
@@ -333,7 +356,8 @@ src/
                                    row's `seqEnd` (`null` when empty). `TimelinePage.hasOlder`:
                                    the store holds a row before the page's first (`false` for an
                                    empty page). Rows are in memory only.
-    timeline-rpc.ts               fetch_agent_timeline handler (seeds via ensureTimelineSeeded),
+    timeline-rpc.ts               fetch_agent_timeline handler (async; seeds via ensureTimelineSeeded;
+                                   a failed read is logged and answers an empty page, no store),
                                    answers `timelineId` (the store's id; `""` when there is no
                                    timeline) and `hasOlder`;
                                    rejects a `direction` other than `before`/`after` (absent =
@@ -384,8 +408,30 @@ src/
                                    `AgentSession.hasChildProcesses` (injectable runner).
         session-hydration.ts      hydrateTimelineFromSessionFile — rebuild a timeline by reading
                                    Pi's own on-disk JSONL session file (no live process needed);
-                                   `readTodosFromSessionFile` (throws on an unreadable file).
+                                   `readTodosFromSessionFile` (throws on an unreadable file). The
+                                   daemon never calls them on its event loop: `session-file-*` do.
         session-hydration.test.ts
+        session-file-protocol.ts  Request/response of the session-file worker (`rows` | `todos`,
+                                   matched by `id`) and `answerSessionFileRequest` (the two
+                                   functions above; an `ok:false` answer for a throw).
+        session-file-worker.ts    The worker thread's entry: answers every request through
+                                   `answerSessionFileRequest`. In the single binary it is an extra
+                                   entry of `scripts/build-binary.mjs` (found at
+                                   `PI_STUDIO_SESSION_WORKER`, a build-time define).
+        session-file-reader.ts    SessionFileReader — the daemon's one reader (features/
+                                   daemon-performance.md § C1): `readRows(file)` (`[]` for a missing or
+                                   damaged file) and `readTodos(file)` (rejects for an unreadable
+                                   one); the worker starts on the first request, ends after
+                                   `SESSION_FILE_WORKER_IDLE_MS` (30 s) without work and at
+                                   `close()` (shutdown step `session files`); requests for the same
+                                   kind and file in flight share one read; a worker that dies
+                                   rejects what it held and the next request starts a new one.
+                                   `spawn` is injectable (`startInlineSessionFileWorker` answers on
+                                   the calling thread: what `PiAgentClient` defaults to, since a
+                                   worker thread cannot load TypeScript sources; the daemon passes
+                                   its own reader through `resolveProviderClient`'s
+                                   `sessionFiles`). `session-file-worker.test.ts` runs the real
+                                   thread from `dist/` (skipped until `build:server` ran).
         todos.ts                  MIRRORED rpiv-todo internals (sprint-079): isTodoDetails,
                                    replayTodosFromBranch, toAgentTodos, todoDetailsFromFrame.
         todos.test.ts
@@ -1152,7 +1198,12 @@ reconnect after a 1013 close and after the daemon's own cut-off).
   `resumeSession` themselves consult `AgentSessionConfig.model` (Pi resolves its own default at
   spawn regardless).
 - `list_agents_request` (both `bootstrap.ts` and `dev-bootstrap.ts`) returns each active agent's
-  `agentId`/`status`/`title`/`cwd`/`labels`/`lastActivity`, plus **`provider`** (always
+  `agentId`/`status`/`title`/`cwd`/`labels`/`lastActivity`, **`hasHistory`** (`hasHistory(record)` in
+  `agent-manager.ts`: `lastUserMessageAt` is set or the record has a persistence handle, so a record
+  written before `lastUserMessageAt` existed counts once it was ever spawned; a draft that never took a
+  prompt is `false`; `acceptPrompt` writes `lastUserMessageAt` in the same `setStatus(running, patch)`
+  save, once per prompt, so there is no second write; opening the `/` menu on a draft spawns Pi and so
+  gives it a handle: it then counts as having history, which is the safe side of P11), plus **`provider`** (always
   `record.provider`), **`model`** (sprint-042: `managed.session?.getRuntimeInfo().model ??
   managed.record.config?.model` — the live attached session's runtime info first (Pi's own
   `get_state` is the ultimate source of truth there, `providers/pi/agent.ts`), falling back to
@@ -1489,9 +1540,10 @@ creation" above.
   record's `persistence` handle, but by itself leaves the daemon's `AgentTimelineStore` — and
   every connected client's transcript — still showing the abandoned branch. `handleFork` reads
   `record.persistence?.nativeHandle` once before and once after `persistSessionHandle`; if it
-  changed, `resolveClient(record.provider).hydrateTimeline?.(handle)` rebuilds the forked
-  branch's rows (the same synchronous-fs-read path `timeline-rpc.ts` already uses for restarted
-  daemons), `manager.timelines.reset(agentId, rows)` installs them, and only then does
+  changed, `await resolveClient(record.provider).hydrateTimeline?.(handle)` rebuilds the forked
+  branch's rows (the same worker-thread read `timeline-rpc.ts` uses for restarted
+  daemons; if the read fails the fork stands, a warn is logged and the store is evicted so the next
+  read rebuilds it), `manager.timelines.reset(agentId, rows)` installs them, and only then does
   the daemon broadcast `{ type: "agent_timeline_reset", agentId, reason: "fork" }` — a
   no-subscribe-RPC passthrough push following the `terminals_update` convention exactly (root
   `AGENTS.md` § Protocol overview), reaching every active session including relay ones —
@@ -1849,7 +1901,8 @@ daemon derives an agent's todo list itself and serves it as the `agent_todos_*` 
 (`swe/features/agent-todos.md`; sprint-079). Wire shapes: `packages/protocol/AGENTS.md`.
 
 - **Provider-neutral channel.** `AgentSession` gained optional `onTodos(cb)`/`readTodos()` and
-  `AgentClient` an optional `readTodos(handle)`, all carrying `AgentTodoList = {tasks, truncated}`
+  `AgentClient` an optional `readTodos(handle)` (both reads return a promise: the Pi file is parsed
+  in the session-file worker, sprint-167), all carrying `AgentTodoList = {tasks, truncated}`
   (already capped: capping is the provider's job, so `truncated` has to travel with the list).
   `capabilities.supportsTodos` advertises them. Everything rpiv-todo-specific stays in the Pi adapter.
 - **`providers/pi/todos.ts` deliberately mirrors rpiv-todo internals** (verified at
@@ -1871,12 +1924,15 @@ daemon derives an agent's todo list itself and serves it as the `agent_todos_*` 
   `isDeepStrictEqual` **before** bumping `seq`, so Pi's double announcement and an unchanged settled
   turn broadcast nothing. The service owns every reconcile trigger by subscribing to the session's
   own stream in `attach`: `turn_completed|turn_failed|turn_canceled` (Pi's `agent_settled`, mapped in
-  `event-mapper.ts`) and `compaction` `completed` call `reconcile` → `readTodos()`. Fork is an explicit
+  `event-mapper.ts`) and `compaction` `completed` call `reconcile` → `readTodos()` (asynchronous: every
+  publish and every read start bumps the entry's generation, and a read that finds it changed when
+  it finishes is dropped, so a slow file read never overwrites a newer live list). Fork is an explicit
   `reconcile` through `SlashCommandOperations`' `onTimelineReset` dep (`agent_timeline_reset` is not a
   stream event). `attach` does not clear the retained list before seeding, so a respawn with an equal
   list is silent. `sweep` (archive/delete) broadcasts an empty snapshot only if a list existed and
   **keeps the seq counter** (a re-attached agent restarting at `seq: 1` would be dropped as stale).
-- **`list`** answers `not_found` for an unknown record. Otherwise a cached or freshly read snapshot: a
+- **`list`** (async) answers `not_found` for an unknown record. Otherwise a cached snapshot, or one
+  after waiting for the agent's first load (a newer read that replaced it is waited for too): a
   live session via `readTodos()`, a process-less record via `resolveClient(provider).readTodos(handle)`
   (never `createSession`). The first load is stored with the `seq` bump but **not** broadcast. A read
   error warns with the agent id and error message only (never task text) and answers an empty
@@ -1902,8 +1958,10 @@ daemon derives an agent's todo list itself and serves it as the `agent_todos_*` 
 - **Mock `#stream` recipe** (sprint-083, `providers/mock/stream-script.ts`, pure parser;
   `mock-provider.ts` `startStreamScriptTurn`): `#stream reasoning` emits `reasoning` (+ a `final`
   marker), the echo and `turn_completed`; `#stream fail` ends in `turn_failed`; `#stream error` emits
-  `error` then `turn_failed`; bare `#stream`, `#stream help` or an unknown recipe answers the recipe
-  list. These are the only mock paths that emit those event kinds (external-client fixtures).
+  `error` then `turn_failed`; `#stream long` (sprint 167) emits 600 rounds of an assistant message of
+  varying length and a completed shell call — about 1200 timeline items in one turn, the quick way to
+  build a history that spans many pages for the workbench's older-pages check; bare `#stream`,
+  `#stream help` or an unknown recipe answers the recipe list. These are the only mock paths that emit those event kinds (external-client fixtures).
   `MockAgentSession.fork(MOCK_REBIND_ENTRY_ID)` (`"mock-rebind"`) bumps a fork generation so
   `describePersistence().nativeHandle` changes and `handleFork` runs its real timeline-reset +
   `agent_timeline_reset` broadcast; any other entry id keeps the inert stub.
@@ -2770,8 +2828,9 @@ kill switch every future viewer plugin reads. Invariants:
   the CLI derives its `daemon stop` wait (`SHUTDOWN_DEADLINE_MS` + 5 s) from the constant without
   loading the rest of `daemon/`. The module imports only a logger type; keep it that way.
 - **Production order** (`bootstrap.ts`): `stop accepting` (registry `shutting_down`, WS upgrades 503,
-  relay dials ignored, update timers) → `idle sweep` (stops the idle reaper's timer) → `agents`
-  (`manager.closeAll()`, 7 s per session, in parallel)
+  relay dials ignored, update timers) → `idle sweep` (stops the idle reaper's and the timeline sweep's timers) → `agents`
+  (`manager.closeAll()`, 7 s per session, in parallel) → `session files` (`SessionFileReader.close()`:
+  ends the session-file worker thread; production order only)
   → `terminals` (`killAll()`: SIGKILL after 2 s for a shell that ignores SIGTERM) → `installs`
   (`extensionsService.close()` + `resourceService.close()`) → `login flows`
   (`providerAuthService.close()`) → `transfers` (`fileTransfer.close()`) → `file watch` →
@@ -2779,8 +2838,8 @@ kill switch every future viewer plugin reads. Invariants:
   sockets) → `sockets` (`wsHandle.close()`, 1 s grace) → `http` (`closeHttpServer`: closes the
   listener and drops idle and active connections instead of waiting for them) → `pid file`
   (`always`; removed only when it still names this process).
-- **Dev order** (`dev-bootstrap.ts`): the same without `installs`, `login flows`, `file watch`,
-  `relay` and `pid file`.
+- **Dev order** (`dev-bootstrap.ts`): the same without `idle sweep` (the timeline sweep's timer stops in
+  `stop accepting`), `session files`, `installs`, `login flows`, `file watch`, `relay` and `pid file`.
 - **Nothing the daemon started outlives it.** A terminal's descendants are signalled before its shell
   (`killTree(pid, signal, then)`, `terminal/pty-backend.ts`), so a foreground process that ignores
   SIGHUP (`nohup`) is stopped too (`pty-backend.test.ts`, real processes). The three steps after

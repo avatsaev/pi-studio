@@ -4,7 +4,7 @@ import { useDeepLinkStore } from "../../stores/deep-link-store.js";
 import { useSessionStore, type SessionEntry } from "../../stores/session-store.js";
 import { tabIds, useTabStore } from "../../stores/tab-store.js";
 import { useLayoutStore } from "../../stores/layout-store.js";
-import { EMPTY_TIMELINE } from "../../timeline/reducer.js";
+import { EMPTY_WINDOW } from "../../timeline/window.js";
 import { resetLayoutStore, resetSessionStore, resetTabStore } from "../../test/reset-stores.js";
 import { openChatTab } from "./open-chat-tab.js";
 
@@ -15,8 +15,8 @@ function entry(id: string, agentId: string): SessionEntry {
     title: id,
     status: "idle",
     cwd: "/work",
-    timeline: EMPTY_TIMELINE,
-    userMessageCount: 0,
+    timeline: EMPTY_WINDOW,
+    hasHistory: false,
   };
 }
 

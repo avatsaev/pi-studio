@@ -277,9 +277,8 @@ src/
                            by `WorkbenchBoot` — sprint-093, see Invariants "Connection resume
                            triggers"). The worker-backed reconnect timers moved to the workbench's
                            `host/browser-worker-timers.ts` (sprint-093).
-  lib/protocol/            events.ts (protocol event helpers), timeline-paging.ts
-                           (fetchTimelineEvents — drains every `fetch_agent_timeline_request` page
-                           into one ordered event list; see Invariants "Restored history") (+ test)
+  lib/protocol/            events.ts (protocol event helpers: `flattenTimelineItems`, which the
+                           timeline window replays)
   lib/agent-deep-link.ts   parseAgentDeepLink / stripAgentParam / applyAgentDeepLink — `#agent=` grammar,
                            cleanup, one-shot apply with injected effects (sprint-082)
   lib/agent-status.ts      nextAgentStatus — the one pure rule that moves a session's status from
@@ -357,12 +356,13 @@ src/
                            closeTab wraps the store's close action + materialize.ts's
                            discardIfEmpty; closeByPathPrefix closes every file/diff/molecule tab
                            nested under a deleted path), session-store
-                           (SessionEntry.model/modelProvider/thinkingLevel, poll-reconciled + live-updated by
+                           (SessionEntry.timeline is a `TimelineWindow` and SessionEntry.hasHistory says whether
+                           the agent has a conversation, loaded or not; applySnapshot/prependPage/
+                           markHasHistory;
+                           SessionEntry.model/modelProvider/thinkingLevel, poll-reconciled + live-updated by
                            agent_update; applyStatusSignal/applyStatusSignalByAgentId — the status
-                           actions over lib/agent-status.ts, written only on a change;
-                           setTimeline/setTimelineByAgentId — unconditional wholesale
-                           replace, the fork-resync counterpart to applyStreamEvent's incremental
-                           updates, sprint-072/task-001), draft-store (per-session composer draft text lifted out
+                           actions over lib/agent-status.ts, written only on a change),
+                           draft-store (per-session composer draft text lifted out
                            of Composer.tsx's own useState — sprint-069/task-007 — plus a one-shot
                            `pendingFeedback` queue Composer.tsx consumes to show the § 11
                            `set_editor_text` border-flash/note; exists precisely so an extension
@@ -417,7 +417,10 @@ src/
                            (+ test). `isViewerEnabled` is consumed directly (module-level
                            `getState()`, not the hook) by every dispatch point a viewer can be
                            reached from — sprint-073/task-005, see § Invariants "Viewer-disable gate"
-  timeline/                streaming/render model: reducer, row-model, compaction.ts (+ test — pure
+  timeline/                streaming/render model: reducer, row-model, window.ts (+ test — the session's
+                           timeline as a WINDOW: `TimelineWindow` = `TimelineState` + `timelineId`/
+                           `seqStart`/`seqEnd`/`hasOlder`/`loaded`, with `fromSnapshot`, `prependPage`,
+                           `applyLive` — see § Invariants "Timeline window"), compaction.ts (+ test — pure
                            `isCompactionPending(rows)` and `compactionLabel(row)`, sprint-074/task-005),
                            live-tail.ts (+ test — `LIVE_TAIL_LINES` = 12 and the pure `liveTail(output)`
                            the running-tool card renders, sprint-058),
@@ -471,7 +474,9 @@ src/
                            counterpart: a chat dragged out of the session list or a file out of the
                            Files tree onto a pane body — `applyExternalDrop` is exported for direct
                            unit testing) (+ test), use-session-restore (session directory restore
-                           — pages each agent's timeline to completion via lib/protocol/timeline-paging,
+                           — `list_agents_request` ONLY: each agent is hydrated with an unloaded
+                           window and the list's `hasHistory`, nothing fetched or subscribed for a
+                           session with no mounted tab,
                            reopens EVERY hydrated chat a persisted pane still claims (falling back to
                            the most recent one when nothing is claimed; the science step's labelled
                            temporary agent is never hydrated — `withoutScienceAgents`),
@@ -492,17 +497,9 @@ src/
                            `reconcileLiveTerminals` for direct testing, same pattern as
                            `runTerminalRestore` above), use-session-resync (every open of the
                            connection after the first: each shown session's status from
-                           `list_agents_request` and its whole timeline fetched again, keeping live
-                           events newer than the fetched page; `runSessionResync` is exported for
-                           direct testing) (+ test), use-timeline-reset-watch
-                           (sprint-072/task-001 — connection-lifetime `agent_timeline_reset`
-                           listener, the fork convergence backbone: on receipt for a cached agent,
-                           drops its rows+cursors and refetches `fetch_agent_timeline` from
-                           scratch, paging to completion via `lib/protocol/timeline-paging.ts`;
-                           a no-op for an agent this client has no cached session for; `reason` is
-                           opaque — every reset gets the same full replace regardless of its value
-                           — exporting `handleAgentTimelineReset` for direct testing, same pattern
-                           as `runTerminalRestore` above), use-shortcuts,
+                           `list_agents_request`, nothing else — a mounted tab's stream is
+                           subscribed again by the SDK; `runSessionResync` is exported for direct
+                           testing) (+ test), use-shortcuts,
                            use-explorer, use-explorer-tree (one query per expanded tree directory,
                            feeds FileExplorer's flattened row list), use-file-read/-diff/-download
                            (download = host `files.openForView`, URL released when superseded and
@@ -533,7 +530,10 @@ src/
                            per the jsdom-less testing convention below — over
                            inline-image-cache, task-003 sprint-045;
                            consumed by timeline/InlineImage.tsx, task-004)
-  use-agent-stream (+ agent-stream-events), use-home-dir (one-line selector over
+  use-agent-stream (`attachSessionStream` — one `timeline.subscribe` per mounted chat tab with
+                           `limit: TIMELINE_PAGE_LIMIT`, `known` from the session's window and
+                           `onSnapshot` → `applySnapshot`; exported with a test against the SDK's
+                           scripted daemon) (+ agent-stream-events), use-home-dir (one-line selector over
                            `connection-store`'s `serverInfo.homeDir` — see AGENTS.md § Invariants
                            "Home directory"), use-provider-models (model-picker RPC
                            query), use-thinking-levels (sprint-070 — live-session
@@ -1172,7 +1172,12 @@ src/
                             `phase === "idle"` in the effect) and shows the temporary agent's first pending
                             dialog as an `AskCard` (`sessionTitle` "MolAgent", focused, keyed by request id,
                             `connector` false); at `phase: "ended"` it dispatches `scienceEnded`).
-    chat/                   ChatPanel, Timeline (+ onboarding-nudge.ts — sprint-065/task-006's
+    chat/                   ChatPanel, Timeline (+ timeline-empty.ts — pure `emptyTimelineView`:
+                            "Loading conversation…" vs "No messages yet" from `hasHistory` +
+                            `timeline.loaded`; older-pages.ts — pure `shouldRequestOlderPage` and
+                            `loadOlderPage(client, sessionId)`; use-older-pages.ts — the scroll
+                            hook that drives it, see Invariants "Older pages load on scroll";
+                            onboarding-nudge.ts — sprint-065/task-006's
                             pure `shouldShowProviderOnboardingNudge`: the empty-timeline slot
                             doubles as the "connect a model provider" CTA when the daemon has the
                             capability and every provider is a confirmed `configured: false`;
@@ -1750,17 +1755,73 @@ client`'s `parsePairingUrl` and switches to `createRelayTransport` when the link
   restore is never yanked back, and it is skipped when that workspace has no restored tab (landing on
   an empty workspace is worse than staying put). Symptom when this is missing: "my layout was lost" —
   the panes are all there, one workspace over.
-- **Restored history is paged to completion, never a single fetch.** `fetch_agent_timeline_request`
-  is bounded — the daemon returns at most `limit` projected items (server default 200,
-  `timeline-store.ts` `DEFAULT_PAGE_SIZE`) and sets `hasNewer:true` when rows remain past the page;
-  the contract (`timeline-rpc.ts`) is that clients keep fetching until `hasNewer:false`. So
-  `use-session-restore.ts` drives `lib/protocol/timeline-paging.ts`'s `fetchTimelineEvents`, which
-  refetches from each page's `endCursor` and concatenates. A single `direction:"after"` fetch
-  returns the OLDEST page only: it silently truncated every conversation longer than the cap, so
-  restored history stopped partway and the newest messages were missing (while the agent itself
-  still remembered them — the daemon's timeline, rehydrated from Pi's session file, was complete).
-  Paging stops on `hasNewer:false`, an empty page, or a cursor that fails to advance; never add a
-  page cap, which would reintroduce silent truncation.
+- **Connecting costs one agent list; a chat tab loads its newest page when it mounts
+  (`swe/features/daemon-performance.md` § C4, C5, C7).** `use-session-restore.ts` sends
+  `list_agents_request` and nothing else: each agent becomes a session with `EMPTY_WINDOW`
+  (`loaded: false`) and `hasHistory` from the list; the title is
+  `title || (hasHistory ? cwd's last segment : "New chat") || "Restored"`. `useAgentStream`
+  (`attachSessionStream`) subscribes with `limit: 100` for a MOUNTED chat tab only (`TabPanelHost`
+  keeps every open tab mounted, hidden or not, so every open chat is subscribed; a session with no
+  open tab is not), passing what the window holds as `known` (`timelineId` + `seqEnd`): the daemon
+  answers a page (`applySnapshot` replaces the window; a pending optimistic user row survives
+  unless the page holds that message) or `unchanged` (nothing happens, the rows stay the same
+  objects). Live events go through `applyLive`. `Timeline` shows "Loading conversation…" — not
+  "No messages yet" — for a session with `hasHistory` and no loaded window
+  (`timeline-empty.ts`). **What a session with no mounted tab does with events:** nothing is
+  subscribed, so its events are not sent (before sprint 166 they were sent and dropped here) and its
+  window goes stale; the next mount's `known` no longer matches and the page replaces it.
+  Reconnect and fork need no client code: the SDK subscribes again by itself after a reconnect
+  (with `known`) and after `agent_timeline_reset` (without), and the answer reaches the same
+  `onSnapshot`. The whole-timeline refetches of `use-session-resync.ts` and the former
+  `use-timeline-reset-watch.ts` (and `lib/protocol/timeline-paging.ts`) are gone; never fetch a
+  whole timeline again, never page to completion.
+- **Timeline window (`timeline/window.ts`, `swe/features/daemon-performance.md` § C5, C6).** A
+  session's timeline is the newest part of the conversation, not all of it: `SessionEntry.timeline`
+  is a `TimelineWindow` (`TimelineState` + `timelineId`, `seqStart`, `seqEnd`, `hasOlder`, `loaded`,
+  and two facts `firstClose`/`turnEnded` that stand for the window's events when a page is added
+  above). `fromSnapshot(snapshot, pending)` replaces it by the newest page a subscription answered,
+  keeping an optimistic user row only when the snapshot does not hold that message (by
+  `clientMessageId` = the `user_message`'s `messageId`); `prependPage(window, page, before)` grows
+  it upwards and returns `stale` (window unchanged) when the page's `timelineId` differs or the
+  window's `seqStart` is no longer the cursor `before` the page was requested with;
+  `applyLive(window, event, {seq, timestamp})` drops an event whose `seq` is not above `seqEnd`,
+  advances `seqEnd` otherwise, and applies an event without `seq` (partial tool output, queue
+  state) without touching it. The invariant, tested as a property over generated conversations cut at
+  every position: `prependPage(fromSnapshot(tail), older)` has the rows (and the reducer's indexes)
+  of a replay of the whole range. A tool call or compaction split across the boundary is ONE row at
+  the start's place; a call still running above the window is closed by the window's first
+  failed/canceled turn and a compaction still started by its first turn end, as the reducer would
+  have when replaying across; a streaming row open at the end of the page is finalized. The window
+  keeps rows only (no source events): a prepend replays just the new page, and the rows the window
+  already held keep their `id` and object identity, which a list anchored on them relies on.
+  **`SessionEntry.hasHistory` — not `timeline.rows` — says whether an agent has a conversation**
+  (title fallback, the sidebar's "empty" state, `discardIfEmpty`, the composer's live-session
+  test, `use-thinking-levels`): it comes from the agent list, is set locally when a prompt is
+  accepted (`composer-send.ts`) and when a `user_message` arrives live. A `loaded: false` window is
+  not an empty conversation. The sidebar's failure reason (`session-presentation.ts`) is read from the
+  window, so it is empty until the chat tab has loaded the newest page.
+- **Older pages load on scroll, and the list's own anchoring keeps the view still
+  (`swe/features/daemon-performance.md` § C6).** `useOlderPages(sessionId, scrollRef)` (mounted by
+  `Timeline`) listens to the scroller's passive `scroll` and asks `shouldRequestOlderPage`: yes only
+  when the window `hasOlder`, no request is in flight or failed (`status === "idle"`), the scroller
+  is laid out (`clientHeight > 0`; a hidden tab never loads) and `scrollTop <= 600px`
+  (`OLDER_PAGE_TRIGGER_PX`). One request at a time per session: `loadOlderPage` fetches
+  `{direction: "before", cursor: String(seqStart), limit: 100}` and hands the page to
+  `prependPage(…, before)`; a `stale` answer (the window was replaced meanwhile — fork, reconnect
+  snapshot, another page) drops the page, and when its `timelineId` is another timeline the window
+  is refreshed with a temporary `timeline.subscribe` (`onSnapshot` → `applySnapshot`) instead of
+  being re-requested. A failed fetch shows "Couldn't load earlier messages." with a Retry button
+  and does NOT retry by itself; it goes back to idle only when the window's `timelineId`/`seqStart`
+  changes or Retry is pressed (so a scroll listener cannot loop on a dead connection). The status
+  row (`.olderStatus`) is an overlay at the top of `.root`, not an item in the scroll flow, so it
+  never becomes the virtualizer's anchor. **There is no scroll-offset code for a prepend:** the
+  virtualizer (`getItemKey` = row id, `anchorTo: "end"`) re-anchors on the first visible item when
+  keys appear above it, and the window keeps held rows' ids (§ Timeline window). Live-verified in a
+  browser against a 1,200-item conversation (mock `#stream long`): 11 successive prepends left the
+  row under the pointer the same DOM element at the same position (±0 px), and a user pinned to the
+  bottom stayed there when a page arrived. Known edge: a tool card whose start is above the window
+  and whose end is the first visible row is merged into the older row at the start's position
+  when its page arrives, so its key changes and the view can shift once.
 - **Markdown renders live while a row streams, block by block — never by re-parsing the whole
   message per token delta.** The daemon emits one `assistant_message`/`reasoning` event per Pi
   `text_delta` (no coalescing anywhere in between), so the streaming row re-renders once per token.
@@ -1801,8 +1862,8 @@ client`'s `parsePairingUrl` and switches to `createRelayTransport` when the link
   renders outside `RowShell` as a centered-label divider (`rows/CompactionRow.tsx`; spinner while
   `started`, danger tone on `failed`, collapsed-by-default summary disclosure on `completed`).
   `timeline/compaction.ts`'s `isCompactionPending` is the selector composer/meter gating reads;
-  never derive "compacting" from anything else. Compaction rows are not `user` rows, so they never
-  touch `userMessageCount`.
+  never derive "compacting" from anything else. The window holds the newest rows, which is where a
+  pending compaction is.
 - **Live tool output tail (sprint-058, `swe/features/tool-output-streaming.md`).** The daemon streams
   ephemeral `tool_call` events with `partial: true` (accumulated output so far, no `seq`) while a
   tool runs. `reducer.ts`'s `onToolCall` upserts the row by `callId` exactly as before — while
@@ -2731,10 +2792,11 @@ Infinity`, permanent leak). Do not migrate this cache onto Query — re-implemen
   `use-shortcuts.ts`'s Ctrl/Cmd+W) MUST go through `tab-store.ts`'s exported `closeTab(tabId)`
   wrapper, never `useTabStore.getState().close` directly: it closes the tab as before, then —
   only for a `"chat"` tab — fires `materialize.ts`'s `discardIfEmpty(client, sessionId)`, which
-  hard-deletes the agent (`delete_agent`) and removes the local `SessionEntry` when
-  `userMessageCount === 0` AND the timeline has zero rows (awaiting any still-in-flight
-  `ensureMaterialized` first, so the record it's about to create doesn't leak). A session with
-  ANY timeline row — including a queued/optimistic one — is kept; `SessionContextMenu.tsx`'s
+  hard-deletes the agent (`delete_agent`) and removes the local `SessionEntry` when its timeline
+  has zero rows and it is not `hasHistory` with a window that is not loaded (awaiting any
+  still-in-flight `ensureMaterialized` first, so the record it's about to create doesn't leak). A
+  session with ANY timeline row — including a queued/optimistic one — is kept, and so is one whose
+  conversation exists but has not been fetched (`hasHistory` and `!timeline.loaded`); `SessionContextMenu.tsx`'s
   explicit Archive/Delete actions are untouched (an explicit delete must never depend on
   emptiness). **`use-session-restore.ts` hydrates every known agent unconditionally, including an
   idle, still-empty draft** — a materialized-but-untouched "New chat" is a real persisted session
@@ -3210,9 +3272,9 @@ typecheck` never covers it; only the full `npm run build` (which runs `vite buil
   "Copy Path" actions too, on any non-secure context (plain-http LAN) where the fallback is the
   only path.
 - **Conversation fork (sprint-072: `swe/features/conversation-fork.md`, design spec `swe/UI
-  design/fork-rewind-ui-specs`).** Task-001 shipped the convergence backbone —
-  `use-timeline-reset-watch.ts`'s connection-lifetime `agent_timeline_reset` listener, session-
-  store's `setTimeline`/`setTimelineByAgentId`. Task-002 shipped the row-level fork affordance —
+  design/fork-rewind-ui-specs`).** Task-001 shipped the convergence backbone (since
+  sprint 167 the SDK's own resubscription on `agent_timeline_reset` — see "Connecting costs one
+  agent list" above; the listener hook and the wholesale `setTimeline` are gone). Task-002 shipped the row-level fork affordance —
   a hover-revealed `IconButton` on confirmed `UserRow`s (`fork-gate.ts`'s `canOfferFork` +
   `fork-correlation.ts`'s ordinal correlation, wired by `use-fork-action.ts`). Task-003 shipped
   the dialog itself (`ForkDialog.tsx`, mounted once in `TabPanelHost` alongside
@@ -3221,28 +3283,18 @@ typecheck` never covers it; only the full `npm run build` (which runs `vite buil
   real fork can now be completed end to end, including composer prefill, cancellation, and error
   recovery. Task-005 shipped the compact/touch and keyboard/assistive-tech layer — the feature is
   now complete.
-  - **The reset always fully replaces, never patches.** `handleAgentTimelineReset` drops the
-    agent's cached rows and cursors and reissues `fetch_agent_timeline` from `cursor: null`,
-    paging to completion via `lib/protocol/timeline-paging.ts`'s `fetchTimelineEvents` — matching
-    `use-session-restore.ts`'s own restore-time fetch exactly. Never a tail-sync: post-fork
-    hydrated rows carry fresh epoch/seq numbering, so any cursor held from before the reset is
-    meaningless.
-  - **Clearing pending optimistic rows is a side effect, not a separate step.** An optimistic
-    `UserRow` only ever exists in this client's local state; replacing the whole timeline with an
-    authoritative refetch can never reproduce one, so there is no explicit "clear optimistic rows"
-    code path to get wrong.
-  - **A reset for an agent this client has no cached session for is a silent no-op** — checked
-    via `session-store`'s `findByAgentId` before issuing any RPC, so an unrelated tab's fork never
-    triggers a fetch storm here.
-  - **`reason` is opaque on purpose.** The type guard only requires `type`/`agentId`; every reset
-    gets the same full replace regardless of `reason`'s value, so `/new`/`/resume`/`/clone`
-    get free convergence the moment the daemon starts sending the same broadcast for them —
-    no client-side change needed when that day comes.
-  - **Live-verified against a real dev daemon + browser** (no fork UI yet, so the daemon's
-    `agent_timeline_reset` wire shape was injected directly into a real connected browser tab's
-    live WebSocket): the listener issued exactly one `fetch_agent_timeline_request` for the
-    correct `agentId`, `cursor` omitted, and the transcript re-rendered correctly with no
-    duplication, no blank flash, and no page reload.
+  - **The reset always fully replaces, never patches.** After `agent_timeline_reset` the SDK
+    subscribes again without `known` and the answer replaces the mounted tab's window
+    (`applySnapshot`): post-fork rows carry fresh epoch/seq numbering and a new `timelineId`, so
+    nothing held from before the reset is meaningful. A session with no mounted tab keeps its old
+    window; its next mount's `known` carries the old `timelineId` and gets the forked page. A page
+    request for older rows that was in flight across the reset is stale (`prependPage`).
+  - **`reason` is opaque on purpose.** The SDK subscribes again on every `agent_timeline_reset`
+    whatever its `reason`, so `/new`/`/resume`/`/clone` converge the moment the daemon sends the
+    same broadcast for them.
+  - **A pending optimistic user row survives the replace unless the page holds that message**
+    (`fromSnapshot`); an optimistic row only ever exists in this client's local state, and the page
+    can never reproduce one the daemon has not recorded.
   - **The fork affordance gate is session-level, not per-row.** `canOfferFork` (capability +
     not-running + a live process) is evaluated once per `Timeline` render and fans out as an
     empty `ordinalByRowId` map when false — so a turn starting hides EVERY row's button at once,
@@ -3251,6 +3303,11 @@ typecheck` never covers it; only the full `npm run build` (which runs `vite buil
     the mock turn open until answered) made all three existing rows' fork buttons disappear
     simultaneously, and answering the dialog brought all three back the instant the session
     returned to idle.
+  - **The session's timeline is a window, so ordinals are positions in the window.** When the window
+    has older rows above it (`timeline.hasOlder`), `fork-correlation.ts`'s `messagesOfWindow` keeps
+    the newest `forkMessages()` entries, as many as the window has confirmed user rows, and the
+    ordinal indexes into those; the user does not have to load older pages to fork from a visible
+    row. The text check below still guards a disagreement.
   - **Ordinal correlation is positional, verified by text, and both roles derive from the exact
     same predicate.** `isConfirmedUserRow` (never `pending`/`failed`) is the single source of
     truth `collectConfirmedUserRows` and `buildConfirmedOrdinalByRowId` both filter through, so

@@ -56,7 +56,7 @@ export interface SendPromptArgs {
 
 /**
  * Materialize the session's draft if it has no agent yet, send the prompt, and record the outcome:
- * `running` when accepted, a failed row and a toast when refused. Never rejects.
+ * `running` (and `hasHistory`) when accepted, a failed row and a toast when refused. Never rejects.
  */
 export async function sendPrompt(
   client: PiStudioClient,
@@ -78,5 +78,7 @@ export async function sendPrompt(
     useToastStore.getState().error(sendFailureToast(error));
     return;
   }
+  // Accepted: the agent has a conversation now, whether or not its timeline is loaded here.
+  useSessionStore.getState().markHasHistory(sessionId);
   useSessionStore.getState().applyStatusSignal(sessionId, { source: "accepted" });
 }

@@ -27,13 +27,11 @@ pub struct Features {
     pub file_download_ranges: bool,
     /// `fileTransferAck`.
     pub file_transfer_ack: bool,
-    /// `agentStreamsMode`.
-    pub agent_streams_mode: bool,
 }
 
 impl Default for Features {
     fn default() -> Self {
-        Self { file_download_ranges: true, file_transfer_ack: true, agent_streams_mode: true }
+        Self { file_download_ranges: true, file_transfer_ack: true }
     }
 }
 

@@ -1,10 +1,11 @@
 /**
  * Session restore — on a fresh `open` connection, fetches known agents
- * (`list_agents_request`) and hydrates each into the session store from its authoritative
- * timeline (`fetch_agent_timeline_request`). Ports POC `restoreSessions()`/`onConnected()`
- * (POC_TO_APP_PLAN_UI.md §4.3 "Session restore"). Live agent-stream subscription for restored
- * sessions is wired by `ChatPanel`'s `useAgentStream` once its tab mounts, keyed off `agentId` —
- * no `expectingAgent` race, since `agentId` is always known before subscribing.
+ * (`list_agents_request`, the ONLY request) and hydrates each into the session store with an
+ * unloaded timeline and the list's `hasHistory` (`swe/features/daemon-performance.md` § C4). Ports
+ * POC `restoreSessions()`/`onConnected()` (POC_TO_APP_PLAN_UI.md §4.3 "Session restore"). A
+ * conversation's history is fetched when its chat tab mounts: `ChatPanel`'s `useAgentStream`
+ * subscribes with the newest page wanted, keyed off `agentId` — no `expectingAgent` race, since
+ * `agentId` is always known before subscribing. A restored session no tab ever shows costs nothing.
  *
  * A daemon reporting zero agents restores nothing: `activeWorkspaceCwd` stays `null` and the UI
  * renders its no-workspace empty state (`TabPanelHost`) — this hook never auto-creates a session.
@@ -31,8 +32,7 @@ import {
   normalizeCwd,
 } from "../features/sessions/workspace-grouping.js";
 import { openChatTab } from "../features/sessions/open-chat-tab.js";
-import { EMPTY_TIMELINE, replayEvents } from "../timeline/reducer.js";
-import { fetchTimelineEvents } from "../lib/protocol/timeline-paging.js";
+import { EMPTY_WINDOW } from "../timeline/window.js";
 import type { AgentStatus } from "@av-pi-studio/protocol";
 
 interface RestoredAgent {
@@ -57,6 +57,9 @@ interface RestoredAgent {
   provider?: string;
   /** The agent's labels; the science step's temporary agent is told by one (`science-agents.ts`). */
   labels?: Record<string, string>;
+  /** Whether the agent has a conversation (it accepted a prompt, or Pi holds a session for it): says
+   * "not an empty draft" without fetching the timeline. */
+  hasHistory: boolean;
 }
 
 /** Exported for direct unit testing — this project's vitest config runs `.test.ts` under a plain
@@ -173,35 +176,19 @@ async function restoreAgents(client: PiStudioClient): Promise<void> {
   for (const agent of agents) {
     if (sessionStore.findByAgentId(agent.agentId)) continue;
 
-    let timeline = EMPTY_TIMELINE;
-    try {
-      // Page to completion: one fetch returns only the OLDEST `limit` items and the newest
-      // messages of a long conversation would be missing from restored history.
-      const events = await fetchTimelineEvents((cursor) =>
-        client.agent(agent.agentId).timeline.fetch({
-          direction: "after",
-          cursor: cursor ?? undefined,
-          limit: 200,
-        }),
-      );
-      timeline = replayEvents(events);
-    } catch {
-      // Best-effort: an unreadable timeline still gets an (empty) restored session.
-    }
-
     // A never-used draft (eager materialization, `materialize.ts`) has no server-persisted
     // title (only an explicit rename — `SessionContextMenu.tsx` — ever sets one) and no
     // messages to derive one from; default it to "New chat", matching a freshly
     // `createSession`-created entry, instead of falling through to the cwd basename.
-    const isEmptyDraft = timeline.rows.length === 0;
     sessionStore.hydrate({
       id: `s-${agent.agentId.slice(0, 12)}`,
       agentId: agent.agentId,
-      title: agent.title || (isEmptyDraft ? "New chat" : agent.cwd?.split("/").pop()) || "Restored",
+      title:
+        agent.title || (agent.hasHistory ? agent.cwd?.split("/").pop() : "New chat") || "Restored",
       status: (agent.status as AgentStatus | undefined) ?? "idle",
       cwd: agent.cwd || "~",
-      timeline,
-      userMessageCount: timeline.rows.filter((r) => r.kind === "user").length,
+      timeline: EMPTY_WINDOW,
+      hasHistory: agent.hasHistory,
       model: agent.model,
       modelProvider: agent.modelProvider,
       thinkingLevel: agent.thinkingLevel,

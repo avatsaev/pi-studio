@@ -4,7 +4,7 @@ import type { AgentStreamEvent } from "@av-pi-studio/protocol";
 import type { QueryClient } from "@tanstack/react-query";
 import { useSessionStore } from "../stores/session-store.js";
 import { useStatsStore } from "../stores/stats-store.js";
-import { EMPTY_TIMELINE } from "../timeline/reducer.js";
+import { EMPTY_WINDOW } from "../timeline/window.js";
 import { applyAgentStreamEvent } from "./agent-stream-events.js";
 
 function apply(event: AgentStreamEvent): void {
@@ -71,8 +71,8 @@ describe("applyAgentStreamEvent — session status", () => {
       title: "Chat",
       status: "idle",
       cwd: "/work",
-      timeline: EMPTY_TIMELINE,
-      userMessageCount: 0,
+      timeline: EMPTY_WINDOW,
+      hasHistory: false,
     });
   });
 

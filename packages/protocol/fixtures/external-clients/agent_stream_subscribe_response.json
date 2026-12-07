@@ -1,0 +1,43 @@
+{
+  "type": "agent_stream_subscribe_response",
+  "direction": "server_to_client",
+  "description": "A subscription accepted, with the agent's newest `limit` timeline items (oldest first; items hold one representative element). Flat message: ok, timelineId (changes when the agent's timeline is replaced), seqStart, seqEnd (the timeline's last sequence number; null when it has no row) and hasOlder. Every agent_stream frame after this answer has a seq above seqEnd.",
+  "since": "0.0.141",
+  "stage": 1,
+  "requiresFeature": null,
+  "volatile": [
+    "/message/requestId",
+    "/message/agentId",
+    "/message/timelineId",
+    "/message/items/0/sourceSeq",
+    "/message/items/0/timestamp",
+    "/message/items/0/event/messageId",
+    "/message/seqStart",
+    "/message/seqEnd"
+  ],
+  "frame": {
+    "type": "session",
+    "message": {
+      "type": "agent_stream_subscribe_response",
+      "requestId": "req-1",
+      "ok": true,
+      "agentId": "00000000-0000-4000-8000-000000000001",
+      "timelineId": "00000000-0000-4000-8000-000000000003",
+      "items": [
+        {
+          "kind": "other",
+          "sourceSeq": 0,
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "event": {
+            "kind": "user_message",
+            "messageId": "00000000-0000-4000-8000-000000000002",
+            "text": "hello"
+          }
+        }
+      ],
+      "seqStart": 0,
+      "seqEnd": 3,
+      "hasOlder": false
+    }
+  }
+}

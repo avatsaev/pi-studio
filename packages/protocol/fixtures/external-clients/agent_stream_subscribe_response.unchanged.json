@@ -1,0 +1,21 @@
+{
+  "type": "agent_stream_subscribe_response",
+  "direction": "server_to_client",
+  "description": "A subscription accepted whose request carried `known` equal to the timeline's id and an unchanged position: no items, the client's copy is current. Frames after this answer follow `seqEnd`.",
+  "since": "0.0.141",
+  "stage": 1,
+  "requiresFeature": null,
+  "volatile": ["/message/requestId", "/message/agentId", "/message/timelineId", "/message/seqEnd"],
+  "frame": {
+    "type": "session",
+    "message": {
+      "type": "agent_stream_subscribe_response",
+      "requestId": "req-1",
+      "ok": true,
+      "agentId": "00000000-0000-4000-8000-000000000001",
+      "timelineId": "00000000-0000-4000-8000-000000000003",
+      "seqEnd": 3,
+      "unchanged": true
+    }
+  }
+}

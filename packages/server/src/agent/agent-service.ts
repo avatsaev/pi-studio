@@ -204,22 +204,27 @@ function sendStreamFrame(
 /**
  * Seed `agentId`'s in-memory timeline from its provider's durable history when it has none yet (a
  * restarted daemon never has one). No-op when a store exists, or when the record has no persisted
- * handle / the provider has nothing to replay. Prefer `timelineFor` for anything that appends:
- * the first append would otherwise create an empty store, and `TimelineRegistry.seed` never
- * overwrites an existing one, so history would never hydrate.
+ * handle / the provider has nothing to replay. The provider reads its history off the event loop,
+ * so this is asynchronous; one read runs per agent at a time and a caller that arrives meanwhile
+ * waits for it (`TimelineRegistry.seedOnce`). Rejects when the read itself failed, leaving no store
+ * so the next call reads again. Prefer `timelineFor` for anything that appends: the first append
+ * would otherwise create an empty store, and `TimelineRegistry.seed` never overwrites an existing
+ * one, so history would never hydrate.
  */
 export function ensureTimelineSeeded(
   agentId: string,
   manager: AgentManager,
   resolveClient: (provider: string) => AgentClient,
   now?: () => string,
-): void {
-  if (manager.timelines.get(agentId)) return;
+): Promise<void> {
+  if (manager.timelines.get(agentId)) return Promise.resolve();
   const record = manager.get(agentId)?.record;
   const handle = record?.persistence as PersistenceHandle | undefined;
-  if (!record || !handle) return;
-  const rows = resolveClient(record.provider).hydrateTimeline?.(handle) ?? [];
-  if (rows.length > 0) manager.timelines.seed(agentId, rows, now);
+  if (!record || !handle) return Promise.resolve();
+  const client = resolveClient(record.provider);
+  const hydrate = client.hydrateTimeline;
+  if (!hydrate) return Promise.resolve();
+  return manager.timelines.seedOnce(agentId, () => hydrate.call(client, handle), now);
 }
 
 /**
@@ -228,21 +233,26 @@ export function ensureTimelineSeeded(
  * compaction append through it, so whichever of send, compact or fetch comes first after a
  * restart, earlier history is already in the store.
  *
- * Refuses an agent that is gone or archived: the registry never regains a store an archive or
- * delete evicted (`AgentManager.timelines`), so an operation that races one cannot bring it back.
+ * Refuses an agent that is gone or archived, before and after the seed: the registry never regains
+ * a store an archive or delete evicted (`AgentManager.timelines`), so an operation that races one
+ * cannot bring it back. The store is handed out in the same step that follows the seed, with no
+ * yield in between.
  */
-export function timelineFor(
+export async function timelineFor(
   deps: {
     manager: AgentManager;
     resolveClient: (provider: string) => AgentClient;
     now?: () => string;
   },
   agentId: string,
-): AgentTimelineStore {
+): Promise<AgentTimelineStore> {
   if (!acceptsHistory(deps.manager, agentId)) {
     throw new Error(`agent ${agentId} is gone or archived`);
   }
-  ensureTimelineSeeded(agentId, deps.manager, deps.resolveClient, deps.now);
+  await ensureTimelineSeeded(agentId, deps.manager, deps.resolveClient, deps.now);
+  if (!acceptsHistory(deps.manager, agentId)) {
+    throw new Error(`agent ${agentId} is gone or archived`);
+  }
   return deps.manager.timelines.getOrCreate(agentId, deps.now);
 }
 
@@ -623,8 +633,9 @@ export class AgentService {
     claim: TurnClaim,
   ): Promise<AcceptedTurn> {
     try {
-      const timeline = timelineFor(this.deps, agentId);
-      await this.deps.manager.setStatus(agentId, "running");
+      const timeline = await timelineFor(this.deps, agentId);
+      // One write: the status and the first sign of a conversation (`hasHistory`).
+      await this.deps.manager.setStatus(agentId, "running", { lastUserMessageAt: this.now() });
       const userMessageId = opts.clientMessageId ?? randomUUID();
       return {
         agentId,

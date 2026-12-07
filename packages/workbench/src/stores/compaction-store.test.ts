@@ -3,7 +3,7 @@ import type { PiStudioClient } from "@av-pi-studio/client";
 import { useConnectionStore } from "../lib/connection/connection-store.js";
 import { useSessionStore, type SessionEntry } from "./session-store.js";
 import { useStatsStore } from "./stats-store.js";
-import { applyStreamEvent, EMPTY_TIMELINE } from "../timeline/reducer.js";
+import { applyLive, EMPTY_WINDOW } from "../timeline/window.js";
 import { useCompactionStore } from "./compaction-store.js";
 
 interface Fake {
@@ -35,8 +35,8 @@ function session(over: Partial<SessionEntry> = {}): SessionEntry {
     title: "t",
     status: "idle",
     cwd: "/w",
-    timeline: EMPTY_TIMELINE,
-    userMessageCount: 0,
+    timeline: EMPTY_WINDOW,
+    hasHistory: false,
     ...over,
   };
 }
@@ -62,7 +62,7 @@ describe("compactSession preconditions", () => {
     useSessionStore.setState({ sessions: { s1: session({ status: "running" }) } });
     expect(await store.compactSession("s1")).toEqual({ ok: false, reason: "running" });
 
-    const started = applyStreamEvent(EMPTY_TIMELINE, {
+    const started = applyLive(EMPTY_WINDOW, {
       kind: "compaction",
       compactionId: "c1",
       phase: "started",

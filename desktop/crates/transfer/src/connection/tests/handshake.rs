@@ -27,7 +27,7 @@ async fn open_against(script: impl AsyncFnOnce(&mut Peer)) -> (Result<Connection
 }
 
 #[tokio::test(start_paused = true)]
-async fn hello_is_the_first_frame_and_names_a_desktop_client_that_wants_no_agent_stream() {
+async fn hello_is_the_first_frame_and_names_a_desktop_client_that_subscribes_to_no_agent_stream() {
     let (opened, _peer) = open_against(async |peer| {
         let hello = peer.accept().await;
         assert_eq!(
@@ -37,7 +37,6 @@ async fn hello_is_the_first_frame_and_names_a_desktop_client_that_wants_no_agent
                 "clientId": "client-1",
                 "clientType": "browser",
                 "platform": "desktop",
-                "agentStreams": "none",
                 "protocolVersion": 1,
                 "appVersion": "pistudiodesktop/test",
             })
@@ -49,7 +48,7 @@ async fn hello_is_the_first_frame_and_names_a_desktop_client_that_wants_no_agent
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_connection_opens_when_the_three_features_are_there_and_ignores_the_others() {
+async fn the_connection_opens_when_the_two_features_are_there_and_ignores_the_others() {
     let (opened, _peer) = open_against(async |peer| {
         let mut features = FEATURES.to_vec();
         features.extend(["extensionUi", "agentTodos"]);
@@ -72,12 +71,8 @@ async fn server_info_is_awaited_for_30_seconds() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_daemon_without_one_of_the_three_flags_is_unsupported_and_the_socket_is_closed() {
-    for (missing, kept) in [
-        ("fileDownloadRanges", ["fileTransferAck", "agentStreamsMode"]),
-        ("fileTransferAck", ["fileDownloadRanges", "agentStreamsMode"]),
-        ("agentStreamsMode", ["fileDownloadRanges", "fileTransferAck"]),
-    ] {
+async fn a_daemon_without_one_of_the_two_flags_is_unsupported_and_the_socket_is_closed() {
+    for (missing, kept) in [("fileDownloadRanges", ["fileTransferAck"]), ("fileTransferAck", ["fileDownloadRanges"])] {
         let (opened, mut peer) = open_against(async |peer| {
             peer.accept_with(&kept).await;
         })

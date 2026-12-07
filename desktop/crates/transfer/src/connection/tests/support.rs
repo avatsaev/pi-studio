@@ -30,8 +30,8 @@ const PIPE_BYTES: usize = 40 * 1024 * 1024;
 /// How long a test waits (on the paused clock) for something that must happen.
 pub const PATIENCE: Duration = Duration::from_secs(600);
 
-/// The three features the engine needs.
-pub const FEATURES: [&str; 3] = ["fileDownloadRanges", "fileTransferAck", "agentStreamsMode"];
+/// The two features the engine needs.
+pub const FEATURES: [&str; 2] = ["fileDownloadRanges", "fileTransferAck"];
 
 /// The client's end of the pipe, for `Connection::open`.
 pub type ClientSocket = WebSocketStream<DuplexStream>;

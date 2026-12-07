@@ -41,15 +41,17 @@ import { registerAgentUiHandlers } from "../agent/agent-ui/agent-ui-rpc.js";
 import { AgentUiService } from "../agent/agent-ui/agent-ui-service.js";
 import { registerAgentTodosHandlers } from "../agent/agent-todos/agent-todos-rpc.js";
 import { AgentTodosService } from "../agent/agent-todos/agent-todos-service.js";
-import { AgentManager } from "../agent/agent-manager.js";
+import { AgentManager, hasHistory } from "../agent/agent-manager.js";
 import { AgentService } from "../agent/agent-service.js";
 import { registerAgentStreamHandlers } from "../agent/agent-stream-rpc.js";
 import { AgentStreamSubscriptions } from "../agent/agent-stream-subscriptions.js";
 import { startIdleSessionReaper } from "../agent/idle-session-reaper.js";
+import { startTimelineSweep } from "../agent/timeline-eviction-sweep.js";
 import { SessionOperationsService } from "../agent/session-operations.js";
 import { SlashCommandOperationsService } from "../agent/slash-command-operations.js";
 import { registerTimelineHandler } from "../agent/timeline-rpc.js";
 import { ProviderRegistry, resolveProviderClient } from "../agent/provider-registry.js";
+import { SessionFileReader } from "../agent/providers/pi/session-file-reader.js";
 import type { AgentClient } from "../agent/provider-contract.js";
 import { resolvePiAuthPaths } from "../agent/pi-home.js";
 import { createAgentTitleGenerator } from "../agent/structured-generation-runtime.js";
@@ -304,8 +306,10 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
   logger.info({ home, configPath, serverId }, "daemon starting");
 
   // ── Real provider resolution (pi spawns `pi --mode rpc`; mock is opt-in) ─────
+  // One worker thread reads every Pi session file (features/daemon-performance.md § C1).
+  const sessionFiles = new SessionFileReader();
   const resolveClient = (provider: string): AgentClient =>
-    resolveProviderClient(provider, config, { logger });
+    resolveProviderClient(provider, config, { logger, sessionFiles });
 
   const relaySessions = new Set<Session>();
   const relayCapabilityStore = createInMemoryCapabilityStore();
@@ -408,6 +412,10 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
     logger,
   });
 
+  // ── Idle timelines (features/daemon-performance.md § C3): a store nobody holds, unused for ten
+  // minutes, leaves memory. Stopped with the idle sweep.
+  const timelineSweep = startTimelineSweep({ manager, streams: streamSubscriptions, logger });
+
   const registry = new HandlerRegistry(logger);
 
   // ── Core agent/session/timeline handlers ──────────────────────────
@@ -443,7 +451,7 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
   });
   slashCommandOps.registerHandlers(registry, getActiveSessions);
 
-  registerTimelineHandler(registry, { manager, resolveClient });
+  registerTimelineHandler(registry, { manager, resolveClient, logger });
   registerAgentStreamHandlers(registry, { manager, resolveClient, streams: streamSubscriptions });
 
   registerAgentUiHandlers(registry, { service: agentUiService, logger });
@@ -536,6 +544,7 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
       cwd: m.record.cwd,
       labels: m.record.labels ?? {},
       lastActivity: new Date(m.record.updatedAt).getTime(),
+      hasHistory: hasHistory(m.record),
       provider: m.record.provider,
       model: m.session?.getRuntimeInfo().model ?? m.record.config?.model,
       modelProvider: m.record.config?.modelProvider,
@@ -975,8 +984,15 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
               updateService.close();
             },
           },
-          { name: "idle sweep", run: () => idleReaper?.stop() },
+          {
+            name: "idle sweep",
+            run: () => {
+              idleReaper?.stop();
+              timelineSweep.stop();
+            },
+          },
           { name: "agents", run: () => manager.closeAll() },
+          { name: "session files", run: () => sessionFiles.close() },
           { name: "terminals", run: () => terminalManager.killAll() },
           {
             // Queued syncs and skills operations reject; the install children are killed.

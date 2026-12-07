@@ -45,6 +45,14 @@ export const TARGETS = {
 /** Pi's worker files: `new Worker(...)` targets the bundler cannot see, so they are extra entries. */
 const PI_WORKERS = ["dist/utils/image-resize-worker.js", "dist/extensions/codemode/worker.js"];
 
+/**
+ * The daemon's session-file worker (`packages/server/src/agent/providers/pi/session-file-worker.ts`),
+ * relative to the repository: an extra entry like Pi's, started by `new Worker`. Bun names an
+ * embedded entry by its path under the build's `--root`, so the server finds it at `./` + this path
+ * (`--define PI_STUDIO_SESSION_WORKER`).
+ */
+export const SESSION_FILE_WORKER = "packages/server/dist/agent/providers/pi/session-file-worker.js";
+
 /** The `bun` script: the executable started as Bun itself (`BUN_BE_BUN`), for Pi's package manager. */
 export const BUN_SCRIPT = '#!/bin/sh\nBUN_BE_BUN=1 exec "$(dirname "$0")/pi-studio" "$@"\n';
 
@@ -170,8 +178,12 @@ const mib = (bytes) => `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
 function build({ target, version: override, outDir: outBase }) {
   const cli = JSON.parse(readFileSync(join(ROOT, "packages/cli/package.json"), "utf8"));
   const entry = join(ROOT, "packages/cli/dist/binary-main.js");
+  const sessionWorker = join(ROOT, SESSION_FILE_WORKER);
   const piDir = join(ROOT, "node_modules/@earendil-works/pi-coding-agent");
-  if (!existsSync(entry)) throw new Error(`${entry} is missing: run \`npm run build\` first`);
+  for (const required of [entry, sessionWorker]) {
+    if (!existsSync(required))
+      throw new Error(`${required} is missing: run \`npm run build\` first`);
+  }
   const photonWasm = firstExisting([
     join(piDir, "node_modules/@silvia-odwyer/photon-node/photon_rs_bg.wasm"),
     join(ROOT, "node_modules/@silvia-odwyer/photon-node/photon_rs_bg.wasm"),
@@ -197,11 +209,18 @@ function build({ target, version: override, outDir: outBase }) {
         `--target=${TARGETS[target]}`,
         "--define",
         "PI_STUDIO_BINARY=true",
+        "--define",
+        `PI_STUDIO_SESSION_WORKER=${JSON.stringify(`./${SESSION_FILE_WORKER}`)}`,
+        // Entry names inside the executable are paths under this root, not under their common
+        // ancestor: `PI_STUDIO_SESSION_WORKER` depends on it.
+        "--root",
+        ROOT,
         // `terminal/pty-backend.ts` imports it behind `isBunRuntime()`: never loaded under Bun, and
         // the bundler must not follow it into a native addon.
         "--external",
         "node-pty",
         entry,
+        join(ROOT, SESSION_FILE_WORKER),
         ...PI_WORKERS.map((worker) => join(piDir, worker)),
         "--outfile",
         join(outDir, "pi-studio"),

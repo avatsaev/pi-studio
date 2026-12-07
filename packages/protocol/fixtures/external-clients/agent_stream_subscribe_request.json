@@ -1,0 +1,18 @@
+{
+  "type": "agent_stream_subscribe_request",
+  "direction": "client_to_server",
+  "description": "Ask the daemon to send this session an agent's agent_stream frames (a connection receives none until it does). limit (integer 0-500, default 0) is the number of newest timeline items wanted in the answer; known ({timelineId, seqEnd}, optional) is what the client already holds: a matching timeline is answered with the unchanged form. Subscribing again to an agent already subscribed is allowed and answered the same way (a refresh); at most 64 agents per session.",
+  "since": "0.0.141",
+  "stage": 1,
+  "requiresFeature": null,
+  "volatile": ["/message/requestId", "/message/agentId"],
+  "frame": {
+    "type": "session",
+    "message": {
+      "type": "agent_stream_subscribe_request",
+      "requestId": "req-1",
+      "agentId": "agent-1",
+      "limit": 100
+    }
+  }
+}

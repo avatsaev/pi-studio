@@ -97,3 +97,38 @@
     animation: none;
   }
 }
+
+/* The older-page status at the top of the timeline: over the scroller (an element in its flow would
+   push the rows below it down), centered, out of the way of the first row's own content. */
+.olderStatus {
+  position: absolute;
+  top: var(--pi-spacing-8);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: var(--pi-spacing-8);
+  padding: var(--pi-spacing-4) var(--pi-spacing-12);
+  border: 1px solid var(--pi-color-border);
+  border-radius: var(--pi-radius-full);
+  background: var(--pi-color-surface2);
+  color: var(--pi-color-foregroundMuted);
+  font-size: var(--pi-font-size-xs);
+  box-shadow: var(--pi-shadow-md);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.olderRetry {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--pi-color-accent);
+  font: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.olderRetry:hover {
+  text-decoration: underline;
+}

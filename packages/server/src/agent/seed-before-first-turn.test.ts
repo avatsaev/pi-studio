@@ -44,9 +44,12 @@ const HISTORY: TimelineRow[] = [
 /** A mock whose "session file" replays `HISTORY`, as `PiAgentClient.hydrateTimeline` would. */
 class HistoryClient extends MockAgentClient {
   hydrateCalls = 0;
+  /** When set, the read finishes only once this settles (a big session file in the worker). */
+  gate: Promise<void> | undefined;
 
-  hydrateTimeline(_handle: PersistenceHandle): TimelineRow[] {
+  async hydrateTimeline(_handle: PersistenceHandle): Promise<TimelineRow[]> {
     this.hydrateCalls++;
+    await this.gate;
     return HISTORY;
   }
 }
@@ -106,5 +109,40 @@ describe("a send before any timeline fetch on a recovered agent", () => {
     expect(texts.slice(0, 2)).toEqual(["old question", "old answer"]);
     expect(texts.slice(2)).toEqual(["new question", "echo: new question"]);
     expect(client.hydrateCalls).toBe(1);
+  });
+
+  it("reads the file once for concurrent fetches, and a prompt accepted meanwhile follows the history", async () => {
+    const { service, registry, client } = await recoveredAgent();
+    const gate = Promise.withResolvers<void>();
+    client.gate = gate.promise;
+    const fetch = registry.get("fetch_agent_timeline_request")!;
+    const fetchTexts = async (): Promise<string[]> => {
+      const response = (await fetch({
+        message: { agentId: AGENT_ID, direction: "after" },
+        requestId: "r",
+        session: null,
+      })) as { items: { event?: StreamEvent; events?: StreamEvent[] }[] };
+      return response.items
+        .flatMap((item) => item.events ?? (item.event ? [item.event] : []))
+        .filter((e) => e.kind === "user_message" || e.kind === "assistant_message")
+        .map((e) => e.text as string);
+    };
+
+    const first = fetchTexts();
+    const second = fetchTexts();
+    const sent = agentCalls(service).sendSettled({ agentId: AGENT_ID, prompt: "new question" });
+    gate.resolve();
+    const [a, b] = await Promise.all([first, second]);
+    await sent;
+
+    expect(client.hydrateCalls).toBe(1);
+    expect(a.slice(0, 2)).toEqual(["old question", "old answer"]);
+    expect(b.slice(0, 2)).toEqual(["old question", "old answer"]);
+    expect(await fetchTexts()).toEqual([
+      "old question",
+      "old answer",
+      "new question",
+      "echo: new question",
+    ]);
   });
 });

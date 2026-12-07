@@ -1,9 +1,20 @@
 // Pure parts of binary-smoke.mjs. Run with `node --test scripts/binary-smoke.test.mjs` (the root
 // vitest run only discovers `packages/*`).
 import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
-import { firstLine, parseArgs, smokeConfig, smokeEnv } from "./binary-smoke.mjs";
+import {
+  RESTORED_ANSWER,
+  RESTORED_QUESTION,
+  firstLine,
+  parseArgs,
+  smokeConfig,
+  smokeEnv,
+  writePiAgentRecord,
+} from "./binary-smoke.mjs";
 
 test("parseArgs takes the folder and --expect-version in both spellings", () => {
   assert.deepEqual(parseArgs(["dist-binary/x"]), {
@@ -49,4 +60,29 @@ test("smokeConfig keeps the update check off", () => {
 test("firstLine is the first non-empty trimmed line", () => {
   assert.equal(firstLine("\n  boom  \nmore"), "boom");
   assert.equal(firstLine(""), "");
+});
+
+test("writePiAgentRecord leaves a record whose handle names a session file holding the exchange", async () => {
+  const studioHome = mkdtempSync(join(tmpdir(), "smoke-test-home-"));
+  const cwd = mkdtempSync(join(tmpdir(), "smoke-test-cwd-"));
+  let sessionDir;
+  try {
+    const written = await writePiAgentRecord(studioHome, cwd);
+    sessionDir = written.sessionDir;
+
+    const [folder] = readdirSync(join(studioHome, "agents"));
+    const record = JSON.parse(
+      readFileSync(join(studioHome, "agents", folder, `${written.agentId}.json`), "utf8"),
+    );
+    assert.equal(record.id, written.agentId);
+    assert.equal(record.provider, "pi");
+    assert.equal(record.cwd, cwd);
+    assert.ok(existsSync(record.persistence.nativeHandle));
+    const file = readFileSync(record.persistence.nativeHandle, "utf8");
+    assert.ok(file.includes(RESTORED_QUESTION) && file.includes(RESTORED_ANSWER));
+  } finally {
+    rmSync(studioHome, { recursive: true, force: true });
+    rmSync(cwd, { recursive: true, force: true });
+    if (sessionDir) rmSync(sessionDir, { recursive: true, force: true });
+  }
 });

@@ -1,0 +1,17 @@
+{
+  "type": "agent_stream_unsubscribe_response",
+  "direction": "server_to_client",
+  "description": "Unsubscribed (ok: true also when the session had no subscription for the agent).",
+  "since": "0.0.141",
+  "stage": 1,
+  "requiresFeature": null,
+  "volatile": ["/message/requestId"],
+  "frame": {
+    "type": "session",
+    "message": {
+      "type": "agent_stream_unsubscribe_response",
+      "requestId": "req-1",
+      "ok": true
+    }
+  }
+}

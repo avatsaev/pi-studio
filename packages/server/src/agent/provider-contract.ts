@@ -302,9 +302,9 @@ export interface AgentSession {
   /**
    * Re-derive the list from the session's CURRENT native session file (re-read each call, so it
    * follows a fork/new_session rebind). Throws on an unreadable file so the caller can log it with
-   * the agent id; a missing file is an empty list.
+   * the agent id; a missing file is an empty list. Asynchronous: the file is read off the event loop.
    */
-  readTodos?(): AgentTodoList;
+  readTodos?(): Promise<AgentTodoList>;
 }
 
 /** A provider client: creates/resumes sessions and exposes discovery. */
@@ -350,13 +350,15 @@ export interface AgentClient {
    * session. Used when the daemon's in-memory `AgentTimelineStore` is empty (e.g. after a
    * restart) but the agent record still carries a `persistence` handle — the `pi` provider
    * implements this by reading its own on-disk JSONL session file
-   * (`session-hydration.ts`). Providers without durable native history omit this.
+   * (`session-hydration.ts`) in a worker thread, so the daemon's event loop is not blocked while
+   * the file is parsed. Resolves `[]` for a missing or damaged file; rejects when the read itself
+   * failed (a dead worker). Providers without durable native history omit this.
    */
-  hydrateTimeline?(handle: PersistenceHandle): TimelineRow[];
+  hydrateTimeline?(handle: PersistenceHandle): Promise<TimelineRow[]>;
   /**
    * Process-less counterpart of `AgentSession.readTodos`: derive the list from a provider-native
    * resume handle without spawning anything (the `hydrateTimeline` precedent), for a record that
-   * has no live session after a daemon restart. Throws on an unreadable file.
+   * has no live session after a daemon restart. Rejects on an unreadable file.
    */
-  readTodos?(handle: PersistenceHandle): AgentTodoList;
+  readTodos?(handle: PersistenceHandle): Promise<AgentTodoList>;
 }

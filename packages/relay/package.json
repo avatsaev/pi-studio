@@ -1,6 +1,6 @@
 {
   "name": "@av-pi-studio/relay",
-  "version": "0.0.137",
+  "version": "0.0.141",
   "bin": {
     "pi-studio-relay": "dist/relay-main.js"
   },

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { applySessionStats, shouldRepollOnStatusChange } from "./use-session-stats.js";
 import { useStatsStore } from "../stores/stats-store.js";
 import { useSessionStore, type SessionEntry } from "../stores/session-store.js";
-import { EMPTY_TIMELINE } from "../timeline/reducer.js";
+import { EMPTY_WINDOW } from "../timeline/window.js";
 import type { AgentSessionStatsResponse } from "@av-pi-studio/protocol";
 
 function hydrated(overrides: Partial<SessionEntry> = {}): SessionEntry {
@@ -12,8 +12,8 @@ function hydrated(overrides: Partial<SessionEntry> = {}): SessionEntry {
     title: "Test",
     status: "idle",
     cwd: "/work",
-    timeline: EMPTY_TIMELINE,
-    userMessageCount: 0,
+    timeline: EMPTY_WINDOW,
+    hasHistory: false,
     ...overrides,
   };
 }

@@ -15,7 +15,7 @@ async fn the_handshake_answers_with_the_server_info_and_every_feature() {
     let daemon = StandInDaemon::start().await.unwrap();
     let mut client = Client::open(&daemon.url(), None).await.unwrap();
     let info = client.handshake().await;
-    assert!(info.file_download_ranges && info.file_transfer_ack && info.agent_streams_mode);
+    assert!(info.file_download_ranges && info.file_transfer_ack);
     assert_eq!(info.require_features(), Ok(()));
     assert_eq!(daemon.accepted_connections(), 1);
     assert_eq!(daemon.open_connections(), 1);
@@ -53,7 +53,6 @@ async fn the_daemon_keeps_the_hello_it_was_sent() {
     assert_eq!(hellos.len(), 1);
     assert_eq!(hellos[0]["clientType"], json!("browser"));
     assert_eq!(hellos[0]["platform"], json!("desktop"));
-    assert_eq!(hellos[0]["agentStreams"], json!("none"));
 }
 
 #[tokio::test]

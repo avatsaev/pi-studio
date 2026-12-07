@@ -4,7 +4,7 @@
  * change — which can clamp the level list — refetches automatically without manual
  * invalidation. Live sessions only: drafts answer from the cached model catalogue
  * (`thinking-level-source.ts`), never this query — the caller (`Composer.tsx`) gates `enabled`
- * on `userMessageCount > 0` so a never-spawned draft never issues it. `retry: false` because a
+ * on `hasHistory` so a never-spawned draft never issues it. `retry: false` because a
  * `requireSession` rejection is deterministic for a given `[agentId, model]` key: retrying a
  * request that can never succeed is pure waste (and briefly leaves the menu stuck retrying
  * instead of showing the catalogue fallback).

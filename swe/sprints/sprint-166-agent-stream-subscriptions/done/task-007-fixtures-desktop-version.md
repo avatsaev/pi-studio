@@ -1,7 +1,7 @@
 # Task 007 — External fixtures, the desktop transfer handshake, the version floor
 
 - **Sprint:** sprints/sprint-166-agent-stream-subscriptions
-- **Status:** backlog
+- **Status:** done
 - **Type:** chore
 - **Area:** packages/protocol (fixtures), packages/server (fixture scenario), desktop/crates/transfer, versions
 - **Priority:** P1

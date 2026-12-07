@@ -42,8 +42,8 @@ const HISTORY: TimelineRow[] = [
 
 /** A mock whose "session file" replays `HISTORY`, as `PiAgentClient.hydrateTimeline` would. */
 class HistoryClient extends MockAgentClient {
-  hydrateTimeline(_handle: PersistenceHandle): TimelineRow[] {
-    return HISTORY;
+  hydrateTimeline(_handle: PersistenceHandle): Promise<TimelineRow[]> {
+    return Promise.resolve(HISTORY);
   }
 }
 
@@ -228,8 +228,8 @@ describe("timelineFor", () => {
     await manager.deleteAgent(CHILD_ID);
     const deps = { manager, resolveClient: () => client };
 
-    expect(() => timelineFor(deps, PARENT_ID)).toThrow("gone or archived");
-    expect(() => timelineFor(deps, CHILD_ID)).toThrow("gone or archived");
+    await expect(timelineFor(deps, PARENT_ID)).rejects.toThrow("gone or archived");
+    await expect(timelineFor(deps, CHILD_ID)).rejects.toThrow("gone or archived");
     expect(manager.timelines.size).toBe(0);
   });
 });

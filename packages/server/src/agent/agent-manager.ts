@@ -126,9 +126,19 @@ const BUSY_REASON: Record<BusyKind, string> = {
   session: "is changing its session",
 };
 
+/**
+ * Whether the agent has a conversation worth keeping: a prompt was accepted (`lastUserMessageAt`) or a
+ * persistence handle exists (the provider spawned a session that may hold history; a record written
+ * before `lastUserMessageAt` existed counts once it was ever spawned). What `list_agents_response`
+ * reports as `hasHistory` (features/daemon-performance.md § C2, P11).
+ */
+export function hasHistory(record: AgentRecord): boolean {
+  return record.lastUserMessageAt !== undefined || record.persistence !== undefined;
+}
+
 export class AgentManager {
   /** The in-memory timeline of every agent with history held; archive and delete evict. */
-  readonly timelines = new TimelineRegistry();
+  readonly timelines: TimelineRegistry;
   private readonly agents = new Map<string, ManagedAgent>();
   private readonly busy = new Map<string, { kind: BusyKind }>();
   private readonly spawns = new Map<string, Promise<AgentSession>>();
@@ -147,6 +157,7 @@ export class AgentManager {
     this.delete = deps.deleteAgent ?? ((cwd, id) => deleteAgentFromDisk(deps.home, cwd, id));
     this.now = deps.now ?? (() => new Date().toISOString());
     this.clock = deps.clock ?? Date.now;
+    this.timelines = new TimelineRegistry({ clock: this.clock });
   }
 
   subscribe(cb: AgentManagerSubscriber): () => void {
@@ -356,15 +367,22 @@ export class AgentManager {
     return managed;
   }
 
-  /** Transition an agent's `lastStatus`, persisting and broadcasting the change. */
-  async setStatus(id: string, status: AgentStatus): Promise<ManagedAgent> {
+  /**
+   * Transition an agent's `lastStatus`, persisting and broadcasting the change. `patch` is merged
+   * into the same record and the same write (`acceptPrompt` stamps `lastUserMessageAt` this way).
+   */
+  async setStatus(
+    id: string,
+    status: AgentStatus,
+    patch: Partial<AgentRecord> = {},
+  ): Promise<ManagedAgent> {
     const managed = this.agents.get(id);
     if (!managed) throw new Error(`unknown agent: ${id}`);
 
     const from = managed.record.lastStatus;
     if (!canTransition(from, status)) throw new InvalidAgentTransitionError(from, status);
 
-    managed.record = { ...managed.record, lastStatus: status, updatedAt: this.now() };
+    managed.record = { ...managed.record, ...patch, lastStatus: status, updatedAt: this.now() };
     await this.save(managed.record);
     this.broadcast(managed.record);
     return managed;

@@ -44,8 +44,6 @@ pub struct ServerInfo {
     pub file_download_ranges: bool,
     /// `fileTransferAck`: the `file_upload_complete` push.
     pub file_transfer_ack: bool,
-    /// `agentStreamsMode`: `hello`'s `agentStreams: "none"`.
-    pub agent_streams_mode: bool,
 }
 
 impl ServerInfo {
@@ -55,8 +53,6 @@ impl ServerInfo {
             "fileDownloadRanges"
         } else if !self.file_transfer_ack {
             "fileTransferAck"
-        } else if !self.agent_streams_mode {
-            "agentStreamsMode"
         } else {
             return Ok(());
         };
@@ -209,11 +205,7 @@ impl Inbound {
             Some(_) => return Err(broken("`features` of the `server_info` is not an object")),
         };
         let flag = |key: &str| features.and_then(|features| features.get(key)).and_then(Value::as_bool).unwrap_or(false);
-        Ok(Self::ServerInfo(ServerInfo {
-            file_download_ranges: flag("fileDownloadRanges"),
-            file_transfer_ack: flag("fileTransferAck"),
-            agent_streams_mode: flag("agentStreamsMode"),
-        }))
+        Ok(Self::ServerInfo(ServerInfo { file_download_ranges: flag("fileDownloadRanges"), file_transfer_ack: flag("fileTransferAck") }))
     }
 
     fn session_message(message: Fields) -> Result<Self, Error> {

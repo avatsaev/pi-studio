@@ -71,10 +71,15 @@ contract the Zod-only protocol cannot give: many list/stat/orchestration respons
   response fixtures the deterministic `{ok:false, error:"not_found"}` outcome; `ok:true` needs a
   download still running and is described, not fixtured). The binary frames are fixtured
   separately, see "Binary frames" below.
-- Handshake variants: `hello.json`, `hello.platform.json` (since 0.0.118, the optional `platform`
-  label) and `hello.agentStreams.json` (since 0.0.119, `requiresFeature: "agentStreamsMode"`: the
-  optional `agentStreams` string, `"none"` shown, which opts the connection out of every
-  `agent_stream` frame; all three are answered by `status.server_info.json`).
+- Handshake variants: `hello.json` and `hello.platform.json` (since 0.0.118, the optional `platform`
+  label), both answered by `status.server_info.json`. `hello.agentStreams.json` was removed at
+  `formatVersion` 3 with the `agentStreams` hello member.
+- Agent stream subscriptions (since 0.0.141, `formatVersion` 3): a connection receives no
+  `agent_stream` frame until it sends `agent_stream_subscribe_request` (`limit`, optional `known`),
+  answered by `agent_stream_subscribe_response` (page), `.unchanged` or `.refused`;
+  `agent_stream_unsubscribe_request` → `agent_stream_unsubscribe_response` ends it. The answers are
+  flat messages. `fetch_agent_timeline_response` carries `timelineId` and `hasOlder`. Layer B's
+  scenario subscribes before it expects `agent_stream`.
 - Create and send (since 0.0.134): `create_agent_request` → `create_agent_response` and
   `send_agent_prompt` → `agent_prompt_response` (`payload.agentId`, no `status`). Both answers mean
   **accepted**, not "the turn finished": the answer precedes the turn's first `agent_stream` frame

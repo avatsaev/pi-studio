@@ -31,6 +31,10 @@ import type {
  *    which clients handle by resetting on reconnect.
  *  - **Reads never throw to callers and logs never carry task text.** A failed read is a `warn`
  *    with the agent id and the error message, then an empty list (`list`) or no change (reconcile).
+ *  - **Reads are asynchronous and ordered by generation.** The session file is parsed off the event
+ *    loop (features/daemon-performance.md § C1), so a read can finish after something newer: every
+ *    publish and every read start bumps the entry's generation, and a read that finds it changed
+ *    when it finishes is dropped. `list` waits for the agent's first load.
  */
 
 /** `AgentSession.readTodos`/`onTodos` present: the only sessions the service watches. */
@@ -42,6 +46,10 @@ interface Entry {
   list: AgentTodoList;
   /** True once `list` reflects a real read or emission; false forces the next `list()` to read. */
   loaded: boolean;
+  /** Bumped by every publish and every read start; a read applies only if it is still the latest. */
+  generation: number;
+  /** The newest read still running; `undefined` once it settled. */
+  pending: Promise<void> | undefined;
   /** Subscriptions on the currently attached session (todos channel + stream). */
   unsubscribes: Unsubscribe[];
 }
@@ -106,7 +114,7 @@ export class AgentTodosService {
         }
       }),
     );
-    this.read(agentId, () => session.readTodos(), true);
+    void this.read(agentId, () => session.readTodos(), true);
   }
 
   /**
@@ -117,7 +125,7 @@ export class AgentTodosService {
   reconcile(agentId: string): void {
     const session = this.getAgent(agentId)?.session;
     if (session && hasTodoMembers(session)) {
-      this.read(agentId, () => session.readTodos(), true);
+      void this.read(agentId, () => session.readTodos(), true);
       return;
     }
     const entry = this.entries.get(agentId);
@@ -125,25 +133,21 @@ export class AgentTodosService {
   }
 
   /**
-   * The current snapshot for any known agent, live or process-less. Never an error for an
-   * unreadable session file: that is an empty snapshot plus a `warn`.
+   * The current snapshot for any known agent, live or process-less; the first one waits for the
+   * session file's read. Never an error for an unreadable session file: that is an empty snapshot
+   * plus a `warn`.
    */
-  list(agentId: string): AgentTodosListResult {
+  async list(agentId: string): Promise<AgentTodosListResult> {
     const managed = this.getAgent(agentId);
     if (!managed) return { ok: false, error: "not_found" };
 
     const existing = this.entries.get(agentId);
     if (!existing?.loaded) {
-      const session = managed.session;
-      if (session && hasTodoMembers(session)) {
-        this.read(agentId, () => session.readTodos(), false);
-      } else {
-        const handle = managed.record.persistence as PersistenceHandle | undefined;
-        const client = this.resolveClient(managed.record.provider);
-        if (handle && client.readTodos) {
-          this.read(agentId, () => client.readTodos!(handle), false);
-        }
+      if (!existing?.pending) {
+        const source = this.sourceOf(managed);
+        if (source) void this.read(agentId, source, false);
       }
+      await this.settled(agentId);
     }
     return { ok: true, snapshot: this.snapshotOf(agentId) };
   }
@@ -164,7 +168,14 @@ export class AgentTodosService {
   private entry(agentId: string): Entry {
     let entry = this.entries.get(agentId);
     if (!entry) {
-      entry = { seq: 0, list: EMPTY, loaded: false, unsubscribes: [] };
+      entry = {
+        seq: 0,
+        list: EMPTY,
+        loaded: false,
+        generation: 0,
+        pending: undefined,
+        unsubscribes: [],
+      };
       this.entries.set(agentId, entry);
     }
     return entry;
@@ -177,14 +188,62 @@ export class AgentTodosService {
     entry.unsubscribes = [];
   }
 
+  /** Where `managed`'s list is read from: its live session, else its persistence handle; `undefined` with neither. */
+  private sourceOf(managed: ManagedAgent): (() => Promise<AgentTodoList>) | undefined {
+    const session = managed.session;
+    if (session && hasTodoMembers(session)) return () => session.readTodos();
+    const handle = managed.record.persistence as PersistenceHandle | undefined;
+    const client = this.resolveClient(managed.record.provider);
+    if (handle && client.readTodos) return () => client.readTodos!(handle);
+    return undefined;
+  }
+
+  /** Resolves when the agent's newest read, and any that replaced it meanwhile, has settled. */
+  private async settled(agentId: string): Promise<void> {
+    let waited: Promise<void> | undefined;
+    for (;;) {
+      const pending = this.entries.get(agentId)?.pending;
+      if (!pending || pending === waited) return;
+      waited = pending;
+      await pending;
+    }
+  }
+
   /**
-   * Run a provider read; a throw is logged (agent id + message, no task text) and changes nothing,
-   * leaving `loaded` as it was so the next `list` retries a transient failure.
+   * Start a provider read and publish its result, unless something newer happened meanwhile. A
+   * throw is logged (agent id + message, no task text) and changes nothing, leaving `loaded` as it
+   * was so the next `list` retries a transient failure. Never rejects.
    */
-  private read(agentId: string, source: () => AgentTodoList, broadcast: boolean): void {
+  private read(
+    agentId: string,
+    source: () => Promise<AgentTodoList>,
+    broadcast: boolean,
+  ): Promise<void> {
+    const entry = this.entry(agentId);
+    const generation = ++entry.generation;
+    const pending: Promise<void> = this.finishRead(
+      agentId,
+      entry,
+      generation,
+      source,
+      broadcast,
+    ).finally(() => {
+      if (entry.pending === pending) entry.pending = undefined;
+    });
+    entry.pending = pending;
+    return pending;
+  }
+
+  private async finishRead(
+    agentId: string,
+    entry: Entry,
+    generation: number,
+    source: () => Promise<AgentTodoList>,
+    broadcast: boolean,
+  ): Promise<void> {
     let list: AgentTodoList;
     try {
-      list = source();
+      list = await source();
     } catch (err) {
       this.logger?.warn(
         { agentId, err: err instanceof Error ? err.message : String(err) },
@@ -192,6 +251,7 @@ export class AgentTodosService {
       );
       return;
     }
+    if (entry.generation !== generation) return;
     this.publish(agentId, list, broadcast);
   }
 
@@ -202,6 +262,7 @@ export class AgentTodosService {
    */
   private publish(agentId: string, list: AgentTodoList, broadcast: boolean): void {
     const entry = this.entry(agentId);
+    entry.generation += 1;
     entry.loaded = true;
     if (isDeepStrictEqual(entry.list, list)) return;
     entry.list = list;

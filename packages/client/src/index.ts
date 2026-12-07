@@ -21,6 +21,9 @@ export * from "./daemon-client.js";
 // High-level PiStudioClient SDK facade + handles.
 export * from "./pistudio-client.js";
 
+// One daemon subscription per agent behind `timeline.subscribe` (snapshots, resubscription).
+export * from "./agent-stream.js";
+
 // Waiting for an agent's turn to end (pure settle decisions + the wait itself).
 export * from "./agent-wait.js";
 

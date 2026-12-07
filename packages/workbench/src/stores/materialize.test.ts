@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PiStudioClient, ResolveDefaultModelResponse } from "@av-pi-studio/client";
+import { EMPTY_WINDOW } from "../timeline/window.js";
 import { useSessionStore } from "./session-store.js";
 import { ensureMaterialized, resolveDefaultModel, discardIfEmpty } from "./materialize.js";
 
@@ -123,8 +124,8 @@ describe("ensureMaterialized", () => {
       title: "chat",
       status: "idle",
       cwd: "/work",
-      timeline: { rows: [] } as never,
-      userMessageCount: 0,
+      timeline: EMPTY_WINDOW,
+      hasHistory: false,
     });
     const { client, createAgentCalls } = fakeClient();
 
@@ -339,8 +340,8 @@ describe("discardIfEmpty", () => {
       title: "New chat",
       status: "idle",
       cwd: "/work",
-      timeline: { rows: [] } as never,
-      userMessageCount: 0,
+      timeline: EMPTY_WINDOW,
+      hasHistory: false,
     });
     const { client, deleteCalls } = fakeClient();
 
@@ -358,8 +359,26 @@ describe("discardIfEmpty", () => {
       title: "chat",
       status: "idle",
       cwd: "/work",
-      timeline: { rows: [{}] } as never,
-      userMessageCount: 0,
+      timeline: { ...EMPTY_WINDOW, rows: [{}] } as never,
+      hasHistory: false,
+    });
+    const { client, deleteCalls } = fakeClient();
+
+    await expect(discardIfEmpty(client, "s1")).resolves.toBe(false);
+
+    expect(deleteCalls).toHaveLength(0);
+    expect(useSessionStore.getState().sessions["s1"]).toBeDefined();
+  });
+
+  it("keeps a conversation whose history is not loaded here, and deletes nothing", async () => {
+    useSessionStore.getState().hydrate({
+      id: "s1",
+      agentId: "agent-1",
+      title: "chat",
+      status: "idle",
+      cwd: "/work",
+      timeline: EMPTY_WINDOW,
+      hasHistory: true,
     });
     const { client, deleteCalls } = fakeClient();
 
@@ -376,8 +395,8 @@ describe("discardIfEmpty", () => {
       title: "New chat",
       status: "idle",
       cwd: "/work",
-      timeline: { rows: [] } as never,
-      userMessageCount: 0,
+      timeline: EMPTY_WINDOW,
+      hasHistory: false,
     });
     const { client, deleteCalls } = fakeClient();
 

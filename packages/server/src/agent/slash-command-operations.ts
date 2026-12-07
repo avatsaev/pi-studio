@@ -10,6 +10,7 @@ import type {
   AgentModelDefinition,
   PersistenceHandle,
 } from "./provider-contract.js";
+import type { TimelineRow } from "./timeline-store.js";
 
 /**
  * Slash-command operations (sprint-037): Pi built-in commands that have a real Pi RPC equivalent
@@ -176,7 +177,7 @@ export class SlashCommandOperationsService {
     const customInstructions =
       typeof msg.customInstructions === "string" ? msg.customInstructions : undefined;
 
-    const timeline = timelineFor(this.deps, agentId);
+    const timeline = await timelineFor(this.deps, agentId);
 
     let openId: string | undefined;
     let terminalSeen = false;
@@ -303,8 +304,21 @@ export class SlashCommandOperationsService {
         if (record && !record.archivedAt && handleAfter != null && handleAfter !== handleBefore) {
           const client = this.deps.resolveClient(record.provider);
           const handle = record.persistence as PersistenceHandle | undefined;
-          const rows = handle ? (client.hydrateTimeline?.(handle) ?? []) : [];
-          this.deps.manager.timelines.reset(agentId, rows);
+          let rows: TimelineRow[] | undefined = [];
+          if (handle) {
+            try {
+              rows = (await client.hydrateTimeline?.(handle)) ?? [];
+            } catch (err) {
+              // The fork happened; only the rebuild failed. No store: the next read rebuilds it.
+              rows = undefined;
+              this.deps.logger?.warn(
+                { agentId, err: err instanceof Error ? err.message : String(err) },
+                "fork: reading the new session history failed",
+              );
+            }
+          }
+          if (rows) this.deps.manager.timelines.reset(agentId, rows);
+          else this.deps.manager.timelines.evict(agentId);
           this.deps.broadcast(getSessions(), {
             type: "agent_timeline_reset",
             agentId,

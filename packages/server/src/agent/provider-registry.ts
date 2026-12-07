@@ -7,6 +7,7 @@ import { resolvePiAgentDir, piHomeEnv } from "./pi-home.js";
 import { MockAgentClient } from "./providers/mock/mock-provider.js";
 import { PiAgentClient } from "./providers/pi/agent.js";
 import type { PiTransportFactory } from "./providers/pi/rpc-transport.js";
+import type { SessionFileReader } from "./providers/pi/session-file-reader.js";
 
 /** Re-exported for the existing import surface (`provider-registry.test.ts`'s path-parity tests,
  *  and any other in-tree consumer) — the implementation lives in `./pi-home.js` (moved, not
@@ -22,6 +23,8 @@ export interface ProviderClientDeps {
   /** Injected for tests. */
   transportFactory?: PiTransportFactory;
   binaryResolver?: (bin: string, env?: Record<string, string | undefined>) => boolean;
+  /** The daemon's reader of Pi's session files (one worker thread for every Pi client). */
+  sessionFiles?: SessionFileReader;
 }
 
 export type ProviderClientFactory = (deps?: ProviderClientDeps) => AgentClient;
@@ -33,6 +36,7 @@ export const PROVIDER_CLIENT_FACTORIES: Record<string, ProviderClientFactory> = 
       transportFactory: deps?.transportFactory,
       binaryResolver: deps?.binaryResolver,
       logger: deps?.logger,
+      sessionFiles: deps?.sessionFiles,
     }),
   mock: () => new MockAgentClient(),
 };
@@ -55,6 +59,7 @@ export function resolveProviderClient(
     transportFactory: deps?.transportFactory,
     binaryResolver: deps?.binaryResolver,
     logger: deps?.logger,
+    sessionFiles: deps?.sessionFiles,
   });
 }
 

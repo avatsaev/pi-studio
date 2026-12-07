@@ -9,12 +9,20 @@ import { create } from "zustand";
 import type { AgentStatus } from "@av-pi-studio/protocol";
 import { nextAgentStatus, type StatusSignal } from "../lib/agent-status.js";
 import {
-  EMPTY_TIMELINE,
-  applyStreamEvent as applyStreamEventToTimeline,
   addOptimisticUserMessage as addOptimisticUserMessageToTimeline,
   markUserMessageFailed as markUserMessageFailedInTimeline,
 } from "../timeline/reducer.js";
-import type { TimelineState } from "../timeline/reducer.js";
+import {
+  EMPTY_WINDOW,
+  applyLive,
+  fromSnapshot,
+  isPendingUserRow,
+  prependPage as prependPageToWindow,
+  type LiveMeta,
+  type OlderPage,
+  type TimelineWindow,
+  type WindowSnapshot,
+} from "../timeline/window.js";
 import type { AgentStreamEvent } from "@av-pi-studio/protocol";
 
 export interface SessionEntry {
@@ -23,9 +31,19 @@ export interface SessionEntry {
   title: string;
   status: AgentStatus | "idle";
   cwd: string;
-  timeline: TimelineState;
-  /** User-turn count, for the sidebar meta line (POC: `messages.filter(role==='user').length`). */
-  userMessageCount: number;
+  /**
+   * The newest part of the conversation this client holds (`timeline/window.ts`), not the whole of
+   * it: `loaded` is false until a snapshot arrives and `hasOlder` says whether more exists above.
+   * NEVER read it as "has this agent ever run": that is `hasHistory`.
+   */
+  timeline: TimelineWindow;
+  /**
+   * Whether the agent has a conversation: from the daemon's agent list (`hasHistory`), set locally
+   * when a prompt is accepted and when a message arrives. Unlike `timeline.rows` it does not wait
+   * for the history to load, so it decides "is this an empty draft" (title fallback, the sidebar's
+   * "empty" state, `discardIfEmpty`, the composer's live-session test).
+   */
+  hasHistory: boolean;
   /** Current model id, shown by the workspace status bar's model segment (sprint-042). Seeded
    * from the preselected default (`materialize.ts` `resolveDefaultModel`) or create-agent config
    * / a restored `list_agents` entry, updated live by an `agent_update({model})` broadcast, and
@@ -72,7 +90,22 @@ interface SessionStoreState {
    *  daemon's own title, producing two different labels across tabs. The daemon now always wins. */
   setTitleByAgentId(agentId: string, title: string): void;
   setCwd(sessionId: string, cwd: string): void;
-  applyStreamEvent(sessionId: string, event: AgentStreamEvent, timestamp?: string): void;
+  /** One live event of the session's agent, through the window's rules (`applyLive`). */
+  applyStreamEvent(sessionId: string, event: AgentStreamEvent, meta?: LiveMeta): void;
+  /**
+   * Replaces the session's window by the newest page a subscription answered. A pending optimistic
+   * user row survives unless the snapshot holds that message. A snapshot with rows also settles
+   * `hasHistory`.
+   */
+  applySnapshot(sessionId: string, snapshot: WindowSnapshot): void;
+  /**
+   * Adds the page before the session's window (requested with cursor `before`, the window's
+   * `seqStart` then). `"stale"`: the page does not continue the window as it is now (another
+   * timeline, a window replaced or moved meanwhile, no such session) and was dropped.
+   */
+  prependPage(sessionId: string, page: OlderPage, before: number): "applied" | "stale";
+  /** The agent accepted a prompt: from now on it has a conversation, loaded or not. */
+  markHasHistory(sessionId: string): void;
   addOptimisticUserMessage(
     sessionId: string,
     clientMessageId: string,
@@ -81,15 +114,6 @@ interface SessionStoreState {
     queued?: boolean,
   ): void;
   markUserMessageFailed(sessionId: string, clientMessageId: string): void;
-  /**
-   * Unconditionally replace a session's timeline wholesale — the fork-resync counterpart to
-   * `applyStreamEvent`'s incremental updates (sprint-072/task-001). Recomputes `userMessageCount`
-   * from the replacement rows and drops every optimistic row as a side effect of the full
-   * replace: an optimistic `UserRow` only ever exists client-side, so a fresh authoritative
-   * refetch can never reproduce one.
-   */
-  setTimeline(sessionId: string, timeline: TimelineState): void;
-  setTimelineByAgentId(agentId: string, timeline: TimelineState): void;
   activate(sessionId: string): void;
   remove(sessionId: string): void;
   /** Register a restored session (session restore on connect, §4.3 "Session restore"). */
@@ -116,8 +140,8 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
       title: "New chat",
       status: "idle",
       cwd,
-      timeline: EMPTY_TIMELINE,
-      userMessageCount: 0,
+      timeline: EMPTY_WINDOW,
+      hasHistory: false,
     };
     set((s) => ({
       sessions: { ...s.sessions, [id]: entry },
@@ -215,12 +239,43 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
     });
   },
 
-  applyStreamEvent(sessionId, event, timestamp) {
+  applyStreamEvent(sessionId, event, meta) {
     set((s) => {
       const entry = s.sessions[sessionId];
       if (!entry) return s;
-      const timeline = applyStreamEventToTimeline(entry.timeline, event, timestamp);
-      return { sessions: { ...s.sessions, [sessionId]: { ...entry, timeline } } };
+      const timeline = applyLive(entry.timeline, event, meta);
+      if (timeline === entry.timeline) return s; // an event the window already holds
+      const hasHistory = entry.hasHistory || event.kind === "user_message";
+      return { sessions: { ...s.sessions, [sessionId]: { ...entry, timeline, hasHistory } } };
+    });
+  },
+
+  applySnapshot(sessionId, snapshot) {
+    set((s) => {
+      const entry = s.sessions[sessionId];
+      if (!entry) return s;
+      const timeline = fromSnapshot(snapshot, entry.timeline.rows.filter(isPendingUserRow));
+      const hasHistory = entry.hasHistory || snapshot.items.length > 0;
+      return { sessions: { ...s.sessions, [sessionId]: { ...entry, timeline, hasHistory } } };
+    });
+  },
+
+  prependPage(sessionId, page, before) {
+    const entry = get().sessions[sessionId];
+    if (!entry) return "stale";
+    const result = prependPageToWindow(entry.timeline, page, before);
+    if (result.stale) return "stale";
+    set((s) => ({
+      sessions: { ...s.sessions, [sessionId]: { ...entry, timeline: result.window } },
+    }));
+    return "applied";
+  },
+
+  markHasHistory(sessionId) {
+    set((s) => {
+      const entry = s.sessions[sessionId];
+      if (!entry || entry.hasHistory) return s;
+      return { sessions: { ...s.sessions, [sessionId]: { ...entry, hasHistory: true } } };
     });
   },
 
@@ -241,12 +296,7 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
         queued,
         new Date().toISOString(),
       );
-      return {
-        sessions: {
-          ...s.sessions,
-          [sessionId]: { ...entry, timeline, userMessageCount: entry.userMessageCount + 1 },
-        },
-      };
+      return { sessions: { ...s.sessions, [sessionId]: { ...entry, timeline } } };
     });
   },
 
@@ -257,20 +307,6 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
       const timeline = markUserMessageFailedInTimeline(entry.timeline, clientMessageId);
       return { sessions: { ...s.sessions, [sessionId]: { ...entry, timeline } } };
     });
-  },
-
-  setTimeline(sessionId, timeline) {
-    set((s) => {
-      const entry = s.sessions[sessionId];
-      if (!entry) return s;
-      const userMessageCount = timeline.rows.filter((r) => r.kind === "user").length;
-      return { sessions: { ...s.sessions, [sessionId]: { ...entry, timeline, userMessageCount } } };
-    });
-  },
-
-  setTimelineByAgentId(agentId, timeline) {
-    const entry = get().findByAgentId(agentId);
-    if (entry) get().setTimeline(entry.id, timeline);
   },
 
   activate(sessionId) {

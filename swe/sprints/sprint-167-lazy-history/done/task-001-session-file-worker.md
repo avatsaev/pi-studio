@@ -1,7 +1,7 @@
 # Task 001 — Pi's session file is read in a worker thread
 
 - **Sprint:** sprints/sprint-167-lazy-history
-- **Status:** backlog
+- **Status:** done
 - **Type:** refactor
 - **Area:** packages/server (Pi provider, agent service, todos), scripts (binary build)
 - **Priority:** P1

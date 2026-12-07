@@ -13,12 +13,14 @@ import type { AgentStreamEvent } from "@av-pi-studio/protocol";
  *   #stream reasoning   a `reasoning` block, then the usual echo and `turn_completed`
  *   #stream fail        `turn_failed` instead of `turn_completed` (agent status becomes `error`)
  *   #stream error       an `error` event, then `turn_failed`
+ *   #stream long        a long history in one turn: 600 rounds of an assistant message of varying
+ *                       length and a shell tool call (1200 timeline items), then `turn_completed`
  *   #stream help        this list
  *
  * A bare `#stream` shows help.
  */
 
-export const STREAM_SCRIPT_RECIPES = ["reasoning", "fail", "error", "help"] as const;
+export const STREAM_SCRIPT_RECIPES = ["reasoning", "fail", "error", "long", "help"] as const;
 
 export type StreamScriptRecipe = (typeof STREAM_SCRIPT_RECIPES)[number];
 
@@ -28,6 +30,7 @@ const HELP_TEXT = `#stream script recipes:
   #stream reasoning   a reasoning block, then the echo and turn_completed
   #stream fail        turn_failed instead of turn_completed (agent status becomes error)
   #stream error       an error event, then turn_failed
+  #stream long        600 rounds of an assistant message and a shell tool call (1200 items), then turn_completed
   #stream help        this list`;
 
 export function getStreamScriptHelpText(): string {
@@ -42,6 +45,35 @@ export function parseStreamScript(prompt: string): StreamScriptRecipe | null {
 
   const rest = trimmed.slice("#stream".length).trim();
   return RECIPE_SET.has(rest) ? (rest as StreamScriptRecipe) : "help";
+}
+
+/** Rounds of `#stream long`: an assistant message and a tool call each, so twice as many items. */
+export const LONG_HISTORY_ROUNDS = 600;
+
+/** One round of `#stream long`: prose of 1–9 sentences (rows of varying height, as a real
+ *  conversation's are) and a completed shell call. */
+function longHistoryRound(round: number, messageId: string): AgentStreamEvent[] {
+  const sentences = 1 + ((round * 7) % 9);
+  const text = Array.from(
+    { length: sentences },
+    (_, i) => `Round ${round}, sentence ${i + 1}: the quick brown fox jumps over the lazy dog.`,
+  ).join(" ");
+  const callId = `${messageId}-call-${round}`;
+  return [
+    { kind: "assistant_message", messageId: `${messageId}-${round}`, text, final: true },
+    {
+      kind: "tool_call",
+      callId,
+      tool: { kind: "shell", command: `echo round ${round}` },
+      status: "running",
+    },
+    {
+      kind: "tool_call",
+      callId,
+      tool: { kind: "shell", output: `round ${round}\n` },
+      status: "completed",
+    },
+  ];
 }
 
 /** The events a non-`help` recipe emits after `turn_started`, in emission order. Every recipe ends
@@ -65,6 +97,13 @@ export function streamScriptEvents(
       return [
         { kind: "error", message: "mock stream error" },
         { kind: "turn_failed", turnId, error: "mock stream error" },
+      ];
+    case "long":
+      return [
+        ...Array.from({ length: LONG_HISTORY_ROUNDS }, (_, round) =>
+          longHistoryRound(round, messageId),
+        ).flat(),
+        { kind: "turn_completed", turnId },
       ];
   }
 }

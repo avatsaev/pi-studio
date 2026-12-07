@@ -5,6 +5,7 @@ import {
   collectConfirmedUserRows,
   correlateForkTarget,
   isConfirmedUserRow,
+  messagesOfWindow,
 } from "./fork-correlation.js";
 
 function userRow(overrides: Partial<TimelineRow> & { id: string; text: string }): TimelineRow {
@@ -91,5 +92,39 @@ describe("correlateForkTarget", () => {
     expect(correlateForkTarget(["fix the bug"], 0, messages)).toEqual({
       outcome: "fallback-to-picker",
     });
+  });
+});
+
+describe("messagesOfWindow", () => {
+  const branch = [
+    { entryId: "e1", text: "one" },
+    { entryId: "e2", text: "two" },
+    { entryId: "e3", text: "three" },
+    { entryId: "e4", text: "four" },
+  ];
+
+  it("keeps the whole branch for a window that starts the conversation", () => {
+    expect(messagesOfWindow(branch, 4, false)).toBe(branch);
+  });
+
+  it("keeps the newest messages, as many as the window's user rows, for one with older rows above", () => {
+    const part = messagesOfWindow(branch, 2, true);
+    expect(part.map((m) => m.entryId)).toEqual(["e3", "e4"]);
+    // The second user row of the window is the fourth message of the branch.
+    expect(correlateForkTarget(["three", "four"], 1, part)).toEqual({
+      outcome: "matched",
+      target: branch[3],
+    });
+  });
+
+  it("falls back to the picker when the window and the branch disagree", () => {
+    const part = messagesOfWindow(branch, 2, true);
+    expect(correlateForkTarget(["two", "three"], 0, part)).toEqual({
+      outcome: "fallback-to-picker",
+    });
+  });
+
+  it("does not take a negative start when the window claims more rows than the branch has", () => {
+    expect(messagesOfWindow(branch, 9, true)).toEqual(branch);
   });
 });

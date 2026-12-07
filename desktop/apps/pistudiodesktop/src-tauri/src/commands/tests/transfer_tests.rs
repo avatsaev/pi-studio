@@ -227,13 +227,10 @@ fn an_upload_of_a_picked_file_and_a_save_into_a_claimed_save_complete_with_the_r
     let events = f.progress("sv-1");
     assert!(events.iter().any(|event| event["state"] == "running"), "{events:?}");
 
-    // One session, as the spec's table says: a browser client of the desktop platform that takes no agent stream.
+    // One session, as the spec's table says: a browser client of the desktop platform that subscribes to no agent stream.
     let hellos = f.daemon.hellos();
     assert_eq!(hellos.len(), 1, "one connection served both");
-    assert_eq!(
-        (hellos[0]["clientType"].as_str(), hellos[0]["platform"].as_str(), hellos[0]["agentStreams"].as_str()),
-        (Some("browser"), Some("desktop"), Some("none"))
-    );
+    assert_eq!((hellos[0]["clientType"].as_str(), hellos[0]["platform"].as_str()), (Some("browser"), Some("desktop")));
     assert_eq!(hellos[0]["appVersion"], "pistudiodesktop/9.9.9");
 }
 

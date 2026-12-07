@@ -30,7 +30,9 @@ CLI plus daemon, relay, Pi and `skills`), the `bun` script and Pi's runtime asse
 `binary-main.ts` dispatches on the first argument (`binary-dispatch.ts` decides): `__daemon <json>`,
 `__relay <json>`, `__pi …`, `__skills …`, `__update-helper <json>` (the server's `runBinaryHelperMain`,
 then `process.exit`), else the normal CLI (`run`). The sub-command names and JSON are the server's runtime
-seam (`SUBCOMMAND`, `DaemonOpts`, `RelayOpts`). `node-pty` is `--external` (never loaded under Bun).
+seam (`SUBCOMMAND`, `DaemonOpts`, `RelayOpts`). `node-pty` is `--external` (never loaded under Bun). The server's
+session-file worker (`session-file-worker.js`) and Pi's two worker files are extra entries; the build pins `--root` to
+the repository and defines `PI_STUDIO_SESSION_WORKER` as the worker's path inside the executable.
 `--version <x.y.z>` (the executable reports that version: the build rewrites the three packages'
 compiled `dist/version.generated.js` for the compile and puts them back) and `--out-dir <dir>` exist
 for `scripts/binary-update-check/`, never for a release. Darwin builds are ad-hoc signed with
@@ -75,6 +77,7 @@ src/
 
   agent-commands.ts      Agent command group (run/ls/attach/send/stop/wait/logs/…).
   agent-commands.test.ts
+  agent-commands-e2e.test.ts  run/send/wait/attach against a real dev daemon (stream subscription, failure reason).
 
   daemon-commands.ts     Daemon command group (start/stop/status/set-password/pair/rotate-key).
   daemon-commands.test.ts
@@ -142,7 +145,7 @@ Default action (no subcommand):
 | -------------------------------------------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | `run --provider pi/<model> "prompt" [--no-wait] [--timeout <s>]` | `create_agent_request` | Create an agent and run first turn; print the id, wait for the turn (see below)                  |
 | `ls`                                         | `list_agents_request`               | List all agents                                                                                          |
-| `attach <agentId> [--until-idle]`            | subscribe `agent_stream`            | Stream live events from an agent; `--until-idle` exits 1 on `turn_failed`                                |
+| `attach <agentId> [--until-idle]`            | `agent_stream_subscribe_request`    | Stream live events from an agent; `--until-idle` exits 1 on `turn_failed`; unknown/archived agent exits 1 |
 | `send <agentId> "prompt" [--no-wait] [--timeout <s>]` | `send_agent_prompt`        | Send a follow-up prompt; print the id, wait for the turn (see below)                                     |
 | `stop <agentId>`                             | `interrupt_agent`                   | Interrupt the current turn                                                                               |
 | `steer <agentId> "message"`                  | `steer_agent_request`               | Steer a running turn (after current tool calls)                                                          |
@@ -182,6 +185,14 @@ top-level `attach` alias) skip them at the subscription site in `agent-commands.
 never persisted). Rendering streamed tool output in the CLI is not implemented; the live tail is a
 web-client affordance.
 
+**`attach` subscribes (sprint-166).** The daemon sends an agent's `agent_stream` frames only to the
+sessions subscribed to it, so `attachAgent` calls `AgentStreamHub.of(client).subscribe(agentId, …)`
+(the SDK's `timeline.subscribe` over a `DaemonClient`; `limit` 0: live rows only, no history) and
+unsubscribes when the turn ends (`--until-idle`) or the signal aborts. A refused subscription
+(`not_found`: unknown or archived agent; `too_many_subscriptions`) rejects `ready`: one
+`error: agent <id> not found` line on stderr and exit 1. No production code in `packages/cli/src`
+reads an `agent_stream` frame from `onSessionMessage`.
+
 `session` through `last-message` (sprint-037) are CLI equivalents of Pi built-in slash commands
 that have a real Pi RPC equivalent (`/session`, `/compact`, `/new`, `/resume`, `/fork`, `/clone`,
 `/name`, `/export`, `/model`, `/copy`). Built-ins with no RPC equivalent (`/settings`, `/hotkeys`,
@@ -216,8 +227,11 @@ working (the wait is the default; owner's choice, M4 contract point 5). Behaviou
 
 - **Plain output.** `run` and `send` print the agent id at once (stdout), then wait. `wait` prints
   the status (`idle`) on success. Failures print one line on stderr (`error: <reason>`).
-- **Exit code.** 0 when the agent settles `idle`; 1 when it settles `error` (reason = the last
-  `turn_failed` row seen on this connection, installed before the request; without one,
+- **Exit code.** 0 when the agent settles `idle`; 1 when it settles `error` (reason = the newest
+  `turn_failed` row of the agent's timeline, read with `fetch_agent_timeline_request`
+  (`direction: "before"`, `limit: 20`) once the agent settled in `error`, looking back no further
+  than the turn's own `turn_started`/`user_message` row — not from frames seen on the connection,
+  which a failure before the command subscribed never delivers; without one,
   `agent <id> ended with status error`), is `closed` (archived/deleted, or not in the listing —
   an unknown id), the wait times out, Ctrl-C ends it, or the connection drops.
 - **`--json`.** Exactly one compact line (`renderJsonLine`), at the end, nothing before it:
@@ -234,7 +248,9 @@ working (the wait is the default; owner's choice, M4 contract point 5). Behaviou
   is the test seam.
 - `attach --until-idle` exits 1 when the turn ended in `turn_failed` (0 for completed or canceled).
 
-The answer text is not printed (out of scope): use `agent logs` or `attach`.
+The answer text is not printed (out of scope): use `agent logs` or `attach`. `run`, `send` and
+`wait` subscribe to nothing: they follow `agent_update` (the SDK's `waitForAgentIdle`) and read the
+timeline once, on a failure.
 
 **Slow requests use the SDK's named timeouts** (imported from `@av-pi-studio/client`, never a local
 number; the raw `client.request(type, params, timeoutMs)` third argument): `SESSION_START_TIMEOUT_MS`
@@ -739,7 +755,8 @@ The app reads the last non-empty line of standard output as JSON **whatever the 
 npx vitest run packages/cli
 ```
 
-Tests cover: command parsing, provider-spec parsing, stream-event formatting, daemon-control
+Tests cover: command parsing, provider-spec parsing, stream-event formatting, `agent-commands-e2e.test.ts`
+(the agent commands against `startDevDaemon`), daemon-control
 state machine, output rendering, pairing URL construction, and the `auth` group's
 `auth-runtime.test.ts` (path resolution, lazy `ModelRuntime` construction), `auth-interaction.test.ts`
 (prompt/notify rendering, select delegation, notify/prompt serialization ordering, abort paths),

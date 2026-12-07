@@ -33,14 +33,15 @@ function sidebarState(session: SessionEntry, hasPendingQuestion: boolean): Sideb
   // before "running" so a running session with a pending question reads as needs-input, not busy.
   if (hasPendingQuestion) return "needsInput";
   if (session.status === "running") return "running";
-  if (session.userMessageCount === 0 && session.timeline.rows.length === 0) return "empty";
+  if (!session.hasHistory) return "empty";
   // `initializing` and `closed` fold into idle — a permanently green "finished" dot on every
   // closed session is decoration, not status (same call sprint-061/task-004 made for tab dots).
   return "idle";
 }
 
 /** Last `kind === "error"` timeline row's text, single-line, trimmed, capped — or null if the
- * session has no error row (possible after a reload hydrates status without history). */
+ * session has no error row in its window (possible after a reload hydrates status without history:
+ * the window is not loaded until the chat tab opens). */
 function lastErrorReason(session: SessionEntry): string | null {
   const { rows } = session.timeline;
   for (let i = rows.length - 1; i >= 0; i--) {

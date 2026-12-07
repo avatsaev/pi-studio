@@ -16,7 +16,14 @@ const listOf = (...tasks: AgentTodo[]): AgentTodoList => ({ tasks, truncated: fa
 function fakeSession(opts: { members?: boolean } = {}) {
   const todoSubs = new Set<(list: AgentTodoList) => void>();
   const streamSubs = new Set<(event: AgentStreamEvent) => void>();
-  const state = { current: listOf(), reads: 0, failWith: undefined as Error | undefined };
+  const state = {
+    current: listOf(),
+    reads: 0,
+    failWith: undefined as Error | undefined,
+    /** With `manual`, a read stays pending until its resolver in `gates` is called. */
+    manual: false,
+    gates: [] as ((list: AgentTodoList) => void)[],
+  };
   const base = {
     subscribe(cb: (event: AgentStreamEvent) => void) {
       streamSubs.add(cb);
@@ -28,10 +35,15 @@ function fakeSession(opts: { members?: boolean } = {}) {
       todoSubs.add(cb);
       return () => todoSubs.delete(cb);
     },
-    readTodos(): AgentTodoList {
+    readTodos(): Promise<AgentTodoList> {
       state.reads += 1;
-      if (state.failWith) throw state.failWith;
-      return state.current;
+      if (state.failWith) return Promise.reject(state.failWith);
+      if (state.manual) {
+        return new Promise((resolve) => {
+          state.gates.push(resolve);
+        });
+      }
+      return Promise.resolve(state.current);
     },
   };
   return {
@@ -53,7 +65,9 @@ function fakeSession(opts: { members?: boolean } = {}) {
 function setup(agents: Record<string, { session?: AgentSession; handle?: object }> = {}) {
   const broadcast = vi.fn();
   const logger = { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() };
-  const readFromHandle = vi.fn<(handle: unknown) => AgentTodoList>(() => listOf());
+  const readFromHandle = vi.fn<(handle: unknown) => Promise<AgentTodoList>>(() =>
+    Promise.resolve(listOf()),
+  );
   const createSession = vi.fn();
   const client = {
     provider: "pi",
@@ -84,11 +98,15 @@ const sent = (broadcast: Mock) =>
 
 const turnDone = { kind: "turn_completed" } as AgentStreamEvent;
 
+/** Lets every pending read (and what follows it) settle. */
+const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
 describe("AgentTodosService", () => {
-  it("broadcasts an onTodos emission with seq + 1, and nothing for an identical one", () => {
+  it("broadcasts an onTodos emission with seq + 1, and nothing for an identical one", async () => {
     const f = fakeSession();
     const { service, broadcast } = setup({ a1: { session: f.session } });
     service.attach("a1", f.session);
+    await settle();
     expect(broadcast).not.toHaveBeenCalled(); // a fresh agent with no todos says nothing
 
     f.emit(listOf(todo(1)));
@@ -104,10 +122,11 @@ describe("AgentTodosService", () => {
     });
   });
 
-  it("carries truncated only when tasks were dropped", () => {
+  it("carries truncated only when tasks were dropped", async () => {
     const f = fakeSession();
     const { service, broadcast } = setup({ a1: { session: f.session } });
     service.attach("a1", f.session);
+    await settle();
     f.emit({ tasks: [todo(1)], truncated: true });
     f.emit({ tasks: [todo(1)], truncated: false });
     const [first, second] = sent(broadcast).map((m) => m.snapshot as Record<string, unknown>);
@@ -115,10 +134,11 @@ describe("AgentTodosService", () => {
     expect(second).not.toHaveProperty("truncated");
   });
 
-  it("reconciles on turn terminals and a completed compaction, and on nothing else", () => {
+  it("reconciles on turn terminals and a completed compaction, and on nothing else", async () => {
     const f = fakeSession();
     const { service, broadcast } = setup({ a1: { session: f.session } });
     service.attach("a1", f.session);
+    await settle();
     const seedReads = f.state.reads;
 
     f.stream({ kind: "turn_started" } as AgentStreamEvent);
@@ -135,33 +155,79 @@ describe("AgentTodosService", () => {
       f.stream(event);
     }
     expect(f.state.reads).toBe(seedReads + 4);
+    await settle();
     expect(broadcast).not.toHaveBeenCalled(); // state never changed: no spurious broadcast
   });
 
-  it("catches a write live events missed: a settled turn publishes the file's list", () => {
+  it("catches a write live events missed: a settled turn publishes the file's list", async () => {
     const f = fakeSession();
     const { service, broadcast } = setup({ a1: { session: f.session } });
     service.attach("a1", f.session);
+    await settle();
     f.state.current = listOf(todo(1), todo(2));
     f.stream(turnDone);
+    await settle();
     expect(sent(broadcast)).toHaveLength(1);
     expect(sent(broadcast)[0]!.snapshot).toMatchObject({ seq: 1, tasks: [{ id: 1 }, { id: 2 }] });
   });
 
-  it("seeds from the session file on attach", () => {
+  it("seeds from the session file on attach", async () => {
     const f = fakeSession();
     f.state.current = listOf(todo(4, "completed"));
     const { service, broadcast } = setup({ a1: { session: f.session } });
     service.attach("a1", f.session);
+    await settle();
     expect(sent(broadcast)[0]!.snapshot).toMatchObject({ seq: 1, tasks: [{ id: 4 }] });
   });
 
-  it("re-attach drops the old session's subscriptions and ignores its emissions", () => {
+  it("drops a read that finishes after a newer live list", async () => {
+    const f = fakeSession();
+    f.state.manual = true;
+    const { service, broadcast } = setup({ a1: { session: f.session } });
+    service.attach("a1", f.session); // the seed read is pending, holding the old file's list
+    f.emit(listOf(todo(1, "in_progress")));
+    f.state.gates[0]!(listOf(todo(1))); // the file read finishes after the live list
+    await settle();
+    expect(sent(broadcast)).toHaveLength(1);
+    expect(await service.list("a1")).toMatchObject({
+      snapshot: { seq: 1, tasks: [{ id: 1, status: "in_progress" }] },
+    });
+  });
+
+  it("drops a read that a newer read overtook, whatever order they finish in", async () => {
+    const f = fakeSession();
+    f.state.manual = true;
+    const { service, broadcast } = setup({ a1: { session: f.session } });
+    service.attach("a1", f.session);
+    f.stream(turnDone); // a second read starts while the first is pending
+    f.state.gates[1]!(listOf(todo(1), todo(2))); // the newer finishes first
+    f.state.gates[0]!(listOf(todo(1))); // the older one must not overwrite it
+    await settle();
+    expect(sent(broadcast)).toHaveLength(1);
+    expect(sent(broadcast)[0]!.snapshot).toMatchObject({ tasks: [{ id: 1 }, { id: 2 }] });
+  });
+
+  it("list waits for the first load instead of answering empty", async () => {
+    const f = fakeSession();
+    f.state.manual = true;
+    const { service } = setup({ a1: { session: f.session } });
+    const answer = service.list("a1");
+    let answered = false;
+    void answer.then(() => (answered = true));
+    await settle();
+    expect(answered).toBe(false);
+    f.state.gates[0]!(listOf(todo(5)));
+    expect(await answer).toMatchObject({ ok: true, snapshot: { seq: 1, tasks: [{ id: 5 }] } });
+  });
+
+  it("re-attach drops the old session's subscriptions and ignores its emissions", async () => {
     const oldS = fakeSession();
     const newS = fakeSession();
     const { service, broadcast } = setup({ a1: { session: newS.session } });
     service.attach("a1", oldS.session);
+    await settle();
     service.attach("a1", newS.session);
+    await settle();
     expect(oldS.todoSubscribers()).toBe(0);
     expect(oldS.streamSubscribers()).toBe(0);
 
@@ -173,23 +239,26 @@ describe("AgentTodosService", () => {
     expect(sent(broadcast)).toHaveLength(1);
   });
 
-  it("re-attach with an equal seed does not flicker the panel", () => {
+  it("re-attach with an equal seed does not flicker the panel", async () => {
     const first = fakeSession();
     first.state.current = listOf(todo(1));
     const second = fakeSession();
     second.state.current = listOf(todo(1));
     const { service, broadcast } = setup({ a1: { session: second.session } });
     service.attach("a1", first.session);
+    await settle();
     service.attach("a1", second.session);
+    await settle();
     expect(sent(broadcast)).toHaveLength(1);
   });
 
-  it("a session without the optional members gets no subscription and lists empty", () => {
+  it("a session without the optional members gets no subscription and lists empty", async () => {
     const f = fakeSession({ members: false });
     const { service, broadcast } = setup({ a1: { session: f.session } });
     service.attach("a1", f.session);
+    await settle();
     expect(f.streamSubscribers()).toBe(0);
-    expect(service.list("a1")).toEqual({
+    expect(await service.list("a1")).toEqual({
       ok: true,
       snapshot: { agentId: "a1", seq: 0, tasks: [] },
     });
@@ -197,18 +266,18 @@ describe("AgentTodosService", () => {
   });
 
   describe("list", () => {
-    it("is not_found for an unknown agent", () => {
+    it("is not_found for an unknown agent", async () => {
       const { service } = setup();
-      expect(service.list("nope")).toEqual({ ok: false, error: "not_found" });
+      expect(await service.list("nope")).toEqual({ ok: false, error: "not_found" });
     });
 
-    it("reads a process-less record once through the client, then serves the cache; never spawns", () => {
+    it("reads a process-less record once through the client, then serves the cache; never spawns", async () => {
       const { service, readFromHandle, createSession, broadcast } = setup({
         a1: { handle: { provider: "pi", nativeHandle: "/f.jsonl" } },
       });
-      readFromHandle.mockReturnValue(listOf(todo(1), todo(2, "completed")));
-      const first = service.list("a1");
-      const second = service.list("a1");
+      readFromHandle.mockResolvedValue(listOf(todo(1), todo(2, "completed")));
+      const first = await service.list("a1");
+      const second = await service.list("a1");
       expect(readFromHandle).toHaveBeenCalledTimes(1);
       expect(readFromHandle).toHaveBeenCalledWith({ provider: "pi", nativeHandle: "/f.jsonl" });
       expect(createSession).not.toHaveBeenCalled();
@@ -220,36 +289,36 @@ describe("AgentTodosService", () => {
       });
     });
 
-    it("answers empty for a process-less record without a handle or without client support", () => {
+    it("answers empty for a process-less record without a handle or without client support", async () => {
       const { service, readFromHandle } = setup({ a1: {} });
-      expect(service.list("a1")).toEqual({
+      expect(await service.list("a1")).toEqual({
         ok: true,
         snapshot: { agentId: "a1", seq: 0, tasks: [] },
       });
       expect(readFromHandle).not.toHaveBeenCalled();
     });
 
-    it("loads a live agent's list without broadcasting, and a later change continues the seq", () => {
+    it("loads a live agent's list without broadcasting, and a later change continues the seq", async () => {
       const f = fakeSession();
       f.state.current = listOf(todo(1));
       const { service, broadcast } = setup({ a1: { session: f.session } });
       // Listed before attach ever ran (e.g. attach raced the first list).
-      const listed = service.list("a1");
+      const listed = await service.list("a1");
       expect(listed).toMatchObject({ ok: true, snapshot: { seq: 1 } });
       expect(broadcast).not.toHaveBeenCalled();
 
       service.attach("a1", f.session); // equal to what was listed: still silent
+
+      await settle();
       expect(broadcast).not.toHaveBeenCalled();
       f.emit(listOf(todo(1, "completed")));
       expect(sent(broadcast)[0]!.snapshot).toMatchObject({ seq: 2 });
     });
 
-    it("warns with the agent id only and answers an empty snapshot when a read throws", () => {
+    it("warns with the agent id only and answers an empty snapshot when a read throws", async () => {
       const { service, readFromHandle, logger } = setup({ a1: { handle: { provider: "pi" } } });
-      readFromHandle.mockImplementation(() => {
-        throw new Error("ENOENT: no such file");
-      });
-      expect(service.list("a1")).toEqual({
+      readFromHandle.mockRejectedValue(new Error("ENOENT: no such file"));
+      expect(await service.list("a1")).toEqual({
         ok: true,
         snapshot: { agentId: "a1", seq: 0, tasks: [] },
       });
@@ -258,43 +327,47 @@ describe("AgentTodosService", () => {
       expect(fields).toMatchObject({ agentId: "a1", err: "ENOENT: no such file" });
 
       // A transient failure is retried by the next list, not remembered.
-      readFromHandle.mockReturnValue(listOf(todo(1)));
-      expect(service.list("a1")).toMatchObject({ snapshot: { tasks: [{ id: 1 }] } });
+      readFromHandle.mockResolvedValue(listOf(todo(1)));
+      expect(await service.list("a1")).toMatchObject({ snapshot: { tasks: [{ id: 1 }] } });
     });
 
-    it("a throwing reconcile read keeps the last list and logs no task text", () => {
+    it("a throwing reconcile read keeps the last list and logs no task text", async () => {
       const f = fakeSession();
       const { service, broadcast, logger } = setup({ a1: { session: f.session } });
       service.attach("a1", f.session);
+      await settle();
       f.emit(listOf({ ...todo(1), subject: "SECRET subject" }));
       f.state.failWith = new Error("boom");
       f.stream(turnDone);
+      await settle();
       expect(sent(broadcast)).toHaveLength(1);
+      expect(logger.warn).toHaveBeenCalledTimes(1);
       expect(JSON.stringify(logger.warn.mock.calls)).not.toContain("SECRET");
-      expect(service.list("a1")).toMatchObject({
+      expect(await service.list("a1")).toMatchObject({
         snapshot: { tasks: [{ subject: "SECRET subject" }] },
       });
     });
   });
 
   describe("reconcile without a live session", () => {
-    it("drops the cache so the next list re-reads the file", () => {
+    it("drops the cache so the next list re-reads the file", async () => {
       const { service, readFromHandle } = setup({ a1: { handle: { provider: "pi" } } });
-      readFromHandle.mockReturnValueOnce(listOf(todo(1)));
-      service.list("a1");
-      readFromHandle.mockReturnValueOnce(listOf(todo(1), todo(2)));
+      readFromHandle.mockResolvedValueOnce(listOf(todo(1)));
+      await service.list("a1");
+      readFromHandle.mockResolvedValueOnce(listOf(todo(1), todo(2)));
       service.reconcile("a1");
-      const after = service.list("a1");
+      const after = await service.list("a1");
       expect(readFromHandle).toHaveBeenCalledTimes(2);
       expect(after).toMatchObject({ snapshot: { seq: 2, tasks: [{ id: 1 }, { id: 2 }] } });
     });
   });
 
   describe("sweep", () => {
-    it("broadcasts an empty snapshot with seq + 1, and a later attach continues upward", () => {
+    it("broadcasts an empty snapshot with seq + 1, and a later attach continues upward", async () => {
       const f = fakeSession();
       const { service, broadcast } = setup({ a1: { session: f.session } });
       service.attach("a1", f.session);
+      await settle();
       f.emit(listOf(todo(1)));
       f.emit(listOf(todo(1), todo(2)));
 
@@ -308,13 +381,15 @@ describe("AgentTodosService", () => {
       const revived = fakeSession();
       revived.state.current = listOf(todo(1));
       service.attach("a1", revived.session);
+      await settle();
       expect(sent(broadcast).at(-1)!.snapshot).toMatchObject({ seq: 4, tasks: [{ id: 1 }] });
     });
 
-    it("broadcasts nothing when there was no list", () => {
+    it("broadcasts nothing when there was no list", async () => {
       const f = fakeSession();
       const { service, broadcast } = setup({ a1: { session: f.session } });
       service.attach("a1", f.session);
+      await settle();
       service.sweep("a1");
       service.sweep("never-seen");
       expect(broadcast).not.toHaveBeenCalled();

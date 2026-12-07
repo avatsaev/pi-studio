@@ -1,13 +1,15 @@
 // Pure parts of build-binary.mjs. Run with `node --test scripts/build-binary.test.mjs` (the root
 // vitest run only discovers `packages/*`).
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   BUN_SCRIPT,
+  SESSION_FILE_WORKER,
   TARGETS,
   codesignArgs,
   folderName,
@@ -24,6 +26,12 @@ test("the four release targets map to Bun targets", () => {
     "darwin-arm64": "bun-darwin-arm64",
     "darwin-x64": "bun-darwin-x64",
   });
+});
+
+test("the session file worker entry is the compiled form of the server's worker source", () => {
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  const source = SESSION_FILE_WORKER.replace("/dist/", "/src/").replace(/\.js$/, ".ts");
+  assert.ok(existsSync(join(root, source)), `${source} is missing`);
 });
 
 test("the ad-hoc signature is forced: Bun already signs some darwin builds", () => {

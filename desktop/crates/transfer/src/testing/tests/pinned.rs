@@ -79,11 +79,7 @@ async fn the_status_matches_its_fixture_and_lists_the_features_the_engine_needs(
     let mut client = Client::open(&daemon.url(), None).await.unwrap();
     client.send(outbound::hello("client-1", "0.2.0-test")).await;
     let status = fixture("status.server_info");
-    assert_matches(
-        &client.raw_text().await,
-        &status,
-        &["/payload/features/fileDownloadRanges", "/payload/features/fileTransferAck", "/payload/features/agentStreamsMode"],
-    );
+    assert_matches(&client.raw_text().await, &status, &["/payload/features/fileDownloadRanges", "/payload/features/fileTransferAck"]);
 }
 
 #[tokio::test]
@@ -94,7 +90,7 @@ async fn the_hello_the_stand_in_accepts_is_the_fixtures() {
     client.send(fixture("hello")["frame"].to_string()).await;
     client.raw_text().await;
     let mut engine = Client::open(&daemon.url(), None).await.unwrap();
-    engine.send(fixture("hello.agentStreams")["frame"].to_string()).await;
+    engine.send(fixture("hello.platform")["frame"].to_string()).await;
     engine.raw_text().await;
     assert_eq!(daemon.hellos().len(), 2);
 }

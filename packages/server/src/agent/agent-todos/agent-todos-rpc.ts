@@ -15,9 +15,9 @@ export function registerAgentTodosHandlers(
   registry: HandlerRegistry,
   deps: { service: AgentTodosService },
 ): void {
-  registry.register("agent_todos_list_request", (ctx) => {
+  registry.register("agent_todos_list_request", async (ctx) => {
     const agentId = typeof ctx.message.agentId === "string" ? ctx.message.agentId : "";
-    const result = deps.service.list(agentId);
+    const result = await deps.service.list(agentId);
     return result.ok
       ? { type: "agent_todos_list_response", snapshot: result.snapshot }
       : { type: "agent_todos_list_response", ok: false, error: result.error };

@@ -1,5 +1,5 @@
 {
-  "formatVersion": 2,
+  "formatVersion": 3,
   "messages": [
     {
       "file": "agent_archived.json",
@@ -86,6 +86,38 @@
     {
       "file": "agent_stream.user_message.json",
       "type": "agent_stream",
+      "direction": "server_to_client"
+    },
+    {
+      "file": "agent_stream_subscribe_request.json",
+      "type": "agent_stream_subscribe_request",
+      "direction": "client_to_server",
+      "response": "agent_stream_subscribe_response.json"
+    },
+    {
+      "file": "agent_stream_subscribe_response.json",
+      "type": "agent_stream_subscribe_response",
+      "direction": "server_to_client"
+    },
+    {
+      "file": "agent_stream_subscribe_response.refused.json",
+      "type": "agent_stream_subscribe_response",
+      "direction": "server_to_client"
+    },
+    {
+      "file": "agent_stream_subscribe_response.unchanged.json",
+      "type": "agent_stream_subscribe_response",
+      "direction": "server_to_client"
+    },
+    {
+      "file": "agent_stream_unsubscribe_request.json",
+      "type": "agent_stream_unsubscribe_request",
+      "direction": "client_to_server",
+      "response": "agent_stream_unsubscribe_response.json"
+    },
+    {
+      "file": "agent_stream_unsubscribe_response.json",
+      "type": "agent_stream_unsubscribe_response",
       "direction": "server_to_client"
     },
     {
@@ -354,12 +386,6 @@
       "file": "health.json",
       "type": "health",
       "direction": "http"
-    },
-    {
-      "file": "hello.agentStreams.json",
-      "type": "hello",
-      "direction": "client_to_server",
-      "response": "status.server_info.json"
     },
     {
       "file": "hello.json",

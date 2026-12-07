@@ -471,8 +471,8 @@ export class MockAgentSession implements AgentSession {
     return () => this.todoSubscribers.delete(cb);
   }
 
-  readTodos(): AgentTodoList {
-    return this.currentTodos;
+  readTodos(): Promise<AgentTodoList> {
+    return Promise.resolve(this.currentTodos);
   }
 
   /** Test/dev hook (sprint-079/task-005): cap `tasks` through `capAgentTodos`, store it as the
@@ -710,13 +710,13 @@ export class MockAgentClient implements AgentClient {
    *  module-level `mockTodosByHandle` map (keyed by `sessionId`) — no session is spawned. An
    *  unknown handle (never emitted, or no `sessionId`) answers an empty list, matching the
    *  "missing file is an empty list" convention the real adapter uses. */
-  readTodos(handle: PersistenceHandle): AgentTodoList {
+  readTodos(handle: PersistenceHandle): Promise<AgentTodoList> {
     const key = handle.sessionId;
-    return (
+    return Promise.resolve(
       (key !== undefined ? mockTodosByHandle.get(key) : undefined) ?? {
         tasks: [],
         truncated: false,
-      }
+      },
     );
   }
 

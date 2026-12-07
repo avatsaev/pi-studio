@@ -18,15 +18,14 @@ fn session(message: Value) -> String {
     text(&json!({ "type": "session", "message": message }))
 }
 
-/// The handshake. The engine's connection moves files only, so it asks for no `agent_stream`
-/// frame (`agentStreams: "none"`) and offers no `capabilities`.
+/// The handshake. The engine's connection moves files only: it subscribes to no agent's stream, so
+/// the daemon sends it no `agent_stream` frame, and it offers no `capabilities`.
 pub fn hello(client_id: &str, app_version: &str) -> String {
     text(&json!({
         "type": "hello",
         "clientId": client_id,
         "clientType": "browser",
         "platform": "desktop",
-        "agentStreams": "none",
         "protocolVersion": PROTOCOL_VERSION,
         "appVersion": app_version,
     }))

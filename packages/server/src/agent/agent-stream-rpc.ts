@@ -55,6 +55,12 @@ function subscribeAnswer(
   };
 }
 
+/** No record, or an archived one: nothing to subscribe to. */
+function isGone(manager: AgentManager, agentId: string): boolean {
+  const record = manager.get(agentId)?.record;
+  return !record || Boolean(record.archivedAt);
+}
+
 const refusal = (error: AgentStreamSubscribeRefusal): Record<string, unknown> => ({
   type: "agent_stream_subscribe_response",
   ok: false,
@@ -66,8 +72,8 @@ const refusal = (error: AgentStreamSubscribeRefusal): Record<string, unknown> =>
  * § B2). A session receives an agent's `agent_stream` frames only while it is subscribed to it.
  *
  * Subscribing seeds the agent's timeline store from the provider's history (an empty store for a
- * live agent that has none), then — in one synchronous step — sends the answer and registers the
- * session. The handler sends the answer itself rather than returning it: the router would send it a
+ * live agent that has none; the read is asynchronous), then — in one synchronous step, checks
+ * repeated — sends the answer and registers the session. The handler sends the answer itself rather than returning it: the router would send it a
  * turn of the microtask queue later, and a frame recorded in between would reach the session first.
  * So the answer is on the wire before any frame of the subscription, and the page plus the frames
  * after it hold every recorded row exactly once. A refusal (`not_found`: no record or an archived
@@ -77,17 +83,27 @@ export function registerAgentStreamHandlers(
   registry: HandlerRegistry,
   deps: AgentStreamHandlerDeps,
 ): void {
-  registry.register("agent_stream_subscribe_request", (ctx) => {
+  registry.register("agent_stream_subscribe_request", async (ctx) => {
     const parsed = agentStreamSubscribeRequestSchema.safeParse(ctx.message);
     if (!parsed.success) {
       throw new Error(`invalid agent_stream_subscribe_request: ${parsed.error.message}`);
     }
     const { agentId, limit = 0, known } = parsed.data;
-    const record = deps.manager.get(agentId)?.record;
-    if (!record || record.archivedAt) return refusal("not_found");
+    if (isGone(deps.manager, agentId)) return refusal("not_found");
     if (deps.streams.isFull(ctx.session, agentId)) return refusal("too_many_subscriptions");
 
-    const store = timelineFor(deps, agentId);
+    let store: AgentTimelineStore;
+    try {
+      store = await timelineFor(deps, agentId);
+    } catch (error) {
+      if (isGone(deps.manager, agentId)) return refusal("not_found");
+      throw error;
+    }
+    // The seed yielded: the agent may be archived, the session closed or full meanwhile. From here
+    // to the registration nothing yields.
+    if (isGone(deps.manager, agentId)) return refusal("not_found");
+    if (!ctx.session.isOpen) return undefined;
+    if (deps.streams.isFull(ctx.session, agentId)) return refusal("too_many_subscriptions");
     const answer = {
       ...subscribeAnswer(agentId, store, limit, known),
       ...(ctx.requestId !== undefined ? { requestId: ctx.requestId } : {}),

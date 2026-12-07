@@ -11,6 +11,9 @@ import { AgentService, appendStreamEvent } from "./agent-service.js";
 import { registerAgentStreamHandlers } from "./agent-stream-rpc.js";
 import { AgentStreamSubscriptions } from "./agent-stream-subscriptions.js";
 import { MockAgentClient } from "./providers/mock/mock-provider.js";
+import type { AgentRecord } from "../persistence/entity-schemas.js";
+import { TIMELINE_IDLE_EVICT_MS } from "./timeline-registry.js";
+import type { TimelineRow } from "./timeline-store.js";
 
 /**
  * `agent_stream_subscribe_request` / `agent_stream_unsubscribe_request` (features/daemon-performance.md
@@ -265,6 +268,135 @@ describe("agent_stream_subscribe_request", () => {
       call(a, "agent_stream_subscribe_request", { agentId, limit: 501 }),
     ).rejects.toThrow(/invalid agent_stream_subscribe_request/);
     await expect(call(a, "agent_stream_subscribe_request", {})).rejects.toThrow();
+  });
+});
+
+describe("agent_stream_subscribe_request while the history is being read", () => {
+  const HISTORY: TimelineRow[] = [
+    { epoch: 1, seq: 0, seqEnd: 0, timestamp: NOW, event: { kind: "user_message", text: "old" } },
+    { epoch: 1, seq: 1, seqEnd: 1, timestamp: NOW, event: { kind: "turn_started" } },
+    { epoch: 1, seq: 2, seqEnd: 2, timestamp: NOW, event: { kind: "turn_completed" } },
+  ];
+
+  /** A recovered agent (no store, no session) whose history read finishes when the test says so. */
+  async function recovered() {
+    const gate = Promise.withResolvers<void>();
+    class SlowClient extends MockAgentClient {
+      async hydrateTimeline(): Promise<TimelineRow[]> {
+        await gate.promise;
+        return HISTORY;
+      }
+    }
+    const record: AgentRecord = {
+      id: "old-agent",
+      provider: "mock",
+      cwd: "/w",
+      createdAt: NOW,
+      updatedAt: NOW,
+      labels: {},
+      lastStatus: "idle",
+      persistence: { provider: "mock", sessionId: "s1", nativeHandle: "/fake/session.jsonl" },
+    };
+    const manager = new AgentManager({
+      home: "/unused",
+      saveAgent: () => Promise.resolve(),
+      loadAllAgents: () => Promise.resolve([record]),
+      deleteAgent: () => Promise.resolve(true),
+      now: () => NOW,
+    });
+    await manager.recover();
+    const streams = new AgentStreamSubscriptions(new SessionSubscriptions());
+    const slow = new SlowClient({ turnDelayMs: 0 });
+    const registry = new HandlerRegistry();
+    registerAgentStreamHandlers(registry, {
+      manager,
+      resolveClient: () => slow,
+      streams,
+      now: () => NOW,
+    });
+    const subscribe = (c: Client, known?: Message): Promise<unknown> =>
+      registry.get("agent_stream_subscribe_request")!({
+        session: c.session,
+        message: {
+          type: "agent_stream_subscribe_request",
+          requestId: "req",
+          agentId: record.id,
+          limit: 50,
+          ...(known ? { known } : {}),
+        },
+        requestId: "req",
+        afterReply: () => {},
+      });
+    return { manager, streams, gate, subscribe, agentId: record.id };
+  }
+
+  it("answers with the history once it is read, and registers in the same step", async () => {
+    const { subscribe, gate, streams, agentId } = await recovered();
+    const a = client("a");
+
+    const pending = subscribe(a);
+    expect(a.received).toEqual([]);
+    expect(streams.count(agentId)).toBe(0);
+    gate.resolve();
+    await pending;
+
+    expect(a.received).toHaveLength(1);
+    expect(a.received[0]).toMatchObject({ ok: true, seqEnd: 2, hasOlder: false });
+    expect(streams.count(agentId)).toBe(1);
+  });
+
+  it("refuses with not_found, and registers nothing, when the agent was archived meanwhile", async () => {
+    const { subscribe, gate, streams, manager, agentId } = await recovered();
+    const a = client("a");
+
+    const pending = subscribe(a);
+    await manager.archiveAgent(agentId);
+    gate.resolve();
+
+    expect(await pending).toMatchObject({ ok: false, error: "not_found" });
+    expect(a.received).toEqual([]);
+    expect(streams.count(agentId)).toBe(0);
+  });
+
+  it("after an idle eviction, a client that holds the old timelineId gets a page, not `unchanged`", async () => {
+    const { subscribe, gate, streams, manager, agentId } = await recovered();
+    gate.resolve();
+    const a = client("a");
+    await subscribe(a);
+    const first = a.received[0]!;
+    expect(first.ok).toBe(true);
+    streams.unsubscribe(a.session, agentId);
+
+    // The same store answers `unchanged` for what the client holds...
+    const known = { timelineId: first.timelineId, seqEnd: first.seqEnd };
+    await subscribe(a, known);
+    expect(a.received[1]).toMatchObject({ unchanged: true, timelineId: first.timelineId });
+    streams.unsubscribe(a.session, agentId);
+
+    // ...until the store is evicted after ten idle minutes and rebuilt under a new id.
+    expect(manager.timelines.evictIdle(() => false, Date.now() + TIMELINE_IDLE_EVICT_MS)).toEqual([
+      agentId,
+    ]);
+    await subscribe(a, known);
+
+    const answer = a.received[2]!;
+    expect(answer.unchanged).toBeUndefined();
+    expect(answer.timelineId).not.toBe(first.timelineId);
+    expect((answer.items as unknown[]).length).toBeGreaterThan(0);
+    expect(answer.seqEnd).toBe(first.seqEnd);
+  });
+
+  it("registers nothing for a session that closed meanwhile", async () => {
+    const { subscribe, gate, streams, agentId } = await recovered();
+    const a = client("a");
+    (a.session as unknown as { socket: { readyState: number } }).socket.readyState = 3;
+
+    const pending = subscribe(a);
+    gate.resolve();
+    await pending;
+
+    expect(a.received).toEqual([]);
+    expect(streams.count(agentId)).toBe(0);
   });
 });
 

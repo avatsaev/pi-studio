@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { useSessionStore, type SessionEntry } from "./session-store.js";
-import { EMPTY_TIMELINE, type TimelineState } from "../timeline/reducer.js";
+import { EMPTY_WINDOW, type OlderPage, type WindowSnapshot } from "../timeline/window.js";
 
 beforeEach(() => {
   useSessionStore.setState({ sessions: {}, order: [], activeSessionId: null });
@@ -13,20 +13,9 @@ function hydrated(overrides: Partial<SessionEntry> = {}): SessionEntry {
     title: "Restored",
     status: "idle",
     cwd: "/work",
-    timeline: EMPTY_TIMELINE,
-    userMessageCount: 0,
+    timeline: EMPTY_WINDOW,
+    hasHistory: false,
     ...overrides,
-  };
-}
-
-function timelineWith(userRows: number): TimelineState {
-  return {
-    ...EMPTY_TIMELINE,
-    rows: Array.from({ length: userRows }, (_, i) => ({
-      kind: "user" as const,
-      id: `row-${i}`,
-      text: `msg ${i}`,
-    })),
   };
 }
 
@@ -104,79 +93,121 @@ describe("session store — thinking level (sprint-070)", () => {
   });
 });
 
-describe("session store — setTimeline (sprint-072/task-001, fork resync)", () => {
-  it("replaces the timeline wholesale and recomputes userMessageCount", () => {
-    useSessionStore.getState().hydrate(hydrated({ userMessageCount: 5 }));
-    const fresh = timelineWith(2);
-    useSessionStore.getState().setTimeline("s1", fresh);
-    expect(useSessionStore.getState().sessions["s1"]?.timeline).toBe(fresh);
-    expect(useSessionStore.getState().sessions["s1"]?.userMessageCount).toBe(2);
-  });
+function userItem(sourceSeq: number, messageId: string, text: string) {
+  return {
+    kind: "other" as const,
+    sourceSeq,
+    timestamp: "2026-12-07T10:00:00.000Z",
+    event: { kind: "user_message" as const, messageId, text },
+  };
+}
 
-  it("drops optimistic rows as a side effect of the full replace", () => {
+function snapshot(overrides: Partial<WindowSnapshot> = {}): WindowSnapshot {
+  return {
+    timelineId: "tl-1",
+    items: [userItem(4, "u5", "five"), userItem(5, "u6", "six")],
+    seqStart: 4,
+    seqEnd: 5,
+    hasOlder: true,
+    ...overrides,
+  };
+}
+
+describe("session store — the timeline window", () => {
+  it("applySnapshot loads the window, settles hasHistory and keeps a pending optimistic row", () => {
     useSessionStore.getState().hydrate(hydrated());
-    useSessionStore.getState().addOptimisticUserMessage("s1", "cm-1", "still pending");
-    expect(useSessionStore.getState().sessions["s1"]?.timeline.rows.length).toBe(1);
-    useSessionStore.getState().setTimeline("s1", EMPTY_TIMELINE);
-    expect(useSessionStore.getState().sessions["s1"]?.timeline.rows.length).toBe(0);
+    useSessionStore.getState().addOptimisticUserMessage("s1", "cm-1", "just sent");
+
+    useSessionStore.getState().applySnapshot("s1", snapshot());
+
+    const entry = useSessionStore.getState().sessions["s1"];
+    expect(entry?.hasHistory).toBe(true);
+    expect(entry?.timeline).toMatchObject({ loaded: true, timelineId: "tl-1", hasOlder: true });
+    expect(entry?.timeline.rows.map((r) => (r.kind === "user" ? r.text : r.kind))).toEqual([
+      "five",
+      "six",
+      "just sent",
+    ]);
   });
 
-  it("setTimeline on an unknown sessionId is a no-op", () => {
-    useSessionStore.getState().setTimeline("nope", timelineWith(1));
-    expect(useSessionStore.getState().sessions["nope"]).toBeUndefined();
-  });
-
-  it("setTimelineByAgentId resolves the owning session and replaces its timeline", () => {
-    useSessionStore.getState().hydrate(hydrated({ id: "s1", agentId: "a1" }));
-    useSessionStore.getState().hydrate(hydrated({ id: "s2", agentId: "a2" }));
-    const fresh = timelineWith(3);
-    useSessionStore.getState().setTimelineByAgentId("a2", fresh);
-    expect(useSessionStore.getState().sessions["s1"]?.timeline).toBe(EMPTY_TIMELINE);
-    expect(useSessionStore.getState().sessions["s2"]?.timeline).toBe(fresh);
-    expect(useSessionStore.getState().sessions["s2"]?.userMessageCount).toBe(3);
-  });
-
-  it("setTimelineByAgentId on an unknown agentId is a no-op", () => {
+  it("applySnapshot of an empty timeline leaves a draft without history", () => {
     useSessionStore.getState().hydrate(hydrated());
-    useSessionStore.getState().setTimelineByAgentId("no-such-agent", timelineWith(1));
-    expect(useSessionStore.getState().sessions["s1"]?.timeline).toBe(EMPTY_TIMELINE);
-  });
-});
-
-describe("session store — applyStatusSignal (sprint-152/task-003)", () => {
-  it("moves the status through the one rule", () => {
-    useSessionStore.getState().hydrate(hydrated());
-    useSessionStore.getState().applyStatusSignal("s1", { source: "accepted" });
-    expect(useSessionStore.getState().sessions["s1"]?.status).toBe("running");
-    useSessionStore.getState().applyStatusSignal("s1", { source: "update", status: "error" });
-    expect(useSessionStore.getState().sessions["s1"]?.status).toBe("error");
-  });
-
-  it("writes nothing when the status does not change", () => {
-    useSessionStore.getState().hydrate(hydrated({ status: "running" }));
-    const before = useSessionStore.getState().sessions;
     useSessionStore
       .getState()
-      .applyStatusSignal("s1", { source: "stream", event: { kind: "assistant_message" } });
-    useSessionStore.getState().applyStatusSignal("s1", { source: "update", status: "running" });
-    expect(useSessionStore.getState().sessions).toBe(before);
+      .applySnapshot("s1", snapshot({ items: [], seqStart: 0, seqEnd: null, hasOlder: false }));
+    const entry = useSessionStore.getState().sessions["s1"];
+    expect(entry).toMatchObject({ hasHistory: false });
+    expect(entry?.timeline).toMatchObject({ loaded: true, seqEnd: null });
   });
 
-  it("applyStatusSignalByAgentId resolves the owning session; an unknown agent is a no-op", () => {
-    useSessionStore.getState().hydrate(hydrated({ id: "s1", agentId: "a1" }));
-    useSessionStore.getState().hydrate(hydrated({ id: "s2", agentId: "a2" }));
-    useSessionStore
-      .getState()
-      .applyStatusSignalByAgentId("a2", { source: "update", status: "running" });
-    expect(useSessionStore.getState().sessions["s1"]?.status).toBe("idle");
-    expect(useSessionStore.getState().sessions["s2"]?.status).toBe("running");
-    const before = useSessionStore.getState().sessions;
-    useSessionStore.getState().applyStatusSignalByAgentId("nope", { source: "accepted" });
-    expect(useSessionStore.getState().sessions).toBe(before);
+  it("applyStreamEvent applies a newer event once and ignores one the window holds", () => {
+    useSessionStore.getState().hydrate(hydrated());
+    useSessionStore.getState().applySnapshot("s1", snapshot());
+    const user = { kind: "user_message" as const, messageId: "u7", text: "seven" };
+
+    useSessionStore.getState().applyStreamEvent("s1", user, { seq: 6 });
+    useSessionStore.getState().applyStreamEvent("s1", user, { seq: 6 });
+
+    const entry = useSessionStore.getState().sessions["s1"];
+    expect(entry?.timeline.rows).toHaveLength(3);
+    expect(entry?.timeline.seqEnd).toBe(6);
   });
 
-  it("an unknown session is a no-op", () => {
-    useSessionStore.getState().applyStatusSignal("nope", { source: "accepted" });
-    expect(useSessionStore.getState().sessions["nope"]).toBeUndefined();
+  it("a message arriving live makes an agent without history a conversation", () => {
+    useSessionStore.getState().hydrate(hydrated());
+    useSessionStore.getState().applyStreamEvent("s1", {
+      kind: "user_message",
+      messageId: "u1",
+      text: "from another window",
+    });
+    expect(useSessionStore.getState().sessions["s1"]?.hasHistory).toBe(true);
+  });
+
+  it("prependPage grows the window upwards and drops a page of another timeline", () => {
+    useSessionStore.getState().hydrate(hydrated());
+    useSessionStore.getState().applySnapshot("s1", snapshot());
+    const page: OlderPage = {
+      timelineId: "tl-1",
+      items: [userItem(2, "u3", "three"), userItem(3, "u4", "four")],
+      seqStart: 2,
+      seqEnd: 3,
+      hasOlder: false,
+    };
+
+    expect(useSessionStore.getState().prependPage("s1", { ...page, timelineId: "tl-2" }, 4)).toBe(
+      "stale",
+    );
+    expect(useSessionStore.getState().sessions["s1"]?.timeline.rows).toHaveLength(2);
+
+    expect(useSessionStore.getState().prependPage("s1", page, 4)).toBe("applied");
+    const timeline = useSessionStore.getState().sessions["s1"]?.timeline;
+    expect(timeline?.rows.map((r) => (r.kind === "user" ? r.text : r.kind))).toEqual([
+      "three",
+      "four",
+      "five",
+      "six",
+    ]);
+    expect(timeline).toMatchObject({ seqStart: 2, hasOlder: false });
+  });
+
+  it("prependPage for an unknown session is stale", () => {
+    expect(
+      useSessionStore
+        .getState()
+        .prependPage(
+          "nope",
+          { timelineId: "t", items: [], seqStart: 0, seqEnd: 0, hasOlder: false },
+          0,
+        ),
+    ).toBe("stale");
+  });
+
+  it("markHasHistory is idempotent", () => {
+    useSessionStore.getState().hydrate(hydrated());
+    useSessionStore.getState().markHasHistory("s1");
+    const after = useSessionStore.getState().sessions;
+    useSessionStore.getState().markHasHistory("s1");
+    expect(useSessionStore.getState().sessions).toBe(after);
+    expect(after["s1"]?.hasHistory).toBe(true);
   });
 });

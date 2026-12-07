@@ -1,7 +1,7 @@
 # Task 004 — Workbench: nothing is fetched at connect; a tab loads its newest page
 
 - **Sprint:** sprints/sprint-167-lazy-history
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/workbench (hooks, chat)
 - **Priority:** P1

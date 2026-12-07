@@ -9,7 +9,7 @@ import { useDraftStore } from "../../stores/draft-store.js";
 import { useForkStore } from "../../stores/fork-store.js";
 import { useSessionStore, type SessionEntry } from "../../stores/session-store.js";
 import { resetToastStoreForTests, useToastStore } from "@av-pi-studio/ui-library";
-import { EMPTY_TIMELINE } from "../../timeline/reducer.js";
+import { EMPTY_WINDOW } from "../../timeline/window.js";
 
 function session(overrides: Partial<SessionEntry> = {}): SessionEntry {
   return {
@@ -18,8 +18,8 @@ function session(overrides: Partial<SessionEntry> = {}): SessionEntry {
     title: "New chat",
     status: "idle",
     cwd: "/tmp",
-    timeline: EMPTY_TIMELINE,
-    userMessageCount: 0,
+    timeline: EMPTY_WINDOW,
+    hasHistory: false,
     ...overrides,
   };
 }
