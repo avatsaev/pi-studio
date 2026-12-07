@@ -1009,7 +1009,7 @@ src/
                             `shouldShowProviderStep` (P5), `personaPlan`, `packSelectionWith`),
                             welcome-screens.ts (+ welcome-assets.test.ts — the five welcome topics'
                             placeholder texts, alt text and imported `assets/welcome-<n>.webp` stills
-                            (1440 × 810, generated placeholders, the project's own, see
+                            (1440 × 810 screenshots of the app on a demo project, the project's own, see
                             `desktop/ATTRIBUTION.md`), `welcomeImageSources` (the optional `animated`
                             file unless `prefers-reduced-motion: reduce`, then the still; a broken one
                             falls to the next), `welcomeKeyAction` (←/→, Alt+Left, Enter, none in a text
