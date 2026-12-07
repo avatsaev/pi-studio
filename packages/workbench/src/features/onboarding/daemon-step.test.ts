@@ -10,6 +10,7 @@ import {
   daemonStateKey,
   dialClockRunning,
   followedOutcome,
+  staleFailureKey,
   transportFailureOf,
 } from "./daemon-step.js";
 import { DIAL_LIMIT_MS } from "./onboarding-flow.js";
@@ -245,5 +246,23 @@ describe("currentKind", () => {
     expect(currentKind({ currentId: "local", entries })).toBe("local");
     expect(currentKind({ currentId: null, entries })).toBeNull();
     expect(currentKind({ currentId: "gone", entries })).toBeNull();
+  });
+});
+
+describe("staleFailureKey", () => {
+  it("keeps ignoring the failure the run began with while the state is still that one", () => {
+    expect(staleFailureKey("local:failed:download_failed", "local:failed:download_failed")).toBe(
+      "local:failed:download_failed",
+    );
+  });
+
+  it("stops ignoring it once the state left it, so the same failure again ends the retry", () => {
+    const afterDownloading = staleFailureKey("local:failed:download_failed", "local:downloading:");
+    expect(afterDownloading).toBeNull();
+    expect(staleFailureKey(afterDownloading, "local:failed:download_failed")).toBeNull();
+  });
+
+  it("has nothing to ignore when the run began without a failure", () => {
+    expect(staleFailureKey(null, "local:failed:download_failed")).toBeNull();
   });
 });

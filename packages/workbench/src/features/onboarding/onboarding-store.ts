@@ -16,6 +16,7 @@
 
 import { create } from "zustand";
 import { getHost } from "../../host/install.js";
+import { type AppName } from "../../host/types.js";
 import { useUiStore } from "../../stores/ui-store.js";
 import { useDaemonsStore } from "../daemons/daemons-store.js";
 import { appNameOf, appTitleOf } from "./app-name.js";
@@ -49,10 +50,20 @@ interface OnboardingStoreState {
    * calls it too, so the D26 hand-over and a finish that came first are the same single call.
    */
   finishHost(): Promise<void>;
+  /**
+   * Stores the persona's app name through the host (N2), once per run. The steps call it with
+   * `finishHost`, when the chosen daemon is connected: that is when the host records "done", so a
+   * quit after it must not lose the name. The exit shows the name and stores it again only when this
+   * call failed. A failure is logged, never thrown.
+   */
+  recordAppName(persona: Persona): Promise<void>;
 }
 
 /** The first `finishHost` call of this run. */
 let finishCall: Promise<void> | null = null;
+
+/** The app-name call of this run that has not failed. */
+let appNameCall: Promise<void> | null = null;
 
 const INITIAL = { flow: null, ended: false };
 
@@ -63,6 +74,7 @@ export const useOnboardingStore = create<OnboardingStoreState>()((set, get) => (
     if (get().flow !== null) return;
     resetPersonaRun();
     useScienceWorkStore.getState().reset();
+    appNameCall = null;
     set({ flow: initialOnboardingState(stage), ended: false });
     if (stage === "existing") void useDaemonsStore.getState().connectCurrent();
   },
@@ -80,6 +92,14 @@ export const useOnboardingStore = create<OnboardingStoreState>()((set, get) => (
     finishCall ??= callHostFinish();
     return finishCall;
   },
+
+  async recordAppName(persona) {
+    try {
+      await persistAppName(appNameOf(persona));
+    } catch (error) {
+      console.warn(`onboarding: storing the app name "${appNameOf(persona)}" failed`, error);
+    }
+  },
 }));
 
 function callHostFinish(): Promise<void> {
@@ -89,16 +109,30 @@ function callHostFinish(): Promise<void> {
     : Promise.reject(new Error("The host has no onboarding member."));
 }
 
+/** One host call per run; a failed one is forgotten, so the next caller tries again. */
+function persistAppName(name: AppName): Promise<void> {
+  if (appNameCall === null) {
+    const onboarding = getHost().onboarding;
+    const call = onboarding
+      ? onboarding.setAppName(name)
+      : Promise.reject(new Error("The host has no onboarding member."));
+    appNameCall = call.catch((error: unknown) => {
+      appNameCall = null;
+      throw error;
+    });
+  }
+  return appNameCall;
+}
+
 /**
- * Stores the persona's app name through the host and, once it resolved, shows it in the toolbar
- * (N2, N3). A failure is logged: the onboarding ends all the same, with the name it had.
+ * Stores the persona's app name through the host (unless the steps already did) and, once it
+ * resolved, shows it in the toolbar (N2, N3). A failure is logged: the onboarding ends all the same,
+ * with the name it had.
  */
 async function applyAppName(persona: Persona): Promise<void> {
   const name = appNameOf(persona);
   try {
-    const onboarding = getHost().onboarding;
-    if (!onboarding) throw new Error("The host has no onboarding member.");
-    await onboarding.setAppName(name);
+    await persistAppName(name);
     useUiStore.getState().setAppTitle(appTitleOf(name));
   } catch (error) {
     console.warn(`onboarding: storing the app name "${name}" failed`, error);
@@ -129,6 +163,7 @@ async function handOver(exit: "finished" | "handover", persona: Persona): Promis
 /** Back to the initial state, for tests. */
 export function resetOnboardingStoreForTests(): void {
   finishCall = null;
+  appNameCall = null;
   resetPersonaRun();
   useScienceWorkStore.getState().reset();
   useOnboardingStore.setState({ ...INITIAL });

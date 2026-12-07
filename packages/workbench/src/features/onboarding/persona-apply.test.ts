@@ -9,7 +9,7 @@ import { createTestHost } from "../../test/test-host.js";
 import { useUiStore } from "../../stores/ui-store.js";
 import { useViewerSettingsStore } from "../../viewer-plugins/viewer-settings-store.js";
 import { initialOnboardingState, type OnboardingState } from "./onboarding-flow.js";
-import { usePackInstallStore } from "./pack-install-store.js";
+import { SYNC_POLL_MS, usePackInstallStore } from "./pack-install-store.js";
 import {
   applyPersonaWhenConnected,
   currentDaemonId,
@@ -345,5 +345,40 @@ describe("the pack store", () => {
     await usePackInstallStore.getState().retry(fake.client);
     expect(fake.calls.at(-1)).toBe("syncExtensionPacks");
     expect(usePackInstallStore.getState().response).toMatchObject({ ok: true });
+  });
+
+  it("waits for a sync that is already running before it takes a list answer for the pack's state", async () => {
+    vi.useFakeTimers();
+    try {
+      const pending = (syncInProgress: boolean, status: string) =>
+        list(["core", "science"], {
+          syncInProgress,
+          packs: [
+            {
+              id: "science",
+              title: "Science",
+              description: "",
+              packages: [{ source: "git:x", status }],
+            },
+          ],
+        } as Partial<ExtensionPacksListResponse>);
+      const answers = [
+        pending(true, "pending"),
+        pending(true, "pending"),
+        pending(false, "installed"),
+      ];
+      const listExtensionPacks = vi.fn(async () => answers.shift()!);
+      const client = { listExtensionPacks } as unknown as PiStudioClient;
+      const done = usePackInstallStore.getState().start(client, ["science"]);
+      await vi.advanceTimersByTimeAsync(SYNC_POLL_MS * 2);
+      await done;
+      expect(listExtensionPacks).toHaveBeenCalledTimes(3);
+      expect(usePackInstallStore.getState()).toMatchObject({
+        inFlight: false,
+        response: { syncInProgress: false },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

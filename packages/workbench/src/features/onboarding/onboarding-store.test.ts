@@ -229,6 +229,37 @@ describe("the app's name at the end", () => {
     expect(useUiStore.getState().appTitle).toBe("MolAgent");
   });
 
+  it("stores the name when the steps ask for it, before the exit, and not again at the exit", async () => {
+    const onboarding = setUp("new");
+    useOnboardingStore.getState().begin("new");
+    toPersona();
+    dispatch({ type: "choosePersona", persona: "scientist" });
+    await useOnboardingStore.getState().recordAppName("scientist");
+    expect(onboarding.setAppName.mock.calls).toEqual([["molagent"]]);
+    expect(useUiStore.getState().appTitle).toBe("Pi Studio");
+    toSummary();
+    dispatch({ type: "finish" });
+    await handedOver();
+    expect(onboarding.setAppName.mock.calls).toEqual([["molagent"]]);
+    expect(useUiStore.getState().appTitle).toBe("MolAgent");
+  });
+
+  it("tries again at the exit when the first store failed", async () => {
+    const onboarding = setUp("new");
+    onboarding.setAppName.mockRejectedValueOnce(new Error("write_failed"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    useOnboardingStore.getState().begin("new");
+    toPersona();
+    dispatch({ type: "choosePersona", persona: "scientist" });
+    await useOnboardingStore.getState().recordAppName("scientist");
+    toSummary();
+    dispatch({ type: "finish" });
+    await handedOver();
+    expect(onboarding.setAppName.mock.calls).toEqual([["molagent"], ["molagent"]]);
+    expect(useUiStore.getState().appTitle).toBe("MolAgent");
+    warn.mockRestore();
+  });
+
   it("ends the onboarding and keeps the title when the host cannot store the name", async () => {
     const onboarding = setUp("new");
     onboarding.setAppName.mockRejectedValue(new Error("write_failed"));

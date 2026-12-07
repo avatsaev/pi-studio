@@ -160,8 +160,9 @@ describe("scienceWait (S3, S4)", () => {
     expect(scienceWait(request({ inFlight: true, response: list() }))).toBe("installing");
   });
 
-  it("is installing while entries are pending with automatic installs on", () => {
-    expect(scienceWait(request({ response: pending }))).toBe("installing");
+  it("is failed when the answer still shows entries pending with automatic installs on: no sync is installing them", () => {
+    expect(scienceWait(request({ response: pending }))).toBe("failed");
+    expect(summaryPackLine(request({ response: pending })).retry).toBe(true);
   });
 
   it("is ready once the pack is installed", () => {

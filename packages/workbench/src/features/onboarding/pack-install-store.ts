@@ -48,6 +48,22 @@ export interface PackInstallState {
   reset(): void;
 }
 
+/** How often a sync that was already running when the pack was found selected is asked about. */
+export const SYNC_POLL_MS = 2_000;
+
+/**
+ * The list answer once no sync is running: the pack was already selected, and a sync (the daemon's
+ * start-up one, another client's) may still be installing it. The answer the store keeps is final.
+ */
+async function settled(client: PackClient, list: PackResponse): Promise<PackResponse> {
+  let current = list;
+  while (!(current instanceof Error) && current.syncInProgress === true) {
+    await new Promise((resolve) => setTimeout(resolve, SYNC_POLL_MS));
+    current = await client.listExtensionPacks();
+  }
+  return current;
+}
+
 const INITIAL = { pack: null, inFlight: false, response: undefined, ended: false };
 
 /** Bumped by `reset`: an answer that arrives for an earlier run is dropped. */
@@ -81,7 +97,7 @@ export const usePackInstallStore = create<PackInstallState>()((set, get) => {
       return run(async () => {
         const list = await client.listExtensionPacks();
         const selection = packSelectionWith(list.selected, added);
-        return selection === null ? list : client.setExtensionPacks(selection);
+        return selection === null ? settled(client, list) : client.setExtensionPacks(selection);
       });
     },
 

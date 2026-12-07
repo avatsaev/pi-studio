@@ -207,6 +207,15 @@ export function daemonStateKey(input: Pick<FollowInput, "kind" | "local" | "remo
 }
 
 /**
+ * The stale failure still to ignore, given the state the daemon is in now: a failure the run began
+ * with stays the previous run's only while the state is still that one. Once the state has left it,
+ * the same failure again (a retried download failing the same way) is this run's.
+ */
+export function staleFailureKey(staleKey: string | null, stateKey: string): string | null {
+  return staleKey === stateKey ? staleKey : null;
+}
+
+/**
  * The key an automatic action runs under, once per run and state (the page keeps the keys of its
  * run): the action and the state it was decided in.
  */

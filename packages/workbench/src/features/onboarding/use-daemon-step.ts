@@ -29,6 +29,7 @@ import {
   daemonStateKey,
   dialClockRunning,
   followedOutcome,
+  staleFailureKey,
   transportFailureOf,
 } from "./daemon-step.js";
 import {
@@ -128,11 +129,15 @@ export function useDaemonFollower(
     memory.current = { staleKey: failedAtStart ? stateKey : null, fired: new Set() };
   }, [runKey]);
 
-  // The outcome. A failure the daemon's state still shows from before the run began waits for a change.
+  // The outcome. A failure the daemon's state still shows from before the run began waits for a
+  // change: once the state has left it, the same failure again is this run's.
   const outcomeKey = JSON.stringify(outcome);
   const stateKey = daemonStateKey(input);
   useEffect(() => {
     const now = latest.current;
+    if (memory.current !== null) {
+      memory.current.staleKey = staleFailureKey(memory.current.staleKey, stateKey);
+    }
     if (now.outcome === null || now.waitingFor === null) return;
     if (now.outcome.status === "failed" && memory.current?.staleKey === stateKey) return;
     now.dispatch({ type: "stateChanged", outcome: now.outcome });
@@ -168,7 +173,7 @@ export function useDaemonFollower(
   }, [persona]);
 }
 
-/** O6, D16: the attempt connected, so it is not removed at the next start, and the onboarding is done. */
+/** O6, D16: the attempt connected, so it is not removed at the next start, and the onboarding is done (N2: and the app name is stored). */
 async function recordConnected(attemptId: string | null): Promise<void> {
   if (attemptId !== null) {
     try {
@@ -182,6 +187,9 @@ async function recordConnected(attemptId: string | null): Promise<void> {
   } catch {
     // The hand-over at the end handles a `finish` that failed.
   }
+  // With "done" recorded, a quit before the exit would keep the app name it had for good.
+  const persona = useOnboardingStore.getState().flow?.persona;
+  if (persona !== undefined) await useOnboardingStore.getState().recordAppName(persona);
 }
 
 // ---------------------------------------------------------------------------------------------

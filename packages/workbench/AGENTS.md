@@ -202,7 +202,8 @@ tsconfig.json          Declarations for `src` only (`emitDeclarationOnly`), `rea
                        `src/test` excluded, no Node types.
 tsconfig.vite.json     Declarations for `vite/` with Node types (kept apart from the UI sources).
 scripts/check-dist.mjs Asserts `dist`: required files; no inlined fonts / large base64; no `?worker`,
-                       `import.meta.env`, `__APP_VERSION__`, `__BRAND_TITLE__`; dynamic imports ≥
+                       `import.meta.env`, `__APP_VERSION__`, `__BRAND_TITLE__`; the font and image
+                       files are there; dynamic imports ≥
                        the sources'; `react/jsx-runtime` used; every class selector anchored on
                        `piwb-`. Prints file count and size. Last step of `build`; `npm run
                        check-dist -w @av-pi-studio/workbench [-- <dir>]` runs it alone.
@@ -219,8 +220,9 @@ scripts/check-dist.mjs`) emits `index.js`/`index.d.ts`, `styles.css`, `fonts.css
 Always build through the package's own `vite` devDependency (Vite 6): the repo root
 `node_modules/vite` is 5.x. Packaging rules established by the spike
 (`swe/notes/workbench-packaging-spike.md`): any third-party module the workbench imports must be a
-`dependency` so it stays external; assets referenced from bundled CSS get inlined as base64, so fonts
-are copied verbatim instead.
+`dependency` so it stays external; assets referenced from bundled CSS or imported by a module get
+inlined as base64, so fonts are copied verbatim and the `*.webp` imports are emitted as files under
+`dist/assets/` by the config's `emitWebpAssets()` plugin (each import becomes a URL relative to its chunk).
 
 ## Development workflow
 
@@ -1035,7 +1037,10 @@ src/
                             at once, the new stage connects to nothing), `dispatch(event)`, `finishHost()`
                             = `getHost().onboarding.finish()` once per run; on an exit it awaits `finishHost`,
                             then `setAppName(appNameOf(persona))` (app-name.ts: Scientist → `molagent`, Coding →
-                            `pi-studio`; a failure is logged, the title stays) and `ui-store.setAppTitle`, then clears `useDaemonsStore.open`, or sets it on `"handover"` (D26), then
+                            `pi-studio`; a failure is logged, the title stays) and `ui-store.setAppTitle`
+                            (the host call is made once per run: `recordAppName(persona)`, called with
+                            `finishHost` when the chosen daemon connects so a quit after "done" keeps the
+                            name; the exit calls it again only after a failure), then clears `useDaemonsStore.open`, or sets it on `"handover"` (D26), then
                             `ended`; `begin` also resets the persona run and the science run and an exit calls `endPersonaRun`),
                             onboarding-steps.tsx (`STEP_COMPONENTS`: persona, daemon, provider, science, summary),
                             step-props.ts (`StepProps` `{flow, dispatch}`), StepFrame.tsx (+ `.module.css`:
@@ -1061,8 +1066,9 @@ src/
                             use-daemon-step.ts (+ test; `useDaemonFollower`, mounted by `Onboarding` for the
                             whole run: dispatches `stateChanged` from the registry snapshot, the connection
                             store and the clock, runs `daemonAutoAction` once per run and state, ignores a
-                            failure the state still shows from before the run began, and on `open` with
-                            `server_info` calls `setAttempt(null)` and `finishHost()` (O6, D16), and applies
+                            failure the state still shows from before the run began (until the state has
+                            left it: `staleFailureKey`), and on `open` with
+                            `server_info` calls `setAttempt(null)`, `finishHost()` (O6, D16) and `recordAppName`, and applies
                             the persona through `persona-apply.ts` once the persona step is past;
                             `submitLocal` (`select("local")`, `submitted`, then `daemons.local.start()` —
                             always, since the launch probe is skipped on the new stage), `submitAttempt`
@@ -1083,7 +1089,8 @@ src/
                             could not be reached; `resetPersonaRun`), pack-install-store.ts (module-level
                             zustand, reset per run, outlives the onboarding: `start(client, ["science"])`
                             lists the selection first and sends `setExtensionPacks([...selected, "science"])`
-                            — nothing when it is already selected —, `retry` = `syncExtensionPacks`; an
+                            — nothing when it is already selected, but it then polls the list every
+                            `SYNC_POLL_MS` while a sync is running —, `retry` = `syncExtensionPacks`; an
                             answer from an earlier run is dropped; a request settling after `markEnded`
                             gives a toast with "Open Settings" → `useUiStore.openSettingsAt("extensions")`),
                             pack-install.ts (+ test; the summary's line per `PackState` and the toast),
@@ -1115,7 +1122,9 @@ src/
                             work" and "Machine setup" rows from `input.science` (`ScienceOutcome | null`),
                             and C1's outdated-daemon warning from
                             `outdatedDaemonNotice(app.minDaemonVersion, version)`; `scienceWait` maps the
-                            pack request to `installing | ready | failed` for the science step, S3/S4) and
+                            pack request to `installing | ready | failed` for the science step, S3/S4; an
+                            answered request whose entries are still pending is `failed`, the store having
+                            waited out a running sync) and
                             SummaryStep.tsx (+ `.module.css`: "Start using Pi Studio" = `finish`, Retry on a
                             failed pack, `science: flow.science.outcome` into `summaryView`), science-step.ts
                             (+ test; pure: `scienceEligible` — S2: persona "Scientist", the daemon connected

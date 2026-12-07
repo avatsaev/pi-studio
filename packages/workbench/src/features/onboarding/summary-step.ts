@@ -67,12 +67,18 @@ export interface SummaryView {
   packRetry: boolean;
 }
 
-/** The persona's pack as the request stands: in flight until the request has answered, then `packState`. */
+/**
+ * The persona's pack as the request stands: in flight until the request has answered, then
+ * `packState`. An answer is final (the set request waits for its sync, the list answer for a running
+ * one: `pack-install-store.ts`), so entries it still shows as pending are not installing: nothing is
+ * installing them (a skipped sync), and Retry is offered.
+ */
 function requestState(request: PackRequestView): PackState {
   if (request.pack === null || request.inFlight || request.response === undefined) {
     return { kind: "installing" };
   }
-  return packState(request.pack, request.response, false);
+  const state = packState(request.pack, request.response, false);
+  return state.kind === "installing" ? { kind: "failed", reason: "not installed" } : state;
 }
 
 /** The line for the persona's pack: in flight until the request has answered, then `packState`. */

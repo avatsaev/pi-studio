@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { cpSync } from "node:fs";
+import { cpSync, readFileSync } from "node:fs";
 import { basename, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
@@ -64,8 +64,29 @@ function copyFonts(): Plugin {
   };
 }
 
+/** The bundled WebP images (the onboarding's welcome screens) as files under `dist/assets/`, each
+ *  import a URL relative to its chunk: Vite's library mode would inline every imported asset as
+ *  base64, which `scripts/check-dist.mjs` refuses. Only the library build runs this; the apps that
+ *  consume the source resolve the same import through their own Vite. */
+function emitWebpAssets(): Plugin {
+  return {
+    name: "workbench-emit-webp-assets",
+    enforce: "pre",
+    load(id) {
+      const file = id.split("?")[0] ?? id;
+      if (!file.endsWith(".webp")) return null;
+      const ref = this.emitFile({
+        type: "asset",
+        fileName: `assets/${basename(file)}`,
+        source: readFileSync(file),
+      });
+      return `export default import.meta.ROLLUP_FILE_URL_${ref};`;
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [noBundledDependencies(), copyFonts()],
+  plugins: [noBundledDependencies(), copyFonts(), emitWebpAssets()],
   css: { modules: { generateScopedName } },
   build: {
     target: "es2022",
