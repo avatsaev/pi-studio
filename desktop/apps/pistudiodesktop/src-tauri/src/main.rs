@@ -197,6 +197,7 @@ fn main() {
             transfers::on_destroyed(window, event);
             transport::on_window_event(window, event);
         })
+        .manage(menu::Shown::default())
         .on_menu_event(menu::on_event)
         .invoke_handler(tauri::generate_handler![
             commands::boot,

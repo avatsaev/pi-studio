@@ -1,7 +1,7 @@
-//! The native menu bar, drawn from the shell's model ([`pistudiodesktop_shell::menus`]) and rebuilt
-//! after every change to the registry view. On macOS the standard application, Edit and Window
-//! menus stay: without an Edit menu the copy, paste and select-all shortcuts stop working in the
-//! webview.
+//! The native menu bar, drawn from the shell's model ([`pistudiodesktop_shell::menus`]) and drawn
+//! again after a change to the registry view only when the bar would differ ([`Shown`]). On macOS the
+//! standard application, Edit and Window menus stay: without an Edit menu the copy, paste and
+//! select-all shortcuts stop working in the webview.
 //!
 //! "Check for Updates…" (U10) is drawn where [`menus::in_application_menu`] says: after About in the
 //! macOS application menu, in a Help menu elsewhere. It is enabled as the update's state allows
@@ -17,7 +17,7 @@
 //! and emits [`TOUR_EVENT`]. It, and every Daemons item, is disabled until the first-run onboarding is
 //! finished (O7): [`OnboardingGate`] says, and the bar is drawn again when it opens.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use pistudiodesktop_shell::Services;
 use pistudiodesktop_shell::menus::{self, Click, Menu as Model};
@@ -37,17 +37,29 @@ pub const TOUR_EVENT: &str = "onboarding_tour";
 /// The label of the tour's item: the model's (`menus::model`; a test compares them).
 const TOUR_LABEL: &str = "Show the Welcome Tour";
 
+/// What a bar is drawn from: the daemons menu, the onboarding gate and whether "Check for Updates…" is enabled.
+type Drawn = (Model, bool, bool);
+
+/// The bar last set. macOS replaces the whole menu bar on every `set_menu`: the titles flash and an open menu
+/// closes. A registry change that draws the same bar (each step of a daemon download's progress) sets nothing.
+#[derive(Default)]
+pub struct Shown(Mutex<Option<Drawn>>);
+
 /// Whether the first-run onboarding is over, as the owner thread last said ([`OnboardingGate`]). Locked
 /// where there is no gate: the app manages one before its first menu is drawn.
 fn onboarding_done<R: Runtime>(handle: &AppHandle<R>) -> bool {
     handle.try_state::<Arc<OnboardingGate>>().is_some_and(|gate| gate.is_done())
 }
 
+/// Whether "Check for Updates…" may be clicked now.
+fn check_enabled<R: Runtime>(handle: &AppHandle<R>) -> bool {
+    handle.try_state::<Arc<Runner>>().is_some_and(|runner| runner.check_enabled())
+}
+
 /// "Check for Updates…", enabled as the update's state allows.
 fn check_item<R: Runtime>(handle: &AppHandle<R>) -> tauri::Result<MenuItem<R>> {
-    let enabled = handle.try_state::<Arc<Runner>>().is_some_and(|runner| runner.check_enabled());
     let label = check_menu_entry().map_or("Check for Updates…", |(_, label)| label);
-    MenuItem::with_id(handle, menus::UPDATE_CHECK_ID, label, enabled, None::<&str>)
+    MenuItem::with_id(handle, menus::UPDATE_CHECK_ID, label, check_enabled(handle), None::<&str>)
 }
 
 /// "Show the Welcome Tour", enabled once the onboarding is over.
@@ -138,12 +150,27 @@ pub fn rebuild<R: Runtime>(handle: &AppHandle<R>, view: &Value) {
     let unlocked = onboarding_done(handle);
     let model = menus::daemons_menu_gated(view, unlocked);
     let on_main = handle.clone();
-    if let Err(e) = handle.run_on_main_thread(move || match bar(&on_main, &model, unlocked).and_then(|menu| on_main.set_menu(menu)) {
-        Ok(_) => {}
-        Err(e) => log::warn!("the native menu could not be drawn: {e}"),
+    if let Err(e) = handle.run_on_main_thread(move || {
+        if let Err(e) = draw(&on_main, model, unlocked) {
+            log::warn!("the native menu could not be drawn: {e}");
+        }
     }) {
         log::warn!("the native menu could not be drawn: {e}");
     }
+}
+
+/// Set the bar for `daemons` unless the one on screen was drawn from the same state ([`Shown`]). Answers
+/// whether it was set. Runs on the main thread.
+fn draw<R: Runtime>(handle: &AppHandle<R>, daemons: Model, unlocked: bool) -> tauri::Result<bool> {
+    let drawn = (daemons, unlocked, check_enabled(handle));
+    let shown = handle.state::<Shown>();
+    let mut last = shown.0.lock().unwrap_or_else(PoisonError::into_inner);
+    if last.as_ref() == Some(&drawn) {
+        return Ok(false);
+    }
+    handle.set_menu(bar(handle, &drawn.0, unlocked)?)?;
+    *last = Some(drawn);
+    Ok(true)
 }
 
 /// Draw the first bar once the owner thread answers, off the calling thread.
@@ -265,5 +292,20 @@ mod tests {
             let daemons = items_of(&menu, menus::DAEMONS_MENU).unwrap();
             assert!(daemons.iter().filter(|(id, _)| id == menus::MANAGE_ID).all(|(_, enabled)| *enabled == unlocked), "{daemons:?}");
         }
+    }
+
+    #[test]
+    fn the_bar_is_set_again_only_when_it_would_differ() {
+        let app = mock_app();
+        app.manage(Shown::default());
+        let downloading = |received: u64| json!({"currentId": "local", "local": {"state": "downloading", "received": received, "total": 100}, "entries": [{"id": "local", "kind": "local", "name": "This machine"}]});
+        let running = json!({"currentId": "local", "local": {"state": "running"}, "entries": [{"id": "local", "kind": "local", "name": "This machine"}]});
+        let set = |view: &Value, unlocked: bool| draw(app.handle(), menus::daemons_menu_gated(view, unlocked), unlocked).unwrap();
+        assert!(set(&downloading(1), false));
+        assert!(!set(&downloading(2), false), "a download's progress draws the same bar");
+        assert!(!set(&downloading(99), false));
+        assert!(set(&downloading(99), true), "the gate opening changes the bar");
+        assert!(set(&running, true), "the local daemon's state changes the bar");
+        assert!(!set(&running, true));
     }
 }

@@ -399,7 +399,9 @@ are kept only for `install_failed` and `send_failed`; `config_unreadable` carrie
 
 **The native menu.** `menus::daemons_menu` turns the registry view into the "Daemons" menu (one
 check item per entry, "Manage Daemons…", Start, Stop and Restart); `src-tauri/src/menu.rs` draws
-it and rebuilds it after every `daemons_changed` on the main thread, and on macOS keeps the
+it after every `daemons_changed` on the main thread, but sets the bar only when it differs from the one
+on screen (`menu::Shown`: macOS replaces the whole bar on every set, closing an open menu, and a daemon
+download changes the view on each step of its progress), and on macOS keeps the
 standard App, Edit and Window menus. `ui.inspect` returns the same model. A click on the current
 entry does nothing (Rust cannot see the page's connection); on another entry it runs the same
 switch as the page (`daemon_switch`); Stop asks first when the current entry is the local one;
