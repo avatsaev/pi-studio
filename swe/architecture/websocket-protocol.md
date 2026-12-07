@@ -16,7 +16,7 @@ protocol is the compatibility contract between independently-versioned clients a
 ```
 Client → Server (text JSON):  { type: "hello",
     clientId, clientType: "mobile" | "browser" | "cli" | "mcp",
-    protocolVersion, appVersion?, platform?, agentStreams?: "all" | "none",
+    protocolVersion, appVersion?, platform?,
     capabilities?: { ... } }
 
 Server → Client (text JSON):  { type: "status", payload: {
@@ -25,11 +25,12 @@ Server → Client (text JSON):  { type: "status", payload: {
 There is no dedicated welcome message; the server emits the `status`/`server_info` message after
 accepting the hello, then begins streaming. The server stores client capabilities from the hello
 and rehydrates them on reconnect, so the wire boundary asks one question: `session.supports(...)`.
-`agentStreams` (0.0.119, optional, default `"all"`; any other value is treated as `"all"`) is fixed
-for the connection: a `"none"` session receives no `agent_stream` frame, while RPC replies,
+An `agent_stream` frame is sent only to a connection that subscribed to its agent
+(`agent_stream_subscribe_request`); a connection that never subscribes receives none, while RPC replies,
 `agent_update`, `agent_ui_*`, `agent_timeline_reset`, `agent_todos_update`, `terminals_update` and
-other pushes still reach it. A client without the stream reads turn end from `agent_update.status`
-and needs-input from `agent_ui_request`/`agent_ui_resolved`; the detailed outcome is in history.
+other pushes reach every connection. A client without the stream reads turn end from
+`agent_update.status` and needs-input from `agent_ui_request`/`agent_ui_resolved`; the detailed outcome
+is in history. (`hello.agentStreams`, 0.0.119, which this replaced, was removed in 0.0.141.)
 
 ### Top-level envelopes
 | Envelope `type` | Direction | Purpose |
@@ -63,7 +64,8 @@ timer instead of the pings.
 | `create_agent_request` / `create_agent_response` | Create an agent session; answers at acceptance (`payload.agentId`), the first turn runs after the answer |
 | `send_agent_prompt` / `agent_prompt_response` | Send a prompt; answers at acceptance (`payload.agentId`, no `status`) before any `agent_stream` frame of the turn. The outcome is the turn's rows plus one `agent_update` `idle` or `error`; a refusal is an `rpc_error` |
 | `agent_update` | Agent state changed (status, title, labels) |
-| `agent_stream` | New timeline event from a running agent (may be delta-shaped) |
+| `agent_stream` | New timeline event from a running agent (may be delta-shaped). Sent only to the sessions subscribed to the agent |
+| `agent_stream_subscribe_request` / response, `agent_stream_unsubscribe_request` / response | Watch one agent's stream: the answer is the newest `limit` timeline items (or `unchanged` for a matching `known`, or a refusal `not_found` / `too_many_subscriptions`) and is on the wire before any frame of the subscription; at most 64 per session |
 | `fetch_agent_timeline_request` / response | Authoritative paged timeline history |
 | `agent_permission_request` / `agent_permission_resolved` | Tool-call permission flow |
 | `agent_deleted`, `agent_archived`, `agent_status`, `agent_list` | Agent lifecycle |

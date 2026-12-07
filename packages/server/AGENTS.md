@@ -167,12 +167,13 @@ src/
                                    closeAll(timeoutMs = AGENT_CLOSE_TIMEOUT_MS) closes every live
                                    session at shutdown (see Agent subsystem); spawnOnce(id, fn)
                                    memoizes one in-flight spawn per agent. `manager.timelines` (a
-                                   `TimelineRegistry`) holds every agent's in-memory timeline
-                                   store; `archiveAgent` (after the session closes) and
-                                   `deleteAgent` (as the agent leaves memory), cascades included,
-                                   evict the agent's store (sprint-150/task-004). No idle eviction:
-                                   a rebuild restarts numbering, which would make an open tab drop
-                                   live events it already has. Idle clock
+                                   `TimelineRegistry`) holds the in-memory timeline store of each
+                                   agent that was read or watched; `archiveAgent` (after the
+                                   session closes) and `deleteAgent` (as the agent leaves memory),
+                                   cascades included, evict the agent's store (sprint-150/task-004),
+                                   and a store nobody holds leaves memory after 10 idle minutes
+                                   (`timeline-eviction-sweep.ts`; a rebuild gets a new timeline id,
+                                   so a client holding the old one is answered with a page). Idle clock
                                    (`touch`, `lastActivityAt`, `isClaimed`, `isSpawning`; `clock` dep)
                                    and `closeIdleSession(id)`: see "Idle Pi processes".
     agent-stream-subscriptions.ts AgentStreamSubscriptions (sprint-166) — which sessions watch which
@@ -1067,7 +1068,7 @@ reconnect after a 1013 close and after the daemon's own cut-off).
 - Wraps one WebSocket connection.
 - `session.send(msg)` — sends a JSON-serialised message; `session.sendText(text)` sends text that is already serialised (a broadcast stringifies once and hands every session the same text); `session.sendBinary(bytes)`. All three first look at the socket's queue: above `MAX_SEND_QUEUE_BYTES` (16 MiB) the session is cut off (socket `close(1013, "send queue full")` then `terminate()`, a warn log naming the client, nothing more is sent), see "Slow clients" under the socket limits.
 - `session.supports(flag)` — checks a `CLIENT_CAPS` flag stored by `CapabilityStore`.
-- `session.clientId`, `session.clientType`, `session.platform` (the hello's optional `platform`, `undefined` when absent or dropped; reported on `daemon_status` client entries; nothing branches on it), `session.capabilities`. A session receives `agent_stream` frames only for the agents it subscribed to (`agent_stream_subscribe_request`, sprint-166; `hello.agentStreams` and `agentStreamsMode` are gone, an old client's field is ignored).
+- `session.clientId`, `session.clientType`, `session.platform` (the hello's optional `platform`, `undefined` when absent or dropped; reported on `daemon_status` client entries; nothing branches on it), `session.capabilities`. A session receives `agent_stream` frames only for the agents it subscribed to (`agent_stream_subscribe_request`, sprint-166; `hello.agentStreams` and `agentStreamsMode` are gone, an old client's field is ignored). Live frame and byte counts before and after, through a relay, with a socket dropped mid-answer: `docs/stream-subscriptions-live-results.md`.
 - `session.bufferedAmount` (the socket's unflushed bytes — a direct socket's, or a relay connection's data socket's; `undefined` only for a stand-in socket that cannot say) and `session.isOpen` (`readyState`; a socket with none counts as open): bulk senders pace on them, see `file-transfer.ts` below.
 - Connection metadata (optional ctor opts; defaults `connectedAt = Date.now()`, `transport = "direct"`): `connectedAt`, `appVersion` (hello's, verbatim), `remoteAddress` (direct sessions only), `transport`. Connection facts, not capabilities: never written to the capability store. A closed relay session runs the same `SessionSubscriptions.disposeSession` a direct close does.
 
@@ -1497,8 +1498,12 @@ creation" above.
   Nothing is broadcast and the status does not change; the agent's retained extension UI is swept.
   One `info` line per closed process (`agentId`, `idleMinutes`). Pi's `hasChildProcesses` runs
   `pgrep -P <pid>` (`providers/pi/child-processes.ts`): exit 0 `true`, exit 1 `false`; no pid, no
-  `pgrep`, Windows or any other status answers `true` with one `warn` per daemon process. An idle
-  Pi has no child with the `core` or `science` packs (probed on Linux, sprint 165).
+  `pgrep`, Windows or any other status answers `true` with one `warn` per daemon process (live: a daemon whose `PATH`
+  has no `pgrep` closed nothing and warned once). An idle Pi has no child with the `core` or `science` packs (probed on
+  Linux, sprint 165). A background job from Pi's bash tool (`cmd &`) is reparented away from Pi when the tool's shell
+  exits: it does not count as a child and survives the close (live run `docs/idle-processes-live-results.md`). A closed
+  agent is an agent after a restart: no session, so `agent_session_stats_request` and `agent_thinking_levels_request`
+  answer `rpc_error` (logged at `warn` by the dispatcher), and `list_agents` has no live model or thinking level.
   Tests: `idle-session-reaper.test.ts`, `daemon/idle-sessions-e2e.test.ts`,
   `providers/pi/child-processes.test.ts`.
 - **`AgentSession.onExit?(cb)`** (`provider-contract.ts`) is the dead-session signal: called once

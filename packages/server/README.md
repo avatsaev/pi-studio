@@ -442,10 +442,13 @@ rehydrated with no live session re-attached; any record still stuck at `running`
 (daemon killed mid-turn) is reconciled back to `idle` since neither status is valid without a
 session — `interrupt_agent` applies the same reconciliation as a second line of defense.
 
-An agent that did nothing for the idle period (20 minutes by default, `agents.idleTimeoutMinutes`) loses its Pi
-process: nothing is broadcast and its status does not change, and its next prompt resumes it from the saved session
-file. Running, compacting, starting and dialog-waiting agents, and agents whose Pi process has child processes (an
-MCP server, an extension's helper), are never closed. An agent's in-memory timeline that nobody watches (no stream
+An agent that did nothing for the idle period (20 minutes by default, `agents.idleTimeoutMinutes`; env
+`PI_STUDIO_AGENT_IDLE_TIMEOUT_MINUTES`, `0` never closes) loses its Pi process: nothing is broadcast and its status does
+not change, and its next prompt resumes it from the saved session file, the state every agent is in after a daemon
+restart (what lives only in the Pi process is lost: the model name and session figures show again once it runs; the
+thinking level does not). The sweep runs once a minute, so a process closes between the period and one minute after it. Running,
+compacting, starting and dialog-waiting agents, and agents whose Pi process has child processes (`pgrep -P`; an MCP
+server, an extension's helper), are never closed, and nothing is closed where `pgrep` is missing. An agent's in-memory timeline that nobody watches (no stream
 subscriber, no live session) is dropped after 10 idle minutes and rebuilt from the session file on the next read;
 `list_agents_response` carries `hasHistory` so a client knows whether an agent has a conversation without fetching it.
 

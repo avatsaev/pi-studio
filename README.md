@@ -159,6 +159,16 @@ shell profile applies there too. All are optional.
 | `PI_STUDIO_RELAY_ENABLED`  | `false`                 | Opt in to dialing out to a relay (see below)              |
 | `PI_STUDIO_RELAY_ENDPOINT` | _(unset)_               | Relay `host:port` to dial                                 |
 | `PI_STUDIO_RELAY_USE_TLS`  | `false`                 | Use `wss://` to reach the relay                           |
+| `PI_STUDIO_AGENT_IDLE_TIMEOUT_MINUTES` | `20`            | Minutes without activity after which an agent's Pi process is closed (`config.json` `agents.idleTimeoutMinutes`); `0` never closes |
+
+An agent that did nothing for that long loses its Pi process (about 125–165 MiB each when idle); the next prompt starts a
+new one from the saved session (about a quarter of a second more before the turn starts), the state every agent is in
+after a daemon restart. The daemon checks once a minute, so a process closes between the period and one minute after
+it. A running, compacting or starting agent, an agent waiting on a dialog and an agent whose Pi process has child
+processes (an MCP server, an extension's helper) is never closed; a background job that is no longer a child of Pi
+(`cmd &` in the bash tool) does not keep it open and is not stopped by the close. What lives only in the Pi process
+is lost, as at a restart: a closed agent's status bar shows no context or token figures, and its thinking level is not
+shown. Without `pgrep` on `PATH` (a minimal Linux image, Windows) nothing is closed.
 
 Example — run on a different port with a password and an isolated home:
 

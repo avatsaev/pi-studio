@@ -56,7 +56,7 @@ Owner, 2026-11-22 (the grill; its rationale is in the brief):
 | D3 | A native picker for the Upload button. A file dropped on the window keeps today's path through the page |
 | D4 | No change to the wire. A failed upload starts again from zero. (The grill also said "no change to the daemon"; R3 and R4 change the daemon's behaviour, not its wire) |
 | D5 | After a dropped connection the engine continues by itself while the app runs: a download resumes, an upload restarts. Nothing survives quitting |
-| D6 | The bulk connection is opened by the first transfer and closed after a short idle time. It is a second session, with `agentStreams: "none"` |
+| D6 | The bulk connection is opened by the first transfer and closed after a short idle time. It is a second session that subscribes to no agent, so it receives no `agent_stream` frame (0.0.141; before that `hello.agentStreams: "none"`) |
 | D7 | Up to 3 transfers at once on the one connection; the rest wait in order |
 | D8 | The explorer's status line shows a percentage for uploads and for saves, with a Cancel control, in the browser client too |
 | D9 | A download is written to a temporary file next to the chosen one, renamed when complete, deleted on cancel or final failure (the name: S1) |
@@ -165,8 +165,8 @@ running or waiting, and for 30 s after the last one (D6, S3).
 |---|---|
 | Who | The current entry, asked of the owner thread as `transport_open` asks (`OwnerAccess::bridge_plan`); the secrets are read from the secret store on the blocking pool. The route per kind is `transport_open`'s (`Route`: [desktop-relay-ssh.md](desktop-relay-ssh.md) § Opening a connection) |
 | Dial | The socket of the entry's kind, within the same limits, with a 16 MiB message limit: `net::dial` (the proxy keeps 128 MiB), `relay::connect`, or a channel of the shared SSH session with `net::dial_over`. `Connector::connect` returns a `net::DaemonSocket` |
-| `hello` | `{ type: "hello", clientId, clientType: "browser", protocolVersion: 1, platform: "desktop", agentStreams: "none", appVersion: "pistudiodesktop/<version>" }` (fixture `hello.agentStreams.json`, without its `capabilities`: this connection consumes no stream event). `clientId` is random, made once per run of the app, and is not the page's |
-| Answer | The first `status` frame with `payload.status: "server_info"`, awaited 30 s. Its `features` must hold `fileDownloadRanges`, `fileTransferAck` and `agentStreamsMode`; otherwise every transfer fails with `unsupported_daemon` and the connection closes |
+| `hello` | `{ type: "hello", clientId, clientType: "browser", protocolVersion: 1, platform: "desktop", appVersion: "pistudiodesktop/<version>" }` (without `capabilities`: this connection consumes no stream event and subscribes to no agent; 0.0.141 removed `agentStreams: "none"`). `clientId` is random, made once per run of the app, and is not the page's |
+| Answer | The first `status` frame with `payload.status: "server_info"`, awaited 30 s. Its `features` must hold `fileDownloadRanges` and `fileTransferAck`; otherwise every transfer fails with `unsupported_daemon` and the connection closes |
 | Requests | `{ type: "session", message: { type, requestId, … } }`; the answer is the `session` message with the same `requestId`, or an `rpc_error` with it. Awaited 30 s |
 | Liveness | After 10 s without a frame from the daemon, Rust sends `{ type: "ping", requestId }`. After 30 s without a frame, the connection counts as dropped. A `ping` from the daemon is answered with a `pong` |
 | Everything else | A text frame that is not an awaited answer, `file_upload_complete`, `ping` or `pong` is ignored without being parsed further than its `type`. A binary frame whose opcode is not `0x10`–`0x13`, or whose stream is not a running download, is ignored |
@@ -427,7 +427,7 @@ The question itself is unchanged: it reads the page's count, which includes engi
 | `.pistudio-save-<32 hex>.part` beside a destination | As for saves today; now written by the engine. Removed on cancel and on a final failure; kept while a save waits for the connection |
 | `pending-saves.json` | Unchanged: lists open saves so that a launch can remove what a crash left (S1) |
 | `daemons.json`, `settings.json`, the secret store, `daemon-state/*.json` | Unchanged. The password is read, never written |
-| The daemon | No new stored state. The bulk connection is one more session, shown in `daemon_status` as a `browser` client with `platform: "desktop"` and `agentStreams: "none"`. While an upload runs, `.pistudio-upload-<32 hex>.part` exists in the target's directory (R3) |
+| The daemon | No new stored state. The bulk connection is one more session, shown in `daemon_status` as a `browser` client with `platform: "desktop"`. While an upload runs, `.pistudio-upload-<32 hex>.part` exists in the target's directory (R3) |
 
 ## Error handling & edge cases
 
@@ -450,7 +450,7 @@ handle:
 | `daemon_refused` | The daemon answered `ok: false`, sent an `Error` frame, or reported a failed write in `file_upload_complete`; the message carries its reason (`not_found`, `not_a_file`, `unreadable`, `no_free_stream`, `write_failed (ENOSPC)`, …) |
 | `size_mismatch` | `file_upload_complete` reported another byte count than was sent (S11) |
 | `protocol` | The daemon broke the protocol: a frame out of order, more bytes than announced, a message above 16 MiB, an answer of the wrong shape |
-| `unsupported_daemon` | `server_info` lacks `fileDownloadRanges`, `fileTransferAck` or `agentStreamsMode`: the daemon is older than the app supports (R1) |
+| `unsupported_daemon` | `server_info` lacks `fileDownloadRanges` or `fileTransferAck`: the daemon is older than the app supports (R1) |
 | `unauthorized`, `host_not_allowed`, `tls`, `invalid_address`, `secret_missing`, `secret_unavailable`, `no_current`, `unsupported`, and the relay's and SSH's codes | As for `transport_open`, when the bulk connection opens or reopens |
 | `internal` | Anything the engine did not expect. Never a panic |
 
@@ -488,7 +488,7 @@ handle:
   four; "Transfers in flight" is unchanged.
 - `desktop-daemon-registry.md` — the switch cancels the engine's transfers.
 - `desktop-client-protocol-followups.md`, `-2.md` — `fileTransferAck`, `fileDownloadRanges`,
-  `agentStreamsMode` and the fixtures the Rust code is tested against.
+  the fixtures the Rust code is tested against.
 
 ## Acceptance criteria
 

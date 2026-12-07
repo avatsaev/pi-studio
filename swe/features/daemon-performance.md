@@ -1,10 +1,17 @@
 # Feature — Daemon performance: idle Pi processes, stream subscriptions, lazy history
 
-> **Status: specified 2026-12-07, not built.** Planned as sprints 165–167. From a performance audit of
+> **Status: built 2026-12-07 (sprints 165–167).** Checked live on Linux with a real Pi: Parts A, B and C, each with its
+> results file below. Not checked: the desktop window (no display; `cargo xtask ci` passed), macOS, Windows. From a performance audit of
 > the daemon on 2026-12-07 (measurements below). O1–O4 were chosen by the owner on 2026-12-07; every
 > other rule is proposed in this document and marked **Choice** where the owner has not reviewed it.
 > **Compatibility is not a concern** (owner, 2026-11-22 and again for this work): the wire changes in
 > Part B are breaking, with no version gate and no compatibility path.
+>
+> **Part A (idle Pi processes): built in sprint 165 and live-checked on 2026-12-07** with a real Pi; numbers in
+> [`packages/server/docs/idle-processes-live-results.md`](../../packages/server/docs/idle-processes-live-results.md).
+>
+> **Part B (stream subscriptions): built in sprint 166 and live-checked on 2026-12-07** with a real Pi; numbers in
+> [`packages/server/docs/stream-subscriptions-live-results.md`](../../packages/server/docs/stream-subscriptions-live-results.md).
 
 > Part of: [../MAIN-SCOPE.md](../MAIN-SCOPE.md)
 > Dependencies: [timeline-streaming.md](timeline-streaming.md) (the timeline store, pages, `agent_stream`;
@@ -370,61 +377,103 @@ mount, through `known`.
 ## Acceptance criteria
 
 Part A
-- [ ] Given an idle agent with a live session and no child process, when the idle period has passed, then
-      its Pi process is gone, its status is unchanged and nothing was broadcast.
-- [ ] Given that agent, when a prompt is sent, then the turn runs on a resumed process with its history.
-- [ ] Given an agent that is running, compacting, has a pending dialog or whose Pi has a child process,
-      then it is not closed.
-- [ ] Given `agents.idleTimeoutMinutes: 0` or `PI_STUDIO_AGENT_IDLE_TIMEOUT_MINUTES=0`, then nothing is
-      closed.
-- [ ] Given the active tab's stats poll every 12 s, then a closed agent is not started by it and an idle
-      one is still closed.
+- [x] Given an idle agent with a live session and no child process, when the idle period has passed, then
+      its Pi process is gone, its status is unchanged and nothing was broadcast. (Live: 2 processes → 0 at 97 and
+      99 s after their turns with a period of 1 minute; both `idle`; no `agent_update` push.)
+- [x] Given that agent, when a prompt is sent, then the turn runs on a resumed process with its history. (Live:
+      `turn_started` 224 ms after the request, 260 ms for a 10.6 MB session; the model answered from the old history.)
+- [x] Given an agent that is running, compacting, has a pending dialog or whose Pi has a child process,
+      then it is not closed. (Live: a pending dialog for 6 min 30 s and a 292 s turn, both kept, both closed once idle.
+      Compacting and a Pi with a child process: by tests only, `idle-session-reaper.test.ts` and the real-process
+      `child-processes.test.ts`; a bash-tool `cmd &` is not a child of Pi, so it does not keep the agent open.)
+- [x] Given `agents.idleTimeoutMinutes: 0` or `PI_STUDIO_AGENT_IDLE_TIMEOUT_MINUTES=0`, then nothing is
+      closed. (Live: the variable, 190 s with the process kept; the config key by `daemon-config.test.ts` and
+      `idle-sessions-e2e.test.ts`.)
+- [x] Given the active tab's stats poll every 12 s, then a closed agent is not started by it and an idle
+      one is still closed. (Live: a closed agent's open tab polled and started no process; an agent resumed in that tab
+      closed 1–2 minutes after its turn with the tab still polling.)
 
 Part B
-- [ ] Given two clients where one watches agent X, when X streams, then only that client receives
-      `agent_stream` frames, and both receive `agent_update`.
-- [ ] Given a client that subscribes while a turn is streaming, then the page plus the frames after it
-      hold every recorded row exactly once.
-- [ ] Given a reconnect with nothing new, then the subscribe answer is `unchanged` and carries no row.
-- [ ] Given a fork, then a subscribed client ends with the new timeline and a new `timelineId`.
-- [ ] Given a streamed answer, then text frames arrive at most every 40 ms, the stored row holds the whole
-      text, and the turn's end row follows the last text.
-- [ ] `hello.agentStreams` and `agentStreamsMode` exist nowhere in the code, the fixtures or the documents
-      that describe the current wire.
-- [ ] The CLI's `run`, `send`, `attach` and `wait` behave as before against a real daemon, including the
-      reason of a failed turn.
+- [x] Given two clients where one watches agent X, when X streams, then only that client receives
+      `agent_stream` frames, and both receive `agent_update`. (Live: client 2 received 0 `agent_stream` frames in 10 runs,
+      client 1 38–48 against 283–346 on the baseline; both received `agent_update`.)
+- [x] Given a client that subscribes while a turn is streaming, then the page plus the frames after it
+      hold every recorded row exactly once. (Live: 7 of 7 mid-answer subscriptions equal the first client's text and the
+      stored text; no frame at or below the page's `seqEnd`.)
+- [x] Given a reconnect with nothing new, then the subscribe answer is `unchanged` and carries no row. (Live: the SDK's
+      reconnect after a killed socket produced no snapshot and the frames went on with contiguous `seq`; the wire answer
+      itself was not captured live, the daemon e2e test asserts it.)
+- [x] Given a fork, then a subscribed client ends with the new timeline and a new `timelineId`. (Live: the second
+      workbench window ended on the forked timeline and streamed the next turn; the `timelineId` itself is asserted by
+      the daemon e2e test, not seen in the UI.)
+- [x] Given a streamed answer, then text frames arrive at most every 40 ms, the stored row holds the whole
+      text, and the turn's end row follows the last text. (Live: 38–48 frames for answers of 4 000–6 500 characters, the
+      stored text equals the frames' text in 8 of 8 comparable runs. A gap shorter than 40 ms was seen in 2 of 10 runs
+      (9 ms, 25 ms), not attributed; the four runs that recorded each gap's `final` flag show none. The end row's
+      order after the last text is covered by the unit and turn tests, not checked live.)
+- [x] `hello.agentStreams` and `agentStreamsMode` exist nowhere in the code, the fixtures or the documents
+      that describe the current wire. (Checked with `rg` over `packages`, `desktop`, `docs` and `swe` after the
+      documents of `swe/features/daemon-status-rpc.md` and `desktop-transfer-engine.md` were corrected; what remains
+      is dated history: sprint records, grills, the changelog and the sprint-098 sections that say what replaced it.)
+- [x] The CLI's `run`, `send`, `attach` and `wait` behave as before against a real daemon, including the
+      reason of a failed turn. (Live: `run`, `send`, `attach --until-idle`, `agent wait`, `attach <unknown>`; a rejected key
+      gave exit 1 with the gateway's 401 text on stderr and in `--json`.)
 
 Part C
-- [ ] Given a daemon with N agents, when the workbench connects, then it sends one `list_agents_request`
-      and no timeline request for an agent with no open tab.
-- [ ] Given a conversation of several thousand rows, when its tab opens, then about 100 items are loaded
-      and scrolling up loads the rest page by page with no jump.
-- [ ] Given a 10 MB session file, when its timeline or todo list is read, then the daemon's event loop is
-      never blocked for more than 25 ms (63 ms before).
-- [ ] Given the compiled single binary, then a timeline is rebuilt from a Pi session file (the worker is
-      in the binary).
-- [ ] Given an agent that was closed for idleness and that nobody watches, then its timeline leaves memory
-      after 10 minutes and is rebuilt when a tab opens.
-- [ ] Given a restored session that was never opened, when its tab is closed, then the agent is not
-      deleted.
-- [ ] Given a reconnect, then no whole timeline is fetched again.
+- [x] Given a daemon with N agents, when the workbench connects, then it sends one `list_agents_request`
+      and no timeline request for an agent with no open tab. (Live, `packages/server/docs/lazy-history-live-results.md`:
+      five agents, 22 requests, none a timeline fetch (68 and 50 before), 26 KB received (12.39 MB before); the one open
+      tab sent `agent_stream_subscribe_request`, twice in the dev build's StrictMode.)
+- [x] Given a conversation of several thousand rows, when its tab opens, then about 100 items are loaded
+      and scrolling up loads the rest page by page with no jump. (Live: 13.2 MB / 9,013 items: 100 items, 127 KB, on
+      screen 165 ms after the click; 90 older pages, 8,913 items, 4.6 s to the first message. "No jump": sprint 167 task 005,
+      not repeated.)
+- [x] Given a 10 MB session file, when its timeline or todo list is read, then the daemon's event loop is
+      never blocked for more than 25 ms (63 ms before). (Live, 13.2 MB: at most 19.2 ms at the open, 4.5 ms at the end of
+      a turn (the todo read), 5.1–5.8 ms at connect; 31.5–38.2 ms before.)
+- [x] Given the compiled single binary, then a timeline is rebuilt from a Pi session file (the worker is
+      in the binary). (Live, linux-x64: the 13.2 MB conversation opened in 207 ms; `npm run test:binary` step too.)
+- [x] Given an agent that was closed for idleness and that nobody watches, then its timeline leaves memory
+      after 10 minutes and is rebuilt when a tab opens. (Live: five timelines evicted 660 s after their Pi sessions
+      closed, heap 55.3 → 42.1 MB; a tab opened afterwards rebuilt the 13 MB one in 333 ms.)
+- [x] Given a restored session that was never opened, when its tab is closed, then the agent is not
+      deleted. (Live: closing the tab of a restored conversation, and closing the page, left all five agents listed;
+      the never-opened case is `use-agent-stream.test.ts` and `materialize.test.ts`.)
+- [x] Given a reconnect, then no whole timeline is fetched again. (Live: 16 requests, 0 fetches, two `unchanged`
+      answers, 7.3 KB; 63 requests, 50 fetches, 12.39 MB before.)
 
 ## TODO(verify)
 
 - Whether an idle Pi with the `core` pack (and with `science`) has child processes. With none, the
   planning probe showed no child. If the curated packs leave one, O2 closes almost nothing and the owner
-  decides again (s165/t001, probed before the rest is built).
+  decides again (s165/t001, probed before the rest is built). **Answered (s165/t001, and again live in
+  s165/t003):** none, for both packs; idle Pi processes with the `core` pack had no child during the live run.
 - Whether a background job the agent started through Pi's bash tool survives the close of its Pi process.
-  The audit's first answer said it dies; that was not verified (s165/t003).
-- How long the resume of a large session takes at the next prompt (s165/t003).
+  The audit's first answer said it dies; that was not verified (s165/t003). **Answered (s165/t003):** it survives.
+  Pi's bash tool starts its shell detached; once the tool call ends the job (`sleep 600 &`) is a child of the user's
+  `systemd --user`, not of Pi, so `pgrep -P` finds nothing, the agent is closed, and the job outlived the close and a
+  daemon restart.
+- How long the resume of a large session takes at the next prompt (s165/t003). **Answered (s165/t003):** `turn_started`
+  224 ms after the request for a 37 KB session, 260 ms for 10.6 MB / 6010 entries (a compacted history), against 4 ms
+  warm; the model's first token follows at the same 1.7–1.9 s as warm.
 - What the thinking-level menu and the status bar show for an agent with no process; today that state
-  only follows a daemon restart (s165/t003).
-- `pgrep` on macOS from the single binary (s165/t003, read; macOS is not run).
+  only follows a daemon restart (s165/t003). **Answered (s165/t003):** the status bar shows `—`, `--`, `--` and the model
+  by its raw id; the thinking button reads `Thinking` and the menu lists all seven levels with none marked, exactly as
+  after a daemon restart. After a resume the figures and the model name return but the thinking level stays unshown
+  (finding in the results file, for the owner).
+- `pgrep` on macOS from the single binary (s165/t003, read; macOS is not run). **Answered (s165/t003):** `pgrep -P` is
+  in macOS's `pgrep` (BSD); not run. On Linux a host without `pgrep` closes nothing and warns once (run).
 - Whether a worker thread started from the compiled binary loads the Pi SDK (s167/t001, proved before the
-  rest of the task).
-- The cost of handing rows that hold base64 images from the worker to the main thread (s167/t001).
+  rest of the task). **Answered (s167/t001, live in s167/t006):** yes, on linux-x64: the binary's worker opened a Pi
+  session and the 13.2 MB conversation was read in it (207 ms cold); macOS and Windows not run.
+- The cost of handing rows that hold base64 images from the worker to the main thread (s167/t001). **Answered
+  (s167/t001):** a 31.6 MB file with about 28 MB of image data stalled the loop 7–8 ms, no more than the text-only one.
 - Which workbench features read a session's whole local timeline. Found at planning:
   `use-fork-action.ts` (`collectConfirmedUserRows`), `session-presentation.ts`, the compaction-pending
-  checks (s167/t003).
+  checks (s167/t003). **Answered (s167/t003):** fork correlation matches the window's tail (`messagesOfWindow`); the
+  sidebar's "empty" reads `hasHistory`; the pending-compaction checks need only the window. One behaviour changed:
+  `lastErrorReason` reads the window, so a failed session whose tab was never opened shows `turn failed` with no
+  reason (confirmed live in s167/t006, finding for the owner).
 - Whether a session with no mounted tab drops live events today and what brings it up to date when its
-  tab opens (s167/t004).
+  tab opens (s167/t004). **Answered (s167/t004):** it dropped them (and since sprint 166 receives none); its window
+  goes stale and the next mount's `known` brings it up to date (`unchanged` or the newest page).

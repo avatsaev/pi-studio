@@ -1521,15 +1521,16 @@ client`'s `parsePairingUrl` and switches to `createRelayTransport` when the link
 - **A reconnect keeps the client object; whatever the daemon holds per connection must be asked
   for again.** `ReconnectionManager` reconnects in place: `connection-store`'s `client` and `daemon`
   stay the same objects and only `status` leaves `open` and comes back. The daemon's session is new,
-  so it has no terminal stream, no `checkout_status_subscribe` and no `file_watch_subscribe` from
-  before, and it never replays the `agent_stream` events broadcast while the socket was down. Two
+  so it has no terminal stream, no `checkout_status_subscribe`, no `file_watch_subscribe` and no
+  `agent_stream_subscribe_request` from before, and it never replays the `agent_stream` events sent while the socket was down. Two
   rules follow. (1) An effect that subscribes on the daemon is keyed on
   `connection-store.ts`'s `useOpenClient()` (the client while `status === "open"`, else `null`),
   not on `client`: `TerminalPanel`'s stream subscription, `use-checkout-status`, `use-file-watch`
   and `use-explorer-watch` do this, so each is torn down on a drop and made again on the re-open
   (the terminal replays the daemon's snapshot into the same emulator, and keys typed while
   detached wait in its pending queue). (2) `use-session-resync.ts` runs on every open after the
-  first and brings the sessions already shown up to date (status and whole timeline;
+  first and brings the sessions already shown up to date (statuses only: the SDK subscribes again
+  with `known` for every open chat tab, so an unchanged timeline costs no rows;
   `use-session-restore` runs once per page and skips an agent it already has). It does not add
   agents created elsewhere meanwhile, and file views are not re-read. Found on 2026-11-22 from a
   desktop sleep test: after the wake reconnect the bar said `connected` while the terminal showed

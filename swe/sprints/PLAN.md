@@ -4108,7 +4108,7 @@ t001 and t003 in parallel; t002 after t001; t004 last. Owner gates recorded in t
 t001, t002 and t003 in parallel; t004 after t001 and t002; t005 last.
 
 > **Daemon performance** (`features/daemon-performance.md`; audit and owner choices O1–O4 of 2026-12-07).
-> Planned on 2026-12-07 as sprints 165–167. **165 runs beside 166; 167 follows 166.** 165 and 166 meet in
+> Planned and built on 2026-12-07 as sprints 165–167 (live results in `packages/server/docs/{idle-processes,stream-subscriptions,lazy-history}-live-results.md`). **165 runs beside 166; 167 follows 166.** 165 and 166 meet in
 > `daemon/bootstrap.ts`, `agent/agent-service.ts` (`ensureSession`) and `packages/server/AGENTS.md`.
 > 166 is a breaking wire change with no compatibility path: `packages/client` and `packages/cli` tests
 > that drive a real daemon are red between its task-003 and task-006, and the full gate is expected green
@@ -4347,7 +4347,7 @@ and is planned by sprints 107–111; see its row at the end of the table.
 | features/desktop-onboarding.md (grill `grills/desktop-onboarding.md`) | s161/t001-005 (host types + form; setting + classification + cleanup + select; shell stage, parts, requests, menu; app flag, probe gate, commands, Help item; desktop host), s162/t001-005 (flow model; welcome + tour; shell gate + persona; daemon step; finish, persona, provider, summary, toast), s163/t002-004 (Linux live — **blocked** on the SSH choice, the Help item and a credentialed provider step, the rest seen 2026-11-30; runners — **blocked** on a pull-request run; documents). **Built 2026-11-30.** Not turned into tasks, by decision: the grill's Deferred list (an "open a folder" step, theme choice, resume, video, usage data, stored persona, background download, re-running the whole onboarding, "Choose another" while waiting) |
 | features/desktop-onboarding.md § Addition 2026-12-06 (grill round 6, D28–D34) | s164/t001-005 (flow and summary rows; runner, cleanup and sidebar filter; app name; step screen; live check and documents). **Built 2026-12-06.** Not turned into tasks, by decision: `/molagent:init` in the onboarding (D31), an Appearance switch for the app name (D34) |
 | architecture/workbench-host-adapter.md § `onboarding` (2026-11-30) | s161/t001 (types), s161/t005 (desktop host), s163/t004 (folded into the main contract); `setAppName` s164/t003 |
-| features/daemon-performance.md (performance audit and owner choices O1–O4, 2026-12-07) | Part A: s165/t001-003 (child-process check with the pack probe; idle clock, config and sweep; live check and documents). Part B: s166/t001-008 (wire; timeline id; subscriptions on the daemon; delta batching; SDK; CLI; fixtures, desktop transfer handshake and floor; live check). Part C: s167/t001-006 (session-file worker; `hasHistory` and idle eviction; window model; lazy restore and tab load; older pages on scroll; floor, measured live check, close). **Planned 2026-12-07.** Not turned into tasks, by decision: native ciphers for the relay channel, a cheaper `page()`, the terminal's headless grid (measured, not bottlenecks); a daemon-owned timeline file (not adopted 2026-11-25) |
+| features/daemon-performance.md (performance audit and owner choices O1–O4, 2026-12-07) | Part A: s165/t001-003 (child-process check with the pack probe; idle clock, config and sweep; live check and documents). Part B: s166/t001-008 (wire; timeline id; subscriptions on the daemon; delta batching; SDK; CLI; fixtures, desktop transfer handshake and floor; live check). Part C: s167/t001-006 (session-file worker; `hasHistory` and idle eviction; window model; lazy restore and tab load; older pages on scroll; floor, measured live check, close). **Built 2026-12-07.** Not turned into tasks, by decision: native ciphers for the relay channel, a cheaper `page()`, the terminal's headless grid (measured, not bottlenecks); a daemon-owned timeline file (not adopted 2026-11-25) |
 
 ## Open questions — TODO(verify)
 Carried from the scope; resolve against the live source while implementing the owning task.
@@ -4611,10 +4611,15 @@ Carried from the scope; resolve against the live source while implementing the o
       (s161/t003); whether direct and relay failures reach the page with codes (s162/t004); `pi remove`
       for an absent git source and whether a removal fires `skills_changed` (s159/t004); whether anything
       calls `setConfig("molviewer", …)` (s160/t001); pi-molagent's repository public before the release (owner, D9).
-- [ ] Daemon performance (`features/daemon-performance.md` § TODO(verify)): whether an idle Pi with the
-      `core` or `science` pack has child processes — if it does, O2 closes almost nothing and the owner
-      decides again (s165/t001); whether a background job started through Pi's bash tool survives the
-      close of its Pi process, and how long a large session takes to resume (s165/t003); whether a worker
-      thread in the compiled binary loads the Pi SDK (s167/t001); which workbench features need more than
-      the loaded window — the fork action reads local user rows (s167/t003); P11, a draft whose `/` menu
-      was opened now counts as having history (owner, s167/t002).
+- [x] Daemon performance (`features/daemon-performance.md` § TODO(verify)): answered by the live checks of
+      2026-12-07 — an idle Pi with the `core` and `science` packs has no child process; a background job started
+      through Pi's bash tool survives the close of Pi; a worker thread loads the Pi SDK in the compiled binary
+      (linux-x64; macOS not run).
+- [ ] Daemon performance, findings for the owner (2026-12-07): P11, a draft whose `/` menu was opened counts as having
+      history and is no longer discarded when its tab closes; a failed session whose tab was never opened shows
+      `turn failed` with no reason in the sidebar (needs a wire or workbench decision); the session-file worker's
+      ~300 ms cold start delays the first conversation at connect by about 55 ms, and the idle daemon rests 25 MiB
+      higher (157.7 vs 132.7 MiB); the thinking level of a closed agent is not shown after resume (as after a restart);
+      a closed agent's open tab logs two `warn` lines about every 12 s (`agent_session_stats_request`,
+      `agent_thinking_levels_request`, "has no live session"); a gap under 40 ms between two text frames in 2 of 10
+      live runs, not attributed.

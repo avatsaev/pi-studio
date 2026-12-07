@@ -17,7 +17,7 @@ broadcasts state changes to all subscribed clients.
 | State | Meaning |
 |-------|---------|
 | `initializing` | provider session is being created |
-| `idle` | has a live session, awaiting the next prompt |
+| `idle` | awaiting the next prompt; has a live session, except after a daemon restart or an idle close (below), when the next prompt resumes it from its saved session |
 | `running` | provider is currently producing a turn |
 | `error` | last attempt failed; session still attached |
 | `closed` | terminal state, no live session |
@@ -43,6 +43,15 @@ initializing ──> idle ⇄ running
   parent's* workspace, not to the subagent's own cwd/worktree. Non-running subagent
   attention/permission/error states stay in the parent's track and do **not** escalate the
   workspace bucket.
+- **Idle closing** (`features/daemon-performance.md` Part A): an agent with a live session and no activity for
+  `agents.idleTimeoutMinutes` (default 20; env `PI_STUDIO_AGENT_IDLE_TIMEOUT_MINUTES`; `0` never closes) has its provider
+  session closed by the production daemon's once-a-minute sweep. It is never closed while `running`/`initializing`, while a
+  claim (turn, compaction, session operation) or a spawn is in flight, while an `agent_ui` dialog is pending, or while the
+  session reports child processes (Pi: `pgrep -P <pid>`; "cannot tell" counts as having some). The record keeps its
+  persistence handle, no `agent_update` is sent and `lastStatus` stays `idle`: the agent is in the state every agent is in
+  after a daemon restart, and `send_agent_prompt` / `ensureSession` resume it. What lives only in the provider process is
+  lost; a closed agent has no `getRuntimeInfo()`, so model, thinking level and session stats are unavailable to clients
+  until a session is live again.
 
 ### Subagents vs. detached
 - `detached: false` (or omitted) → **subagent**: part of the creator's work, appears in the
