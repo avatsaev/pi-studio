@@ -6,7 +6,7 @@
  * Content` again — only the body content and footer actions vary per use.
  */
 
-import { type ComponentPropsWithoutRef, type ReactNode } from "react";
+import { useEffect, useRef, type ComponentPropsWithoutRef, type ReactNode } from "react";
 import * as RadixDialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { clsx } from "clsx";
@@ -62,6 +62,41 @@ export interface DialogProps {
  * without threading `onOpenChange(false)` through their own click handler. */
 export const DialogClose = RadixDialog.Close;
 
+/** A Radix menu popup (`DropdownMenu`/`ContextMenu`) that is currently open. */
+const OPEN_MENU_SELECTOR = '[role="menu"][data-state="open"]';
+
+/**
+ * Tracks whether a menu was open when the latest pointer interaction began. A modal menu closes on
+ * the same `pointerdown` that Radix then offers to this dialog as an outside-interaction (menus
+ * portal to `body`, outside the dialog's DOM, and the dialog's own layer is no longer shadowed once
+ * the menu has unmounted), so dismissing a menu by clicking anywhere closed the whole dialog.
+ * The capture-phase `pointerdown` runs before either layer's own listener, so the flag still
+ * reflects the pre-dismiss state; it is cleared after the following `click`, because Radix defers a
+ * touch `pointerdown` to that `click`.
+ */
+function useMenuOpenAtPointerDown(active: boolean) {
+  const ref = useRef(false);
+  useEffect(() => {
+    if (!active) return;
+    const onPointerDown = (): void => {
+      ref.current = document.querySelector(OPEN_MENU_SELECTOR) !== null;
+    };
+    const onClick = (): void => {
+      setTimeout(() => {
+        ref.current = false;
+      }, 0);
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("click", onClick, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("click", onClick, true);
+      ref.current = false;
+    };
+  }, [active]);
+  return ref;
+}
+
 export function Dialog({
   open,
   onOpenChange,
@@ -76,6 +111,15 @@ export function Dialog({
   onCloseAutoFocus,
   onOpenAutoFocus,
 }: DialogProps) {
+  const menuOpenAtPointerDown = useMenuOpenAtPointerDown(open);
+  const handleInteractOutside: DialogProps["onInteractOutside"] = (event) => {
+    const type = event.detail.originalEvent.type;
+    if ((type === "pointerdown" || type === "click") && menuOpenAtPointerDown.current) {
+      event.preventDefault();
+      return;
+    }
+    onInteractOutside?.(event);
+  };
   return (
     <RadixDialog.Root open={open} onOpenChange={onOpenChange}>
       <RadixDialog.Portal>
@@ -84,7 +128,7 @@ export function Dialog({
           <RadixDialog.Content
             className={clsx(styles.dialog, bare && styles.bare, className)}
             style={width !== undefined ? { width } : undefined}
-            onInteractOutside={onInteractOutside}
+            onInteractOutside={handleInteractOutside}
             onEscapeKeyDown={onEscapeKeyDown}
             onCloseAutoFocus={onCloseAutoFocus}
             onOpenAutoFocus={onOpenAutoFocus}
