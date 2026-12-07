@@ -98,7 +98,7 @@ export function packState(
 }
 
 export const AUTO_SYNC_OFF_NOTE =
-  "Automatic installs are off on this daemon: switching a pack does not install or remove its packages. Use Sync now to install.";
+  "Automatic installs are off on this daemon: adding or removing a pack does not install or uninstall its packages. Use Install missing to install them.";
 
 /** The header note when automatic installs are off; `undefined` when they are on. */
 export function autoSyncNote(autoSync: boolean): string | undefined {

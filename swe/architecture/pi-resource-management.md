@@ -96,13 +96,15 @@ Repo:
 | `skills-cli.ts` | Resolves the pinned `skills` bin from its own `package.json` `bin`; builds argv/env. |
 | `resource-service.ts` | `ResourceService`: FIFO queue, every operation, watcher, `skills_changed`. |
 | `skills-rpc.ts` | Handler registration + shape validation. |
+| `pi-packages-rpc.ts` | `pi_packages_*` handlers (Settings → Extensions → Your packages). |
+| `package-switch.ts` / `package-filters-state.ts` | A whole package off and on; the filters kept while it is off (`$PI_STUDIO_HOME/package-filters.json`). |
 | `wire.ts` | Service types → protocol wire types. |
 
 ### Source kinds
 
 | Input | `kind` | Engine |
 |-------|--------|--------|
-| `npm:<name>[@<version>]` | `pi_npm` | spawned `pi install` + skills-only filter write |
+| `npm:<name>[@<version>]` | `pi_npm` | refused (`pi_package_source`): Settings → Extensions installs Pi packages |
 | `git:<url>[@<ref>]` | `pi_git` | same |
 | `owner/repo`, `owner/repo@skill`, GitHub/GitLab URLs (incl. `/tree/<ref>/<path>`), `git@host:…`, `ssh://…`, `*.git` | `skills_repo` | preview (shallow clone + Pi loader), then `skills add` |
 | Absolute or `~`-prefixed path to an existing directory on the daemon host | `local_path` | `settings.skills` entry, no copy |
@@ -119,11 +121,11 @@ Expected failures are **domain** `{ok:false, error, message?}`, never `rpc_error
 | RPC | Request | Response |
 |-----|---------|----------|
 | `skills_list_request` | — | `{ok, error?, skills: SkillInfo[], packages: PiPackageInfo[]}` |
-| `skills_preview_request` | `source` | `{ok, error?, kind, source, skills: PreviewSkill[]}` — `skills_repo` and `local_path` only; package kinds answer `{ok:true, kind, skills: []}` (nothing to pick) |
+| `skills_preview_request` | `source` | `{ok, error?, kind, source, skills: PreviewSkill[]}` — `skills_repo` and `local_path` only; package kinds answer `{ok:false, error:"pi_package_source"}` |
 | `skills_install_request` | `source`, `skills?: string[]` (picked names, `skills_repo` only), `replace?: boolean` | `{ok, error?, results: ItemResult[], skills, packages}` |
 | `skills_set_enabled_request` | `path`, `enabled` | `{ok, error?, skills, packages}` |
-| `skills_remove_request` | `path` \| `packageSource` | `{ok, error?, stderr?, skills, packages}` |
-| `skills_update_all_request` | — | `{ok, error?, results: ItemResult[], skills, packages}` (one result per engine) |
+| `skills_remove_request` | `path` | `{ok, error?, stderr?, skills, packages}` |
+| `skills_update_all_request` | — | `{ok, error?, results: ItemResult[], skills, packages}` (one result per engine; today only `agent-skills`) |
 | `skills_changed` (push, every session) | — | `{type:"skills_changed", reason:"mutation"\|"external"}` |
 
 ```
@@ -131,14 +133,28 @@ SkillInfo      { name, description?, path, enabled, origin, originLabel, package
                  shadowedBy?: path, symlinkTarget?, provenance?: {source, sourceUrl?, installedAt?},
                  disableModelInvocation?, warnings?: string[], removable: boolean }
   origin ∈ "agent_dir" | "agents_dir" | "package" | "settings_path"   (plain string on the wire)
-PiPackageInfo  { source, kind:"npm"|"git"|"local", identity, pinned, curated, filtered, skillCount }
+PiPackageInfo  { source, kind:"npm"|"git"|"local", identity, pinned, curated, filtered, skillCount,
+                 enabled, resources: {extensions, skills, prompts, themes} }
 PreviewSkill   { name, description?, relPath, warnings?: string[], valid: boolean, exists: boolean }
 ItemResult     { target, ok, error?, stderr? }
 ```
 
-Errors: `invalid_source`, `settings_unreadable`, `preview_failed`, `no_valid_skills`,
-`name_exists`, `not_removable`, `not_found`, `spawn_failed`, `timeout`, `install_failed`,
-`remove_failed`, `update_failed`. Clients render unknown strings verbatim.
+Errors: `invalid_source`, `pi_package_source`, `settings_unreadable`, `preview_failed`,
+`no_valid_skills`, `name_exists`, `not_removable`, `not_found`, `spawn_failed`, `timeout`,
+`install_failed`, `remove_failed`, `update_failed`. Clients render unknown strings verbatim.
+
+### Wire family `pi_packages_*` (no feature flag)
+
+Settings → Extensions → Your packages (`swe/features/extension-packs-settings.md` § Your
+packages). Same idioms as `skills_*`: domain errors, `bootstrap.ts` only, every change through the
+same queue and the daemon-wide Pi packages lock, then a re-list and `skills_changed("mutation")`.
+
+| RPC | Request | Response |
+|-----|---------|----------|
+| `pi_packages_list_request` | — | `{ok, error?, packages}` |
+| `pi_packages_install_request` | `source` (the field's text; parsed again by `parsePiPackageSource`) | `{ok, error?, message?, stderr?, packages}` |
+| `pi_packages_remove_request` | `source` (as listed) | `{ok, error?, stderr?, packages}` |
+| `pi_packages_set_enabled_request` | `source`, `enabled` | `{ok, error?, packages}` |
 
 ### Timeouts
 
@@ -146,7 +162,8 @@ Errors: `invalid_source`, `settings_unreadable`, `preview_failed`, `no_valid_ski
 |-----------|--------------|-----------------|
 | list, set_enabled | — | default |
 | preview | 120 s | 150 s |
-| install, remove, update_all | 600 s per spawn | 660 s (update_all: 1 300 s) |
+| install, remove, update_all | 600 s per spawn | 660 s |
+| `pi_packages_*` changes | 600 s per spawn, after the shared lock | 15 min |
 
 ## Behavior & algorithms
 
@@ -202,7 +219,7 @@ replacePattern(arr, pattern, enabled): drop entries whose stripped form == patte
 ```
 preview(source):
     kind = detect(source)
-    pi_npm | pi_git: return {kind, skills: []}            # packages are installed as a unit
+    pi_npm | pi_git: return pi_package_source             # Settings → Extensions installs Pi packages
     local_path:  root = source
     skills_repo: scratch = mkdtemp($PI_STUDIO_HOME/tmp/preview-);
                  git clone --depth 1 [--branch ref] <url> scratch (120 s, prompts disabled);
@@ -216,13 +233,7 @@ preview(source):
 
 ```
 install(source, picked?, replace?):
-    pi_npm | pi_git:
-        spawn pi install <source>                                     (InstallSpawn, 600 s, killable)
-        exit != 0 ⇒ ItemResult install_failed (+stderr); still re-list (settings may have changed)
-        else: sm.reload(); entry = packages[identity]; upgrade to object form;
-              entry.extensions = entry.prompts = entry.themes = []     # skills-only (R3)
-              sm.setPackages(…); await sm.flush()
-        # Unfiltered window = one locked file write between the two steps. Accepted (R8).
+    pi_npm | pi_git: refused, pi_package_source (nothing spawned)
     skills_repo:
         picked required; names where exists && !replace ⇒ name_exists results, excluded
         spawn skills add <url> -g -a pi -y -s <picked…>   (source first in real argv)              (600 s)
@@ -244,24 +255,49 @@ remove({path}):
     agents_dir with lock entry: spawn skills remove -g -y <name>      (no -a: host-wide)
     plain dir under agent_dir/agents_dir: rm -r; realpath must stay inside the origin root
     drop any ±pattern for this path from settings.skills
-remove({packageSource}): spawn pi remove <source>
 ```
+
+Whole packages are not removed here (`skills_remove_request` takes `path` only).
+
+### Pi packages (Settings → Extensions → Your packages)
+
+```
+installPackage(input):
+    parsed = parsePiPackageSource(input)   # accepts "pi install …", refuses -l and extra words
+    refused ⇒ invalid_source + the parser's sentence as message
+    local: expand ~; must exist ⇒ else path_not_found
+    spawn pi install <source>                    (600 s; entry written by Pi as-is, no filter rewrite)
+removePackage(source):
+    entry = packages[] matched on the redacted source, else not_found
+    spawn pi remove <real entry> (cwd agentDir); drop its kept filters
+setPackageEnabled(source, enabled):
+    already in that state ⇒ ok, nothing written
+    off: keep the entry's filters in package-filters.json, then entry = {source, all four types: []}
+    on:  entry = kept filters (or bare source), then drop the kept row
+```
+
+All three run through the queue and the shared lock, then re-list and broadcast. Per-extension
+switches inside a package are not built.
 
 ### Update all (R5)
 
 ```
 updateAll():
-    results = [ spawn skills update -g -y        → ItemResult target:"agent-skills",
-                spawn pi update --extensions     → ItemResult target:"pi-packages" ]   (600 s each)
+    results = [ spawn skills update -g -y        → ItemResult target:"agent-skills" ]   (600 s)
     broadcast; return {results, ...list()}
 ```
 
-Pinned packages are skipped by Pi itself; object-form filters are preserved by Pi.
+Pi packages are not updated here: Settings → Extensions → Update all sends
+`extensions_update_request`, which runs `pi update --extensions` (swe/features/
+extension-packs-settings.md § Update). Pinned packages are skipped by Pi itself; object-form
+filters are preserved by Pi.
 
 ### Queue, watcher, broadcast (D21, D27)
 
-- One `createLimiter(1)` FIFO for preview, install, remove, update_all — separate from
-  `ExtensionsService`'s sync mutex. `set_enabled` and `list` bypass it.
+- One `createLimiter(1)` FIFO for preview, install, remove, update_all and the `pi_packages_*`
+  changes. All but preview run their work under the daemon-wide Pi packages lock, which
+  `ExtensionsService`'s syncs and updates take too, so none of them overlaps a pack sync or update.
+  `set_enabled` and `list` bypass both: a toggle is one file-locked `SettingsManager` write.
 - Watched (via `FileWatchService.subscribe`): `<agentDir>/settings.json`, `<agentDir>/skills`,
   `~/.agents/skills`, the lock file. Event → 500 ms debounce → broadcast
   `skills_changed("external")`. Events during a queued mutation fold into its own broadcast.
@@ -281,18 +317,20 @@ stderr tail ≤ 2 048 bytes.
 query values. Applied to logs, stderr tails, and every wire `source`/`sourceUrl`. Info log per
 mutation `{op, kind, source, outcome, durationMs}`; warn on failure with the redacted tail.
 `wire.ts` redacts `PiPackageInfo.source`/`identity`, `SkillInfo.packageSource` and provenance, so a
-client only ever holds redacted strings; `skills_remove`'s `packageSource` is matched on its
+client only ever holds redacted strings; a `pi_packages_*` `source` is matched on its
 redacted form and the spawn receives the real settings entry (sprint-076 live finding).
 `pi remove <source>` is spawned with `cwd = agentDir`: Pi resolves a local-path source against its
 cwd, while settings entries are relative to the agentDir (otherwise "No matching package").
 
 ## Data & persistence touchpoints
 
-No new Pi-Studio state (D13).
+The one Pi-Studio state file is `$PI_STUDIO_HOME/package-filters.json`: the filters a package entry
+had when switched off (per Pi home and identity), so switching it on puts them back.
 
 | Path | Read | Write |
 |------|------|-------|
-| `<agentDir>/settings.json` | list | toggles, skills-only package filters, local-path entries (in-process); package add/remove (spawned `pi`) |
+| `<agentDir>/settings.json` | list | toggles, package on/off filters, local-path entries (in-process); package add/remove (spawned `pi`) |
+| `$PI_STUDIO_HOME/package-filters.json` | switch on | switch off/on, uninstall |
 | `<agentDir>/skills/*` | list | remove only |
 | `<agentDir>/npm`, `<agentDir>/git` | — | Pi-owned |
 | `~/.agents/skills/*`, lock file | list | `skills` CLI only (install/remove/update) |
@@ -305,14 +343,13 @@ No new Pi-Studio state (D13).
 | Corrupt `settings.json` | `settings_unreadable` on list and every mutation; file never rewritten |
 | Same name in `<agentDir>/skills` and `~/.agents/skills` | Both listed, loser `shadowedBy`; one shared filter pattern toggles both (Pi semantics; panel tooltip) |
 | Toggle on a curated package skill | Allowed; entry becomes object form ⇒ curated planner reports `user_modified` (D24); `pi update --extensions` unaffected |
-| `pi install` succeeds, filter write fails | ItemResult failed; entry stays unfiltered on disk — surfaced as `filtered: false` on the package row; no rollback (D25) |
-| Agent spawned during the install→filter-write window | May load the package's extensions once; accepted (R8), documented |
+| Switching a package off when the settings write fails | The kept filters were written first; the entry is unchanged and the answer fails |
 | `skills add` installs 2 of 3 picked | Per-name results from post-spawn existence check |
 | Picked name exists, no `replace` | `name_exists` per item; client offers Replace and resubmits |
 | Remove realpath escapes its origin root | `not_removable`; nothing deleted |
 | Timeout | tree-kill, `timeout`, re-list |
 | Pre-v3 lock file | Rows without provenance; CLI rewrites it on its next write |
-| `pi update --extensions` partially fails | `update_failed` result with stderr tail; the other engine's result independent |
+| `skills update -g -y` fails | `update_failed` result with stderr tail |
 | Daemon without `skills` flag | Category hidden; client never calls |
 
 ## Dependencies on other specs
@@ -329,8 +366,8 @@ No new Pi-Studio state (D13).
       entry replaced, not duplicated.
 - [ ] Isolated-`HOME` integration test: disabling flips `resolve()`'s `enabled`; a fresh
       `SettingsManager` reads the same file.
-- [ ] Installing `npm:` package X leaves `settings.json` with `{source, extensions:[], prompts:[],
-      themes:[]}`; a new agent lists X's skills in `get_commands` and loads none of its extensions.
+- [ ] Installing `npm:` package X from Settings → Extensions leaves the entry exactly as `pi install`
+      wrote it; switching it off writes every resource type `[]` and on restores the earlier filters.
 - [ ] `source-detect` covers every row of the source-kind table.
 - [ ] Preview leaves no scratch dir behind, success or failure.
 - [ ] Remove never follows a symlink; refuses realpaths outside the origin root; `skills remove`
@@ -338,7 +375,7 @@ No new Pi-Studio state (D13).
 - [ ] Mutations serialize FIFO; `set_enabled` during a running install completes immediately.
 - [ ] External edit to `settings.json` → one debounced `skills_changed("external")`.
 - [ ] `git:https://user:tok@host/r` never appears unredacted in logs or responses.
-- [ ] Dev daemon answers `unknown_message_type` for every `skills_*` RPC.
+- [ ] Dev daemon answers `unknown_message_type` for every `skills_*` and `pi_packages_*` RPC.
 
 ## TODO(verify) — resolved (sprint-077 task-001 spike, 2026-10-25)
 

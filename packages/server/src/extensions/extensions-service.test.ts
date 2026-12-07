@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { persistedConfigSchema, type PersistedConfig } from "../config/daemon-config.js";
 import { silentLogger } from "../logging/logger.js";
 import { isAlive, killQuietly, readPid } from "../test-support/process-probe.js";
+import { createLimiter } from "../util/concurrency.js";
 import { effectivePiHomeKey, loadExtensionsState } from "./extensions-state.js";
 import { ExtensionsService } from "./extensions-service.js";
 import { identityOf } from "./pi-source.js";
@@ -688,5 +689,51 @@ describe("ExtensionsService — onChanged broadcast hook", () => {
     await service.close();
     await expect(service.sync("bootstrap")).rejects.toThrow();
     expect(reasons).toEqual([]);
+  });
+});
+
+describe("ExtensionsService.update", () => {
+  it("notifies update once it has ended, success or failure", async () => {
+    const home = await tempHome();
+    const ok = withHook(configWithPiHome(home), home, succeedAlways);
+    expect(await ok.service.update()).toEqual({ ok: true });
+    expect(ok.reasons).toEqual(["update"]);
+
+    const failing = withHook(configWithPiHome(home), home, async () => ({
+      exitCode: 1,
+      stderr: "boom",
+    }));
+    const result = await failing.service.update();
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/exited 1: boom/);
+    expect(failing.reasons).toEqual(["update"]);
+  });
+
+  it("waits for the shared Pi packages lock and reports syncInProgress meanwhile", async () => {
+    const home = await tempHome();
+    const piPackagesLock = createLimiter(1);
+    const spawned: string[][] = [];
+    const service = new ExtensionsService({
+      home,
+      config: configWithPiHome(home),
+      logger: silentLogger(),
+      piPackagesLock,
+      spawn: async ({ command }) => {
+        spawned.push(command);
+        return { exitCode: 0, stderr: "" };
+      },
+    });
+
+    const gate = Promise.withResolvers<void>();
+    const held = piPackagesLock(() => gate.promise);
+    const pending = service.update();
+    await vi.waitFor(() => expect(piPackagesLock.pendingCount).toBe(1));
+    expect(spawned).toEqual([]);
+    expect((await service.describe()).syncInProgress).toBe(true);
+
+    gate.resolve();
+    await held;
+    expect(await pending).toEqual({ ok: true });
+    expect(spawned).toHaveLength(1);
   });
 });

@@ -227,22 +227,16 @@ export function skillRemoveConfirmText(skill: SkillInfo): string {
   return `Deletes ${skill.path}.`;
 }
 
-/** Confirm text for a package header's "Remove package" button — names the skill count before
- *  `removeSkill({packageSource})` drops the whole `settings.json` entry (swe/features/
- *  skills-manager.md § Remove: "Remove package lists the package's skill count"). */
-export function removePackageConfirmText(pkg: PiPackageInfo): string {
-  const n = pkg.skillCount;
-  return `Remove ${pkg.source}? This removes ${n} skill${n === 1 ? "" : "s"}.`;
-}
-
-/** Toolbar "Update all" confirm text, shipped verbatim from swe/features/skills-manager.md §
- *  Update all. */
+/** Toolbar "Update all" confirm text (swe/features/skills-manager.md § Update all). */
 export const UPDATE_ALL_CONFIRM_TEXT =
-  "Updates every Agent Skills skill and every unpinned Pi package; may take several minutes";
+  "Updates every Agent Skills skill; may take several minutes. Pi packages, and the skills they bring, are updated from Settings → Extensions.";
+
+/** Shown inside an expanded package group: the package itself is managed elsewhere. */
+export const PACKAGE_UPDATE_NOTE =
+  "This package is updated, switched off and uninstalled from Settings → Extensions.";
 
 const UPDATE_ALL_TARGET_LABELS: Record<string, string> = {
   "agent-skills": "Agent Skills",
-  "pi-packages": "Pi packages",
 };
 
 /** Maps an `ItemResult.target` string to its result-row label; an unrecognized target (the
@@ -323,23 +317,22 @@ export function detectedSourceLabel(detected: DetectedSkillSource | null): Detec
   return detected ? SOURCE_KIND_LABELS[detected.kind] : "Unrecognized";
 }
 
-/** `pi_npm`/`pi_git` install as a unit (daemon spawns `pi install <source>`) — the dialog skips
- *  the pick step and the skills-only/full-system-access notice applies. */
+/** `pi_npm`/`pi_git` are Pi packages: Settings → Extensions installs them, not this dialog. */
 export function isPackageSourceKind(kind: SkillSourceKind): boolean {
   return kind === "pi_npm" || kind === "pi_git";
 }
 
-/** Next is enabled only for a recognized source — swe/features/skills-manager.md § Install
- *  dialog's "Unrecognized" row has no Next action; unit of the "Unrecognised input disables
- *  Next" acceptance criterion. */
+/** Next is enabled only for a source this dialog installs: a recognized Agent Skills repo or
+ *  folder (swe/features/skills-manager.md § Install dialog). "Unrecognized" and Pi packages
+ *  have no Next action. */
 export function canAdvanceFromSource(detected: DetectedSkillSource | null): boolean {
-  return detected !== null;
+  return detected !== null && !isPackageSourceKind(detected.kind);
 }
 
-/** Package-kind notice, shipped verbatim from swe/features/skills-manager.md § Install dialog. */
+/** Shown when the source is a Pi package (swe/features/skills-manager.md § Install dialog). */
 export const PACKAGE_SOURCE_NOTICE =
-  "Installs the package's skills only; its extensions stay disabled. Pi packages run with full " +
-  "system access — review the source before installing.";
+  "This is a Pi package. Install it from Settings → Extensions, where its extensions, skills, " +
+  "prompts and themes are managed together.";
 
 export type InstallDialogStep = "source" | "previewing" | "pick" | "running" | "results";
 

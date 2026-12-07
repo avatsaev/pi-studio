@@ -6,8 +6,10 @@ import { join } from "node:path";
 import {
   extensionPacksListResponseSchema,
   extensionPacksSetResponseSchema,
+  extensionsUpdateResponseSchema,
   type ExtensionPacksListResponse,
   type ExtensionPacksSetResponse,
+  type ExtensionsUpdateResponse,
 } from "@av-pi-studio/protocol";
 import { describe, expect, it, vi } from "vitest";
 
@@ -112,6 +114,12 @@ async function rpcSet(
 ): Promise<ExtensionPacksSetResponse> {
   return extensionPacksSetResponseSchema.parse(
     await dispatch(registry, { type: "extension_packs_set_request", ...message }),
+  );
+}
+
+async function rpcUpdate(registry: HandlerRegistry): Promise<ExtensionsUpdateResponse> {
+  return extensionsUpdateResponseSchema.parse(
+    await dispatch(registry, { type: "extensions_update_request" }),
   );
 }
 
@@ -523,5 +531,41 @@ describe("extension_packs_set_request — removal on deselect", () => {
 
     await rpcSet(registry, {});
     expect(commands.filter(([verb]) => verb === "remove")).toEqual([]);
+  });
+});
+
+describe("extensions_update_request", () => {
+  it("runs `pi update --extensions` once, bounded at 600 s, and answers ok with the list fields", async () => {
+    const home = await tempHome();
+    const config = configWithPiHome(home);
+    await seedSettings(effectivePiHomeKey(config), []);
+    const calls: { command: string[]; timeoutMs: number }[] = [];
+    const { registry } = boot(home, config, async ({ command, timeoutMs }) => {
+      calls.push({ command, timeoutMs });
+      return { exitCode: 0, stderr: "" };
+    });
+
+    const res = await rpcUpdate(registry);
+    expect(res.ok).toBe(true);
+    expect(res.error).toBeUndefined();
+    expect(res.syncInProgress).toBe(false);
+    expect(res.packs.map((p) => p.id)).toEqual(Object.keys(CURATED_PACKS));
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.command.slice(-2)).toEqual(["update", "--extensions"]);
+    expect(calls[0]?.timeoutMs).toBe(600_000);
+  });
+
+  it("a failing pi answers ok:false with the reason, credentials redacted, never rpc_error", async () => {
+    const home = await tempHome();
+    const config = configWithPiHome(home);
+    const { registry } = boot(home, config, async () => ({
+      exitCode: 1,
+      stderr: "fatal: could not read https://user:sekret@github.com/o/r.git",
+    }));
+
+    const res = await rpcUpdate(registry);
+    expect(res.ok).toBe(false);
+    expect(res.error).toMatch(/pi update --extensions exited 1/);
+    expect(res.error).not.toMatch(/sekret/);
   });
 });

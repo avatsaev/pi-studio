@@ -6,9 +6,9 @@ import {
   describeOutcome,
   nextSelection,
   operationLabel,
-  switchChecked,
+  packSuccessText,
+  removePackConfirmText,
   syncRunningElsewhere,
-  turnOffConfirmText,
   type PackOperation,
 } from "./use-extension-packs.js";
 
@@ -48,10 +48,10 @@ describe("nextSelection", () => {
   });
 });
 
-describe("turnOffConfirmText", () => {
-  it("names the pack and says what is removed and when agents lose it", () => {
-    expect(turnOffConfirmText("Science")).toBe(
-      "Turn off Science? Its packages that Pi Studio installed are removed from this daemon. Agents already running keep them until they restart.",
+describe("removePackConfirmText", () => {
+  it("names the pack and says what is uninstalled and when agents lose it", () => {
+    expect(removePackConfirmText("Science")).toBe(
+      "Remove the Science pack? Pi Studio uninstalls the packages it installed from it. Agents already running keep them until they restart.",
     );
   });
 });
@@ -102,28 +102,28 @@ describe("sync in progress", () => {
   });
 });
 
-describe("switchChecked / operationLabel", () => {
-  it("follows the selection when nothing is in flight", () => {
-    expect(switchChecked(["science"], "science", null)).toBe(true);
-    expect(switchChecked([], "science", null)).toBe(false);
-  });
-
-  it("shows the target position of the pack's own request", () => {
-    expect(switchChecked([], "science", SET_SCIENCE)).toBe(true);
-    expect(switchChecked(["science"], "science", REMOVE_SCIENCE)).toBe(false);
-  });
-
-  it("leaves other packs and a sync alone", () => {
-    expect(switchChecked(["other"], "other", SET_SCIENCE)).toBe(true);
-    expect(switchChecked([], "science", SYNC)).toBe(false);
-  });
-
+describe("operationLabel", () => {
   it("labels only the pack whose request runs", () => {
-    expect(operationLabel("science", SET_SCIENCE)).toBe("Installing…");
+    expect(operationLabel("science", SET_SCIENCE)).toBe("Adding…");
     expect(operationLabel("science", REMOVE_SCIENCE)).toBe("Removing…");
     expect(operationLabel("other", SET_SCIENCE)).toBeUndefined();
     expect(operationLabel("science", SYNC)).toBeUndefined();
     expect(operationLabel("science", null)).toBeUndefined();
+  });
+});
+
+describe("packSuccessText", () => {
+  it("prefers what the report says, joined on one line", () => {
+    expect(packSuccessText(SYNC, ["Installed: npm:a", "Removed: npm:b"])).toBe(
+      "Installed: npm:a; Removed: npm:b",
+    );
+  });
+
+  it("falls back to what the request did", () => {
+    expect(packSuccessText(SET_SCIENCE, [])).toBe("Pack added.");
+    expect(packSuccessText(REMOVE_SCIENCE, [])).toBe("Pack removed.");
+    expect(packSuccessText(SYNC, [])).toBe("Nothing was missing.");
+    expect(packSuccessText({ kind: "update" }, [])).toBe("Pi packages updated.");
   });
 });
 
@@ -188,5 +188,29 @@ describe("describeOutcome", () => {
 
   it("has no lines for an answer without a report", () => {
     expect(describeOutcome(answer())).toEqual({ lines: [], failed: false });
+  });
+});
+
+describe("describeOutcome — Update all", () => {
+  const update = (ok: boolean, error?: string) => ({
+    ...answer(),
+    type: "extensions_update_response" as const,
+    ok,
+    ...(error ? { error } : {}),
+  });
+
+  it("says the packages were updated, without calling it a failure", () => {
+    expect(describeOutcome(update(true))).toEqual({
+      lines: ["Pi packages updated."],
+      failed: false,
+    });
+  });
+
+  it("reports a failed update with the daemon's reason, or a generic line", () => {
+    expect(describeOutcome(update(false, "pi update --extensions exited 1: boom"))).toEqual({
+      lines: ["pi update --extensions exited 1: boom"],
+      failed: true,
+    });
+    expect(describeOutcome(update(false)).lines).toEqual(["The update failed."]);
   });
 });

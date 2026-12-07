@@ -313,7 +313,7 @@ describe("skills_set_enabled_request", () => {
 });
 
 describe("skills_remove_request", () => {
-  it("rejects a malformed (neither/both) request as a domain error, never rpc_error", async () => {
+  it("rejects a request without a string path as a domain error, never rpc_error", async () => {
     const fixture = await buildFixture();
     const { registry } = boot(fixture.config);
 
@@ -322,14 +322,13 @@ describe("skills_remove_request", () => {
     expect(parsed.ok).toBe(false);
     expect(parsed.error).toMatch(/invalid request/);
 
-    const both = await dispatch(registry, {
+    const packageOnly = await dispatch(registry, {
       type: "skills_remove_request",
-      path: "a",
-      packageSource: "b",
+      packageSource: "npm:b",
     });
-    const parsedBoth = skillsRemoveResponseSchema.parse(both.response);
-    expect(parsedBoth.ok).toBe(false);
-    expect(parsedBoth.error).toMatch(/invalid request/);
+    const parsedPackage = skillsRemoveResponseSchema.parse(packageOnly.response);
+    expect(parsedPackage.ok).toBe(false);
+    expect(parsedPackage.error).toMatch(/invalid request/);
   });
 
   it("removes a settings_path skill by path and reflects it in a fresh list", async () => {
@@ -392,7 +391,7 @@ describe("skills_remove_request", () => {
 });
 
 describe("skills_update_all_request", () => {
-  it("spawns both engines and answers ok:true with one ItemResult per engine", async () => {
+  it("spawns only the skills CLI and answers ok:true with the agent-skills ItemResult", async () => {
     const fixture = await buildFixture();
     const calls: string[][] = [];
     const { registry } = boot(fixture.config, {
@@ -404,11 +403,8 @@ describe("skills_update_all_request", () => {
 
     const res = await rpcUpdateAll(registry);
     expect(res.ok).toBe(true);
-    expect(res.results).toEqual([
-      { target: "agent-skills", ok: true },
-      { target: "pi-packages", ok: true },
-    ]);
-    expect(calls).toHaveLength(2);
+    expect(res.results).toEqual([{ target: "agent-skills", ok: true }]);
+    expect(calls).toHaveLength(1);
   });
 
   it('broadcasts skills_changed("mutation") once to every active session before the response', async () => {
@@ -452,12 +448,13 @@ describe("skills_preview_request", () => {
     expect(res.source).toBe("not-a-valid-source");
   });
 
-  it("a pi_npm source answers ok:true with no skills to pick", async () => {
+  it("a pi_npm source answers pi_package_source: Settings → Extensions installs it", async () => {
     const fixture = await buildFixture();
     const { registry } = boot(fixture.config);
 
     const res = await rpcPreview(registry, { source: "npm:some-pkg" });
-    expect(res.ok).toBe(true);
+    expect(res.ok).toBe(false);
+    expect(res.error).toBe("pi_package_source");
     expect(res.kind).toBe("pi_npm");
     expect(res.skills).toEqual([]);
   });

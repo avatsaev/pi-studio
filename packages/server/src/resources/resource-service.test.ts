@@ -7,7 +7,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +18,7 @@ import { persistedConfigSchema, type PersistedConfig } from "../config/daemon-co
 import { effectivePiHomeKey } from "../extensions/extensions-state.js";
 import { silentLogger } from "../logging/logger.js";
 import { isAlive, killQuietly, readPid } from "../test-support/process-probe.js";
+import { createLimiter } from "../util/concurrency.js";
 
 const BOOTSTRAP_HOME = await mkdtemp(join(tmpdir(), "pi-studio-resource-service-bootstrap-"));
 process.env.HOME = BOOTSTRAP_HOME;
@@ -169,6 +170,7 @@ function makeService(
     broadcast: (sessions: Iterable<unknown>, message: unknown) => void;
     getActiveSessions: () => Iterable<unknown>;
     spawn: ConstructorParameters<typeof ResourceService>[0]["spawn"];
+    piPackagesLock: ConstructorParameters<typeof ResourceService>[0]["piPackagesLock"];
   }> = {},
 ): InstanceType<typeof ResourceService> {
   const { broadcast } = overrides.broadcast
@@ -183,6 +185,7 @@ function makeService(
     externalDebounceMs: TEST_DEBOUNCE_MS,
     spawn: overrides.spawn,
     studioHome: fixture.studioHome,
+    piPackagesLock: overrides.piPackagesLock,
   });
 }
 
@@ -462,7 +465,7 @@ describe("ResourceService.remove — remove-by-path (sprint-076/task-004)", () =
     const skillPath = join(linkPath, "SKILL.md");
     const service = makeService(fixture);
 
-    const result = await service.remove({ path: skillPath });
+    const result = await service.remove(skillPath);
     expect(result.ok).toBe(true);
     expect(result.skills.find((s) => s.name === "linked-skill")).toBeUndefined();
 
@@ -491,7 +494,7 @@ describe("ResourceService.remove — remove-by-path (sprint-076/task-004)", () =
       },
     });
 
-    const result = await service.remove({ path: betaPath });
+    const result = await service.remove(betaPath);
     expect(result.ok).toBe(true);
     expect(result.skills.find((s) => s.name === "beta-skill")).toBeUndefined();
 
@@ -513,7 +516,7 @@ describe("ResourceService.remove — remove-by-path (sprint-076/task-004)", () =
     const skillPath = join(standaloneDir, "SKILL.md");
     const service = makeService(fixture);
 
-    const result = await service.remove({ path: skillPath });
+    const result = await service.remove(skillPath);
     expect(result.ok).toBe(true);
     expect(result.skills.find((s) => s.name === "standalone-skill")).toBeUndefined();
 
@@ -534,7 +537,7 @@ describe("ResourceService.remove — remove-by-path (sprint-076/task-004)", () =
     );
     const service = makeService(fixture);
 
-    const result = await service.remove({ path: join(root, "one", "SKILL.md") });
+    const result = await service.remove(join(root, "one", "SKILL.md"));
     expect(result.ok).toBe(true);
     expect(result.skills.some((s) => s.name === "one-skill" || s.name === "two-skill")).toBe(false);
     expect((await readSettings(fixture.agentDir)).skills).toEqual(["-hostroot-unrelated"]);
@@ -550,7 +553,7 @@ describe("ResourceService.remove — remove-by-path (sprint-076/task-004)", () =
     const skillPath = join(fixture.agentDir, "skills", "trap", "escaped", "SKILL.md");
     const service = makeService(fixture);
 
-    const result = await service.remove({ path: skillPath });
+    const result = await service.remove(skillPath);
     expect(result.ok).toBe(false);
     expect(result.error).toBe("not_removable");
     expect(result.skills.find((s) => s.name === "escaped-skill")).toBeDefined();
@@ -570,7 +573,7 @@ describe("ResourceService.remove — remove-by-path (sprint-076/task-004)", () =
     const skillPath = join(packageRoot, "skills", "gamma", "SKILL.md");
     const service = makeService(fixture);
 
-    const result = await service.remove({ path: skillPath });
+    const result = await service.remove(skillPath);
     expect(result.ok).toBe(false);
     expect(result.error).toBe("not_removable");
   });
@@ -579,9 +582,7 @@ describe("ResourceService.remove — remove-by-path (sprint-076/task-004)", () =
     const fixture = await buildFixture();
     const service = makeService(fixture);
 
-    const result = await service.remove({
-      path: join(fixture.agentDir, "skills", "nope", "SKILL.md"),
-    });
+    const result = await service.remove(join(fixture.agentDir, "skills", "nope", "SKILL.md"));
     expect(result.ok).toBe(false);
     expect(result.error).toBe("not_found");
   });
@@ -602,14 +603,14 @@ describe("ResourceService.remove — remove-by-path (sprint-076/task-004)", () =
       spawn: () => Promise.resolve({ exitCode: 1, stderr: "boom" }),
     });
 
-    const result = await service.remove({ path: betaPath });
+    const result = await service.remove(betaPath);
     expect(result.ok).toBe(false);
     expect(result.error).toBe("remove_failed");
     expect(result.stderr).toBe("boom");
   });
 });
 
-describe("ResourceService.remove — remove-by-package (sprint-076/task-004)", () => {
+describe("ResourceService.removePackage (Settings → Extensions)", () => {
   it("removes a whole package by spawning `pi remove <source>`", async () => {
     const fixture = await buildFixture();
     const packageRoot = join(fixture.home, "pkgs", "fake-pkg");
@@ -633,7 +634,7 @@ describe("ResourceService.remove — remove-by-package (sprint-076/task-004)", (
       },
     });
 
-    const result = await service.remove({ packageSource: packageRoot });
+    const result = await service.removePackage(packageRoot);
     expect(result.ok).toBe(true);
     expect(result.packages).toEqual([]);
 
@@ -669,24 +670,24 @@ describe("ResourceService.remove — remove-by-package (sprint-076/task-004)", (
     const wireSource = listed.packages[0]?.source ?? "";
     expect(JSON.stringify(listed)).not.toMatch(/sekret|user:tok/);
 
-    const result = await service.remove({ packageSource: wireSource });
+    const result = await service.removePackage(wireSource);
     expect(result.ok).toBe(true);
     // The spawn receives the real settings entry, not the client's redacted echo.
     expect(calls[0]).toContain(secret);
   });
 
-  it("an unknown packageSource answers not_found", async () => {
+  it("an unknown source answers not_found", async () => {
     const fixture = await buildFixture();
     const service = makeService(fixture);
 
-    const result = await service.remove({ packageSource: "npm:does-not-exist" });
+    const result = await service.removePackage("npm:does-not-exist");
     expect(result.ok).toBe(false);
     expect(result.error).toBe("not_found");
   });
 });
 
 describe("ResourceService.updateAll (sprint-076/task-005)", () => {
-  it("spawns `skills update -g -y` then `pi update --extensions`, in sequence, with the spec's env", async () => {
+  it("spawns only `skills update -g -y`, with the spec's env; Pi packages are left alone", async () => {
     const fixture = await buildFixture();
     const calls: { command: string[]; env: Record<string, string> }[] = [];
     const service = makeService(fixture, {
@@ -698,48 +699,72 @@ describe("ResourceService.updateAll (sprint-076/task-005)", () => {
 
     const result = await service.updateAll();
     expect(result.ok).toBe(true);
-    expect(result.results).toEqual([
-      { target: "agent-skills", ok: true },
-      { target: "pi-packages", ok: true },
-    ]);
+    expect(result.results).toEqual([{ target: "agent-skills", ok: true }]);
 
-    expect(calls).toHaveLength(2);
+    expect(calls).toHaveLength(1);
     expect(calls[0]?.command.slice(-3)).toEqual(["update", "-g", "-y"]);
-    expect(calls[1]?.command.slice(-2)).toEqual(["update", "--extensions"]);
-    for (const call of calls) {
-      expect(call.env.PI_CODING_AGENT_DIR).toBe(fixture.agentDir);
-      expect(call.env.GIT_TERMINAL_PROMPT).toBe("0");
-    }
+    expect(calls[0]?.env.PI_CODING_AGENT_DIR).toBe(fixture.agentDir);
+    expect(calls[0]?.env.GIT_TERMINAL_PROMPT).toBe("0");
   });
 
-  it("a failure in the first spawn still runs the second; results report each independently", async () => {
+  it("a failed spawn answers ok:false with the agent-skills result", async () => {
     const fixture = await buildFixture();
-    let callCount = 0;
     const service = makeService(fixture, {
-      spawn: () => {
-        callCount += 1;
-        return Promise.resolve(
-          callCount === 1
-            ? { exitCode: 1, stderr: "skills update failed" }
-            : { exitCode: 0, stderr: "" },
-        );
-      },
+      spawn: () => Promise.resolve({ exitCode: 1, stderr: "skills update failed" }),
     });
 
     const result = await service.updateAll();
-    expect(callCount).toBe(2);
     expect(result.ok).toBe(false);
-    expect(result.results[0]).toMatchObject({
-      target: "agent-skills",
-      ok: false,
-      error: "update_failed",
+    expect(result.results).toEqual([
+      expect.objectContaining({ target: "agent-skills", ok: false, error: "update_failed" }),
+    ]);
+  });
+});
+
+describe("ResourceService — the shared Pi packages lock", () => {
+  it("a queued mutation does not spawn while another holder (an extension sync) has the lock", async () => {
+    const fixture = await buildFixture();
+    const piPackagesLock = createLimiter(1);
+    const spawned: string[][] = [];
+    const service = makeService(fixture, {
+      piPackagesLock,
+      spawn: async ({ command }) => {
+        spawned.push(command);
+        return { exitCode: 0, stderr: "" };
+      },
     });
-    expect(result.results[1]).toMatchObject({ target: "pi-packages", ok: true });
+
+    const gate = Promise.withResolvers<void>();
+    const held = piPackagesLock(() => gate.promise);
+    const pending = service.updateAll();
+    await vi.waitFor(() => expect(piPackagesLock.pendingCount).toBe(1));
+    expect(spawned).toHaveLength(0);
+
+    gate.resolve();
+    await held;
+    const result = await pending;
+    expect(result.ok).toBe(true);
+    expect(spawned).toHaveLength(1);
+  });
+
+  it("a preview does not wait for the lock: it writes nothing of Pi's", async () => {
+    const fixture = await buildFixture();
+    const piPackagesLock = createLimiter(1);
+    const service = makeService(fixture, { piPackagesLock });
+
+    const gate = Promise.withResolvers<void>();
+    const held = piPackagesLock(() => gate.promise);
+    const hostDir = join(fixture.home, "host-skills");
+    await writeSkill(join(hostDir, "alpha"), "alpha-skill");
+    const result = await service.preview(hostDir);
+    expect(result.ok).toBe(true);
+    gate.resolve();
+    await held;
   });
 });
 
 describe("ResourceService.preview (sprint-077/task-003)", () => {
-  it("pi_npm/pi_git answer {kind, skills: []} without spawning or touching disk", async () => {
+  it("pi_npm/pi_git answer pi_package_source without spawning: Extensions installs them", async () => {
     const fixture = await buildFixture();
     const service = makeService(fixture, {
       spawn: () => {
@@ -748,15 +773,17 @@ describe("ResourceService.preview (sprint-077/task-003)", () => {
     });
 
     const npmResult = await service.preview("npm:some-pkg");
-    expect(npmResult).toEqual({ ok: true, kind: "pi_npm", source: "npm:some-pkg", skills: [] });
-
-    const gitResult = await service.preview("git:https://example.com/r.git");
-    expect(gitResult).toEqual({
-      ok: true,
-      kind: "pi_git",
-      source: "git:https://example.com/r.git",
+    expect(npmResult).toEqual({
+      ok: false,
+      error: "pi_package_source",
+      kind: "pi_npm",
+      source: "npm:some-pkg",
       skills: [],
     });
+
+    const gitResult = await service.preview("git:https://example.com/r.git");
+    expect(gitResult.ok).toBe(false);
+    expect(gitResult.error).toBe("pi_package_source");
   });
 
   it("an unrecognized source answers invalid_source", async () => {
@@ -840,11 +867,31 @@ describe("ResourceService.preview (sprint-077/task-003)", () => {
   });
 });
 
-describe("ResourceService.install — pi_npm/pi_git packages (sprint-077/task-004)", () => {
-  it("a fake spawn that writes a bare entry (like `pi install` does for a new package) ends with the skills-only object form", async () => {
+describe("ResourceService.install — a Pi package source is refused", () => {
+  it("answers pi_package_source for npm:/git: without spawning or touching settings", async () => {
     const fixture = await buildFixture();
     const service = makeService(fixture, {
-      spawn: async () => {
+      spawn: () => {
+        throw new Error("must not spawn");
+      },
+    });
+
+    const result = await service.install("npm:fresh-pkg");
+    expect(result.ok).toBe(false);
+    expect(result.results).toEqual([
+      { target: "npm:fresh-pkg", ok: false, error: "pi_package_source" },
+    ]);
+    expect(existsSync(join(fixture.agentDir, "settings.json"))).toBe(false);
+  });
+});
+
+describe("ResourceService.installPackage (Settings → Extensions)", () => {
+  it("strips a pasted `pi install` and leaves the entry exactly as pi wrote it (no filters)", async () => {
+    const fixture = await buildFixture();
+    const calls: string[][] = [];
+    const service = makeService(fixture, {
+      spawn: async ({ command }) => {
+        calls.push(command);
         await writeFile(
           join(fixture.agentDir, "settings.json"),
           JSON.stringify({ packages: ["npm:fresh-pkg"] }),
@@ -854,54 +901,59 @@ describe("ResourceService.install — pi_npm/pi_git packages (sprint-077/task-00
       },
     });
 
-    const result = await service.install("npm:fresh-pkg");
+    const result = await service.installPackage("$ pi install npm:fresh-pkg");
     expect(result.ok).toBe(true);
-    expect(result.results).toEqual([{ target: "npm:fresh-pkg", ok: true }]);
-
-    const settings = await readSettings(fixture.agentDir);
-    expect(settings.packages).toEqual([
-      { source: "npm:fresh-pkg", extensions: [], prompts: [], themes: [] },
-    ]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.slice(-2)).toEqual(["install", "npm:fresh-pkg"]);
+    expect((await readSettings(fixture.agentDir)).packages).toEqual(["npm:fresh-pkg"]);
   });
 
-  it("a pre-existing skills filter on the matched entry survives the filter write", async () => {
+  it("refuses what the parser refuses, with its sentence, and spawns nothing", async () => {
     const fixture = await buildFixture();
-    await writeFile(
-      join(fixture.agentDir, "settings.json"),
-      JSON.stringify({ packages: [{ source: "npm:old-x", skills: ["foo"] }] }),
-      "utf8",
-    );
+    const service = makeService(fixture, {
+      spawn: () => {
+        throw new Error("must not spawn");
+      },
+    });
+
+    const bare = await service.installPackage("pi-deltabox");
+    expect(bare.ok).toBe(false);
+    expect(bare.error).toBe("invalid_source");
+    expect(bare.message).toBe("Did you mean npm:pi-deltabox?");
+
+    const project = await service.installPackage("pi install -l npm:x");
+    expect(project.error).toBe("invalid_source");
+  });
+
+  it("a local path must exist on the daemon host; an existing one is passed to pi as is", async () => {
+    const fixture = await buildFixture();
     const calls: string[][] = [];
     const service = makeService(fixture, {
       spawn: async ({ command }) => {
         calls.push(command);
-        // `addSourceToSettings` only ever rewrites `source` on an existing same-identity entry
-        // (task-001 spike) — the fake spawn mirrors that by leaving the entry as-is.
         return { exitCode: 0, stderr: "" };
       },
     });
 
-    const result = await service.install("npm:old-x");
-    expect(result.ok).toBe(true);
-    expect(calls[0]).toEqual(expect.arrayContaining(["install", "npm:old-x"]));
+    const missing = await service.installPackage(join(fixture.home, "nope"));
+    expect(missing.ok).toBe(false);
+    expect(missing.error).toBe("path_not_found");
+    expect(calls).toEqual([]);
 
-    const settings = await readSettings(fixture.agentDir);
-    expect(settings.packages).toEqual([
-      { source: "npm:old-x", skills: ["foo"], extensions: [], prompts: [], themes: [] },
-    ]);
+    const dir = join(fixture.home, "local-pkg");
+    await mkdir(dir, { recursive: true });
+    expect((await service.installPackage(dir)).ok).toBe(true);
+    expect(calls[0]?.slice(-2)).toEqual(["install", dir]);
   });
 
-  it("a spawn timeout answers timeout; the queue proceeds to the next mutation", async () => {
+  it("a spawn timeout answers timeout with pi's stderr; the queue proceeds", async () => {
     const fixture = await buildFixture();
     const service = makeService(fixture, {
       spawn: () => Promise.resolve({ exitCode: null, stderr: "stuck", timedOut: true }),
     });
 
-    const result = await service.install("npm:x");
-    expect(result.ok).toBe(false);
-    expect(result.results).toEqual([
-      { target: "npm:x", ok: false, error: "timeout", stderr: "stuck" },
-    ]);
+    const result = await service.installPackage("npm:x");
+    expect(result).toMatchObject({ ok: false, error: "timeout", stderr: "stuck" });
 
     const next = await service.enqueueMutation("remove", "skills_repo", "next", async () => ({
       ok: true,
@@ -909,17 +961,87 @@ describe("ResourceService.install — pi_npm/pi_git packages (sprint-077/task-00
     expect(next.ok).toBe(true);
   });
 
-  it("a nonzero spawn exit answers install_failed with the spawn's stderr", async () => {
+  it("a nonzero exit answers install_failed with pi's stderr", async () => {
     const fixture = await buildFixture();
     const service = makeService(fixture, {
-      spawn: () => Promise.resolve({ exitCode: 1, stderr: "boom" }),
+      spawn: () => Promise.resolve({ exitCode: 1, stderr: "npm ERR! 404" }),
     });
 
-    const result = await service.install("npm:x");
-    expect(result.ok).toBe(false);
-    expect(result.results).toEqual([
-      { target: "npm:x", ok: false, error: "install_failed", stderr: "boom" },
+    const result = await service.installPackage("npm:x");
+    expect(result).toMatchObject({ ok: false, error: "install_failed", stderr: "npm ERR! 404" });
+  });
+});
+
+describe("ResourceService.setPackageEnabled (Settings → Extensions)", () => {
+  async function withLocalPackage(entry: (root: string) => unknown) {
+    const fixture = await buildFixture();
+    const root = join(fixture.home, "pkgs", "gamma-pkg");
+    await writeSkill(join(root, "skills", "gamma"), "gamma-skill");
+    await writeSkill(join(root, "skills", "delta"), "delta-skill");
+    await writeFile(
+      join(fixture.agentDir, "settings.json"),
+      JSON.stringify({ packages: [entry(root)] }),
+      "utf8",
+    );
+    return { fixture, root, service: makeService(fixture) };
+  }
+
+  it("off filters every type to [] and loads nothing; on puts the previous filters back", async () => {
+    const { fixture, root, service } = await withLocalPackage((r) => ({
+      source: r,
+      skills: ["skills/gamma"],
+    }));
+    const before = await service.list();
+    expect(before.packages[0]).toMatchObject({ enabled: true, resources: { skills: 1 } });
+
+    const off = await service.setPackageEnabled(root, false);
+    expect(off.ok).toBe(true);
+    expect(off.packages[0]).toMatchObject({
+      enabled: false,
+      resources: { extensions: 0, skills: 0, prompts: 0, themes: 0 },
+    });
+    expect((await readSettings(fixture.agentDir)).packages).toEqual([
+      { source: root, extensions: [], skills: [], prompts: [], themes: [] },
     ]);
+
+    const on = await service.setPackageEnabled(root, true);
+    expect(on.ok).toBe(true);
+    expect(on.packages[0]).toMatchObject({ enabled: true, resources: { skills: 1 } });
+    expect((await readSettings(fixture.agentDir)).packages).toEqual([
+      { source: root, skills: ["skills/gamma"] },
+    ]);
+  });
+
+  it("a bare entry switched off and on again is the bare string pi install wrote", async () => {
+    const { fixture, root, service } = await withLocalPackage((r) => r);
+
+    await service.setPackageEnabled(root, false);
+    const on = await service.setPackageEnabled(root, true);
+    expect(on.packages[0]).toMatchObject({ enabled: true, resources: { skills: 2 } });
+    expect((await readSettings(fixture.agentDir)).packages).toEqual([root]);
+  });
+
+  it("the filters kept for switching on survive a daemon restart", async () => {
+    const { fixture, root, service } = await withLocalPackage((r) => ({
+      source: r,
+      skills: ["skills/delta"],
+    }));
+    await service.setPackageEnabled(root, false);
+
+    const restarted = makeService(fixture);
+    await restarted.setPackageEnabled(root, true);
+    expect((await readSettings(fixture.agentDir)).packages).toEqual([
+      { source: root, skills: ["skills/delta"] },
+    ]);
+  });
+
+  it("already in the asked state answers ok and writes nothing; an unknown source is not_found", async () => {
+    const { fixture, root, service } = await withLocalPackage((r) => r);
+    expect((await service.setPackageEnabled(root, true)).ok).toBe(true);
+    expect((await readSettings(fixture.agentDir)).packages).toEqual([root]);
+
+    const unknown = await service.setPackageEnabled("npm:nope", false);
+    expect(unknown).toMatchObject({ ok: false, error: "not_found" });
   });
 });
 

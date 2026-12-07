@@ -1,7 +1,9 @@
 /**
  * InstallSkillDialog — the Settings → Skills toolbar's "Install skill…" flow (sprint-077/
- * task-007, last slice): source → (preview & pick for `skills_repo`/`local_path`) → running →
- * results, swe/features/skills-manager.md § Install dialog. `SkillsPanel.tsx` mounts this
+ * task-007, last slice): source → preview & pick → running → results, for an Agent Skills repo or
+ * a folder on the daemon host (a Pi package source shows a notice pointing to Settings →
+ * Extensions and has no Next), swe/features/skills-manager.md § Install dialog. `SkillsPanel.tsx`
+ * mounts this
  * component unconditionally (only the inner `<Dialog open>` toggles) so an in-flight
  * `useSkillInstall()` keeps running when the dialog is closed — see use-skills.ts's module
  * doc comment and § Install dialog: "closing does not cancel (queue continues; result arrives
@@ -80,11 +82,7 @@ export function InstallSkillDialog({ open, onOpenChange }: InstallSkillDialogPro
   }, [preview.result]);
 
   async function handleNext() {
-    if (!detected) return;
-    if (isPackageSourceKind(detected.kind)) {
-      await install.install({ source: detected.normalized });
-      return;
-    }
+    if (!canAdvanceFromSource(detected) || !detected) return;
     await preview.preview(detected.normalized);
   }
 
@@ -123,7 +121,7 @@ export function InstallSkillDialog({ open, onOpenChange }: InstallSkillDialogPro
       <div className={styles.sourceStep}>
         <TextInput
           autoFocus
-          placeholder="npm:<name>, git:<url>, owner/repo, or a daemon-host path"
+          placeholder="owner/repo, a git URL, or a folder on the daemon's machine"
           value={source}
           onChange={(e) => setSource(e.target.value)}
           aria-label="Install source"
@@ -142,7 +140,6 @@ export function InstallSkillDialog({ open, onOpenChange }: InstallSkillDialogPro
       <Button
         size="sm"
         disabled={!canAdvanceFromSource(detected)}
-        loading={install.pending}
         onClick={() => void handleNext()}
       >
         Next

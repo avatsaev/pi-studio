@@ -4,8 +4,10 @@ import { basename, dirname, resolve as resolvePathAbs } from "node:path";
 
 import { CURATED_PACKS } from "../extensions/curated-packs.js";
 import { parseSource as parseCuratedSource } from "../extensions/pi-source.js";
+import { isPackageOff, packageEntrySource, RESOURCE_TYPES } from "./package-switch.js";
 import { loadSkillsFromDir, openPiResources } from "./pi-sdk.js";
 import type { LoadSkillsResult } from "./pi-sdk.js";
+import type { PiPackageSource } from "./toggle-patterns.js";
 
 /**
  * Builds `{skills, packages}` exactly as Pi would load them, computed fresh on every call — no
@@ -61,6 +63,10 @@ export interface CatalogPackage {
   curated: boolean;
   filtered: boolean;
   skillCount: number;
+  /** False when the entry is switched off (`package-switch.ts`). */
+  enabled: boolean;
+  /** Enabled resources Pi loads from the package, per type. */
+  resources: Record<(typeof RESOURCE_TYPES)[number], number>;
 }
 
 export interface BuildCatalogContext {
@@ -94,7 +100,7 @@ export async function buildCatalog(ctx: BuildCatalogContext): Promise<BuildCatal
     }
   }
 
-  const { packages } = await openPiResources(ctx.agentDir, ctx.home);
+  const { packages, settings } = await openPiResources(ctx.agentDir, ctx.home);
   const resolved = await packages.resolve(async () => "skip");
   const userSkills = resolved.skills.filter((r) => r.metadata.scope === "user");
 
@@ -176,7 +182,12 @@ export async function buildCatalog(ctx: BuildCatalogContext): Promise<BuildCatal
     }
   }
 
-  const packagesList = buildPackages(packages.listConfiguredPackages(), userSkills);
+  const packagesList = buildPackages(
+    packages.listConfiguredPackages(),
+    settings.getPackages(),
+    userSkills,
+    resolved,
+  );
 
   return { ok: true, skills: rows, packages: packagesList };
 }
@@ -260,36 +271,68 @@ interface ClassifiedSource {
   pinned: boolean;
 }
 
-/** `npm:`/`git:` reuse `curated-packs.ts`'s own parser (Pi's dedup key, ref/version stripped);
- *  anything else is a local path, whose identity is the literal configured source string. */
-function classifySource(source: string): ClassifiedSource {
+/** A URL Pi treats as a git source without a `git:` prefix (`parseGitUrl` in Pi's `utils/git.js`). */
+const SCHEME_GIT_URL_RE = /^(?:https?|ssh|git):\/\//i;
+
+/** `npm:`/`git:` (and a scheme git URL) reuse `curated-packs.ts`'s own parser (Pi's dedup key,
+ *  ref/version stripped); anything else is a local path, whose identity is the literal configured
+ *  source string. */
+export function classifyPackageSource(source: string): ClassifiedSource {
   if (source.startsWith("npm:") || source.startsWith("git:")) {
     return parseCuratedSource(source);
   }
+  if (SCHEME_GIT_URL_RE.test(source)) return parseCuratedSource(`git:${source}`);
   return { kind: "local", identity: source, pinned: false };
 }
 
 const CURATED_IDENTITIES = new Set(
   Object.values(CURATED_PACKS).flatMap((pack) =>
-    pack.packages.map((entry) => classifySource(entry.source).identity),
+    pack.packages.map((entry) => classifyPackageSource(entry.source).identity),
   ),
 );
 
+type ResolvedResource = {
+  enabled: boolean;
+  metadata: { origin: string; scope: string; source: string };
+};
+
 function buildPackages(
   configured: { source: string; scope: "user" | "project"; filtered: boolean }[],
+  entries: readonly PiPackageSource[],
   userSkills: { metadata: { origin: "package" | "top-level"; source: string } }[],
+  resolved: Record<(typeof RESOURCE_TYPES)[number], ResolvedResource[]>,
 ): CatalogPackage[] {
   const skillCountByIdentity = new Map<string, number>();
   for (const r of userSkills) {
     if (r.metadata.origin !== "package") continue;
-    const identity = classifySource(r.metadata.source).identity;
+    const identity = classifyPackageSource(r.metadata.source).identity;
     skillCountByIdentity.set(identity, (skillCountByIdentity.get(identity) ?? 0) + 1);
   }
+
+  const resourcesByIdentity = new Map<string, CatalogPackage["resources"]>();
+  for (const type of RESOURCE_TYPES) {
+    for (const r of resolved[type]) {
+      if (!r.enabled || r.metadata.origin !== "package" || r.metadata.scope !== "user") continue;
+      const identity = classifyPackageSource(r.metadata.source).identity;
+      let counts = resourcesByIdentity.get(identity);
+      if (!counts) {
+        counts = { extensions: 0, skills: 0, prompts: 0, themes: 0 };
+        resourcesByIdentity.set(identity, counts);
+      }
+      counts[type] += 1;
+    }
+  }
+
+  const offIdentities = new Set(
+    entries
+      .filter(isPackageOff)
+      .map((entry) => classifyPackageSource(packageEntrySource(entry)).identity),
+  );
 
   return configured
     .filter((entry) => entry.scope === "user")
     .map((entry) => {
-      const classified = classifySource(entry.source);
+      const classified = classifyPackageSource(entry.source);
       return {
         source: entry.source,
         kind: classified.kind,
@@ -298,6 +341,13 @@ function buildPackages(
         curated: CURATED_IDENTITIES.has(classified.identity),
         filtered: entry.filtered,
         skillCount: skillCountByIdentity.get(classified.identity) ?? 0,
+        enabled: !offIdentities.has(classified.identity),
+        resources: resourcesByIdentity.get(classified.identity) ?? {
+          extensions: 0,
+          skills: 0,
+          prompts: 0,
+          themes: 0,
+        },
       };
     });
 }

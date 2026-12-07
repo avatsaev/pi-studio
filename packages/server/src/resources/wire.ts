@@ -55,6 +55,8 @@ export function toPiPackageInfo(pkg: CatalogPackage): PiPackageInfo {
     curated: pkg.curated,
     filtered: pkg.filtered,
     skillCount: pkg.skillCount,
+    enabled: pkg.enabled,
+    resources: { ...pkg.resources },
   };
 }
 

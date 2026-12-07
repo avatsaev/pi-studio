@@ -1110,6 +1110,38 @@ export const extensionPacksSetResponseSchema = z
   .passthrough();
 export type ExtensionPacksSetResponse = z.infer<typeof extensionPacksSetResponseSchema>;
 
+/**
+ * Update the installed Pi packages: the daemon runs `pi update --extensions`, which updates every
+ * unpinned Pi package on its host (the packs' and any other), after any sync or other change to
+ * Pi's packages in progress. Answered once the update has ended.
+ */
+export const extensionsUpdateRequestSchema = z
+  .object({
+    type: z.literal("extensions_update_request"),
+    requestId: z.string(),
+  })
+  .passthrough();
+export type ExtensionsUpdateRequest = z.infer<typeof extensionsUpdateRequestSchema>;
+
+/**
+ * The list-response fields as they are after the update, plus its outcome. `ok`/`error` are domain
+ * fields, never `rpc_error`; `error` is the reason, with pi's stderr tail redacted.
+ */
+export const extensionsUpdateResponseSchema = z
+  .object({
+    type: z.literal("extensions_update_response"),
+    requestId: z.string(),
+    autoSync: z.boolean(),
+    selected: z.array(z.string()),
+    packs: z.array(extensionPackInfoSchema),
+    lastSync: extensionsLastSyncSummarySchema.optional(),
+    syncInProgress: z.boolean().optional(),
+    ok: z.boolean(),
+    error: z.string().optional(),
+  })
+  .passthrough();
+export type ExtensionsUpdateResponse = z.infer<typeof extensionsUpdateResponseSchema>;
+
 // ===========================================================================
 // Provider auth (sprint-055, features/provider-auth-rpc.md) — remote-driven Pi login flows.
 // Five request/response pairs get real schemas + union membership (durable, multi-client RPC
@@ -1725,7 +1757,22 @@ export const skillInfoSchema = z
   .passthrough();
 export type SkillInfo = z.infer<typeof skillInfoSchema>;
 
-/** One `settings.json` `packages[]` entry resolved against disk. */
+/** How many resources of each type Pi loads from one package (enabled ones only). */
+export const piPackageResourcesSchema = z
+  .object({
+    extensions: z.number(),
+    skills: z.number(),
+    prompts: z.number(),
+    themes: z.number(),
+  })
+  .passthrough();
+export type PiPackageResources = z.infer<typeof piPackageResourcesSchema>;
+
+/**
+ * One `settings.json` `packages[]` entry resolved against disk. `kind` is how Pi treats the
+ * source (an `https://` URL is `git`). `enabled` is false when the entry is switched off (every
+ * resource type filtered to `[]`); `resources` counts what Pi loads from it now.
+ */
 export const piPackageInfoSchema = z
   .object({
     source: z.string(),
@@ -1735,6 +1782,8 @@ export const piPackageInfoSchema = z
     curated: z.boolean(),
     filtered: z.boolean(),
     skillCount: z.number(),
+    enabled: z.boolean(),
+    resources: piPackageResourcesSchema,
   })
   .passthrough();
 export type PiPackageInfo = z.infer<typeof piPackageInfoSchema>;
@@ -1813,34 +1862,21 @@ export const extensionPacksChangedSchema = z
   .passthrough();
 export type ExtensionPacksChanged = z.infer<typeof extensionPacksChangedSchema>;
 
-/**
- * Base wire shape — used as the `sessionMessageSchema` union member (a `discriminatedUnion` entry
- * must stay a `ZodObject`, so the xor-refine below wraps this one instead of replacing it).
- */
-const skillsRemoveRequestShapeSchema = z
+/** Removes one top-level skill by `path` (a `settings_path` entry, a symlink or a plain
+ *  directory). A package-owned skill's `path` is rejected daemon-side as `not_removable`; whole
+ *  packages are removed with `pi_packages_remove_request`. */
+export const skillsRemoveRequestSchema = z
   .object({
     type: z.literal("skills_remove_request"),
     requestId: z.string(),
-    path: z.string().optional(),
-    packageSource: z.string().optional(),
+    path: z.string(),
   })
   .passthrough();
-
-/**
- * Exactly one of `path` (a top-level skill: `settings_path`/symlink/plain directory) or
- * `packageSource` (a whole `settings.json` `packages[]` entry) must be set — never both, never
- * neither. A package-owned skill's own `path` is rejected daemon-side as `not_removable`; this
- * schema only enforces the wire shape/xor, not daemon-side removability.
- */
-export const skillsRemoveRequestSchema = skillsRemoveRequestShapeSchema.refine(
-  (v) => (v.path !== undefined) !== (v.packageSource !== undefined),
-  { message: "exactly one of path or packageSource is required" },
-);
 export type SkillsRemoveRequest = z.infer<typeof skillsRemoveRequestSchema>;
 
 /**
  * `stderr` is the spawned CLI's truncated (≤2048 bytes) stderr tail when the underlying `skills
- * remove`/`pi remove` process failed; absent on success or on a pre-spawn domain error (e.g.
+ * remove` process failed; absent on success or on a pre-spawn domain error (e.g.
  * `not_found`/`not_removable`). `ok`/`error` are domain fields, same idiom as `skills_list_response`.
  */
 export const skillsRemoveResponseSchema = z
@@ -1876,7 +1912,7 @@ export const skillsUpdateAllRequestSchema = z
   .passthrough();
 export type SkillsUpdateAllRequest = z.infer<typeof skillsUpdateAllRequestSchema>;
 
-/** One `ItemResult` per engine (`agent-skills` via `skills update -g -y`, `pi-packages` via `pi update --extensions`); a mixed ok/failed `results` array is expected, not an overall failure. */
+/** One `ItemResult` per engine: today only `agent-skills` (`skills update -g -y`). Pi packages are updated by `extensions_update_request`; a client renders any `target` it gets. */
 export const skillsUpdateAllResponseSchema = z
   .object({
     type: z.literal("skills_update_all_response"),
@@ -1929,8 +1965,8 @@ export type SkillsPreviewRequest = z.infer<typeof skillsPreviewRequestSchema>;
  * `ok`/`error` are domain fields, same idiom as every other `skills_*` response. `kind` is the
  * daemon's own `detect(source)` result (never the client's) and `source` echoes the request's
  * `source` verbatim — both present even on a domain failure (e.g. `invalid_source`), so a client
- * can still render what it tried against. `pi_npm`/`pi_git` always answer
- * `{ok:true, kind, source, skills: []}` — package kinds install as a unit, nothing to pick.
+ * can still render what it tried against. `pi_npm`/`pi_git` answer `{ok:false,
+ * error:"pi_package_source"}`: Pi packages are installed with `pi_packages_install_request`.
  */
 export const skillsPreviewResponseSchema = z
   .object({
@@ -1948,9 +1984,10 @@ export type SkillsPreviewResponse = z.infer<typeof skillsPreviewResponseSchema>;
 
 /**
  * `skills` is the picked skill names from a prior preview — meaningful for `skills_repo` only
- * (ignored for `pi_npm`/`pi_git`, which install every skill the package ships; irrelevant for
- * `local_path`, which registers the whole folder). `replace` resends an already-installed picked
- * name instead of excluding it as `name_exists`.
+ * (irrelevant for `local_path`, which registers the whole folder). `replace` resends an
+ * already-installed picked name instead of excluding it as `name_exists`. A `pi_npm`/`pi_git`
+ * source is refused (`pi_package_source`): Pi packages are installed with
+ * `pi_packages_install_request`.
  */
 export const skillsInstallRequestSchema = z
   .object({
@@ -1964,7 +2001,7 @@ export const skillsInstallRequestSchema = z
 export type SkillsInstallRequest = z.infer<typeof skillsInstallRequestSchema>;
 
 /**
- * One `ItemResult` per engine outcome — one entry for `pi_npm`/`pi_git`/`local_path`, one per
+ * One `ItemResult` per engine outcome — one entry for `local_path` (or a refused source), one per
  * picked name for `skills_repo` (e.g. a `name_exists` exclusion still gets its own `ItemResult`).
  * `skills`/`packages` are the post-mutation list, same idiom as every other mutating `skills_*`
  * response.
@@ -1982,6 +2019,104 @@ export const skillsInstallResponseSchema = z
   })
   .passthrough();
 export type SkillsInstallResponse = z.infer<typeof skillsInstallResponseSchema>;
+
+// ---------------------------------------------------------------------------
+// Pi packages (Settings → Extensions → Your packages). Every answer carries `ok`/`error`/`message`
+// as domain fields (never `rpc_error`) and the package list as it is afterwards; a mutation's
+// `stderr` is pi's redacted stderr tail. A package is named by its `PiPackageInfo.source` as
+// listed (redacted); the daemon matches that and acts on the real settings entry. Changes are
+// announced by `skills_changed` (a package brings skills), so clients re-list on it.
+// ---------------------------------------------------------------------------
+
+export const piPackagesListRequestSchema = z
+  .object({
+    type: z.literal("pi_packages_list_request"),
+    requestId: z.string(),
+  })
+  .passthrough();
+export type PiPackagesListRequest = z.infer<typeof piPackagesListRequestSchema>;
+
+export const piPackagesListResponseSchema = z
+  .object({
+    type: z.literal("pi_packages_list_response"),
+    requestId: z.string(),
+    ok: z.boolean(),
+    error: z.string().optional(),
+    message: z.string().optional(),
+    packages: z.array(piPackageInfoSchema),
+  })
+  .passthrough();
+export type PiPackagesListResponse = z.infer<typeof piPackagesListResponseSchema>;
+
+/** `source` is the install field's text: a source, or a `pi install …` command
+ *  (`parsePiPackageSource`); the daemon parses it again. */
+export const piPackagesInstallRequestSchema = z
+  .object({
+    type: z.literal("pi_packages_install_request"),
+    requestId: z.string(),
+    source: z.string(),
+  })
+  .passthrough();
+export type PiPackagesInstallRequest = z.infer<typeof piPackagesInstallRequestSchema>;
+
+export const piPackagesInstallResponseSchema = z
+  .object({
+    type: z.literal("pi_packages_install_response"),
+    requestId: z.string(),
+    ok: z.boolean(),
+    error: z.string().optional(),
+    message: z.string().optional(),
+    stderr: z.string().optional(),
+    packages: z.array(piPackageInfoSchema),
+  })
+  .passthrough();
+export type PiPackagesInstallResponse = z.infer<typeof piPackagesInstallResponseSchema>;
+
+export const piPackagesRemoveRequestSchema = z
+  .object({
+    type: z.literal("pi_packages_remove_request"),
+    requestId: z.string(),
+    source: z.string(),
+  })
+  .passthrough();
+export type PiPackagesRemoveRequest = z.infer<typeof piPackagesRemoveRequestSchema>;
+
+export const piPackagesRemoveResponseSchema = z
+  .object({
+    type: z.literal("pi_packages_remove_response"),
+    requestId: z.string(),
+    ok: z.boolean(),
+    error: z.string().optional(),
+    message: z.string().optional(),
+    stderr: z.string().optional(),
+    packages: z.array(piPackageInfoSchema),
+  })
+  .passthrough();
+export type PiPackagesRemoveResponse = z.infer<typeof piPackagesRemoveResponseSchema>;
+
+/** Off filters every resource type of the entry to `[]` (the package stays installed); on puts
+ *  back the filters the entry had when it was switched off here. */
+export const piPackagesSetEnabledRequestSchema = z
+  .object({
+    type: z.literal("pi_packages_set_enabled_request"),
+    requestId: z.string(),
+    source: z.string(),
+    enabled: z.boolean(),
+  })
+  .passthrough();
+export type PiPackagesSetEnabledRequest = z.infer<typeof piPackagesSetEnabledRequestSchema>;
+
+export const piPackagesSetEnabledResponseSchema = z
+  .object({
+    type: z.literal("pi_packages_set_enabled_response"),
+    requestId: z.string(),
+    ok: z.boolean(),
+    error: z.string().optional(),
+    message: z.string().optional(),
+    packages: z.array(piPackageInfoSchema),
+  })
+  .passthrough();
+export type PiPackagesSetEnabledResponse = z.infer<typeof piPackagesSetEnabledResponseSchema>;
 
 // ===========================================================================
 // Extension UI (features/extension-ui-rpc.md) — additive, new in sprint-066
@@ -2312,6 +2447,8 @@ export const sessionMessageSchema = z.discriminatedUnion("type", [
   extensionPacksListResponseSchema,
   extensionPacksSetRequestSchema,
   extensionPacksSetResponseSchema,
+  extensionsUpdateRequestSchema,
+  extensionsUpdateResponseSchema,
   providerAuthListRequestSchema,
   providerAuthListResponseSchema,
   providerAuthLoginRequestSchema,
@@ -2354,7 +2491,7 @@ export const sessionMessageSchema = z.discriminatedUnion("type", [
   skillsSetEnabledResponseSchema,
   skillsChangedSchema,
   extensionPacksChangedSchema,
-  skillsRemoveRequestShapeSchema,
+  skillsRemoveRequestSchema,
   skillsRemoveResponseSchema,
   skillsUpdateAllRequestSchema,
   skillsUpdateAllResponseSchema,
@@ -2362,6 +2499,14 @@ export const sessionMessageSchema = z.discriminatedUnion("type", [
   skillsPreviewResponseSchema,
   skillsInstallRequestSchema,
   skillsInstallResponseSchema,
+  piPackagesListRequestSchema,
+  piPackagesListResponseSchema,
+  piPackagesInstallRequestSchema,
+  piPackagesInstallResponseSchema,
+  piPackagesRemoveRequestSchema,
+  piPackagesRemoveResponseSchema,
+  piPackagesSetEnabledRequestSchema,
+  piPackagesSetEnabledResponseSchema,
   agentUiRequestSchema,
   agentUiResolvedSchema,
   agentUiRespondRequestSchema,
@@ -2391,16 +2536,30 @@ export type SessionMessageBase = z.infer<typeof sessionMessageBaseSchema>;
 /**
  * Envelope wrapping the rich session message union. Known message types validate strictly against
  * `sessionMessageSchema`; unknown/future types fall back to the structural base so an older client
- * still parses newer messages.
+ * still parses newer messages. The explicit types keep the emitted declarations referring to
+ * `sessionMessageSchema` instead of expanding it, which exceeds what TypeScript serializes (TS7056).
  */
-export const sessionEnvelopeSchema = z.object({
+type SessionEnvelopeSchema = z.ZodObject<{
+  type: z.ZodLiteral<"session">;
+  message: z.ZodUnion<[typeof sessionMessageSchema, typeof sessionMessageBaseSchema]>;
+}>;
+export const sessionEnvelopeSchema: SessionEnvelopeSchema = z.object({
   type: z.literal("session"),
   message: z.union([sessionMessageSchema, sessionMessageBaseSchema]),
 });
 export type SessionEnvelope = z.infer<typeof sessionEnvelopeSchema>;
 
 /** Discriminated union of all top-level envelopes, keyed by `type`. */
-export const topLevelEnvelopeSchema = z.discriminatedUnion("type", [
+export const topLevelEnvelopeSchema: z.ZodDiscriminatedUnion<
+  "type",
+  [
+    typeof helloSchema,
+    typeof statusSchema,
+    typeof pingSchema,
+    typeof pongSchema,
+    SessionEnvelopeSchema,
+  ]
+> = z.discriminatedUnion("type", [
   helloSchema,
   statusSchema,
   pingSchema,

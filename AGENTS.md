@@ -643,10 +643,28 @@ All communication uses a **single WebSocket connection** per client.
   (an old slug in a selection is reported as unknown). Deselecting a pack REMOVES what Pi Studio
   installed from it and the person left unchanged (`pi remove`; a changed or personally installed
   entry is reported `kept`), reported in the sync report's `removed`/`kept`. The daemon broadcasts
-  `extension_packs_changed` (`reason` `selection` / `sync`) to every session, direct and relay, so
-  a second client re-lists. Consumed by `PiStudioClient` (`listExtensionPacks`/`setExtensionPacks`/
-  `syncExtensionPacks`/`onExtensionPacksChanged`), `pi-studio extensions` and the workbench's
+  `extension_packs_changed` (`reason` `selection` / `sync` / `update`) to every session, direct and
+  relay, so a second client re-lists. `extensions_update_request` (Settings → Extensions → Update
+  all) runs `pi update --extensions`, which updates every unpinned Pi package on the daemon host, and
+  answers `{ok, error?}` with the list fields; it also broadcasts `skills_changed`. One daemon-wide
+  lock serializes every change to Pi's packages: pack syncs, that update, and `ResourceService`'s
+  queued changes (the Skills panel's install, remove and Update all, and the `pi_packages_*`
+  install, uninstall and on/off below; the skill switch stays outside it). Consumed by
+  `PiStudioClient` (`listExtensionPacks`/`setExtensionPacks`/`syncExtensionPacks`/
+  `updateExtensions`/`onExtensionPacksChanged`), `pi-studio extensions` and the workbench's
   Settings → Extensions panel (`extension-packs` capability `extensionPacks`).
+- **`pi_packages_*`** (Settings → Extensions → Your packages, `swe/features/
+  extension-packs-settings.md` § Your packages) manages every Pi package on the daemon host:
+  `pi_packages_list_request`, `_install_request` (`{source}`: the install field's text, a source or
+  a pasted `pi install …`; the daemon re-parses it with `parsePiPackageSource` from
+  `@av-pi-studio/protocol` and spawns `pi install` with no filter rewrite), `_remove_request`
+  (`pi remove`) and `_set_enabled_request` (off writes every resource filter as `[]`, keeping the
+  entry's previous filters in `$PI_STUDIO_HOME/package-filters.json`; on puts them back). Each
+  answers `{ok, error?, message?, stderr?, packages}`; `PiPackageInfo` carries `enabled` and
+  `resources` (what Pi loads from it, per type). Changes go through `ResourceService`'s queue and
+  the shared lock and broadcast `skills_changed`. Consumed by `PiStudioClient`
+  (`listPiPackages`/`installPiPackage`/`removePiPackage`/`setPiPackageEnabled`,
+  `PI_PACKAGE_CHANGE_TIMEOUT_MS` 15 min). Not gated by a feature flag.
 - **`compaction` stream event** (sprint-074, `swe/features/context-compaction.md`) makes every
   context compaction visible: a real `agentStreamEventSchema` kind with phases `started` /
   `completed` / `failed` / `canceled`, a `reason` (`manual` / `threshold` / `overflow`), and a
@@ -683,19 +701,21 @@ All communication uses a **single WebSocket connection** per client.
   rather than a hidden category there. Consumed by `PiStudioClient`
   (`listSkills`/`setSkillEnabled`/`removeSkill`/`updateAllSkills`/`onSkillsChanged`/
   `hasSkillsCapability`) and web-client's Settings → Skills panel. **Sprint-076 added the two
-  spawned mutations**: `skills_remove_request` (exactly one of `path` | `packageSource`) and
-  `skills_update_all_request` (answers one `ItemResult` per engine, `agent-skills` /
-  `pi-packages`). Both run through the daemon's single FIFO queue (`list`/`set_enabled` bypass it)
-  with 600 s per-spawn timeouts; SDK timeouts are 660 s / 1 300 s. Every source string on the
+  spawned mutations**: `skills_remove_request` (`path`: one top-level skill; whole packages are
+  `pi_packages_remove_request`) and
+  `skills_update_all_request` (answers one `ItemResult`, `agent-skills`: `skills update -g -y`
+  only; Pi packages are updated by `extensions_update_request`). Both run through the daemon's
+  single FIFO queue (`list`/`set_enabled` bypass it), under the shared Pi packages lock,
+  with 600 s per-spawn timeouts; SDK timeouts are 660 s / 660 s. Every source string on the
   wire (`PiPackageInfo.source`/`identity`, `SkillInfo.packageSource`, provenance) is passed
-  through `redactSource` — git credentials never reach a client or a log — and a remove-package
-  request is matched on that redacted form. **Sprint-077 completed the family** with
+  through `redactSource` — git credentials never reach a client or a log — and a package request
+  is matched on that redacted form. **Sprint-077 completed the family** with
   `skills_preview_request` (stateless: a shallow clone into `$PI_STUDIO_HOME/tmp/preview-*` or an
-  in-place scan of a host folder, scratch removed in `finally`; package kinds answer an empty
-  list) and `skills_install_request` (`{source, skills?, replace?}`; the daemon re-runs
-  `detectSkillSource` from `@av-pi-studio/protocol` and never trusts a client-sent kind).
-  `npm:`/`git:` packages install through a spawned `pi install` and are then rewritten to
-  skills-only object form (`extensions`/`prompts`/`themes: []`); Agent Skills repos go through
+  in-place scan of a host folder, scratch removed in `finally`) and `skills_install_request`
+  (`{source, skills?, replace?}`; the daemon re-runs `detectSkillSource` from
+  `@av-pi-studio/protocol` and never trusts a client-sent kind). `npm:`/`git:` sources are refused
+  by both (`pi_package_source`): Pi packages are installed from Settings → Extensions. Agent Skills
+  repos go through
   `skills add <src> -g -a pi -y -s <picked…>`; a host folder is registered as a bare
   `settings.skills` entry and never copied. Failures come back as per-item `ItemResult`s
   (`ok:false` answers still carry the re-listed `skills`/`packages`), with the redacted tail of
@@ -844,6 +864,9 @@ extensions-state.json Preinstalled-extensions sync bookkeeping: per-pi-home offe
 viewer-settings.json Daemon-backed per-viewer kill switch + opaque config for the viewer plugin
                        registry (viewers/ subsystem); a damaged file is set aside as
                        `viewer-settings.json.corrupt-<timestamp>` and loads as an empty document (client defaults)
+package-filters.json  The resource filters a Pi package entry had when it was switched off in Settings → Extensions,
+                       per Pi home and package identity, so switching it on puts them back; a damaged file is set aside
+                       as `package-filters.json.corrupt-<timestamp>` and loads empty (those packages come back with no filters)
 pending-uploads.json  Temporary files of the uploads in progress (`.pistudio-upload-<hex>.part`);
                        the next daemon removes every listed file at start, then this file
 logs/                 Rotating NDJSON log files (pino)

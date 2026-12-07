@@ -256,15 +256,18 @@ const client = new PiStudioClient(daemonClient);
 | `hasSkillsCapability()`       | `boolean`                        | Whether the daemon advertised `skills` (sprint-075)                                                             |
 | `listSkills()`                | `Promise<SkillsListResponse>`    | `skills_list_request` RPC — domain `{ok:false, error?}` returned, never thrown                                  |
 | `setSkillEnabled(path, on)`   | `Promise<SkillsSetEnabledResponse>` | `skills_set_enabled_request` RPC — resolves the full post-mutation `{skills, packages}` document             |
-| `removeSkill({path}\|{packageSource})` | `Promise<SkillsRemoveResponse>` | `skills_remove_request` RPC (sprint-076) — exactly one of `path`/`packageSource`; `REMOVE_SKILL_TIMEOUT_MS` (660 s) timeout; domain `{ok:false, error?}` returned, never thrown |
-| `updateAllSkills()`           | `Promise<SkillsUpdateAllResponse>` | `skills_update_all_request` RPC (sprint-076) — updates every engine; `UPDATE_ALL_SKILLS_TIMEOUT_MS` (1 300 s) timeout; resolves `results: ItemResult[]` (mixed ok/failed expected) plus `{skills, packages}` |
-| `previewSkillSource(source)`  | `Promise<SkillsPreviewResponse>` | `skills_preview_request` RPC (sprint-077) — `PREVIEW_SKILL_SOURCE_TIMEOUT_MS` (150 s) timeout; `pi_npm`/`pi_git` resolve `skills: []` (nothing to pick), `skills_repo`/`local_path` resolve the candidate picklist; domain `{ok:false, error?}` returned, never thrown |
-| `installSkills({source, skills?, replace?})` | `Promise<SkillsInstallResponse>` | `skills_install_request` RPC (sprint-077) — `INSTALL_SKILLS_TIMEOUT_MS` (660 s) timeout; `skills` is the picked names from a prior `previewSkillSource()` (meaningful for `skills_repo` only); resolves `results: ItemResult[]` plus `{skills, packages}` |
+| `removeSkill(path)`           | `Promise<SkillsRemoveResponse>`  | `skills_remove_request` RPC (sprint-076) — one top-level skill (`removePiPackage()` removes packages); `REMOVE_SKILL_TIMEOUT_MS` (660 s) timeout; domain `{ok:false, error?}` returned, never thrown |
+| `updateAllSkills()`           | `Promise<SkillsUpdateAllResponse>` | `skills_update_all_request` RPC (sprint-076) — updates the Agent Skills skills only (`updateExtensions()` updates Pi packages); `UPDATE_ALL_SKILLS_TIMEOUT_MS` (660 s) timeout; resolves `results: ItemResult[]` (one `agent-skills` entry) plus `{skills, packages}` |
+| `previewSkillSource(source)`  | `Promise<SkillsPreviewResponse>` | `skills_preview_request` RPC (sprint-077) — `PREVIEW_SKILL_SOURCE_TIMEOUT_MS` (150 s) timeout; `skills_repo`/`local_path` resolve the candidate picklist, `pi_npm`/`pi_git` resolve `{ok:false, error:"pi_package_source"}`; domain `{ok:false, error?}` returned, never thrown |
+| `installSkills({source, skills?, replace?})` | `Promise<SkillsInstallResponse>` | `skills_install_request` RPC (sprint-077) — `INSTALL_SKILLS_TIMEOUT_MS` (660 s) timeout; `skills` is the picked names from a prior `previewSkillSource()` (meaningful for `skills_repo` only); a Pi package source is refused (`pi_package_source`); resolves `results: ItemResult[]` plus `{skills, packages}` |
+| `listPiPackages()`            | `Promise<PiPackagesListResponse>` | `pi_packages_list_request` — every Pi package on the daemon host with `enabled` and `resources`; default timeout |
+| `installPiPackage(source)` / `removePiPackage(source)` / `setPiPackageEnabled(source, on)` | `Promise<PiPackages…Response>` | `pi_packages_install_request` (the install field's text; the daemon parses it, `parsePiPackageSource`) / `_remove_request` / `_set_enabled_request` (`source` as listed); each resolves `{ok, error?, message?, packages}` (install/remove add `stderr?`), never thrown for a domain failure; `PI_PACKAGE_CHANGE_TIMEOUT_MS` (15 min) |
 | `hasAgentTodosCapability()`   | `boolean`                        | Whether the daemon advertised `agentTodos` (sprint-079)                                                         |
 | `listAgentTodos(agentId)`     | `Promise<AgentTodosSnapshot>`    | `agent_todos_list_request` RPC, default RPC timeout — throws `AgentTodosError` on `{ok:false}` or a malformed success (no `snapshot`, no `ok:false`); `code` carries the daemon's open-string `error` |
 | `onAgentTodosUpdate(handler)` | unsubscribe fn                   | Subscribe to `agent_todos_update` broadcasts (any agent) — raw pushes, feed through `agent-todos-state.ts`     |
 | `listExtensionPacks()` / `setExtensionPacks(slugs)` / `syncExtensionPacks()` | `Promise<…Response>` | `extension_packs_list_request` (every catalog pack, `syncInProgress`) / `extension_packs_set_request` (`sync` is the same request with no `packs` key); the last two answer after the sync (`EXTENSION_PACKS_SYNC_TIMEOUT_MS`); a pack dropped from the selection is uninstalled and reported under `removed` |
-| `onExtensionPacksChanged(handler)` | unsubscribe fn                | Subscribe to `extension_packs_changed` broadcasts (`reason`: `selection` when a selection was persisted, `sync` when a sync ended; from this client or another) — re-list to pick it up |
+| `updateExtensions()`          | `Promise<ExtensionsUpdateResponse>` | `extensions_update_request` — the daemon runs `pi update --extensions` (every unpinned Pi package on its host) after any sync or other Pi package change in progress; answers once it has ended with `{ok, error?}` plus the list fields (`EXTENSIONS_UPDATE_TIMEOUT_MS`) |
+| `onExtensionPacksChanged(handler)` | unsubscribe fn                | Subscribe to `extension_packs_changed` broadcasts (`reason`: `selection` when a selection was persisted, `sync` when a sync ended, `update` when an update of the Pi packages ended; from this client or another) — re-list to pick it up |
 | `connection`                  | `DaemonClient`                   | Escape hatch to the underlying driver                                                                           |
 
 ### `PiStudioAgentActions` (from `agent(id)`)
@@ -284,14 +287,14 @@ fails only that call (`RpcTimeoutError`; the socket stays up). The daemon reject
 `busy: …` when the agent is running or already compacting; the payload carries
 `estimatedTokensAfter`.
 
-`removeSkill()`/`updateAllSkills()` (sprint-076) similarly pass `REMOVE_SKILL_TIMEOUT_MS` (660 s)
-and `UPDATE_ALL_SKILLS_TIMEOUT_MS` (1 300 s) — the daemon bounds each spawned `skills`/`pi` CLI
+`removeSkill()`/`updateAllSkills()` (sprint-076) similarly pass `REMOVE_SKILL_TIMEOUT_MS` and
+`UPDATE_ALL_SKILLS_TIMEOUT_MS` (660 s each) — the daemon bounds each spawned `skills` CLI
 process at 600 s (`swe/architecture/pi-resource-management.md` § Timeouts), so the SDK timeout is
-set comfortably above that per-spawn bound (`updateAllSkills` covers two sequential spawns).
+set comfortably above that per-spawn bound.
 
 `previewSkillSource()`/`installSkills()` (sprint-077) similarly pass `PREVIEW_SKILL_SOURCE_TIMEOUT_MS`
 (150 s) and `INSTALL_SKILLS_TIMEOUT_MS` (660 s) — the daemon bounds its own clone/fetch spawn at
-120 s for preview and its `pi install`/`skills add` spawn at 600 s for install, so each SDK
+120 s for preview and its `skills add` spawn at 600 s for install, so each SDK
 timeout is set above the corresponding daemon-side bound. `detectSkillSource` (the pure
 npm/git/skills-repo/local-path classifier) is re-exported from `pistudio-client.ts` — sourced from
 `@av-pi-studio/protocol`'s `source-detect.ts` — purely for the web client's install dialog to
@@ -311,7 +314,9 @@ a whole connection. A request that can legitimately take longer names a constant
 | `SESSION_START_TIMEOUT_MS` | 150 s | requests that may spawn the agent's Pi process first: `resume()`, `importAgentSession`, `fork()`, `forkMessages()`, `clone()`, `listCommands()` (daemon bound: 60 s per Pi request) |
 | `PI_COMMAND_TIMEOUT_MS` | 90 s | one slow Pi command: `interrupt()`, `newSession()`, `switchSession()` |
 | `EXTENSION_PACKS_SYNC_TIMEOUT_MS` | 15 min | `setExtensionPacks()`, `syncExtensionPacks()` (the response follows the sync; `opts.timeoutMs` overrides) |
-| `REMOVE_SKILL_TIMEOUT_MS` / `UPDATE_ALL_SKILLS_TIMEOUT_MS` / `PREVIEW_SKILL_SOURCE_TIMEOUT_MS` / `INSTALL_SKILLS_TIMEOUT_MS` | 660 s / 1 300 s / 150 s / 660 s | the skills requests above |
+| `EXTENSIONS_UPDATE_TIMEOUT_MS` | 15 min | `updateExtensions()` (600 s daemon bound, after any sync it queues behind; `opts.timeoutMs` overrides) |
+| `REMOVE_SKILL_TIMEOUT_MS` / `UPDATE_ALL_SKILLS_TIMEOUT_MS` / `PREVIEW_SKILL_SOURCE_TIMEOUT_MS` / `INSTALL_SKILLS_TIMEOUT_MS` | 660 s / 660 s / 150 s / 660 s | the skills requests above |
+| `PI_PACKAGE_CHANGE_TIMEOUT_MS` | 15 min | `installPiPackage()`, `removePiPackage()`, `setPiPackageEnabled()` (600 s daemon bound per spawn, after any sync, update or other package change it queues behind) |
 | `WORKTREE_TIMEOUT_MS` | 10 min | `create_pistudio_worktree_request`, `pistudio_worktree_archive_request` (`git worktree add` plus the project's `setup`/`teardown` commands, no daemon-side bound). No facade method sends them; the CLI passes the constant to `request()` |
 
 Everything else keeps the default: `createAgent`/`send` answer at acceptance, `daemon_update_apply_request`

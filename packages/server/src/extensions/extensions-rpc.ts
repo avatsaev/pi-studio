@@ -1,4 +1,8 @@
-import type { ExtensionPacksListResponse, ExtensionPacksSetResponse } from "@av-pi-studio/protocol";
+import type {
+  ExtensionPacksListResponse,
+  ExtensionPacksSetResponse,
+  ExtensionsUpdateResponse,
+} from "@av-pi-studio/protocol";
 
 import { ConfigUnreadableError } from "../config/daemon-config.js";
 import type { Logger } from "../logging/logger.js";
@@ -9,7 +13,8 @@ import { toExtensionPackInfoList } from "./wire.js";
 
 /**
  * `extension_packs_list_request`/`extension_packs_set_request` (swe/features/
- * preinstalled-extensions.md § RPC surface). Thin orchestration only — every decision (statuses,
+ * preinstalled-extensions.md § RPC surface) and `extensions_update_request` (swe/features/
+ * extension-packs-settings.md § Update). Thin orchestration only — every decision (statuses,
  * installs) already lives in the planner/executor behind `ExtensionsService`; this module maps
  * server types to wire types and nothing else.
  */
@@ -51,6 +56,15 @@ export function registerExtensionsHandlers(
     async (): Promise<Omit<ExtensionPacksListResponse, "requestId">> => {
       const described = await service.describe();
       return { type: "extension_packs_list_response", ...toListFields(described) };
+    },
+  );
+
+  registry.register(
+    "extensions_update_request",
+    async (): Promise<Omit<ExtensionsUpdateResponse, "requestId">> => {
+      const result = await service.update();
+      const described = await service.describe();
+      return { type: "extensions_update_response", ...toListFields(described), ...result };
     },
   );
 

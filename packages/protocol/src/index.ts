@@ -24,3 +24,6 @@ export * from "./provider-manifest.js";
 
 // Pure skill-install-source classifier (sprint-077/task-002), shared client/daemon.
 export * from "./source-detect.js";
+
+// Pure Pi package install-source parser (Settings → Extensions), shared client/daemon.
+export * from "./pi-package-source.js";

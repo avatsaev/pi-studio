@@ -3,7 +3,7 @@
  * `useSkillInstall` — `skills_list_request` as a TanStack Query (mirrors
  * `use-provider-auth-list.ts`'s convention), invalidated by the daemon's `skills_changed` push,
  * plus the mutations: an optimistic `skills_set_enabled_request` with exact-prior-value rollback
- * and a per-row inline error, `skills_remove_request` (single skill or whole package),
+ * and a per-row inline error, `skills_remove_request` (single skill),
  * `skills_update_all_request`, `skills_preview_request`, and `skills_install_request` — all four
  * of the latter **replace** the cached `{skills, packages}` document with the response wholesale
  * on success — never optimistic, per swe/features/skills-manager.md § Data flow: "install/
@@ -25,7 +25,6 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
-  PiPackageInfo,
   SkillInfo,
   SkillsInstallResponse,
   SkillsListResponse,
@@ -144,30 +143,20 @@ export function useSkillToggle(): UseSkillToggle {
   return { rowErrors, pending, toggle, clearRowError };
 }
 
-/** The wire's `{path}|{packageSource}` xor target — a single skill or a whole package. */
-export type SkillRemoveTarget =
-  | { path: string; packageSource?: undefined }
-  | { path?: undefined; packageSource: string };
-
-function removeTargetKey(target: SkillRemoveTarget): string {
-  return target.path ?? `package:${target.packageSource}`;
-}
-
 export interface UseSkillRemove {
-  /** Per-target in-flight flag, keyed by skill path or `package:<source>`. */
+  /** Per-skill-path in-flight flag. */
   pending: Record<string, boolean>;
-  /** Per-target inline error from the most recent failed remove. */
+  /** Per-skill-path inline error from the most recent failed remove. */
   errors: Record<string, string>;
   removeSkill: (skill: SkillInfo) => Promise<void>;
-  removePackage: (pkg: PiPackageInfo) => Promise<void>;
-  clearError: (key: string) => void;
+  clearError: (path: string) => void;
 }
 
-/** `skills_remove_request` for a single skill (`{path}`) or a whole package (`{packageSource}`):
- *  no optimistic row removal — the response's `{skills, packages}` document replaces the cached
- *  list wholesale on success (swe/features/skills-manager.md § Data flow), with a domain
- *  `{ok:false}` or thrown transport error surfaced as `errors[key]` so the row/header stays in
- *  place with an inline message rather than vanishing speculatively. */
+/** `skills_remove_request` for a single skill: no optimistic row removal — the response's
+ *  `{skills, packages}` document replaces the cached list wholesale on success (swe/features/
+ *  skills-manager.md § Data flow), with a domain `{ok:false}` or thrown transport error surfaced
+ *  as `errors[path]` so the row stays in place with an inline message rather than vanishing
+ *  speculatively. Whole Pi packages are removed from Settings → Extensions. */
 export function useSkillRemove(): UseSkillRemove {
   const client = useConnectionStore((s) => s.client);
   const queryClient = useQueryClient();
@@ -183,13 +172,13 @@ export function useSkillRemove(): UseSkillRemove {
     });
   }
 
-  async function run(target: SkillRemoveTarget) {
+  async function run(path: string) {
     if (!client) return;
-    const key = removeTargetKey(target);
+    const key = path;
     clearError(key);
     setPending((p) => ({ ...p, [key]: true }));
     try {
-      const result = await client.removeSkill(target);
+      const result = await client.removeSkill(path);
       if (!result.ok) {
         setErrors((prev) => ({
           ...prev,
@@ -216,8 +205,7 @@ export function useSkillRemove(): UseSkillRemove {
     pending,
     errors,
     clearError,
-    removeSkill: (skill) => run({ path: skill.path }),
-    removePackage: (pkg) => run({ packageSource: pkg.source }),
+    removeSkill: (skill) => run(skill.path),
   };
 }
 
@@ -231,8 +219,9 @@ export interface UseSkillUpdateAll {
 
 /** `skills_update_all_request`: no per-row targeting, no optimistic patch — the response's
  *  `{skills, packages}` replaces the cached list wholesale on success, and the full response
- *  (including its per-engine `results[]`) is kept so the panel can render the two result rows
- *  (swe/features/skills-manager.md § Update all) until the next attempt or an explicit dismiss. */
+ *  (including its per-engine `results[]`, today the one `agent-skills` row) is kept so the panel
+ *  can render the result rows (swe/features/skills-manager.md § Update all) until the next attempt
+ *  or an explicit dismiss. */
 export function useSkillUpdateAll(): UseSkillUpdateAll {
   const client = useConnectionStore((s) => s.client);
   const queryClient = useQueryClient();

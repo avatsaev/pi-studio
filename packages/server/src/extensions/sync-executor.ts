@@ -346,20 +346,22 @@ export async function executePlan(
 
 /**
  * `pi update --extensions` through the same spawn seam and environment as the sync (the apply
- * pipeline's extensions step, features/self-update.md § Apply). Resolves when pi exits 0; throws
- * with the reason otherwise (no bundled pi, a spawn error, a timeout, a non-zero exit with its
- * stderr tail) — the caller decides that a failure is not fatal.
+ * pipeline's extensions step, features/self-update.md § Apply, and `extensions_update_request`).
+ * Resolves when pi exits 0; throws with the reason otherwise (no bundled pi, a spawn error, a
+ * timeout, a non-zero exit with its redacted stderr tail) — the caller decides what a failure
+ * means. `timeoutMs` defaults to one install's bound.
  */
 export async function updateInstalledExtensions(deps: {
   config: PersistedConfig;
   spawn: InstallSpawn;
+  timeoutMs?: number;
 }): Promise<void> {
   const command = piCommand(["update", "--extensions"]);
   if (!command) throw new Error("no bundled pi CLI resolvable");
   const result = await deps.spawn({
     command,
     env: piSpawnEnv(deps.config),
-    timeoutMs: INSTALL_TIMEOUT_MS,
+    timeoutMs: deps.timeoutMs ?? INSTALL_TIMEOUT_MS,
   });
   if (result.timedOut === true) throw new Error("pi update --extensions timed out");
   if (result.exitCode !== 0) {

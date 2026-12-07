@@ -470,7 +470,8 @@ src/
                                     `signal` (shutdown) stops the loop, does not record the package
                                     the kill interrupted and rejects with the abort reason. Also
                                     updateInstalledExtensions — bundled `pi update --extensions`
-                                    through the same seam/env (the self-update pipeline's step).
+                                    through the same seam/env (the self-update pipeline's step, 180 s;
+                                    `ExtensionsService.update()` passes 600 s).
                                     Nothing credential-bearing leaves a failure: the stderr tail
                                     (last 2 KiB), a thrown error's text, the logged and stored
                                     `source` and the report's identity/source go through
@@ -493,25 +494,33 @@ src/
                                     state, calls the planner/executor, persists lastSync, logs the
                                     summary line, persists a pack selection (setSelectedPacks,
                                     which resolves to the packs it dropped). `sync(reason, dropped)`:
-                                    `dropped` feeds planRemovals for `selection` only. In-
-                                    process mutex (createLimiter(1)) serializes concurrent sync()
-                                    calls. configPath dep (defaults to <home>/config.json).
-                                    `installSpawn` is the spawn its installs run through (the update
-                                    pipeline reuses it); `close()` aborts the sync in flight and the
-                                    queued ones, stops the install children and waits for the mutex.
+                                    `dropped` feeds planRemovals for `selection` only. `update()`:
+                                    `pi update --extensions` (600 s), `{ok, error?}`, never
+                                    throws for a failed pi. In-process mutex (createLimiter(1))
+                                    serializes sync() and update() calls (`syncInProgress` covers
+                                    both); inside it each takes the daemon-wide `piPackagesLock`
+                                    dep, shared with ResourceService. configPath dep (defaults to
+                                    <home>/config.json). `installSpawn` is the spawn its installs
+                                    run through (the update pipeline reuses it); `close()` aborts
+                                    the sync in flight and the queued ones, stops the install
+                                    children and waits for the mutex.
                                     `onChanged(reason)` dep (bootstrap.ts wires it to an
                                     `extension_packs_changed` broadcast to every active session,
                                     direct + relay): fires `"selection"` once a selection is
                                     persisted (setSelectedPacks; not when config.json is
-                                    unreadable) and `"sync"` after EVERY sync ends (noop/skipped/
-                                    bootstrap included) AFTER the mutex is released, so a re-list
+                                    unreadable), `"sync"` after EVERY sync ends (noop/skipped/
+                                    bootstrap included) and `"update"` after every update, AFTER
+                                    the mutex is released, so a re-list
                                     sees the true `syncInProgress`; not after a sync refused by
                                     close(). A throwing hook is logged, never propagated. A set
                                     request therefore pushes selection then sync before its answer.
+                                    bootstrap.ts also pushes `skills_changed` (`"external"`) after
+                                    an update: it can change the skills a package brings.
     extensions-rpc.ts              registerExtensionsHandlers — extension_packs_list_request /
-                                    extension_packs_set_request (bootstrap.ts only). Thin: maps
-                                    ExtensionsService.describe()/sync() to wire types via wire.ts;
-                                    never re-derives a status outside the planner.
+                                    extension_packs_set_request / extensions_update_request
+                                    (bootstrap.ts only). Thin: maps ExtensionsService.describe()/
+                                    sync()/update() to wire types via wire.ts; never re-derives a
+                                    status outside the planner.
     index.ts                       Public re-export barrel for the PURE planning surface only
                                     (curated-packs/sync-planner/extensions-state/wire) — deliberately
                                     excludes extensions-service.ts/sync-executor.ts (orchestration,
@@ -620,10 +629,28 @@ src/
                                     prefixes. Shadowing: `loadSkillsFromDir` per scan root for
                                     frontmatter/warnings, then a first-wins-by-name reducer over
                                     ENABLED rows only, in `resolve()`'s own precedence order — a
-                                    disabled duplicate never wins or shadows. Packages: `kind`/
-                                    `identity`/`pinned` reuse `extensions/pi-source.ts`'s
-                                    `parseSource` for `npm:`/`git:`, anything else is `local`;
-                                    `curated` checks membership against `CURATED_PACKS`.
+                                    disabled duplicate never wins or shadows. Packages:
+                                    `classifyPackageSource` (exported) reuses
+                                    `extensions/pi-source.ts`'s `parseSource` for `npm:`/`git:`
+                                    and a scheme URL (Pi treats `https://…` as git), anything else
+                                    is `local`; `curated` checks membership against
+                                    `CURATED_PACKS`; `enabled` is false for an entry switched off
+                                    (`package-switch.ts`'s `isPackageOff`); `resources` counts the
+                                    enabled user-scope extensions/skills/prompts/themes `resolve()`
+                                    reports per package.
+    package-switch.ts              Pure: a whole package off (`turnPackageOff`: every resource type
+                                    `[]`, returns the filters to keep) and on (`turnPackageOn`:
+                                    drops them, puts the kept ones back, collapses to the bare
+                                    string when only `source` is left), `isPackageOff`.
+    package-filters-state.ts       `$PI_STUDIO_HOME/package-filters.json`
+                                    (`{version:1, piHomes: {<piHome>: {<identity>: filters}}}`)
+                                    — the filters an entry had when switched off; atomic writes,
+                                    a damaged file set aside and read as empty (`loadStore`).
+    pi-packages-rpc.ts             `registerPiPackagesHandlers` — `pi_packages_list_request`/
+                                    `_install_request`/`_remove_request`/`_set_enabled_request`
+                                    (`bootstrap.ts` only). Thin: re-checks the untyped request
+                                    (domain `{ok:false}` on a bad shape) and answers the service's
+                                    result without its skill list.
     wire.ts                        `toSkillInfoList`/`toPiPackageInfoList` (sprint-075/task-004) —
                                     the ONE mapping from `skill-catalog.ts`'s internal
                                     `CatalogSkill`/`CatalogPackage` to the wire's `SkillInfo`/
@@ -669,7 +696,7 @@ src/
                                     (defaults to the service's own `InstallProcesses.spawn`,
                                     `extensions/install-processes.ts`; tests pass a fake).
 
-                                    `remove({path} | {packageSource})` (sprint-076/task-004):
+                                    `remove(path)` (sprint-076/task-004):
                                     package row by `path` → `not_removable`; `settings_path` →
                                     drops every `settings.skills` entry (any ± form) that
                                     provides the skill — its own dir/file or an ANCESTOR folder
@@ -685,15 +712,27 @@ src/
                                     closing a symlinked-ancestor escape. Every non-`settings_path`
                                     branch then also drops the row's toggle `±pattern` (via
                                     `topLevelPattern`) from `settings.skills`.
-                                    `remove({packageSource})`: `not_found` if no matching
-                                    `packages[]` entry, else spawns bundled `pi remove <source>`
-                                    — Pi owns deleting the install root and the `packages[]` entry.
+
+                                    Pi packages (Settings → Extensions): `installPackage(input)`
+                                    parses `input` with `parsePiPackageSource` (a refusal is
+                                    `invalid_source` with the parser's sentence as `message`; a
+                                    `~` path is expanded and must exist, else `path_not_found`),
+                                    then spawns `pi install <source>` (600 s) and writes nothing
+                                    itself. `removePackage(source)`: `not_found` if no listed
+                                    entry matches the redacted source, else spawns `pi remove`
+                                    with the real entry (cwd agentDir) and drops its kept
+                                    filters. `setPackageEnabled(source, enabled)`: one locked
+                                    `SettingsManager.setPackages` write through
+                                    `package-switch.ts`; the kept filters are written before an
+                                    off entry replaces them and dropped after an on write; already
+                                    in the asked state answers `ok` and writes nothing. All three
+                                    go through `enqueueMutation`, so they share the queue, the
+                                    lock, the re-list and the `skills_changed` broadcast.
 
                                     `updateAll()` (sprint-076/task-005): one `enqueueMutation` call
-                                    spawning `skills update -g -y` then `pi update --extensions` in
-                                    sequence (600 s each) — a failure in the first still runs the
-                                    second; one `ItemResult` per engine (`agent-skills`/
-                                    `pi-packages`); `ok` only when both succeed. Both `remove`'s
+                                    spawning `skills update -g -y` (600 s) — Agent Skills only, one
+                                    `ItemResult` (`agent-skills`); Pi packages are updated by
+                                    `ExtensionsService.update()`. Both `remove`'s
                                     and `updateAll`'s spawns build `env` as
                                     `{...processEnvSnapshot(), ...spawnEnv(agentDir)}`
                                     (`spawn-runner.ts`'s new `processEnvSnapshot` keeps `PATH`
@@ -704,7 +743,7 @@ src/
                                     `preview(source)` (sprint-077/task-003): queued via
                                     `this.queue` directly (not `enqueueMutation` — nothing is
                                     written, so no `markOwnWrite`/re-list/broadcast). Package
-                                    kinds answer `{kind, skills: []}`; `local_path` scans in place;
+                                    kinds answer `pi_package_source`; `local_path` scans in place;
                                     `skills_repo` shallow-clones into
                                     `mkdtemp($PI_STUDIO_HOME/tmp/preview-*)` (120 s,
                                     `PREVIEW_CLONE_TIMEOUT_MS`), honours a `/tree/<ref>/<path>`
@@ -720,13 +759,8 @@ src/
                                     `install(source, picked?, replace?)` (sprint-077/tasks
                                     004/005): queued through `enqueueMutation` like every other
                                     mutation. Dispatches on `detectSkillSource(source)` (never a
-                                    client-sent `kind`). `pi_npm`/`pi_git`:
-                                    `installPiPackage` — spawns `pi install <source>` (600 s),
-                                    then on success a second locked write matches the installed
-                                    entry by `piPackageIdentity` (`pi-source.ts`'s
-                                    `parseSource(...).identity`) and upgrades it to skills-only
-                                    object form, preserving any existing `skills` filter; a filter
-                                    write failure is a failed `ItemResult` with no rollback (D25).
+                                    client-sent `kind`). `pi_npm`/`pi_git`: refused as
+                                    `pi_package_source` (`installPackage` installs Pi packages).
                                     `skills_repo`: `installSkillsRepo` — excludes already-installed
                                     picks as `name_exists` unless `replace`, spawns one `skills
                                     add <src> -g -a pi -y -s <picked…>`, and decides each name's
@@ -745,10 +779,9 @@ src/
                                     `ResourceService`'s results onto the wire response shape; a
                                     malformed `set_enabled`/`remove`/`preview`/`install` shape
                                     (`ctx.message` is an unvalidated `Record<string, unknown>` —
-                                    `remove`'s own xor on `path`/`packageSource` and `install`'s
-                                    own `source`/`skills[]`/`replace` shape are re-checked here,
-                                    same posture as the wire schema's `.refine`) is a domain
-                                    `{ok:false, error}`, never an `rpc_error`.
+                                    `remove`'s string `path` and `install`'s
+                                    own `source`/`skills[]`/`replace` shape are re-checked here)
+                                    is a domain `{ok:false, error}`, never an `rpc_error`.
     skills-cli.ts                  Resolves the pinned `skills` 1.7.4 dependency's own
                                     `package.json` `bin` (sprint-076/task-002, mirrors
                                     `resolveBundledPiCli()` in `agent/providers/pi/
@@ -795,8 +828,8 @@ src/
                                     `wire.ts` passes every package/provenance `source`,
                                     `sourceUrl`, `packageSource` and `identity` through
                                     `redactSource`, so git credentials never reach a client;
-                                    `remove({packageSource})` matches the request on its
-                                    redacted form and spawns with the REAL settings entry.
+                                    a package request matches on its redacted form and spawns
+                                    with the REAL settings entry.
 
   logging/
     logger.ts                     Pino logger factory (stdout pretty + rotating NDJSON file; optional `tap`); `flushLogger(logger)` waits for the file to take every line logged so far.
@@ -2215,6 +2248,13 @@ recommended extensions (features/preinstalled-extensions.md). Invariants:
   `setSelectedPacks` returned, see "Removal on deselect"). Both branches respond with fields
   recomputed from a fresh `describe()` call *after* the triggered sync completes, never a stale
   pre-sync view.
+- **`extensions_update_request` (Settings → Extensions → Update all).** `service.update()` runs
+  `pi update --extensions` (600 s) through the sync spawn seam/env; it queues on the service mutex
+  (so `syncInProgress` is true while it waits or runs) and then on the shared `piPackagesLock`.
+  It answers `{ ok, error? }` (the thrown reason, stderr tail redacted; a failed pi is never an
+  `rpc_error`) plus fields from a fresh `describe()`. Not gated by `autoSync`: it touches only
+  what is already installed, and it updates every unpinned Pi package on the host, not only the
+  packs'. The daemon self-update's own `pi update --extensions` step does not take the lock.
 - **Removal on deselect (`sync("selection", dropped)`, sprint-159/task-004).** The ONLY thing that
   ever runs `pi remove`. `setSelectedPacks` resolves to `dropped` = previous selection − new −
   `core` (unknown slugs from a stale config included — they have no entries) and the set handler
@@ -2293,9 +2333,13 @@ pi-resource-management.md) — skills + the Pi packages that carry them. Invaria
   never produces a stray `"external"` push either.
 - **One FIFO queue for every mutating operation; `runSpawn` owns the `skills_*` spawn error
   taxonomy; every source is redacted before it's logged** (sprint-076/task-003).
-  `ResourceService`'s private `createLimiter(1)` queue (`enqueueMutation`) — separate from
-  `ExtensionsService`'s own sync mutex — serializes install/remove/update_all (tasks 004/005/077);
-  `list`/`setEnabled` never touch it. `runSpawn` wraps the injectable `spawn: InstallSpawn`
+  `ResourceService`'s private `createLimiter(1)` queue (`enqueueMutation`) serializes
+  install/remove/update_all (tasks 004/005/077), and each runs its work under the daemon-wide
+  `piPackagesLock` (bootstrap.ts creates one and passes it to `ExtensionsService` too, so a
+  mutation never overlaps a pack sync or update; the lock is always taken inside a service's own
+  queue, never the other way round, and a preview does not take it). `list`/`setEnabled` never
+  touch either: the switch is one `SettingsManager` write, file-locked by Pi, and must not wait
+  minutes behind a sync. `runSpawn` wraps the injectable `spawn: InstallSpawn`
   constructor dep (default the service's own `InstallProcesses.spawn`) and returns
   `{ok, error?: "spawn_failed"|"timeout", exitCode, stderr}` — a plain nonzero exit is `ok:false`
   with no `error`, left for the caller to map to its own `install_failed`/`remove_failed`/
@@ -2306,11 +2350,12 @@ pi-resource-management.md) — skills + the Pi packages that carry them. Invaria
   `close()` (shutdown step `installs`) makes every queued or later mutation and `preview` reject
   with `the daemon is shutting down`, clears the external-change timer, and stops the install
   children.
-- **Production-only.** `registerSkillsHandlers` is wired in `bootstrap.ts` only; `dev-bootstrap.ts`
-  never touches a real pi-home's `settings.json`, so the dev daemon answers `unknown_message_type`
-  for both `skills_*` RPCs (mirrors extensions sync's same production-only posture).
+- **Production-only.** `registerSkillsHandlers` and `registerPiPackagesHandlers` are wired in
+  `bootstrap.ts` only; `dev-bootstrap.ts` never touches a real pi-home's `settings.json`, so the
+  dev daemon answers `unknown_message_type` for the `skills_*` and `pi_packages_*` RPCs (mirrors
+  extensions sync's same production-only posture).
 - **`remove`: origin dictates the strategy; realpath containment, never symlink-following, for a
-  plain directory** (sprint-076/task-004, D9/D20). `ResourceService.remove({path}|{packageSource})`
+  plain directory** (sprint-076/task-004, D9/D20). `ResourceService.remove(path)`
   is queued through `enqueueMutation` like every other mutation. A package row's own `path` is
   `not_removable`; `settings_path` drops the literal directory entry from `settings.skills` and
   leaves files untouched; a symlinked skill dir is `fs.unlink`'d (never followed, so the real
@@ -2319,17 +2364,23 @@ pi-resource-management.md) — skills + the Pi packages that carry them. Invaria
   a plain directory with no lock entry is `fs.rm(recursive)`-deleted only after `realpath(dir)` is
   verified to stay inside its origin root (`<agentDir>/skills`/`~/.agents/skills`) — refused as
   `not_removable` otherwise, closing an escape through a symlinked ancestor directory (not just a
-  symlinked leaf). `remove({packageSource})` spawns bundled `pi remove <source>`, after checking
-  the source resolves to a real `packages[]` entry (else `not_found`).
-- **`updateAll`: one queued operation, two sequential spawns, independent results**
-  (sprint-076/task-005, R5). `skills update -g -y` then `pi update --extensions` always both run —
-  a failure in the first never skips the second — each producing its own `ItemResult`
-  (`target: "agent-skills"`/`"pi-packages"`); the response's top-level `ok` is true only when both
-  succeed. One re-list/broadcast at the end (from `enqueueMutation`), not per spawn.
+  symlinked leaf). Whole packages are `removePackage(source)` (Settings → Extensions), which
+  spawns bundled `pi remove <source>` after checking the source resolves to a real `packages[]`
+  entry (else `not_found`).
+- **Pi packages: installed as Pi writes them; switched off by filters, never removed** (Settings →
+  Extensions → Your packages). `installPackage` never rewrites the entry `pi install` wrote,
+  so a package loads everything it ships (the Skills panel's old skills-only rewrite is gone). Off
+  is the object form with every resource type `[]`; the entry's previous filters go to
+  `$PI_STUDIO_HOME/package-filters.json` first, so a failed settings write cannot lose them, and
+  on puts them back. An entry switched off by hand (no kept row) comes back with no filters.
+- **`updateAll`: one queued operation, Agent Skills only** (sprint-076/task-005, R5). It spawns
+  `skills update -g -y` and answers one `ItemResult` (`target: "agent-skills"`); `pi update
+  --extensions` is Settings → Extensions' `extensions_update_request`. One re-list/broadcast at
+  the end (from `enqueueMutation`).
 - **`preview`: stateless, queued, never writes `settings.json`** (sprint-077/task-003, R2/R3).
   `ResourceService.preview(source)` re-runs `detectSkillSource` authoritatively (a client-sent
-  `kind` is never trusted); `pi_npm`/`pi_git` answer `{kind, skills: []}` immediately (nothing to
-  pick — packages install as a unit); `local_path` scans the host folder in place with Pi's own
+  `kind` is never trusted); `pi_npm`/`pi_git` answer `pi_package_source` (Settings → Extensions
+  installs Pi packages); `local_path` scans the host folder in place with Pi's own
   `loadSkillsFromDir`, never copying it; `skills_repo` shallow-clones (`git clone --depth 1
   [--branch ref]`, 120 s) into `mkdtemp($PI_STUDIO_HOME/tmp/preview-*)`, honours a
   `/tree/<ref>/<path>` subpath, and removes the scratch dir in a `finally` on every path
@@ -2341,13 +2392,8 @@ pi-resource-management.md) — skills + the Pi packages that carry them. Invaria
   row instead of silently disappearing; `exists` checks
   `<agentsSkillsDir>/<sanitizeSkillName(name)>/SKILL.md`.
 - **`install`: dispatches on the daemon's own `detectSkillSource(source)`, one `enqueueMutation`
-  call per engine** (sprint-077/tasks 004/005, R3/R8). `pi_npm`/`pi_git`: spawns bundled `pi
-  install <source>` (600 s) as a unit, then one locked write upgrading the matched `packages[]`
-  entry (matched by `pi-source.ts`'s `parseSource(...).identity`, ref/version stripped) to
-  skills-only object form (`extensions: [], prompts: [], themes: []`) — any pre-existing `skills`
-  filter on that entry is preserved untouched (task-001 spike: `addSourceToSettings` only ever
-  rewrites `source`); the filter write's own failure never rolls back a successful install (D25,
-  no rollback) — the package row simply shows `filtered: false` on the next list. `skills_repo`:
+  call per engine** (sprint-077/tasks 004/005, R3/R8). `pi_npm`/`pi_git` are refused as
+  `pi_package_source`, nothing spawned. `skills_repo`:
   picked names already present under `agentsSkillsDir` without `replace` are excluded as
   `name_exists` and never spawned for that name; the rest go through one `skills add <src> -g -a
   pi -y -s <picked…>` spawn, each name's own result decided by a post-spawn

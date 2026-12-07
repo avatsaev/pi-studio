@@ -1,4 +1,4 @@
-import pLimit from "p-limit";
+import pLimit, { type LimitFunction } from "p-limit";
 
 /**
  * Bounded-concurrency helpers (adopted `p-limit`). Use these wherever the daemon fans out concurrent
@@ -23,7 +23,9 @@ export async function mapWithConcurrency<T, R>(
   return Promise.all(items.map((item, index) => run(() => fn(item, index))));
 }
 
+export type { LimitFunction };
+
 /** A reusable limiter for ad-hoc scheduling. */
-export function createLimiter(limit: number = DEFAULT_CONCURRENCY): ReturnType<typeof pLimit> {
+export function createLimiter(limit: number = DEFAULT_CONCURRENCY): LimitFunction {
   return pLimit(Math.max(1, limit));
 }

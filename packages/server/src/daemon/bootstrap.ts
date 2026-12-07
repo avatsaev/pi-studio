@@ -83,8 +83,10 @@ import { DaemonLogsService } from "../observability/daemon-logs-service.js";
 import { registerDaemonStatusHandlers } from "../observability/daemon-status-rpc.js";
 import { DaemonStatusService } from "../observability/daemon-status-service.js";
 import { registerViewerSettingsHandlers } from "../viewers/viewer-settings-rpc.js";
+import { registerPiPackagesHandlers } from "../resources/pi-packages-rpc.js";
 import { ResourceService } from "../resources/resource-service.js";
 import { registerSkillsHandlers } from "../resources/skills-rpc.js";
+import { createLimiter } from "../util/concurrency.js";
 import {
   canWriteGlobalFolder,
   detectInstallKind,
@@ -307,7 +309,11 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
 
   // ── Preinstalled-extensions sync (constructed here; kicked off after the WS server is
   // accepting connections — see the fire-and-forget block right before `return` below). Every
-  // persisted selection and every ended sync is pushed to all active sessions, like `skills_changed`.
+  // persisted selection and every ended sync or update is pushed to all active sessions, like
+  // `skills_changed`; an ended update also pushes `skills_changed`, since it can change the
+  // skills a package brings. One lock serializes every change to Pi's packages: this service's
+  // syncs and updates and `ResourceService`'s installs, removes and updates.
+  const piPackagesLock = createLimiter(1);
   const extensionsLogger = logger.child({ component: "extensions-sync" });
   const extensionsService = new ExtensionsService({
     home,
@@ -315,8 +321,13 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
     logger: extensionsLogger,
     spawn: opts.extensionsInstallSpawn,
     configPath,
-    onChanged: (reason) =>
-      broadcast(getActiveSessions(), { type: "extension_packs_changed", reason }),
+    piPackagesLock,
+    onChanged: (reason) => {
+      broadcast(getActiveSessions(), { type: "extension_packs_changed", reason });
+      if (reason === "update") {
+        broadcast(getActiveSessions(), { type: "skills_changed", reason: "external" });
+      }
+    },
   });
 
   // ── Extension UI bridge (features/extension-ui-rpc.md) — constructed before the manager so
@@ -671,8 +682,10 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
     getActiveSessions,
     logger: resourcesLogger,
     studioHome: home,
+    piPackagesLock,
   });
   registerSkillsHandlers(registry, { service: resourceService, logger: resourcesLogger });
+  registerPiPackagesHandlers(registry, { service: resourceService, logger: resourcesLogger });
 
   // ── Provider auth: remote-driven Pi login flows (sprint-055) ─────────────────
   const providerAuthLogger = logger.child({ component: "provider-auth" });

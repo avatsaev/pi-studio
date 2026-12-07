@@ -4,9 +4,12 @@ import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve as resolvePathAbs, sep } from "node:path";
 
 import {
+  describePiPackageSourceProblem,
   detectSkillSource,
+  parsePiPackageSource,
   type DetectedSkillSource,
   type ItemResult,
+  type ParsedPiPackageSource,
   type PiPackageInfo,
   type PreviewSkill,
   type SkillInfo,
@@ -15,16 +18,22 @@ import {
 import type { PersistedConfig } from "../config/daemon-config.js";
 import { effectivePiHomeKey } from "../extensions/extensions-state.js";
 import { InstallProcesses, shuttingDownError } from "../extensions/install-processes.js";
-import { parseSource as parseCuratedSource } from "../extensions/pi-source.js";
 import type { InstallSpawn } from "../extensions/sync-executor.js";
 import type { FileWatchService } from "../files/file-watch-service.js";
 import { expandHome } from "../files/resolve-path.js";
-import type { Logger } from "../logging/logger.js";
+import { silentLogger, type Logger } from "../logging/logger.js";
 import { piCommand, skillsCommand } from "../runtime/self.js";
-import { createLimiter } from "../util/concurrency.js";
+import { createLimiter, type LimitFunction } from "../util/concurrency.js";
 import type { Session } from "../ws/session.js";
+import { loadPackageFilters, savedFiltersFor, storeSavedFilters } from "./package-filters-state.js";
+import {
+  isPackageOff,
+  packageEntrySource,
+  turnPackageOff,
+  turnPackageOn,
+} from "./package-switch.js";
 import { loadSkillsFromDir, openPiResources } from "./pi-sdk.js";
-import { buildCatalog } from "./skill-catalog.js";
+import { buildCatalog, classifyPackageSource } from "./skill-catalog.js";
 import { sanitizeSkillName, skillsArgv, spawnEnv } from "./skills-cli.js";
 import {
   processEnvSnapshot,
@@ -37,7 +46,6 @@ import {
   packagePattern,
   replacePattern,
   topLevelPattern,
-  type PiPackageEntry,
   type PiPackageSource,
 } from "./toggle-patterns.js";
 import { toPiPackageInfoList, toSkillInfoList } from "./wire.js";
@@ -45,8 +53,9 @@ import { toPiPackageInfoList, toSkillInfoList } from "./wire.js";
 /**
  * `ResourceService`: list/toggle over Pi's skills + packages, the daemon-lifetime file watcher
  * that notices an *external* edit to `settings.json`/the skill directories, and the FIFO queue +
- * spawn/redaction/logging machinery shared by every mutating operation (`install`/`remove`/
- * `update_all` — tasks 004/005/077; swe/architecture/pi-resource-management.md § Behavior &
+ * spawn/redaction/logging machinery shared by every mutating operation (the Skills panel's
+ * `install`/`remove`/`update_all` — tasks 004/005/077 — and the Extensions panel's Pi package
+ * install, remove and on/off; swe/architecture/pi-resource-management.md § Behavior &
  * algorithms — "List"/"Toggle", § Queue, watcher, broadcast, § Spawn environment, § Redaction &
  * logging). No cache (tenet 1): every call re-derives `ctx()` and re-resolves the catalog from
  * disk.
@@ -58,7 +67,7 @@ import { toPiPackageInfoList, toSkillInfoList } from "./wire.js";
 
 const DEFAULT_EXTERNAL_DEBOUNCE_MS = 500;
 
-/** Daemon-side bound for every `remove`/`update_all` spawn (architecture doc § Timeouts —
+/** Daemon-side bound for every `install`/`remove`/`update_all` spawn (architecture doc § Timeouts —
  *  "install, remove, update_all | 600 s per spawn"). */
 const SPAWN_TIMEOUT_MS = 600_000;
 
@@ -107,6 +116,9 @@ export interface ResourceServiceDeps {
    *  task-003). Defaults to `process.env.PI_STUDIO_HOME ?? ~/.pi-studio`, mirroring
    *  `daemon/bootstrap.ts`'s own `resolveHome`. */
   studioHome?: string;
+  /** The daemon-wide Pi packages lock, shared with `ExtensionsService` (`daemon/bootstrap.ts`); every
+   *  queued mutation runs under it. Omitted = a private one, for tests. */
+  piPackagesLock?: LimitFunction;
 }
 
 interface ResourceCtx {
@@ -138,16 +150,12 @@ function buildCtx(config: PersistedConfig): ResourceCtx {
   };
 }
 
-/** `npm:`/`git:` dedup key, ref/version stripped, mirroring `skill-catalog.ts`'s own (unexported)
- *  `classifySource` — `null` for anything `curated-packs.ts`'s `parseSource` rejects (a
- *  `local_path` settings entry sitting alongside a `pi_npm`/`pi_git` one), which never matches
- *  (task-004's `installPiPackage` only ever searches for an `npm:`/`git:` identity). */
-function piPackageIdentity(source: string): string | null {
-  try {
-    return parseCuratedSource(source).identity;
-  } catch {
-    return null;
-  }
+/** A mutation's own outcome, before `enqueueMutation` adds the re-listed `skills`/`packages`. */
+interface MutationOutcome {
+  ok: boolean;
+  error?: string;
+  message?: string;
+  stderr?: string;
 }
 
 interface SkillsRepoSource {
@@ -211,10 +219,13 @@ export class ResourceService {
   private readonly processes: InstallProcesses;
   /** `$PI_STUDIO_HOME` — preview scratch root (task-003). */
   private readonly studioHome: string;
-  /** FIFO for preview/install/remove/update_all (tasks 004/005/077) — separate from
-   *  `ExtensionsService`'s own sync mutex; `list`/`setEnabled` bypass it entirely (D21,
-   *  architecture doc § Queue, watcher, broadcast). */
+  /** FIFO for preview/install/remove/update_all (tasks 004/005/077); `list`/`setEnabled` bypass it
+   *  entirely (D21, architecture doc § Queue, watcher, broadcast). */
   private readonly queue = createLimiter(1);
+  /** Taken by every queued mutation inside {@link queue} (never the other way round), so it never
+   *  overlaps an extension-pack sync or update — those hold the same lock. A preview, which writes
+   *  nothing of Pi's, does not take it. */
+  private readonly piPackagesLock: LimitFunction;
 
   private watcherStarted = false;
   private externalTimer: NodeJS.Timeout | undefined;
@@ -235,6 +246,7 @@ export class ResourceService {
     this.spawnFn = deps.spawn ?? this.processes.spawn;
     this.studioHome =
       deps.studioHome ?? process.env.PI_STUDIO_HOME ?? join(homedir(), ".pi-studio");
+    this.piPackagesLock = deps.piPackagesLock ?? createLimiter(1);
   }
 
   async list(): Promise<ResourceServiceResult> {
@@ -257,12 +269,12 @@ export class ResourceService {
 
   /**
    * `skills_preview_request` (architecture doc § Behavior & algorithms "Preview", task-003):
-   * stateless — `pi_npm`/`pi_git` answer `{kind, skills: []}` immediately (nothing to pick);
-   * `local_path` scans the host folder in place; `skills_repo` shallow-clones into a scratch dir
-   * under `<studioHome>/tmp/preview-*`, removed in `finally` regardless of outcome. Queued behind
-   * {@link queue} alongside install/remove/update_all (architecture doc § Queue, watcher,
-   * broadcast), but — unlike {@link enqueueMutation} — never writes to `settings.json`, so it
-   * skips `markOwnWrite`/re-list/broadcast entirely.
+   * stateless — `pi_npm`/`pi_git` are refused (`pi_package_source`: Settings → Extensions installs
+   * Pi packages); `local_path` scans the host folder in place; `skills_repo` shallow-clones into a
+   * scratch dir under `<studioHome>/tmp/preview-*`, removed in `finally` regardless of outcome.
+   * Queued behind {@link queue} alongside install/remove/update_all (architecture doc § Queue,
+   * watcher, broadcast), but — unlike {@link enqueueMutation} — never writes to `settings.json`,
+   * so it skips `markOwnWrite`/re-list/broadcast entirely.
    */
   async preview(source: string): Promise<PreviewResult> {
     return this.queue(() => {
@@ -280,8 +292,7 @@ export class ResourceService {
     const { kind, normalized } = detected;
 
     if (kind === "pi_npm" || kind === "pi_git") {
-      // Packages install as a unit (R3) — nothing to pick, so no scan is needed.
-      return { ok: true, kind, source, skills: [] };
+      return { ok: false, error: "pi_package_source", kind, source, skills: [] };
     }
 
     if (kind === "local_path") {
@@ -457,7 +468,8 @@ export class ResourceService {
   /**
    * `skills_install_request` (architecture doc § Behavior & algorithms "Install", tasks
    * 004/005): dispatches on the daemon's own authoritative `detectSkillSource(source)` — a
-   * client-sent `kind` is never trusted. Queued behind {@link enqueueMutation} alongside
+   * client-sent `kind` is never trusted. A Pi package source is refused (`pi_package_source`):
+   * {@link installPackage} installs those. Queued behind {@link enqueueMutation} alongside
    * remove/update_all; `markOwnWrite`/re-list/broadcast are handled there, not here.
    */
   async install(source: string, picked?: string[], replace?: boolean): Promise<InstallResult> {
@@ -481,7 +493,10 @@ export class ResourceService {
     switch (detected.kind) {
       case "pi_npm":
       case "pi_git":
-        return this.installPiPackage(ctx, detected.normalized);
+        return {
+          ok: false,
+          results: [{ target: source, ok: false, error: "pi_package_source" }],
+        };
       case "skills_repo":
         return this.installSkillsRepo(ctx, detected.normalized, picked, replace);
       case "local_path":
@@ -489,65 +504,55 @@ export class ResourceService {
     }
   }
 
-  /** `pi_npm`/`pi_git` (task-004, R3/R8): spawn bundled `pi install <source>` as a unit, then one
-   *  locked write upgrading the matched settings entry to skills-only object form
-   *  (`extensions: [], prompts: [], themes: []`) — any pre-existing `skills` filter on that entry
-   *  survives untouched (task-001 spike: `addSourceToSettings` only ever rewrites `source`). */
-  private async installPiPackage(
+  /**
+   * `pi_packages_install_request` (Settings → Extensions): parses `input` itself
+   * (`parsePiPackageSource`, never the client's reading), then one queued `pi install <source>`
+   * with no filter rewrite, so the package loads everything it ships. A `~` path is expanded on
+   * this host and must exist; Pi registers a local path in place, without copying.
+   */
+  async installPackage(input: string): Promise<MutationOutcome & ResourceServiceResult> {
+    const parsed = parsePiPackageSource(input);
+    return this.enqueueMutation(
+      "package_install",
+      parsed.ok ? parsed.kind : "invalid_source",
+      parsed.ok ? parsed.source : input,
+      (ctx) => this.installPackageLocked(ctx, parsed),
+    );
+  }
+
+  private async installPackageLocked(
     ctx: ResourceCtx,
-    source: string,
-  ): Promise<{ ok: boolean; results: ItemResult[] }> {
-    const command = piCommand(["install", source]);
-    if (!command) {
-      return { ok: false, results: [{ target: source, ok: false, error: "spawn_failed" }] };
+    parsed: ParsedPiPackageSource,
+  ): Promise<MutationOutcome> {
+    if (!parsed.ok) {
+      return {
+        ok: false,
+        error: "invalid_source",
+        message: describePiPackageSourceProblem(parsed),
+      };
     }
+    let source = parsed.source;
+    if (parsed.kind === "local") {
+      source = expandHome(source);
+      if (!existsSync(source)) {
+        return {
+          ok: false,
+          error: "path_not_found",
+          message: `${source} does not exist on the daemon's machine.`,
+        };
+      }
+    }
+    const command = piCommand(["install", source]);
+    if (!command) return { ok: false, error: "spawn_failed" };
     const outcome = await this.runSpawn(
       command,
       { ...processEnvSnapshot(), ...spawnEnv(ctx.agentDir) },
       SPAWN_TIMEOUT_MS,
     );
     if (!outcome.ok) {
-      return {
-        ok: false,
-        results: [
-          {
-            target: source,
-            ok: false,
-            error: outcome.error ?? "install_failed",
-            stderr: outcome.stderr,
-          },
-        ],
-      };
+      return { ok: false, error: outcome.error ?? "install_failed", stderr: outcome.stderr };
     }
-
-    // The install itself succeeded (package fetched, bare `source` written); the filter write is
-    // a second, independent step — its own failure never rolls back the install (D25, no
-    // rollback): the package row simply shows `filtered: false` on the next list.
-    try {
-      const identity = piPackageIdentity(source);
-      const { settings } = await openPiResources(ctx.agentDir, ctx.home);
-      const packages = settings.getPackages();
-      const index = packages.findIndex(
-        (p) => piPackageIdentity(typeof p === "string" ? p : p.source) === identity,
-      );
-      if (index === -1) throw new Error("installed package entry not found in settings");
-      const existing = packages[index]!;
-      const entry: PiPackageEntry =
-        typeof existing === "string" ? { source: existing } : { ...existing };
-      entry.extensions = [];
-      entry.prompts = [];
-      entry.themes = [];
-      const updated: PiPackageSource[] = [...packages];
-      updated[index] = entry;
-      this.markOwnWrite();
-      settings.setPackages(updated);
-      await settings.flush();
-    } catch (err) {
-      this.logger?.warn({ err, source }, "skills_install: skills-only filter write failed");
-      return { ok: false, results: [{ target: source, ok: false, error: "install_failed" }] };
-    }
-
-    return { ok: true, results: [{ target: source, ok: true }] };
+    return { ok: true };
   }
 
   /** `skills_repo` (task-005): picked names already present under `agentsSkillsDir` without
@@ -643,30 +648,18 @@ export class ResourceService {
 
   /**
    * `skills_remove_request` (architecture doc § Behavior & algorithms "Remove", D9/D20): removes
-   * one top-level skill the way its origin requires, or spawns `pi remove` for a whole package.
-   * Queued behind {@link enqueueMutation} alongside install/update_all — `markOwnWrite`/re-list/
-   * broadcast are handled there, not here.
+   * one top-level skill the way its origin requires. Whole packages are removed by
+   * {@link removePackage}. Queued behind {@link enqueueMutation} alongside install/update_all —
+   * `markOwnWrite`/re-list/broadcast are handled there, not here.
    */
-  async remove(
-    target: { path: string } | { packageSource: string },
-  ): Promise<{ ok: boolean; error?: string; stderr?: string } & ResourceServiceResult> {
-    if ("path" in target) {
-      const { path } = target;
-      return this.enqueueMutation("remove", "path", path, (ctx) => this.removeByPath(ctx, path));
-    }
-    const { packageSource } = target;
-    return this.enqueueMutation("remove", "package", packageSource, (ctx) =>
-      this.removePackage(ctx, packageSource),
-    );
+  async remove(path: string): Promise<MutationOutcome & ResourceServiceResult> {
+    return this.enqueueMutation("remove", "path", path, (ctx) => this.removeByPath(ctx, path));
   }
 
-  /** `remove({path})` — settings-path entry, symlink, `skills`-CLI-tracked `agents_dir` skill, or
+  /** `remove(path)` — settings-path entry, symlink, `skills`-CLI-tracked `agents_dir` skill, or
    *  a plain directory under `agent_dir`/`agents_dir` whose realpath must stay inside that origin
    *  root. Never follows symlinks; never deletes a package row's files (D9). */
-  private async removeByPath(
-    ctx: ResourceCtx,
-    path: string,
-  ): Promise<{ ok: boolean; error?: string; stderr?: string }> {
+  private async removeByPath(ctx: ResourceCtx, path: string): Promise<MutationOutcome> {
     const catalog = await buildCatalog({
       agentDir: ctx.agentDir,
       home: ctx.home,
@@ -750,12 +743,18 @@ export class ResourceService {
     return { ok: true };
   }
 
-  /** `remove({packageSource})` — spawns bundled `pi remove <source>`; Pi owns deleting the
-   *  package's install root and removing its `packages[]` entry. */
-  private async removePackage(
-    ctx: ResourceCtx,
-    packageSource: string,
-  ): Promise<{ ok: boolean; error?: string; stderr?: string }> {
+  /**
+   * `pi_packages_remove_request`: one queued `pi remove <source>`; Pi owns deleting the package's
+   * install root and its `packages[]` entry. `source` is the listed (redacted) form; the spawn gets
+   * the real entry from settings. The filters kept for switching it on go with it.
+   */
+  async removePackage(source: string): Promise<MutationOutcome & ResourceServiceResult> {
+    return this.enqueueMutation("package_remove", "package", source, (ctx) =>
+      this.removePackageLocked(ctx, source),
+    );
+  }
+
+  private async removePackageLocked(ctx: ResourceCtx, source: string): Promise<MutationOutcome> {
     const catalog = await buildCatalog({
       agentDir: ctx.agentDir,
       home: ctx.home,
@@ -764,7 +763,7 @@ export class ResourceService {
     if (!catalog.ok) return { ok: false, error: catalog.error };
     // The wire only ever carries redacted sources (`wire.ts`), so the request is matched on its
     // redacted form and the spawn gets the REAL entry from settings — never the client's string.
-    const requested = redactSource(packageSource);
+    const requested = redactSource(source);
     const entry = catalog.packages.find((p) => redactSource(p.source) === requested);
     if (!entry) return { ok: false, error: "not_found" };
 
@@ -782,21 +781,79 @@ export class ResourceService {
     if (!outcome.ok) {
       return { ok: false, error: outcome.error ?? "remove_failed", stderr: outcome.stderr };
     }
+    const filters = await loadPackageFilters(this.studioHome, this.logger ?? silentLogger());
+    await storeSavedFilters(this.studioHome, filters, ctx.agentDir, entry.identity, undefined);
+    return { ok: true };
+  }
+
+  /**
+   * `pi_packages_set_enabled_request`: switches one package entry off (every resource type
+   * filtered to `[]`, its previous filters kept in `package-filters.json`) or on (those filters put
+   * back), in one locked settings write (`package-switch.ts`). Already in the asked state: `ok`,
+   * nothing written. Queued like the other package changes, since it rewrites the entry they
+   * rewrite.
+   */
+  async setPackageEnabled(
+    source: string,
+    enabled: boolean,
+  ): Promise<MutationOutcome & ResourceServiceResult> {
+    return this.enqueueMutation("package_set_enabled", enabled ? "on" : "off", source, (ctx) =>
+      this.setPackageEnabledLocked(ctx, source, enabled),
+    );
+  }
+
+  private async setPackageEnabledLocked(
+    ctx: ResourceCtx,
+    source: string,
+    enabled: boolean,
+  ): Promise<MutationOutcome> {
+    const catalog = await buildCatalog({
+      agentDir: ctx.agentDir,
+      home: ctx.home,
+      lockPath: ctx.lockPath,
+    });
+    if (!catalog.ok) return { ok: false, error: catalog.error };
+
+    const { settings } = await openPiResources(ctx.agentDir, ctx.home);
+    const entries: PiPackageSource[] = [...settings.getPackages()];
+    const requested = redactSource(source);
+    const index = entries.findIndex(
+      (entry) => redactSource(packageEntrySource(entry)) === requested,
+    );
+    const entry = entries[index];
+    if (entry === undefined) return { ok: false, error: "not_found" };
+    if (isPackageOff(entry) !== enabled) return { ok: true };
+
+    const identity = classifyPackageSource(packageEntrySource(entry)).identity;
+    const filters = await loadPackageFilters(this.studioHome, this.logger ?? silentLogger());
+    if (enabled) {
+      entries[index] = turnPackageOn(entry, savedFiltersFor(filters, ctx.agentDir, identity));
+      this.markOwnWrite();
+      settings.setPackages(entries);
+      await settings.flush();
+      await storeSavedFilters(this.studioHome, filters, ctx.agentDir, identity, undefined);
+    } else {
+      // The filters are kept before the entry loses them, so a failed settings write never
+      // costs them.
+      const off = turnPackageOff(entry);
+      await storeSavedFilters(this.studioHome, filters, ctx.agentDir, identity, off.saved);
+      entries[index] = off.entry;
+      this.markOwnWrite();
+      settings.setPackages(entries);
+      await settings.flush();
+    }
     return { ok: true };
   }
 
   /**
    * `skills_update_all_request` (architecture doc § Behavior & algorithms "Update all", R5): one
-   * queued operation spawning `skills update -g -y` then `pi update --extensions` in sequence —
-   * a failure in the first never skips the second; `ok` is true only when both succeed.
+   * queued `skills update -g -y`, which updates the Agent Skills skills. Pi packages are not
+   * touched here: Settings → Extensions updates them (`extensions_update_request`).
    */
   async updateAll(): Promise<{ ok: boolean; results: ItemResult[] } & ResourceServiceResult> {
     return this.enqueueMutation("update_all", "all", "", async (ctx) => {
-      const results: ItemResult[] = [
-        await this.updateAgentSkills(ctx),
-        await this.updatePiPackages(ctx),
-      ];
-      return { ok: results.every((r) => r.ok), results };
+      const result = await this.updateAgentSkills(ctx);
+      return { ok: result.ok, results: [result] };
     });
   }
 
@@ -818,24 +875,6 @@ export class ResourceService {
         };
   }
 
-  private async updatePiPackages(ctx: ResourceCtx): Promise<ItemResult> {
-    const command = piCommand(["update", "--extensions"]);
-    if (!command) return { target: "pi-packages", ok: false, error: "spawn_failed" };
-    const outcome = await this.runSpawn(
-      command,
-      { ...processEnvSnapshot(), ...spawnEnv(ctx.agentDir) },
-      SPAWN_TIMEOUT_MS,
-    );
-    return outcome.ok
-      ? { target: "pi-packages", ok: true }
-      : {
-          target: "pi-packages",
-          ok: false,
-          error: outcome.error ?? "update_failed",
-          stderr: outcome.stderr,
-        };
-  }
-
   /** Runs `command` through the injected spawn seam, bounding and redacting its stderr tail
    *  (architecture doc § Spawn environment, § Redaction & logging). Shared by every queued
    *  mutation (install/remove/update_all — tasks 004/005/077); exposed as a method (rather than
@@ -850,14 +889,15 @@ export class ResourceService {
   }
 
   /**
-   * FIFO-queues one mutating operation behind {@link queue}, then runs the tail every mutation
-   * shares: structured logging (`{op, kind, source, outcome, durationMs}`, warn with the redacted
-   * stderr tail on failure), re-list, and `skills_changed("mutation")` broadcast — always, so a
-   * failed spawn that still partially touched `settings.json` is reflected (architecture doc
-   * § Behavior & algorithms "Install", § Redaction & logging). `fn`'s own `ok`/`error` (the
-   * operation's outcome) wins over the re-list's, except when the re-list itself fails (e.g. a
-   * `settings.json` that became unreadable mid-operation), which then takes over as the surfaced
-   * error — `skills`/`packages` always come from the fresh re-list.
+   * FIFO-queues one mutating operation behind {@link queue} and runs it under the shared
+   * {@link piPackagesLock}, then runs the tail every mutation shares: structured logging
+   * (`{op, kind, source, outcome, durationMs}`, warn with the redacted stderr tail on failure),
+   * re-list, and `skills_changed("mutation")` broadcast — always, so a failed spawn that still
+   * partially touched `settings.json` is reflected (architecture doc § Behavior & algorithms
+   * "Install", § Redaction & logging). `fn`'s own `ok`/`error` (the operation's outcome) wins over
+   * the re-list's, except when the re-list itself fails (e.g. a `settings.json` that became
+   * unreadable mid-operation), which then takes over as the surfaced error — `skills`/`packages`
+   * always come from the fresh re-list.
    */
   async enqueueMutation<T extends { ok: boolean; error?: string; stderr?: string }>(
     op: string,
@@ -872,7 +912,7 @@ export class ResourceService {
       const redactedSource = redactSource(source);
       const start = Date.now();
 
-      const result = await fn(ctx);
+      const result = await this.piPackagesLock(() => fn(ctx));
       const durationMs = Date.now() - start;
       const outcome = result.ok ? "ok" : "failed";
       this.logger?.info({ op, kind, source: redactedSource, outcome, durationMs }, `skills_${op}`);

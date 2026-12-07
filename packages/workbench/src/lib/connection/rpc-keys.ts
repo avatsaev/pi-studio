@@ -43,4 +43,7 @@ export const rpcKeys = {
   /** sprint-160: `listExtensionPacks()` result — invalidated by `onExtensionPacksChanged` and
    *  replaced by a set/sync answer. */
   extensionPacks: () => ["extensionPacks", "list"] as const,
+  /** `listPiPackages()` result — invalidated by `onSkillsChanged` and `onExtensionPacksChanged`,
+   *  replaced by an install/remove/on-off answer. */
+  piPackages: () => ["piPackages", "list"] as const,
 };

@@ -78,6 +78,12 @@
   padding-left: var(--pi-spacing-16);
 }
 
+.packageNote {
+  margin: 0;
+  font-size: var(--pi-font-size-2xs);
+  color: var(--pi-color-foregroundMuted);
+}
+
 .row {
   display: flex;
   align-items: center;
@@ -152,10 +158,6 @@
 
 .errorState {
   color: var(--pi-color-statusDanger);
-}
-
-.removePackageBtn {
-  margin-left: var(--pi-spacing-6);
 }
 
 .rowActions {

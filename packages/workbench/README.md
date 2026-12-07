@@ -83,8 +83,12 @@ work (Coding or Scientist), where the daemon runs (this machine, SSH, address, p
 only on the person's choice), an optional model-provider step, for "Scientist" a step that runs MolAgent's `/molagent:onboarding` in a temporary agent (deleted afterwards), and a summary; the Help menu's "Show the
 Welcome Tour" replays the welcome through `onboarding.onTourRequest`. The persona selects extension packs,
 which Settings → Extensions (`features/extensions/`, shown when the daemon reports the extension-pack
-feature) lists and changes later: every pack with its state, install or uninstall on a switch, and live
-updates when another client changes a pack.
+feature) lists and changes later. It has two cards: Recommended packs (Add pack, Remove pack, the packs'
+packages and "Install missing") and Your packages (install one from a source: `npm:…`, `git:…`, a URL or
+a folder, or a pasted `pi install …`). Every installed package appears once, with a switch to load it or
+not and a menu to uninstall it; Update all updates the installed Pi packages, and the panel follows
+changes another client makes. Settings → Skills manages skills only: its Update all updates the Agent
+Skills skills, and it does not install or remove Pi packages.
 
 `Workbench` is exactly `WorkbenchProvider` + `WorkbenchBoot` + `WorkspaceShell`. To lay the app out
 yourself, compose the provider, the boot component (mount exactly one) and the regions you want:

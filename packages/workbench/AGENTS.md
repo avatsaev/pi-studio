@@ -914,30 +914,59 @@ src/
                             `rpcKeys.extensionPacks()`, invalidated by `onExtensionPacksChanged` while
                             the connection is open and re-listed after a reconnect;
                             `useExtensionPackOperations`: ONE request at a time (`setPack` →
-                            `setExtensionPacks(selection)`, `syncNow` → `syncExtensionPacks()`), the
-                            SDK's 15-minute limit so a long install neither times out nor re-enables
-                            the controls early, the answer replaces the cached list (a transport
-                            error keeps it and re-lists: the daemon finishes anyway); the pure
-                            `nextSelection`, `turnOffConfirmText`, `asListResponse`,
-                            `controlsDisabled`/`syncRunningElsewhere`, `switchChecked`,
-                            `operationLabel`, `describeOutcome`), ExtensionsPanel.tsx (+ module.css,
-                            lazy): header note when `autoSync` is off and the last sync, "A sync is
-                            running on this daemon" (only when no request of this panel is in flight;
-                            switches disabled), a section per pack in answer order (`core` shows
-                            "Always on", the others a Switch — off asks `getHost().dialogs.confirm`
-                            first; "Installing…"/"Removing…" with "This can take several minutes"
-                            while its request runs), entry rows (source, status badge,
-                            expandable `lastError` for `failed`), the request's report lines inline
-                            (dismissible), "Sync now" and the "Changes apply to newly started agent
-                            sessions." footnote. No component tests (project policy); the category
-                            registration is covered in `settings-categories.test.ts`.
+                            `setExtensionPacks(selection)`, `syncNow` → `syncExtensionPacks()`,
+                            `updateAll` → `updateExtensions()`), the SDK's 15-minute limit so a long
+                            install or update neither times out nor re-enables the controls early,
+                            the answer replaces the cached list (a transport error keeps it and
+                            re-lists: the daemon finishes anyway); one that worked shows a success
+                            toast (`packSuccessText`), a failure stays as `failure` until the next
+                            request or a dismiss; the pure `nextSelection`,
+                            `removePackConfirmText`, `UPDATE_ALL_CONFIRM_TEXT`, `asListResponse`,
+                            `controlsDisabled`/`syncRunningElsewhere`, `operationLabel`
+                            ("Adding…"/"Removing…"), `describeOutcome`, `packSuccessText`),
+                            extensions-layout.ts (+ test — pure: `extensionsLayout` puts each
+                            installed package once, under the added pack that lists it (Core is
+                            always added) or in Your packages, and counts what "Install missing"
+                            installs; `packSummary`, `entryBadge`), ExtensionsPanel.tsx (+
+                            module.css, lazy): a subtitle and Update all (confirms first: every
+                            unpinned Pi package, `pi update --extensions`) in the header, the
+                            automatic-installs note, a status bar while an install or update runs
+                            (this panel's or another's; controls disabled), then two cards.
+                            RECOMMENDED PACKS: the last sync and "Install missing (N)" beside the
+                            label; per pack a header that opens and closes it (opens by itself
+                            when something is missing), its summary ("2 of 3 installed"), and
+                            "Always included" (core), Add pack, or a `⋯` menu with Remove pack…
+                            (confirms first); its failure inline; its rows. YOUR PACKAGES
+                            (YourPackages.tsx): the install field (a source or a pasted `pi install
+                            …`, live hint from `parsePiPackageSource`, a "Use npm:…" button for a
+                            bare name, Install confirms first), a failed install under it, then
+                            the rows. Rows (PackageRows.tsx, shared): `PackageRow` for an installed
+                            package (short name, the source as tooltip, a detail line, a Switch, a
+                            `⋯` menu with Copy source and Uninstall…), `EntryRow` for a pack entry
+                            Pi lacks (its reason as a label; a failed one opens its `lastError`),
+                            `MoreMenu`, `FailureNote` (the sentence, pi's output behind "Show
+                            details"). pi-packages-presentation.ts (+ test — pure:
+                            `installFieldState` (the parsed `source`, hint, suggestion),
+                            `packageName` (short name, scope, location, pinned version),
+                            `packageDetail`, `resourceSummary`, `installConfirmText`,
+                            `uninstallConfirmText`, `packageSuccessText`, `failureRowSource` (a
+                            failure shows under its row while the package is listed, else under
+                            the install field), `packageErrorText`), use-pi-packages.ts
+                            (`usePiPackagesQuery` under `rpcKeys.piPackages()`, invalidated by
+                            `onSkillsChanged` and `onExtensionPacksChanged`;
+                            `usePiPackageOperations`: one change at a time for pack rows and your
+                            rows alike, the answer's `packages` replace the cache, success is a
+                            toast, a failure keeps `stderr`). No component tests (project policy);
+                            the category registration is covered in `settings-categories.test.ts`.
     skills/                 SkillsPanel (+ module.css — sprint-075/task-006 list+toggle, sprint-076/
                             task-007 remove+update-all, sprint-077/task-007 toolbar Install
-                            skill…: search box, a toolbar Update all with confirm/busy/dismissible
-                            error and two collapsible per-engine result rows (`UpdateAllResults`,
+                            skill…: search box, a toolbar Update all (Agent Skills only) with
+                            confirm/busy/dismissible error and collapsible per-engine result rows
+                            (`UpdateAllResults`, today the one `agent-skills` row,
                             stderr collapsed by default), collapsible origin/package groups each
-                            with a header Remove package button (shown whenever the group has a
-                            `packageInfo`) and its own dismissible inline error, rows with a
+                            with its own dismissible inline error, an expanded package
+                            group opening with `PACKAGE_UPDATE_NOTE` (updated, switched off and
+                            uninstalled from Settings → Extensions), rows with a
                             Switch + a per-row Remove `IconButton` (shown only when
                             `skill.removable`, spinner while pending, dismissible inline error),
                             and a toolbar Install skill… button opening `InstallSkillDialog` —
@@ -948,8 +977,9 @@ src/
                             (preview & pick for `skills_repo`/`local_path`) → running → results,
                             step derived purely by `skills-presentation.ts#installDialogStep` from
                             `useSkillPreview`/`useSkillInstall`'s in-flight/settled state, never
-                            stored on its own; package kinds (`pi_npm`/`pi_git`) skip straight to
-                            `install()` and show `PACKAGE_SOURCE_NOTICE`; pick rows default
+                            stored on its own; a package source (`pi_npm`/`pi_git`) cannot advance
+                            and shows `PACKAGE_SOURCE_NOTICE` (install it from Settings →
+                            Extensions); pick rows default
                             checked iff `valid`, disabled with no reason text beyond an "Invalid"
                             badge when invalid, an `exists` row needs its own "Already installed —
                             replace" checkbox before `resolvePickedSkillNames` includes it; results
@@ -958,13 +988,13 @@ src/
                             `buildSkillGroups`/`filterSkillGroups` grouping+ordering+search,
                             `packageHeaderBadges`, `requiresCuratedConfirm`, `skillErrorMessage` —
                             error-string → message, unknown strings verbatim —, `skillRemoveConfirmText`
-                            (origin-specific Remove confirm text), `removePackageConfirmText`
-                            (names the package's `skillCount`), `UPDATE_ALL_CONFIRM_TEXT` (shipped
-                            verbatim from the spec), `updateAllTargetLabel` (`"agent-skills"` →
-                            "Agent Skills", `"pi-packages"` → "Pi packages", unknown verbatim),
+                            (origin-specific Remove confirm text), `UPDATE_ALL_CONFIRM_TEXT` (Agent
+                            Skills only; points to Settings → Extensions for Pi packages),
+                            `PACKAGE_UPDATE_NOTE`, `updateAllTargetLabel` (`"agent-skills"` →
+                            "Agent Skills", unknown verbatim),
                             `detectedSourceLabel`/`isPackageSourceKind`/`canAdvanceFromSource`
                             (the source step's live label + Next-enabled rule, wrapping the SDK's
-                            `detectSkillSource`), `PACKAGE_SOURCE_NOTICE` (shipped verbatim),
+                            `detectSkillSource`; false for package kinds), `PACKAGE_SOURCE_NOTICE`,
                             `installDialogStep` (the one step machine: source/previewing/pick/
                             running/results, derived from preview/install in-flight+settled
                             booleans), `buildPickRows`/`resolvePickedSkillNames`/
@@ -976,15 +1006,14 @@ src/
                             `onSkillsChanged`), `useSkillToggle` (optimistic `setSkillEnabled`,
                             exact-prior-value rollback + per-row `rowErrors` on a domain failure or
                             thrown error — never a toast, see § Invariants "Skills panel toggle +
-                            curated confirm"), `useSkillRemove` (`skills_remove_request` for a
-                            skill `{path}` or a whole package `{packageSource}`, keyed
-                            `path`/`package:<source>`; NEVER optimistic — on success the response's
+                            curated confirm"), `useSkillRemove` (`skills_remove_request` for one
+                            top-level skill, keyed by `path`; NEVER optimistic — on success the response's
                             `{skills, packages}` wholesale-replaces the cache, a domain failure or
-                            thrown error surfaces as `errors[key]`), `useSkillUpdateAll`
+                            thrown error surfaces as `errors[path]`), `useSkillUpdateAll`
                             (`skills_update_all_request`, no per-row target; on success
                             wholesale-replaces the cache AND keeps the full response — including
                             its `results[]` — until the next attempt or an explicit dismiss, so the
-                            panel can render its two result rows), `useSkillPreview`
+                            panel can render its result rows), `useSkillPreview`
                             (`skills_preview_request`, no cache interaction — a preview mutates
                             nothing), `useSkillInstall` (`skills_install_request`; on success
                             wholesale-replaces the cache AND keeps the full response — including
@@ -3386,10 +3415,10 @@ typecheck` never covers it; only the full `npm run build` (which runs `vite buil
   package's updates.") the FIRST time per `packageSource` in a panel session
   (`SkillsPanel.tsx`'s own `confirmedCurated` state, not persisted) — `requiresCuratedConfirm`
   (`skills-presentation.ts`) is the pure predicate; a declined confirm is a no-op, no RPC sent.
-- **Skills panel Remove / Remove package / Update all (sprint-076/task-007).**
+- **Skills panel Remove / Update all (sprint-076/task-007).**
   `use-skills.ts#useSkillRemove`/`useSkillUpdateAll` are deliberately NOT optimistic, unlike
   `useSkillToggle` above — swe/features/skills-manager.md § Data flow: "install/remove/update
-  replace query data with the response (never optimistic)" — so a row/package header/result set
+  replace query data with the response (never optimistic)" — so a row/result set
   never disappears or changes speculatively; the row stays exactly as-is, busied and then either
   gone (because the next `skills_list`/mutation response omits it) or showing an inline error,
   until the real response lands. `SkillsPanel.tsx`'s row Remove `IconButton` renders only when
@@ -3398,13 +3427,14 @@ typecheck` never covers it; only the full `npm run build` (which runs `vite buil
   `agents_dir` only gets the "every agent on this machine" wording when the row also carries
   `provenance` — a lock-tracked skill — otherwise it falls through to the generic "Deletes
   \<path\>." wording, since the spec's "Agent Skills with provenance" case is explicitly about
-  provenance, not origin alone). The package header's Remove package button always sends
-  `removeSkill({packageSource})`, never a skill `path`, confirmed by
-  `removePackageConfirmText` which names `PiPackageInfo.skillCount`. Toolbar Update all's confirm
-  text is `UPDATE_ALL_CONFIRM_TEXT`, shipped verbatim from § Update all; its two result rows
-  (`SkillsPanel.tsx#UpdateAllResults`) map each `ItemResult.target` through `updateAllTargetLabel`
-  and collapse `stderr` by default behind a "Show details" toggle, persisting until the next
-  Update all attempt or an explicit "Dismiss" click.
+  provenance, not origin alone). Packages have no Remove here: they are uninstalled from Settings
+  → Extensions → Your packages. Toolbar Update all updates the
+  Agent Skills skills only; its confirm text is `UPDATE_ALL_CONFIRM_TEXT` (§ Update all), which
+  says Pi packages are updated from Settings → Extensions, and every expanded package group says
+  where it is updated, switched off and uninstalled (`PACKAGE_UPDATE_NOTE`). Its result rows (`SkillsPanel.tsx#UpdateAllResults`) map each
+  `ItemResult.target` through `updateAllTargetLabel` and collapse `stderr` by default behind a
+  "Show details" toggle, persisting until the next Update all attempt or an explicit "Dismiss"
+  click.
   - **"Queued…" simplification, documented choice.** The spec names a "Queued…" state only for
     two installs racing across windows (§ Error handling: "Two installs from two windows | Second
     shows 'Queued…'"); `InstallSkillDialog` (below) doesn't implement it either — the daemon's own
@@ -3428,10 +3458,10 @@ typecheck` never covers it; only the full `npm run build` (which runs `vite buil
   skills-manager.md § Install dialog: "closing does not cancel (queue continues; result arrives
   via skills_changed)". A fresh `open` transition (closed→open) resets `source`/the pick rows and
   calls `preview.reset()` UNLESS an install from a prior open is still pending or already settled
-  — reopening then shows that live/settled state instead of silently discarding it. Package kinds
-  (`pi_npm`/`pi_git`, `isPackageSourceKind`) skip the pick step entirely: Next calls
-  `install()` directly with no `skills`/`replace`, landing on `running` on the very next render
-  (`installDialogStep` sees `installPending` before any preview ever happens). The pick step's
+  — reopening then shows that live/settled state instead of silently discarding it. A package
+  source (`pi_npm`/`pi_git`, `isPackageSourceKind`) cannot advance: Next stays disabled and the
+  source step shows `PACKAGE_SOURCE_NOTICE` (Pi packages are installed from Settings →
+  Extensions; the daemon refuses one too, `pi_package_source`). The pick step's
   Install button sends `resolvePickedSkillNames(pickRows)` as `skills` and
   `pickedSkillsNeedReplace(pickRows)` as the request's single `replace` flag — never per-row,
   since the wire's `skills_install_request.replace` is request-wide (see skills-presentation.ts's

@@ -1,56 +1,47 @@
 /**
  * ExtensionsPanel — the Settings dialog's Extensions category (sprint-160/task-003;
- * swe/features/extension-packs-settings.md E9–E11, § Public contract 4): the connected daemon's
- * packs with their entries' states, a switch per pack (on installs, off confirms then removes),
- * "Sync now", and the result of the last request inline. Data and decisions live in
- * `use-extension-packs.ts` and `extensions-presentation.ts`; this file binds them to the DOM.
+ * swe/features/extension-packs-settings.md E9–E11, § Public contract 4, § Update, § Panel layout,
+ * § Your packages). Two cards: Recommended packs (each pack with Add pack, or Remove pack in its
+ * `⋯` menu; its packages listed under it) and Your packages (`YourPackages.tsx`). Every package is
+ * shown once (`extensions-layout.ts`) with the same row (`PackageRows.tsx`). "Update all" sits in
+ * the header; "Install missing (N)" appears when an added pack has packages Pi lacks. A request
+ * that worked shows a toast; a failure stays where it happened.
  */
 
 import { useState } from "react";
-import { ChevronRight } from "lucide-react";
-import type { ExtensionEntryInfo, ExtensionPackInfo } from "@av-pi-studio/protocol";
-import {
-  Button,
-  EmptyState,
-  Icon,
-  Spinner,
-  StatusBadge,
-  Switch,
-  type StatusBadgeProps,
-} from "@av-pi-studio/ui-library";
+import { ChevronRight, RefreshCw } from "lucide-react";
+import { clsx } from "clsx";
+import { Button, EmptyState, Icon, Spinner } from "@av-pi-studio/ui-library";
 import { getHost } from "../../host/install.js";
-import {
-  autoSyncNote,
-  lastSyncLine,
-  statusView,
-  type StatusTone,
-} from "./extensions-presentation.js";
+import { extensionsLayout, packSummary, type PackView } from "./extensions-layout.js";
+import { autoSyncNote, lastSyncLine } from "./extensions-presentation.js";
+import { EntryRow, FailureNote, MoreMenu, PackageRow, type PackageActions } from "./PackageRows.js";
+import { failureRowSource, uninstallConfirmText } from "./pi-packages-presentation.js";
 import {
   controlsDisabled,
   describeOutcome,
   operationLabel,
-  switchChecked,
+  removePackConfirmText,
   syncRunningElsewhere,
-  turnOffConfirmText,
+  UPDATE_ALL_CONFIRM_TEXT,
   useExtensionPackOperations,
   useExtensionPacksQuery,
-  type PackOperationResult,
+  type PackOperationFailure,
 } from "./use-extension-packs.js";
+import { usePiPackageOperations, usePiPackagesQuery } from "./use-pi-packages.js";
+import { YourPackages } from "./YourPackages.js";
 import styles from "./ExtensionsPanel.module.css";
 
-const CORE_PACK_ID = "core";
-
-const BADGE_VARIANTS: Readonly<Record<StatusTone, StatusBadgeProps["variant"]>> = {
-  success: "success",
-  warning: "warning",
-  danger: "error",
-  muted: "muted",
-  neutral: "muted",
-};
+const RUNNING_TEXT = {
+  sync: "Installing missing packages… This can take several minutes",
+  update: "Updating every Pi package… This can take several minutes",
+} as const;
 
 export function ExtensionsPanel() {
   const { data, isLoading, isError, error } = useExtensionPacksQuery();
+  const piPackages = usePiPackagesQuery();
   const ops = useExtensionPackOperations();
+  const pkgOps = usePiPackageOperations();
 
   if (isLoading) {
     return (
@@ -70,175 +61,210 @@ export function ExtensionsPanel() {
 
   if (!data) return null;
 
+  const packages = piPackages.data?.packages;
+  const layout = extensionsLayout(data, packages);
   const note = autoSyncNote(data.autoSync);
   const lastSync = lastSyncLine(data.lastSync, new Date());
   const disabled = controlsDisabled(data, ops.operation);
+  const running = ops.operation?.kind === "sync" || ops.operation?.kind === "update";
 
-  async function handleSwitch(pack: ExtensionPackInfo, on: boolean) {
-    if (!on && !(await getHost().dialogs.confirm(turnOffConfirmText(pack.title)))) return;
-    void ops.setPack(data!.selected, pack.id, on);
+  async function handleUpdateAll() {
+    if (!(await getHost().dialogs.confirm(UPDATE_ALL_CONFIRM_TEXT))) return;
+    void ops.updateAll();
   }
+
+  async function handleRemovePack(view: PackView) {
+    if (!(await getHost().dialogs.confirm(removePackConfirmText(view.pack.title)))) return;
+    void ops.setPack(data!.selected, view.pack.id, false);
+  }
+
+  const actions: PackageActions = {
+    operation: pkgOps.operation,
+    failure: pkgOps.failure,
+    failureRow: pkgOps.failure
+      ? failureRowSource(pkgOps.failure.operation.source, packages ?? [])
+      : undefined,
+    onSwitch: (pkg, on) => void pkgOps.setEnabled(pkg.source, on),
+    onUninstall: async (pkg) => {
+      if (!(await getHost().dialogs.confirm(uninstallConfirmText(pkg)))) return;
+      void pkgOps.remove(pkg.source);
+    },
+    onDismissFailure: pkgOps.clearFailure,
+  };
 
   return (
     <div className={styles.panel}>
-      {(note || lastSync) && (
-        <div className={styles.header}>
-          {note && <p className={styles.note}>{note}</p>}
-          {lastSync && <p className={styles.meta}>{lastSync}</p>}
-        </div>
-      )}
-      {syncRunningElsewhere(data, ops.operation) && (
-        <p className={styles.running} role="status">
-          <Spinner size="xs" /> A sync is running on this daemon
+      <div className={styles.panelHeader}>
+        <p className={styles.subtitle}>
+          Pi packages on this daemon. Changes apply to new agent sessions.
         </p>
-      )}
-      <div className={styles.packs}>
-        {data.packs.map((pack) => (
-          <PackSection
-            key={pack.id}
-            pack={pack}
-            checked={switchChecked(data.selected, pack.id, ops.operation)}
-            disabled={disabled}
-            busyLabel={operationLabel(pack.id, ops.operation)}
-            result={ops.result?.pack === pack.id ? ops.result : undefined}
-            onSwitch={(on) => handleSwitch(pack, on)}
-            onDismissResult={ops.dismissResult}
-          />
-        ))}
-      </div>
-      <div className={styles.footer}>
         <Button
           size="sm"
           variant="outline"
-          loading={ops.operation?.kind === "sync"}
+          loading={ops.operation?.kind === "update"}
           disabled={disabled}
-          onClick={() => void ops.syncNow()}
+          onClick={() => void handleUpdateAll()}
         >
-          Sync now
+          <Icon icon={RefreshCw} size="xs" /> Update all
         </Button>
-        {ops.operation?.kind === "sync" && (
-          <span className={styles.meta}>Syncing… This can take several minutes</span>
-        )}
       </div>
-      {ops.result && ops.result.pack === undefined && (
-        <ResultLines result={ops.result} onDismiss={ops.dismissResult} />
-      )}
-      <p className={styles.footnote}>Changes apply to newly started agent sessions.</p>
-    </div>
-  );
-}
-
-interface PackSectionProps {
-  pack: ExtensionPackInfo;
-  checked: boolean;
-  disabled: boolean;
-  /** "Installing…" / "Removing…" while this pack's own request is in flight. */
-  busyLabel: string | undefined;
-  result: PackOperationResult | undefined;
-  onSwitch: (on: boolean) => void;
-  onDismissResult: () => void;
-}
-
-function PackSection({
-  pack,
-  checked,
-  disabled,
-  busyLabel,
-  result,
-  onSwitch,
-  onDismissResult,
-}: PackSectionProps) {
-  return (
-    <section className={styles.pack}>
-      <div className={styles.packHeader}>
-        <div className={styles.packTitles}>
-          <span className={styles.packTitle}>{pack.title}</span>
-          <span className={styles.description}>{pack.description}</span>
-        </div>
-        {pack.id === CORE_PACK_ID ? (
-          <span className={styles.meta}>Always on</span>
-        ) : (
-          <Switch
-            checked={checked}
-            disabled={disabled}
-            onCheckedChange={onSwitch}
-            aria-label={pack.title}
-          />
-        )}
-      </div>
-      {busyLabel && (
-        <p className={styles.busy} role="status">
-          <Spinner size="xs" /> {busyLabel} This can take several minutes
+      {note && <p className={styles.note}>{note}</p>}
+      {(running || syncRunningElsewhere(data, ops.operation)) && (
+        <p className={styles.running} role="status">
+          <Spinner size="xs" />{" "}
+          {ops.operation?.kind === "sync" || ops.operation?.kind === "update"
+            ? RUNNING_TEXT[ops.operation.kind]
+            : "An install or update is running on this daemon"}
         </p>
       )}
-      {result && <ResultLines result={result} onDismiss={onDismissResult} />}
-      <div className={styles.entries}>
-        {pack.packages.map((entry) => (
-          <EntryRow key={entry.identity} entry={entry} />
-        ))}
-      </div>
-    </section>
+      {ops.failure && ops.failure.pack === undefined && (
+        <PackFailureNote failure={ops.failure} onDismiss={ops.dismissFailure} />
+      )}
+
+      <section className={styles.section} aria-labelledby="recommended-packs-title">
+        <div className={styles.sectionHead}>
+          <h3 id="recommended-packs-title" className={styles.sectionLabel}>
+            Recommended packs
+          </h3>
+          <div className={styles.sectionAside}>
+            {lastSync && <span className={styles.meta}>{lastSync}</span>}
+            {layout.missing > 0 && (
+              <Button
+                size="xs"
+                variant="ghost"
+                loading={ops.operation?.kind === "sync"}
+                disabled={disabled}
+                onClick={() => void ops.syncNow()}
+              >
+                Install missing ({layout.missing})
+              </Button>
+            )}
+          </div>
+        </div>
+        <div className={styles.card}>
+          {layout.packs.map((view) => (
+            <PackGroup
+              key={view.pack.id}
+              view={view}
+              disabled={disabled}
+              busyLabel={operationLabel(view.pack.id, ops.operation)}
+              failure={ops.failure?.pack === view.pack.id ? ops.failure : undefined}
+              actions={actions}
+              onAdd={() => void ops.setPack(data.selected, view.pack.id, true)}
+              onRemove={() => void handleRemovePack(view)}
+              onDismissFailure={ops.dismissFailure}
+            />
+          ))}
+        </div>
+      </section>
+
+      <YourPackages
+        packages={packages === undefined ? undefined : layout.yours}
+        error={
+          piPackages.isError
+            ? piPackages.error instanceof Error
+              ? piPackages.error.message
+              : "Failed to load packages."
+            : undefined
+        }
+        actions={actions}
+        installing={pkgOps.operation?.kind === "install"}
+        onInstall={pkgOps.install}
+      />
+    </div>
   );
 }
 
-function EntryRow({ entry }: { entry: ExtensionEntryInfo }) {
-  const [open, setOpen] = useState(false);
-  const view = statusView(entry.status);
-  const lastError = entry.status === "failed" ? entry.lastError : undefined;
+interface PackGroupProps {
+  view: PackView;
+  disabled: boolean;
+  /** "Adding…" / "Removing…" while this pack's own request is in flight. */
+  busyLabel: string | undefined;
+  failure: PackOperationFailure | undefined;
+  actions: PackageActions;
+  onAdd: () => void;
+  onRemove: () => void;
+  onDismissFailure: () => void;
+}
+
+/** One pack: a header that opens and closes it (open by itself when something is missing), its
+ *  control, a failure of its own request, then its packages. */
+function PackGroup({
+  view,
+  disabled,
+  busyLabel,
+  failure,
+  actions,
+  onAdd,
+  onRemove,
+  onDismissFailure,
+}: PackGroupProps) {
+  const [open, setOpen] = useState<boolean | undefined>(undefined);
+  const expanded = open ?? view.attention;
+  const listId = `pack-${view.pack.id}-packages`;
   return (
-    <div className={styles.entry}>
-      <div className={styles.entryTop}>
-        <span className={styles.source} title={entry.source}>
-          {entry.source}
-        </span>
-        <StatusBadge label={view.label} variant={BADGE_VARIANTS[view.tone]} />
-        {lastError && (
-          <button
-            type="button"
-            className={styles.detailsToggle}
-            aria-expanded={open}
-            onClick={() => setOpen((v) => !v)}
-          >
-            <Icon icon={ChevronRight} size="xs" className={open ? styles.chevronOpen : undefined} />
-            Details
-          </button>
-        )}
+    <div className={styles.pack}>
+      <div className={styles.packHeader}>
+        <button
+          type="button"
+          className={styles.packToggle}
+          aria-expanded={expanded}
+          aria-controls={listId}
+          onClick={() => setOpen(!expanded)}
+        >
+          <Icon
+            icon={ChevronRight}
+            size="xs"
+            className={clsx(styles.chevron, expanded && styles.chevronOpen)}
+          />
+          <span className={styles.packTitles}>
+            <span className={styles.packTitle}>{view.pack.title}</span>
+            <span className={styles.packSummary}>{packSummary(view)}</span>
+          </span>
+        </button>
+        <div className={styles.rowControls}>
+          {busyLabel ? (
+            <span className={styles.busy} role="status">
+              <Spinner size="xs" /> {busyLabel}
+            </span>
+          ) : view.core ? (
+            <span className={styles.meta}>Always included</span>
+          ) : view.added ? (
+            <MoreMenu
+              label={`More for ${view.pack.title}`}
+              disabled={disabled}
+              actions={[{ label: "Remove pack…", danger: true, onSelect: onRemove }]}
+            />
+          ) : (
+            <Button size="sm" variant="outline" disabled={disabled} onClick={onAdd}>
+              Add pack
+            </Button>
+          )}
+        </div>
       </div>
-      {lastError && open && (
-        <dl className={styles.details}>
-          <dt>Reason</dt>
-          <dd>{lastError.reason}</dd>
-          <dt>Message</dt>
-          <dd className={styles.detailMessage}>{lastError.message}</dd>
-          <dt>Attempts</dt>
-          <dd>{lastError.attempts}</dd>
-          <dt>When</dt>
-          <dd>{lastError.at}</dd>
-        </dl>
+      {failure && <PackFailureNote failure={failure} onDismiss={onDismissFailure} />}
+      {expanded && (
+        <div id={listId} className={styles.packRows}>
+          {view.rows.map((row) =>
+            view.added && row.pkg ? (
+              <PackageRow key={row.entry.identity} pkg={row.pkg} actions={actions} />
+            ) : (
+              <EntryRow key={row.entry.identity} entry={row.entry} added={view.added} />
+            ),
+          )}
+        </div>
       )}
     </div>
   );
 }
 
-function ResultLines({
-  result,
+function PackFailureNote({
+  failure,
   onDismiss,
 }: {
-  result: PackOperationResult;
+  failure: PackOperationFailure;
   onDismiss: () => void;
 }) {
-  const { lines, failed } = describeOutcome(result.outcome);
-  if (lines.length === 0) return null;
-  return (
-    <button
-      type="button"
-      className={failed ? styles.resultFailed : styles.result}
-      title="Dismiss"
-      onClick={onDismiss}
-    >
-      {lines.map((line, i) => (
-        <span key={i}>{line}</span>
-      ))}
-    </button>
-  );
+  const { lines } = describeOutcome(failure.outcome);
+  return <FailureNote failure={{ message: lines.join("\n") }} onDismiss={onDismiss} />;
 }

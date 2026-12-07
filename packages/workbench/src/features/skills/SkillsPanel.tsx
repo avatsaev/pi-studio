@@ -4,9 +4,9 @@
  * slice 3: the toolbar Install skill… button, `InstallSkillDialog.tsx`). Lists every global
  * skill `useSkillsQuery()` resolves, grouped/ordered by `skills-presentation.ts#buildSkillGroups`,
  * with a client-side search box, a per-row toggle (`use-skills.ts#useSkillToggle`), a per-row
- * Remove shown only when `removable` and a package header Remove package
- * (`use-skills.ts#useSkillRemove`), a toolbar Update all (`use-skills.ts#useSkillUpdateAll`)
- * rendering two per-engine result rows, and a toolbar Install skill… opening
+ * Remove shown only when `removable` (`use-skills.ts#useSkillRemove`), a toolbar Update all
+ * (`use-skills.ts#useSkillUpdateAll`, Agent Skills only) rendering its result rows, package groups
+ * that say Settings → Extensions manages the package itself, and a toolbar Install skill… opening
  * `InstallSkillDialog.tsx` — mounted unconditionally here (only its own `open` prop toggles) so
  * an in-flight install outlives the dialog being closed, see that file's own doc comment.
  *
@@ -31,7 +31,7 @@
 
 import { useState } from "react";
 import { AlertTriangle, ChevronRight, Trash2 } from "lucide-react";
-import type { PiPackageInfo, SkillInfo, SkillsUpdateAllResponse } from "@av-pi-studio/protocol";
+import type { SkillInfo, SkillsUpdateAllResponse } from "@av-pi-studio/protocol";
 import {
   Button,
   EmptyState,
@@ -48,7 +48,7 @@ import {
   buildSkillGroups,
   filterSkillGroups,
   packageHeaderBadges,
-  removePackageConfirmText,
+  PACKAGE_UPDATE_NOTE,
   requiresCuratedConfirm,
   skillErrorMessage,
   skillRemoveConfirmText,
@@ -127,11 +127,6 @@ export function SkillsPanel() {
     void removeSkills.removeSkill(skill);
   }
 
-  async function handleRemovePackage(pkg: PiPackageInfo) {
-    if (!(await getHost().dialogs.confirm(removePackageConfirmText(pkg)))) return;
-    void removeSkills.removePackage(pkg);
-  }
-
   async function handleUpdateAll() {
     if (!(await getHost().dialogs.confirm(UPDATE_ALL_CONFIRM_TEXT))) return;
     void updateAll.updateAll();
@@ -173,7 +168,6 @@ export function SkillsPanel() {
           {groups.map((group) => {
             const isCollapsed = collapsedGroups.has(group.id);
             const pkg = group.packageInfo;
-            const pkgKey = pkg ? `package:${pkg.source}` : undefined;
             return (
               <div key={group.id} className={styles.group}>
                 <button
@@ -200,32 +194,10 @@ export function SkillsPanel() {
                     </span>
                   )}
                   <span className={styles.groupCount}>{group.rows.length}</span>
-                  {pkg && (
-                    <Button
-                      size="xs"
-                      variant="ghost"
-                      className={styles.removePackageBtn}
-                      loading={pkgKey ? Boolean(removeSkills.pending[pkgKey]) : false}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleRemovePackage(pkg);
-                      }}
-                    >
-                      Remove package
-                    </Button>
-                  )}
                 </button>
-                {pkgKey && removeSkills.errors[pkgKey] && (
-                  <button
-                    type="button"
-                    className={styles.rowError}
-                    onClick={() => removeSkills.clearError(pkgKey)}
-                  >
-                    {removeSkills.errors[pkgKey]}
-                  </button>
-                )}
                 {!isCollapsed && (
                   <div className={styles.rows}>
+                    {pkg && <p className={styles.packageNote}>{PACKAGE_UPDATE_NOTE}</p>}
                     {group.rows.map((row) => (
                       <SkillRow
                         key={row.skill.path}

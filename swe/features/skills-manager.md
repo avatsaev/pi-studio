@@ -42,8 +42,8 @@ exported from `@av-pi-studio/protocol`.
 | `previewSkillSource(source)` | `skills_preview_request` (150 s) |
 | `installSkills({source, skills?, replace?})` | `skills_install_request` (660 s) |
 | `setSkillEnabled(path, enabled)` | `skills_set_enabled_request` |
-| `removeSkill({path} \| {packageSource})` | `skills_remove_request` (660 s) |
-| `updateAllSkills()` | `skills_update_all_request` (1 300 s) |
+| `removeSkill(path)` | `skills_remove_request` (660 s) |
+| `updateAllSkills()` | `skills_update_all_request` (660 s) |
 | `onSkillsChanged(cb)` | `skills_changed` push; returns unsubscribe |
 
 ### Web client
@@ -67,7 +67,7 @@ Toolbar: [Search…]  [Update all]  [Install skill…]
 Groups (collapsible; empty hidden):
     "Pi skills"          origin agent_dir       (<agentDir>/skills)
     "Agent Skills"       origin agents_dir      (~/.agents/skills — shared with other agents on this host)
-    "<package source>"   one per package; header: kind badge, [curated] [pinned], Remove package
+    "<package source>"   one per package; header: kind badge, [curated] [pinned]; managed from Settings → Extensions
     "Skill paths"        origin settings_path
 Row: name · description (ellipsized) · badges · toggle · [Remove]
     badges: "shadowed by <originLabel>" (toggle disabled, muted), "→ <symlinkTarget>",
@@ -98,11 +98,11 @@ under Pi skills and Agent Skills) change together; tooltip: "Pi applies this set
 ```
 step "source": text field; live label from detectSkillSource:
     "npm package" | "git package" | "Agent Skills repo" | "Folder on daemon host" | "Unrecognized"
-    package kinds show: "Installs the package's skills only; its extensions stay disabled.
-        Pi packages run with full system access — review the source before installing."
+    package kinds show: "This is a Pi package. Install it from Settings → Extensions, where its
+        extensions, skills, prompts and themes are managed together." and Next stays disabled
+        (the daemon refuses one too: `pi_package_source`)
     Next:
         skills_repo | local_path → previewSkillSource → step "pick"
-        pi_npm | pi_git          → step "running" directly
 step "pick": PreviewSkill rows: checkbox (default checked iff valid), name, description, warnings;
     invalid → disabled with reason; exists → "Already installed — replace" checkbox (sends replace)
     Install button shows the exact source string
@@ -115,14 +115,17 @@ step "results": per ItemResult ✓/✗ with message and bounded stderr (collapsi
 
 Confirm text by origin: symlink → "Removes the link only; <target> is kept."; Agent Skills with
 provenance → "Removes '<name>' for every agent on this machine."; plain dir → "Deletes <path>.";
-skill path → "Removes the Pi settings entry that provides <path> (other skills from the same folder stop loading too); files are kept." **Remove package** lists the package's skill
-count before calling `removeSkill({packageSource})`.
+skill path → "Removes the Pi settings entry that provides <path> (other skills from the same folder stop loading too); files are kept."
+Packages have no Remove here: Settings → Extensions → Your packages uninstalls them
+(`extension-packs-settings.md` § Your packages).
 
 ### Update all (R5)
 
-Toolbar **Update all** → confirm ("Updates every Agent Skills skill and every unpinned Pi package;
-may take several minutes") → `updateAllSkills()` → two result rows (Agent Skills, Pi packages) →
-re-list. No per-row check or update in v1.
+Toolbar **Update all** → confirm ("Updates every Agent Skills skill; may take several minutes. Pi
+packages, and the skills they bring, are updated from Settings → Extensions.") →
+`updateAllSkills()` → one result row (Agent Skills) → re-list. No per-row check or update in v1.
+An expanded package group says "This package is updated, switched off and uninstalled from
+Settings → Extensions."
 
 ## Data & persistence touchpoints
 
@@ -159,21 +162,20 @@ Against a production daemon (`npm start`):
       re-enabling reverses both.
 - [ ] Previewing `vercel-labs/agent-skills` and installing two picked skills puts only those two in
       `~/.agents/skills`, records them in `.skill-lock.json`, and shows them without reload.
-- [ ] Installing an `npm:` Pi package that ships skills and an extension: its skills load in a new
-      agent; its extension does not; the package row shows `filtered`.
-- [ ] A `git:` Pi package installs the same way.
+- [ ] Typing an `npm:` or `git:` Pi package source shows the notice pointing to Settings →
+      Extensions and Next stays disabled.
 - [ ] An absolute daemon-host path installs as a `settings.skills` entry without copying; Remove
       drops the entry and keeps the files.
 - [ ] Removing a symlinked skill unlinks it and keeps the target; removing a lock-tracked skill
-      updates `.skill-lock.json`; packaged skills offer no per-skill Remove; Remove package removes
-      the `settings.json` entry.
+      updates `.skill-lock.json`; packaged skills offer no per-skill Remove and package groups no
+      Remove package.
 - [ ] A duplicate name shows the loser "shadowed by …".
 - [ ] `npx skills add …` or `pi config` on the host updates the panel in every open window.
 - [ ] Two clients installing at once both complete (FIFO); a nonexistent package fails within the
       timeout with bounded stderr and the list matches disk.
 - [ ] Logs for a git source with embedded credentials show it redacted.
-- [ ] Update all brings an outdated Agent Skills skill and an outdated unpinned package current;
-      a pinned package is untouched.
+- [ ] Update all brings an outdated Agent Skills skill current and leaves Pi packages alone
+      (Settings → Extensions → Update all updates those).
 - [ ] Gates: `npm run build`, `npm run typecheck`, `npm run lint`, `npm test`, scoped `oxfmt`; docs
       updated: package `AGENTS.md`s (protocol, client, server, web-client), root `AGENTS.md`
       (protocol overview bullet, Pi-bump checklist adds `toggle-patterns.ts`, Node floor), root

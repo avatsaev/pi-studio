@@ -69,14 +69,13 @@ export function registerSkillsHandlers(registry: HandlerRegistry, deps: SkillsRp
   registry.register(
     "skills_remove_request",
     async (ctx): Promise<Omit<SkillsRemoveResponse, "requestId">> => {
-      const { path, packageSource } = ctx.message;
+      const { path } = ctx.message;
 
       // Same posture as `skills_set_enabled_request` above: `ctx.message` is unvalidated, so the
-      // handler re-checks the wire schema's xor (`path` XOR `packageSource`, both strings) itself.
-      // Only a client bypassing `skillsRemoveRequestSchema` can reach this branch.
-      const hasPath = typeof path === "string";
-      const hasPackageSource = typeof packageSource === "string";
-      if (hasPath === hasPackageSource) {
+      // handler re-checks the wire schema itself. Whole packages are removed with
+      // `pi_packages_remove_request`. Only a client bypassing `skillsRemoveRequestSchema` can
+      // reach this branch.
+      if (typeof path !== "string") {
         logger?.warn(
           { message: ctx.message },
           "skills_remove_request: rejecting malformed request",
@@ -86,13 +85,11 @@ export function registerSkillsHandlers(registry: HandlerRegistry, deps: SkillsRp
           type: "skills_remove_response",
           ...result,
           ok: false,
-          error: "invalid request: expected exactly one of a string path or packageSource",
+          error: "invalid request: expected a string path",
         };
       }
 
-      const result = hasPath
-        ? await service.remove({ path })
-        : await service.remove({ packageSource: packageSource as string });
+      const result = await service.remove(path);
       return { type: "skills_remove_response", ...result };
     },
   );

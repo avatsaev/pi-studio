@@ -1466,6 +1466,8 @@ describe("skills (sprint-075/task-001)", () => {
     curated: true,
     filtered: false,
     skillCount: 3,
+    enabled: true,
+    resources: { extensions: 1, skills: 3, prompts: 0, themes: 0 },
   };
 
   it("skillInfoSchema parses every documented field and a bare required-only row", () => {
@@ -1624,6 +1626,8 @@ describe("skills remove / update_all (sprint-076/task-001)", () => {
     curated: true,
     filtered: false,
     skillCount: 3,
+    enabled: true,
+    resources: { extensions: 1, skills: 3, prompts: 0, themes: 0 },
   };
   const fullItemResult = {
     target: "agent-skills",
@@ -1637,7 +1641,7 @@ describe("skills remove / update_all (sprint-076/task-001)", () => {
     expect(itemResultSchema.safeParse({ target: "pi-packages", ok: true }).success).toBe(true);
   });
 
-  it("skills_remove_request accepts exactly one of path/packageSource and rejects both or neither", () => {
+  it("skills_remove_request requires a string path (packages are removed by pi_packages_remove_request)", () => {
     expect(
       skillsRemoveRequestSchema.safeParse({
         type: "skills_remove_request",
@@ -1650,20 +1654,6 @@ describe("skills remove / update_all (sprint-076/task-001)", () => {
         type: "skills_remove_request",
         requestId: "r1",
         packageSource: "npm:some-pack",
-      }).success,
-    ).toBe(true);
-    expect(
-      skillsRemoveRequestSchema.safeParse({
-        type: "skills_remove_request",
-        requestId: "r1",
-        path: "/x",
-        packageSource: "npm:some-pack",
-      }).success,
-    ).toBe(false);
-    expect(
-      skillsRemoveRequestSchema.safeParse({
-        type: "skills_remove_request",
-        requestId: "r1",
       }).success,
     ).toBe(false);
   });
@@ -1783,6 +1773,8 @@ describe("skills preview / install (sprint-077/task-002)", () => {
     curated: true,
     filtered: false,
     skillCount: 3,
+    enabled: false,
+    resources: { extensions: 0, skills: 0, prompts: 0, themes: 0 },
   };
 
   it("previewSkillSchema parses every documented field and a bare required-only row", () => {
@@ -2188,5 +2180,83 @@ describe("daemon_logs_* / daemon_log_lines (sprint-085/task-001)", () => {
 
   it("advertises daemonObservability next to the handler-less daemonStatusRpc", () => {
     expect(Object.keys(SERVER_FEATURES)).toContain("daemonObservability");
+  });
+});
+
+describe("pi_packages_* (Settings → Extensions → Installed packages)", () => {
+  const pkg = {
+    source: "npm:pi-deltabox",
+    kind: "npm" as const,
+    identity: "pi-deltabox",
+    pinned: false,
+    curated: false,
+    filtered: false,
+    skillCount: 0,
+    enabled: true,
+    resources: { extensions: 2, skills: 0, prompts: 1, themes: 0 },
+  };
+
+  it("every request and answer parses through the session-message union", () => {
+    const cases: Record<string, unknown> = {
+      pi_packages_list_request: { type: "pi_packages_list_request", requestId: "r1" },
+      pi_packages_list_response: {
+        type: "pi_packages_list_response",
+        requestId: "r1",
+        ok: true,
+        packages: [pkg],
+      },
+      pi_packages_install_request: {
+        type: "pi_packages_install_request",
+        requestId: "r1",
+        source: "pi install npm:pi-deltabox",
+      },
+      pi_packages_install_response: {
+        type: "pi_packages_install_response",
+        requestId: "r1",
+        ok: false,
+        error: "install_failed",
+        stderr: "npm ERR! 404",
+        packages: [],
+      },
+      pi_packages_remove_request: {
+        type: "pi_packages_remove_request",
+        requestId: "r1",
+        source: "npm:pi-deltabox",
+      },
+      pi_packages_remove_response: {
+        type: "pi_packages_remove_response",
+        requestId: "r1",
+        ok: true,
+        packages: [],
+      },
+      pi_packages_set_enabled_request: {
+        type: "pi_packages_set_enabled_request",
+        requestId: "r1",
+        source: "npm:pi-deltabox",
+        enabled: false,
+      },
+      pi_packages_set_enabled_response: {
+        type: "pi_packages_set_enabled_response",
+        requestId: "r1",
+        ok: true,
+        packages: [{ ...pkg, enabled: false }],
+      },
+    };
+    for (const [type, message] of Object.entries(cases)) {
+      const result = sessionMessageSchema.safeParse(message);
+      expect(result.success, `${type} should parse`).toBe(true);
+      expect(result.data?.type).toBe(type);
+    }
+  });
+
+  it("a set-enabled request without a boolean enabled does not match its schema", () => {
+    expect(
+      sessionMessageSchema.safeParse({
+        type: "pi_packages_set_enabled_request",
+        requestId: "r1",
+        source: "npm:x",
+        enabled: "no",
+      }).success,
+    ).toBe(false);
   });
 });

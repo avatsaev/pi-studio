@@ -57,8 +57,8 @@ a client; pack contents other than pi-molagent (more can be added to `science` l
 | E7 | The report | `report` gains `removed?: string[]` (sources, redacted) and `kept?: { identity, source, pack }[]`; a failure gains `action?: "install" \| "remove"`; a failed remove's `reason` is `remove_failed`, `timeout` or `spawn_failed` | Append-only optional fields; the panel and CLI print them |
 | E8 | Following a sync from other clients and after a reconnect (P15) | The list and set responses gain `syncInProgress: boolean` (the mutex is held). A new broadcast `extension_packs_changed { reason: "selection" \| "sync" }` goes to every active session after a selection is persisted and after every sync ends (any trigger, bootstrap included) | Today nothing is pushed and a set request answers only at the end; a panel opened elsewhere, or after the requester's connection dropped, could not tell "installing" from "pending". The `skills_changed` pattern |
 | E9 | The panel's category | `extensions`, label "Extensions", after Skills, `available: caps.extensionPacks` (`SettingsCategoryCapabilities` gains `extensionPacks`) | The Skills precedent; a daemon without the flag shows no category |
-| E10 | Switching a pack | On: `setExtensionPacks([...selected, id])`. Off: a confirm ("Turn off <title>? Its packages that Pi Studio installed are removed from this daemon. Agents already running keep them until they restart."), then `setExtensionPacks(selected − id)`. One pack operation at a time in the panel; the switch is disabled and the pack shows "Installing…" or "Removing…" with "This can take several minutes" until the answer; the answer replaces the panel's data | D14, D22, P14; set requests answer only at the end |
-| E11 | Retry and manual sync | A "Sync now" button (`syncExtensionPacks`) installs pending and failed entries of selected packs, also when automatic install is off (a manual sync is not gated today) | P13 says why it was not installed; this is how to install anyway |
+| E10 | Adding and removing a pack | Add pack: `setExtensionPacks([...selected, id])`. Remove pack… (the pack's `⋯` menu): a confirm ("Remove the <title> pack? Pi Studio uninstalls the packages it installed from it. Agents already running keep them until they restart."), then `setExtensionPacks(selected − id)`. One pack operation at a time in the panel; the pack shows "Adding…" or "Removing…" until the answer and the controls are disabled; the answer replaces the panel's data | D14, D22, P14; set requests answer only at the end |
+| E11 | Retry and manual sync | An "Install missing (N)" button (`syncExtensionPacks`) installs pending and failed entries of added packs, also when automatic install is off (a manual sync is not gated today) | P13 says why it was not installed; this is how to install anyway |
 | E12 | Minimum daemon version (P11, P12) | In the same pull request: the committed version floor is raised with `npm run version:set` to the release that carries this feature, `MIN_CLI_VERSION` (`desktop/crates/shell/src/cli_answers.rs`) is set to that version, and the `page.rs` test that asserts it changes. The desktop release's pin step then waits for that daemon | The release rules: a floor raised with `MIN_CLI_VERSION` |
 
 ## Public contract
@@ -79,10 +79,12 @@ ignored at sync, refused by the set request), as for any unknown slug.
 |---------|--------|
 | `extension_packs_list_response` | `packs` holds every catalog pack (E2); entry `status` may be `not_selected` or `left_installed` (E3); new `syncInProgress: boolean` (E8) |
 | `extension_packs_set_response` | as the list response; `report` gains `removed?`, `kept?`, failure `action?` (E7) |
-| `extension_packs_changed` (new broadcast, real `sessionMessageSchema` member) | `{ type: "extension_packs_changed", reason: string }`; `reason` is `"selection"` or `"sync"` today |
+| `extension_packs_changed` (new broadcast, real `sessionMessageSchema` member) | `{ type: "extension_packs_changed", reason: string }`; `reason` is `"selection"`, `"sync"` or `"update"` (§ Update) |
+| `extensions_update_request` / `extensions_update_response` (§ Update) | `{}` → list-response fields plus `ok`, `error?` |
 
-SDK (`packages/client`): `onExtensionPacksChanged(handler): () => void`. Existing methods unchanged
-(`setExtensionPacks` and `syncExtensionPacks` keep the 15-minute limit).
+SDK (`packages/client`): `onExtensionPacksChanged(handler): () => void`, `updateExtensions()`
+(`EXTENSIONS_UPDATE_TIMEOUT_MS`, 15 minutes). Existing methods unchanged (`setExtensionPacks` and
+`syncExtensionPacks` keep the 15-minute limit).
 
 ### 3. Statuses and the panel's words
 
@@ -100,17 +102,83 @@ SDK (`packages/client`): `onExtensionPacksChanged(handler): () => void`. Existin
 
 ### 4. The panel (`packages/workbench/src/features/extensions/`)
 
-- Header: when `autoSync` is false, "Automatic installs are off on this daemon: switching a pack does not
-  install or remove its packages. Use Sync now to install." Last sync: when and its outcome.
-- One section per pack in answer order: title, description, a switch (none for `core`: "Always on"), then
-  one row per entry: source, status label, `lastError` expandable for `failed`.
-- While `syncInProgress` (from a list or a broadcast) and no request of this panel is in flight: "A sync is
-  running on this daemon" and the switches disabled; the panel re-lists on the next `extension_packs_changed`.
-- After a set answer: removed and kept lines (E7), failures inline per entry.
-- Footer: "Sync now" (E11); "Changes apply to newly started agent sessions." (P14).
+Layout (§ Panel layout below): a header, then the Recommended packs card, then Your packages.
+
+- Header: "Pi packages on this daemon. Changes apply to new agent sessions." (P14) and Update all
+  (§ Update). When `autoSync` is false: "Automatic installs are off on this daemon: adding or removing a
+  pack does not install or uninstall its packages. Use Install missing to install them."
+- While `syncInProgress` (from a list or a broadcast) and no request of this panel is in flight: "An
+  install or update is running on this daemon" and the controls disabled; the panel re-lists on the next
+  `extension_packs_changed`.
+- Recommended packs: beside the label the last sync (when and its outcome) and "Install missing (N)"
+  (E11, `syncExtensionPacks`), shown only when an added pack has entries `pending` or `failed`. One
+  group per pack in answer order: a header that opens and closes it (open by itself when something in it
+  is missing), title and summary ("… · 2 of 3 installed", or "… · 1 package" when not added), and on the
+  right "Always included" (`core`), **Add pack**, or a `⋯` menu with **Remove pack…** (confirms first).
+  Rows: an installed package is the same row as in Your packages; an entry Pi lacks shows its reason
+  ("Not installed", "Install failed · Details" opening `lastError`, or the § 3 label).
+- A request that worked shows a toast (its removed/kept/installed lines, else "Pack added.", "Pack
+  removed.", "Nothing was missing.", "Pi packages updated."); a failure stays inline at its pack, or under
+  the header for Install missing and Update all, until dismissed or the next request.
 - Data: a TanStack query over `listExtensionPacks()`, invalidated on `extension_packs_changed` for the
   connection's lifetime; set and sync answers replace the cached data (the Skills pattern).
-- Presentation logic (status → label/tone, report → lines) in a pure module with tests.
+- Presentation logic (status → label/tone, report → lines, the layout) in pure modules with tests.
+
+### Update
+
+Sync installs what a pack is missing; it never updates what is installed, and Settings → Skills →
+Update all no longer runs `pi update --extensions` (swe/features/skills-manager.md § Update all). So
+the Extensions panel has its own **Update all**:
+
+- A confirm: "Update every unpinned Pi package on this daemon, including packages installed outside
+  these packs? This can take several minutes. Agents already running keep the old versions until they
+  restart." Then `updateExtensions()`; the button shows busy and the status bar "Updating every Pi
+  package… This can take several minutes"; one operation at a time with Add/Remove pack and Install
+  missing.
+- The daemon runs `pi update --extensions` (600 s), queued behind any sync on the service mutex (so
+  `syncInProgress` is true while it waits or runs) and then on the daemon-wide Pi packages lock, which
+  the Skills panel's install, remove and Update all also take. Not gated by `autoSync`.
+- The answer: list fields plus `ok`/`error?` (the reason, stderr tail redacted); the panel shows "Pi
+  packages updated." as a toast or the error inline. Afterwards the daemon broadcasts `extension_packs_changed("update")`
+  and `skills_changed("external")` (an update can change the skills a package brings).
+- The scope is every unpinned Pi package on the daemon host, not only the packs': that is what
+  `pi update --extensions` does, and the confirm says so.
+
+### Panel layout
+
+Every Pi package on the daemon host appears exactly once: under the first added pack that lists it
+(`core` is always added), else in **Your packages**. A pack not added lists its entries by name only,
+with no controls. Both cards use one row: the short name (`npm:@scope/name@1.2` → `name`, a git
+repository or folder → its last segment; the full source as a tooltip), a muted detail line (kind,
+scope or location, `pinned <version>`, what Pi loads from it or "off: Pi loads nothing from it"), an
+on/off switch and a `⋯` menu (Copy source, Uninstall…). A switch only ever loads or unloads; adding,
+removing and installing are buttons and menu items.
+
+### Your packages
+
+The second card lists the installed packages no added pack lists, and is where the person installs a
+package of their own. Settings → Skills only points here (swe/features/skills-manager.md). No catalog:
+the person types one source.
+
+- Install field: `npm:<name>[@version]`, `git:<repo>[@ref]`, an `https://`/`ssh://`/`git://` URL, or an
+  absolute or `~/` path on the daemon's machine; a pasted `pi install <source>` (with or without `$`)
+  works too. `parsePiPackageSource` (`@av-pi-studio/protocol`) gives a live hint; it refuses `-l`, other
+  options, extra words and relative paths, and for a bare name or `git@host:repo` offers "Use npm:…" /
+  "Use git:…". Install confirms first (a package's extensions run as code on the daemon's machine), then
+  sends `pi_packages_install_request`; the daemon parses the text again and runs `pi install` (no
+  `-l`: global scope) and writes nothing else, so the package loads everything it ships.
+- Off writes the entry in object form with `extensions`, `skills`, `prompts` and `themes` all `[]` (Pi
+  has no disabled flag); the entry's previous filters are kept in `$PI_STUDIO_HOME/package-filters.json`
+  first and put back when it is switched on. An off pack package reads `user_modified` to the planner,
+  so removing its pack keeps it. The switch works the same on a pack's rows.
+- Uninstall (any row's `⋯` menu) confirms, naming what it loads and that the next sync does not
+  reinstall a pack package, then `pi_packages_remove_request` runs `pi remove`.
+- One change at a time; each goes through the daemon's queue and the shared Pi packages lock, so it
+  waits for a sync or update in progress (SDK limit 15 min). The answer replaces the list. Success is a
+  toast ("Installed pi-deltabox. New agent sessions load it.", "Uninstalled pkg.", "pkg switched off.
+  New agent sessions pick it up."); a failure stays under its row, or under the field when the package
+  is not listed, with pi's output behind "Show details".
+- Not built: switches for single extensions inside a package.
 
 ### 5. CLI (`packages/cli/src/extensions-commands.ts`)
 
@@ -164,7 +232,8 @@ describe():
 | The person changed the package by hand | Not removed; named under kept (P14) |
 | Automatic install off and a pack dropped | Selection persisted, nothing removed; entries show `left_installed`; the panel's header explains (P13) |
 | Automatic install off and a pack selected | Selection persisted, entries `pending`; "Sync now" installs (E11) |
-| A selection change while a sync runs | The request waits for the mutex; the panel shows "A sync is running" |
+| A selection change while a sync or update runs | The request waits for the mutex; the panel shows "An install or update is running" |
+| Update all on a daemon without `extensions_update_request` | The request fails with the router's `unknown_message_type`; the panel shows it inline |
 | The requester's connection drops during a set | The daemon finishes; other sessions get the broadcast; the panel re-lists on reconnect (P15) |
 | `molagent` in `config.json` | Unknown slug: warned at sync, refused by set; the panel lists `science` off |
 | An existing install that had `molagent` selected | After the update the selection holds an unknown slug and `science` is off; pi-molagent stays installed and shows `left_installed`; switching `science` on reads the `offered` record (same identity) and shows it `installed` without reinstalling |

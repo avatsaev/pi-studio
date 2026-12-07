@@ -19,7 +19,6 @@ import {
   isPackageSourceKind,
   packageHeaderBadges,
   pickedSkillsNeedReplace,
-  removePackageConfirmText,
   requiresCuratedConfirm,
   resolvePickedSkillNames,
   skillErrorMessage,
@@ -455,24 +454,9 @@ describe("skillRemoveConfirmText", () => {
   });
 });
 
-describe("removePackageConfirmText", () => {
-  it("names the source and skill count, pluralized", () => {
-    expect(removePackageConfirmText(pkg({ source: "npm:foo", skillCount: 3 }))).toBe(
-      "Remove npm:foo? This removes 3 skills.",
-    );
-  });
-
-  it("singular for exactly one skill", () => {
-    expect(removePackageConfirmText(pkg({ source: "npm:foo", skillCount: 1 }))).toBe(
-      "Remove npm:foo? This removes 1 skill.",
-    );
-  });
-});
-
 describe("updateAllTargetLabel", () => {
-  it("maps known targets", () => {
+  it("maps the known target", () => {
     expect(updateAllTargetLabel("agent-skills")).toBe("Agent Skills");
-    expect(updateAllTargetLabel("pi-packages")).toBe("Pi packages");
   });
 
   it("renders an unknown target verbatim", () => {
@@ -517,9 +501,10 @@ describe("canAdvanceFromSource — Next disabled for unrecognised input", () => 
     expect(canAdvanceFromSource(null)).toBe(false);
   });
 
-  it("true for any recognized kind", () => {
-    expect(canAdvanceFromSource(detectSkillSource("npm:some-pack"))).toBe(true);
+  it("true for an Agent Skills repo or folder, false for a Pi package (Extensions installs it)", () => {
     expect(canAdvanceFromSource(detectSkillSource("owner/repo"))).toBe(true);
+    expect(canAdvanceFromSource(detectSkillSource("npm:some-pack"))).toBe(false);
+    expect(canAdvanceFromSource(detectSkillSource("git:github.com/o/r"))).toBe(false);
   });
 });
 

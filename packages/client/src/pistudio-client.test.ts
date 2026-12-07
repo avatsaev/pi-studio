@@ -11,6 +11,7 @@ import {
   importAgentSession,
   INSTALL_SKILLS_TIMEOUT_MS,
   PI_COMMAND_TIMEOUT_MS,
+  PI_PACKAGE_CHANGE_TIMEOUT_MS,
   PREVIEW_SKILL_SOURCE_TIMEOUT_MS,
   REMOVE_SKILL_TIMEOUT_MS,
   SESSION_START_TIMEOUT_MS,
@@ -696,7 +697,7 @@ describe("PiStudioClient — skills (sprint-075)", () => {
   it("removeSkill sends skills_remove_request with path and the REMOVE_SKILL_TIMEOUT_MS timeout", async () => {
     const { client, daemon, fake } = await makeFacade();
     const spy = vi.spyOn(daemon, "request");
-    const payload = await client.removeSkill({ path: "/home/u/.pi/agent/skills/brave-search" });
+    const payload = await client.removeSkill("/home/u/.pi/agent/skills/brave-search");
     expect(payload.ok).toBe(true);
     const sent = fake.sent.find((m) => m.type === "skills_remove_request");
     expect(sent).toEqual({
@@ -711,14 +712,24 @@ describe("PiStudioClient — skills (sprint-075)", () => {
     );
   });
 
-  it("removeSkill sends skills_remove_request with packageSource", async () => {
+  it("installPiPackage sends the field's text verbatim; the daemon parses it", async () => {
     const { client, fake } = await makeFacade();
-    await client.removeSkill({ packageSource: "npm:some-pack" });
-    const sent = fake.sent.find((m) => m.type === "skills_remove_request");
-    expect(sent).toEqual({
-      type: "skills_remove_request",
+    await client.installPiPackage("pi install npm:pi-deltabox");
+    expect(fake.sent.find((m) => m.type === "pi_packages_install_request")).toEqual({
+      type: "pi_packages_install_request",
       requestId: expect.any(String),
-      packageSource: "npm:some-pack",
+      source: "pi install npm:pi-deltabox",
+    });
+  });
+
+  it("setPiPackageEnabled sends the listed source and the wanted state", async () => {
+    const { client, fake } = await makeFacade();
+    await client.setPiPackageEnabled("npm:pi-deltabox", false);
+    expect(fake.sent.find((m) => m.type === "pi_packages_set_enabled_request")).toEqual({
+      type: "pi_packages_set_enabled_request",
+      requestId: expect.any(String),
+      source: "npm:pi-deltabox",
+      enabled: false,
     });
   });
 
@@ -1580,12 +1591,7 @@ describe("PiStudioClient — per-request timeouts", () => {
       (c) => c.syncExtensionPacks(),
       EXTENSION_PACKS_SYNC_TIMEOUT_MS,
     ],
-    [
-      "removeSkill",
-      "skills_remove_request",
-      (c) => c.removeSkill({ path: "/s" }),
-      REMOVE_SKILL_TIMEOUT_MS,
-    ],
+    ["removeSkill", "skills_remove_request", (c) => c.removeSkill("/s"), REMOVE_SKILL_TIMEOUT_MS],
     [
       "updateAllSkills",
       "skills_update_all_request",
@@ -1604,6 +1610,24 @@ describe("PiStudioClient — per-request timeouts", () => {
       (c) => c.installSkills({ source: "o/r", skills: [] }),
       INSTALL_SKILLS_TIMEOUT_MS,
     ],
+    [
+      "installPiPackage",
+      "pi_packages_install_request",
+      (c) => c.installPiPackage("npm:x"),
+      PI_PACKAGE_CHANGE_TIMEOUT_MS,
+    ],
+    [
+      "removePiPackage",
+      "pi_packages_remove_request",
+      (c) => c.removePiPackage("npm:x"),
+      PI_PACKAGE_CHANGE_TIMEOUT_MS,
+    ],
+    [
+      "setPiPackageEnabled",
+      "pi_packages_set_enabled_request",
+      (c) => c.setPiPackageEnabled("npm:x", true),
+      PI_PACKAGE_CHANGE_TIMEOUT_MS,
+    ],
   ];
 
   const defaultRequests: Array<[method: string, type: string, call: Call]> = [
@@ -1618,6 +1642,7 @@ describe("PiStudioClient — per-request timeouts", () => {
     ["sessionStats", "agent_session_stats_request", (c) => c.agent(AGENT_ID).sessionStats()],
     ["applyDaemonUpdate", "daemon_update_apply_request", (c) => c.applyDaemonUpdate()],
     ["logoutProvider", "provider_auth_logout_request", (c) => c.logoutProvider("openai")],
+    ["listPiPackages", "pi_packages_list_request", (c) => c.listPiPackages()],
   ];
 
   it.each(longRequests)(
@@ -1645,6 +1670,7 @@ describe("PiStudioClient — per-request timeouts", () => {
       EXTENSION_PACKS_SYNC_TIMEOUT_MS,
       INSTALL_SKILLS_TIMEOUT_MS,
       PI_COMMAND_TIMEOUT_MS,
+      PI_PACKAGE_CHANGE_TIMEOUT_MS,
       PREVIEW_SKILL_SOURCE_TIMEOUT_MS,
       REMOVE_SKILL_TIMEOUT_MS,
       SESSION_START_TIMEOUT_MS,

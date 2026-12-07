@@ -32,7 +32,12 @@ import type {
   DaemonUpdateStatusResponse,
   ExtensionPacksListResponse,
   ExtensionPacksSetResponse,
+  ExtensionsUpdateResponse,
   FetchAgentTimelineResponse,
+  PiPackagesInstallResponse,
+  PiPackagesListResponse,
+  PiPackagesRemoveResponse,
+  PiPackagesSetEnabledResponse,
   ProviderAuthInfo,
   ProviderAuthType,
   SessionMessage,
@@ -85,16 +90,16 @@ export const COMPACT_TIMEOUT_MS = 10 * 60_000;
 /**
  * RPC timeout for `skills_remove_request`. The daemon bounds its own spawn at 600 s
  * (`swe/architecture/pi-resource-management.md` § Timeouts); the SDK timeout is set above that so
- * a slow `skills remove`/`pi remove` process reports its own `timeout` domain error before the
- * client gives up and treats the socket as dead.
+ * a slow `skills remove` process reports its own `timeout` domain error before the client gives up
+ * and treats the socket as dead.
  */
 export const REMOVE_SKILL_TIMEOUT_MS = 660 * 1000;
 
 /**
- * RPC timeout for `skills_update_all_request`. Updates both engines (`agent-skills`, `pi-packages`)
- * sequentially, each bounded at 600 s daemon-side; 1 300 s covers both spawns plus margin.
+ * RPC timeout for `skills_update_all_request`: one `skills update -g -y` spawn, bounded at 600 s
+ * daemon-side; 660 s covers it plus margin (same idiom as `REMOVE_SKILL_TIMEOUT_MS`).
  */
-export const UPDATE_ALL_SKILLS_TIMEOUT_MS = 1300 * 1000;
+export const UPDATE_ALL_SKILLS_TIMEOUT_MS = 660 * 1000;
 
 /**
  * RPC timeout for `skills_preview_request`. The daemon bounds its own clone/fetch spawn at 120 s
@@ -103,10 +108,17 @@ export const UPDATE_ALL_SKILLS_TIMEOUT_MS = 1300 * 1000;
 export const PREVIEW_SKILL_SOURCE_TIMEOUT_MS = 150 * 1000;
 
 /**
- * RPC timeout for `skills_install_request`. The daemon bounds its own `pi install`/`skills add`
- * spawn at 600 s; 660 s covers one spawn plus margin (same idiom as `REMOVE_SKILL_TIMEOUT_MS`).
+ * RPC timeout for `skills_install_request`. The daemon bounds its own `skills add` spawn at 600 s;
+ * 660 s covers one spawn plus margin (same idiom as `REMOVE_SKILL_TIMEOUT_MS`).
  */
 export const INSTALL_SKILLS_TIMEOUT_MS = 660 * 1000;
+
+/**
+ * RPC timeout for `pi_packages_install_request`/`_remove_request`/`_set_enabled_request`. The
+ * daemon bounds `pi install`/`pi remove` at 600 s, but a change first waits for any sync, update
+ * or other Pi package change in progress, so it gets the sync's 15 minutes.
+ */
+export const PI_PACKAGE_CHANGE_TIMEOUT_MS = 15 * 60_000;
 
 /**
  * RPC timeout for `extension_packs_set_request`. The response arrives only after the triggered sync
@@ -114,6 +126,13 @@ export const INSTALL_SKILLS_TIMEOUT_MS = 660 * 1000;
  * five installs.
  */
 export const EXTENSION_PACKS_SYNC_TIMEOUT_MS = 15 * 60_000;
+
+/**
+ * RPC timeout for `extensions_update_request`. The daemon bounds `pi update --extensions` at 600 s,
+ * but the update first waits for any sync or other Pi package change in progress, so it gets the
+ * sync's 15 minutes.
+ */
+export const EXTENSIONS_UPDATE_TIMEOUT_MS = 15 * 60_000;
 
 /**
  * RPC timeout for the requests that may start the agent's Pi process before they act: `resume_agent`,
@@ -670,6 +689,20 @@ export class PiStudioClient {
     );
   }
 
+  /**
+   * Update every unpinned Pi package installed on the daemon's host (`pi update --extensions`) —
+   * `extensions_update_request`. Resolves once the update has ended, with `{ok, error?}` and the
+   * extension-pack list as it is afterwards; waits `EXTENSIONS_UPDATE_TIMEOUT_MS` unless
+   * `opts.timeoutMs` says otherwise.
+   */
+  updateExtensions(opts?: { timeoutMs?: number }): Promise<ExtensionsUpdateResponse> {
+    return this.daemon.request<ExtensionsUpdateResponse>(
+      "extensions_update_request",
+      {},
+      opts?.timeoutMs ?? EXTENSIONS_UPDATE_TIMEOUT_MS,
+    );
+  }
+
   /** Subscribe to ALL `agent_update` events (any agent). */
   onAgentUpdate(handler: PiStudioAgentUpdateHandler): () => void {
     return this.daemon.onSessionMessage((msg) => {
@@ -1176,28 +1209,23 @@ export class PiStudioClient {
     });
   }
 
-  /** Removes one top-level skill by `path`, or one `settings.json` package by `packageSource` —
-   *  exactly one must be set — `skills_remove_request`. Resolves to the full post-mutation
-   *  `{skills, packages}` document (domain `{ok:false, error}` on failure, never thrown); the
-   *  daemon's own spawn bound is 600 s, so the SDK timeout (`REMOVE_SKILL_TIMEOUT_MS`) is set
-   *  above that rather than the client's default. */
-  async removeSkill(
-    target:
-      | { path: string; packageSource?: undefined }
-      | { path?: undefined; packageSource: string },
-  ): Promise<SkillsRemoveResponse> {
+  /** Removes one top-level skill by `path` — `skills_remove_request`. Whole Pi packages are
+   *  removed with `removePiPackage`. Resolves to the full post-mutation `{skills, packages}`
+   *  document (domain `{ok:false, error}` on failure, never thrown); the daemon's own spawn bound
+   *  is 600 s, so the SDK timeout (`REMOVE_SKILL_TIMEOUT_MS`) is set above that rather than the
+   *  client's default. */
+  async removeSkill(path: string): Promise<SkillsRemoveResponse> {
     return this.daemon.request<SkillsRemoveResponse>(
       "skills_remove_request",
-      target,
+      { path },
       REMOVE_SKILL_TIMEOUT_MS,
     );
   }
 
-  /** Updates every removable skill engine (`agent-skills` via `skills update -g -y`, `pi-packages`
-   *  via `pi update --extensions`) — `skills_update_all_request`. Resolves to a per-engine
-   *  `results: ItemResult[]` (a mixed ok/failed array is expected, not an overall failure) plus the
-   *  full post-mutation `{skills, packages}` document. Both spawns are bounded at 600 s
-   *  daemon-side; `UPDATE_ALL_SKILLS_TIMEOUT_MS` covers both plus margin. */
+  /** Updates the Agent Skills skills (`skills update -g -y`) — `skills_update_all_request`. Pi
+   *  packages are not touched: `updateExtensions` updates them. Resolves to `results: ItemResult[]`
+   *  (one `agent-skills` entry) plus the full post-mutation `{skills, packages}` document. The spawn
+   *  is bounded at 600 s daemon-side; `UPDATE_ALL_SKILLS_TIMEOUT_MS` covers it plus margin. */
   async updateAllSkills(): Promise<SkillsUpdateAllResponse> {
     return this.daemon.request<SkillsUpdateAllResponse>(
       "skills_update_all_request",
@@ -1207,11 +1235,11 @@ export class PiStudioClient {
   }
 
   /** Previews one install source's picklist before installing — `skills_preview_request`.
-   *  `pi_npm`/`pi_git` always resolve `{ok:true, kind, source, skills: []}` (package kinds install
-   *  as a unit, nothing to pick); `skills_repo`/`local_path` resolve the candidate `skills` array.
-   *  Domain failure (e.g. `invalid_source`) resolves `{ok:false, error}`, never thrown; the daemon
-   *  bounds its own clone/fetch spawn at 120 s, so `PREVIEW_SKILL_SOURCE_TIMEOUT_MS` (150 s) is set
-   *  above that rather than the client's default. */
+   *  `skills_repo`/`local_path` resolve the candidate `skills` array; `pi_npm`/`pi_git` resolve
+   *  `{ok:false, error:"pi_package_source"}` (`installPiPackage` installs Pi packages). Domain
+   *  failure (e.g. `invalid_source`) resolves `{ok:false, error}`, never thrown; the daemon bounds
+   *  its own clone/fetch spawn at 120 s, so `PREVIEW_SKILL_SOURCE_TIMEOUT_MS` (150 s) is set above
+   *  that rather than the client's default. */
   async previewSkillSource(source: string): Promise<SkillsPreviewResponse> {
     return this.daemon.request<SkillsPreviewResponse>(
       "skills_preview_request",
@@ -1221,8 +1249,8 @@ export class PiStudioClient {
   }
 
   /** Installs one source — `skills_install_request`. `skills` is the picked names from a prior
-   *  `previewSkillSource()` call (meaningful for `skills_repo` only; `pi_npm`/`pi_git` install
-   *  every skill the package ships, `local_path` registers the whole folder); `replace` resends an
+   *  `previewSkillSource()` call (meaningful for `skills_repo` only; `local_path` registers the
+   *  whole folder; a Pi package source is refused as `pi_package_source`); `replace` resends an
    *  already-installed picked name instead of excluding it as `name_exists`. Resolves one
    *  `ItemResult` per engine/picked-name outcome plus the full post-mutation `{skills, packages}`
    *  document (domain `{ok:false, error}` on failure, never thrown); the daemon's own spawn bound
@@ -1236,6 +1264,46 @@ export class PiStudioClient {
       "skills_install_request",
       opts,
       INSTALL_SKILLS_TIMEOUT_MS,
+    );
+  }
+
+  /** The Pi packages installed for this daemon's Pi home — `pi_packages_list_request`. */
+  async listPiPackages(): Promise<PiPackagesListResponse> {
+    return this.daemon.request<PiPackagesListResponse>("pi_packages_list_request", {});
+  }
+
+  /** Installs one Pi package — `pi_packages_install_request`. `source` is the install field's
+   *  text: `npm:…`, `git:…`, a URL, a path on the daemon host, or a whole `pi install …` command
+   *  (`parsePiPackageSource`; the daemon parses it again). Resolves `{ok, error?, message?,
+   *  stderr?, packages}`, never thrown for a refused source or a failed `pi install`. */
+  async installPiPackage(source: string): Promise<PiPackagesInstallResponse> {
+    return this.daemon.request<PiPackagesInstallResponse>(
+      "pi_packages_install_request",
+      { source },
+      PI_PACKAGE_CHANGE_TIMEOUT_MS,
+    );
+  }
+
+  /** Uninstalls one Pi package (`pi remove`) — `pi_packages_remove_request`; `source` is the
+   *  listed `PiPackageInfo.source`. */
+  async removePiPackage(source: string): Promise<PiPackagesRemoveResponse> {
+    return this.daemon.request<PiPackagesRemoveResponse>(
+      "pi_packages_remove_request",
+      { source },
+      PI_PACKAGE_CHANGE_TIMEOUT_MS,
+    );
+  }
+
+  /** Switches one Pi package on or off — `pi_packages_set_enabled_request`; off keeps it
+   *  installed and loads nothing from it. `source` is the listed `PiPackageInfo.source`. */
+  async setPiPackageEnabled(
+    source: string,
+    enabled: boolean,
+  ): Promise<PiPackagesSetEnabledResponse> {
+    return this.daemon.request<PiPackagesSetEnabledResponse>(
+      "pi_packages_set_enabled_request",
+      { source, enabled },
+      PI_PACKAGE_CHANGE_TIMEOUT_MS,
     );
   }
 

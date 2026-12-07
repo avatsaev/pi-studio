@@ -6,7 +6,7 @@ import {
   type PersistedConfig,
 } from "../config/daemon-config.js";
 import type { Logger } from "../logging/logger.js";
-import { createLimiter } from "../util/concurrency.js";
+import { createLimiter, type LimitFunction } from "../util/concurrency.js";
 import { CURATED_PACKS, selectEntries } from "./curated-packs.js";
 import {
   effectivePiHomeKey,
@@ -23,7 +23,12 @@ import {
   planSync,
   type DescribedEntry,
 } from "./sync-planner.js";
-import { executePlan, type InstallSpawn, type SyncReport } from "./sync-executor.js";
+import {
+  executePlan,
+  updateInstalledExtensions,
+  type InstallSpawn,
+  type SyncReport,
+} from "./sync-executor.js";
 
 /**
  * Orchestration only: reads `settings.json` + state, hands them to the pure planner, runs the plan
@@ -35,8 +40,20 @@ import { executePlan, type InstallSpawn, type SyncReport } from "./sync-executor
 
 export type SyncReason = "bootstrap" | "manual" | "selection";
 
-/** Why `extension_packs_changed` is pushed: a selection was persisted, or a sync ended. */
-export type ExtensionPacksChangeReason = "selection" | "sync";
+/** Why `extension_packs_changed` is pushed: a selection was persisted, a sync ended, or an update
+ *  of the installed Pi packages ended. */
+export type ExtensionPacksChangeReason = "selection" | "sync" | "update";
+
+/** Daemon-side bound for the `pi update --extensions` an `extensions_update_request` runs: every
+ *  installed package is fetched in one child, so it gets the Skills spawns' 600 s, not one
+ *  install's 180 s. */
+const UPDATE_TIMEOUT_MS = 600_000;
+
+/** How an update of the installed Pi packages ended; `error` is the redacted reason. */
+export interface ExtensionsUpdateResult {
+  ok: boolean;
+  error?: string;
+}
 
 export type { DescribedEntry };
 
@@ -46,7 +63,7 @@ export interface ExtensionsDescribe {
   /** Every catalog pack's entries, catalog order: selected packs and `core` carry the planner's
    *  statuses, the rest `not_selected` / `left_installed`. */
   entries: DescribedEntry[];
-  /** A sync holds the mutex or waits for it. */
+  /** A sync or an update holds the mutex or waits for it. */
   syncInProgress: boolean;
   /** `outcome` is read back as a plain `string`, not the narrow `SyncReport["outcome"]` union —
    *  the persisted field is forward-compat (a future daemon's new outcome value must round-trip
@@ -67,8 +84,12 @@ export class ExtensionsService {
    *  own default, so tests that don't care about persistence never need to pass one. */
   private readonly configPath: string;
   // In-process mutex (concurrency-1 limiter): a sync requested while one runs waits for it, then
-  // gets its own fresh run — never the same report, since config may have changed in between.
+  // gets its own fresh run — never the same report, since config may have changed in between. An
+  // update queues here too, so `syncInProgress` covers it.
   private readonly mutex = createLimiter(1);
+  /** The daemon-wide lock every change to Pi's packages runs under, shared with `ResourceService`
+   *  (taken inside {@link mutex}, never the other way round). */
+  private readonly piPackagesLock: LimitFunction;
   /** Aborted by {@link close}: queued syncs reject and the running one stops after its package. */
   private readonly stopping = new AbortController();
   private readonly onChanged?: (reason: ExtensionPacksChangeReason) => void;
@@ -79,9 +100,12 @@ export class ExtensionsService {
     logger: Logger;
     spawn?: InstallSpawn;
     configPath?: string;
-    /** Called after a selection is persisted and after every sync ends (any trigger), outside the
-     *  sync mutex so a re-list it prompts sees `syncInProgress` as it really is. The daemon wires
-     *  it to the `extension_packs_changed` broadcast; a throw is logged, never propagated. */
+    /** The daemon-wide Pi packages lock (`daemon/bootstrap.ts` passes the one it also gives
+     *  `ResourceService`); omitted = a private one, for tests. */
+    piPackagesLock?: LimitFunction;
+    /** Called after a selection is persisted and after every sync or update ends (any trigger),
+     *  outside the mutex so a re-list it prompts sees `syncInProgress` as it really is. The daemon
+     *  wires it to the `extension_packs_changed` broadcast; a throw is logged, never propagated. */
     onChanged?: (reason: ExtensionPacksChangeReason) => void;
   }) {
     this.home = deps.home;
@@ -91,6 +115,7 @@ export class ExtensionsService {
     this.processes = new InstallProcesses({ logger: deps.logger });
     this.installSpawn = deps.spawn ?? this.processes.spawn;
     this.configPath = deps.configPath ?? join(deps.home, "config.json");
+    this.piPackagesLock = deps.piPackagesLock ?? createLimiter(1);
   }
 
   private notifyChanged(reason: ExtensionPacksChangeReason): void {
@@ -113,9 +138,41 @@ export class ExtensionsService {
    */
   async sync(reason: SyncReason, dropped: readonly string[] = []): Promise<SyncReport> {
     try {
-      return await this.mutex(() => this.runSync(reason, dropped));
+      return await this.mutex(() => this.piPackagesLock(() => this.runSync(reason, dropped)));
     } finally {
       if (!this.stopping.signal.aborted) this.notifyChanged("sync");
+    }
+  }
+
+  /**
+   * `extensions_update_request`: `pi update --extensions`, which updates every unpinned Pi package
+   * on this daemon (the packs' and any other), queued behind a sync and behind every other change
+   * to Pi's packages. A failure is an answer, never a throw; `onChanged("update")` fires once it
+   * has ended, like a sync's.
+   */
+  async update(): Promise<ExtensionsUpdateResult> {
+    try {
+      return await this.mutex(() => this.piPackagesLock(() => this.runUpdate()));
+    } finally {
+      if (!this.stopping.signal.aborted) this.notifyChanged("update");
+    }
+  }
+
+  private async runUpdate(): Promise<ExtensionsUpdateResult> {
+    this.stopping.signal.throwIfAborted();
+    const start = Date.now();
+    try {
+      await updateInstalledExtensions({
+        config: this.config,
+        spawn: this.installSpawn,
+        timeoutMs: UPDATE_TIMEOUT_MS,
+      });
+      this.logger.info({ durationMs: Date.now() - start }, "updated installed Pi packages");
+      return { ok: true };
+    } catch (err) {
+      const error = err instanceof Error ? err.message : String(err);
+      this.logger.warn({ err: error }, "updating installed Pi packages failed");
+      return { ok: false, error };
     }
   }
 
