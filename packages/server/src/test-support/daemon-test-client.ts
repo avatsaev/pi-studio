@@ -34,6 +34,11 @@ export interface TestClient {
   rpcFrame(type: string, body?: WireFrame): Promise<WireFrame>;
   /** Like `rpcFrame`, resolving with the inner session message. */
   rpc(type: string, body?: WireFrame): Promise<WireFrame>;
+  /**
+   * Subscribes this connection to `agentId`'s `agent_stream` frames (`limit` rows in the answer,
+   * default 0) and resolves with the answer. A connection receives no stream frame before it does.
+   */
+  subscribeStream(agentId: string, limit?: number): Promise<WireFrame>;
   /** Polls the frame log for the first frame matching `predicate` (default 4 s timeout). */
   waitFor(predicate: (frame: WireFrame) => boolean, timeoutMs?: number): Promise<WireFrame>;
   close(): Promise<void>;
@@ -132,6 +137,13 @@ export async function connectTestClient(
     send: (frame) => ws.send(JSON.stringify(frame)),
     rpcFrame,
     rpc: async (type, body) => messageOf(await rpcFrame(type, body)),
+    subscribeStream: async (agentId, limit) =>
+      messageOf(
+        await rpcFrame("agent_stream_subscribe_request", {
+          agentId,
+          ...(limit !== undefined ? { limit } : {}),
+        }),
+      ),
     waitFor,
     close: async () => {
       if (ws.readyState === WebSocket.CLOSED) return;

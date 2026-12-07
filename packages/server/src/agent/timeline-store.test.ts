@@ -95,6 +95,34 @@ describe("replaceRows (fork resync)", () => {
   });
 });
 
+describe("store id and lastSeq", () => {
+  it("gives two stores different ids", () => {
+    expect(store().id).not.toBe(store().id);
+  });
+
+  it("replaceRows changes the id, append does not", () => {
+    const ids = ["a", "b"];
+    const s = new AgentTimelineStore({ now: () => NOW, newId: () => ids.shift() as string });
+    expect(s.id).toBe("a");
+    s.append(ev("turn_started"));
+    s.append(ev("assistant_message"));
+    expect(s.id).toBe("a");
+    s.replaceRows([]);
+    expect(s.id).toBe("b");
+  });
+
+  it("lastSeq is the last row's seqEnd, and null for an empty store", () => {
+    const s = store();
+    expect(s.lastSeq()).toBeNull();
+    s.append(ev("assistant_message", { messageId: "m", text: "a" }));
+    s.append(ev("assistant_message", { messageId: "m", text: "b" }));
+    expect(s.rowCount()).toBe(1);
+    expect(s.lastSeq()).toBe(1);
+    s.replaceRows([]);
+    expect(s.lastSeq()).toBeNull();
+  });
+});
+
 describe("projection collapse", () => {
   it("collapses multiple tool_call source rows with the same callId into one item", () => {
     const s = store();
@@ -167,6 +195,24 @@ describe("paging", () => {
     const before = s.page({ direction: "before", cursor: halfCursor, limit: 3 });
     expect(before.items.length).toBeLessThanOrEqual(3);
     expect(before.seqEnd).toBeLessThan(5);
+  });
+
+  it("hasOlder is true for a tail page short of the first row and false once it reaches it", () => {
+    const s = store();
+    for (let i = 0; i < 5; i++) s.append(ev("turn_started"));
+    const tail = s.page({ direction: "before", limit: 2 });
+    expect(tail.items.length).toBe(2);
+    expect(tail.hasOlder).toBe(true);
+    const older = s.page({ direction: "before", cursor: tail.startCursor, limit: 2 });
+    expect(older.hasOlder).toBe(true);
+    const oldest = s.page({ direction: "before", cursor: older.startCursor, limit: 2 });
+    expect(oldest.items.length).toBe(1);
+    expect(oldest.hasOlder).toBe(false);
+    expect(s.page({ direction: "after" }).hasOlder).toBe(false);
+  });
+
+  it("hasOlder is false for an empty page", () => {
+    expect(store().page({ direction: "before" }).hasOlder).toBe(false);
   });
 
   it("cursor round-trips through encode/decode", () => {

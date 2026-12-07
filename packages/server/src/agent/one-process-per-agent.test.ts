@@ -7,6 +7,7 @@ import type { PiRpcTransport, PiTransportSpawnArgs } from "./providers/pi/rpc-tr
 import { SessionOperationsService } from "./session-operations.js";
 import type { AgentRecord } from "../persistence/entity-schemas.js";
 import { agentCalls } from "../test-support/answer-then-run.js";
+import { noStreams } from "../test-support/stream-sink.js";
 
 /**
  * One Pi process per agent, and no RPC left hanging by a close (sprint-149/task-004). Real
@@ -134,10 +135,17 @@ async function setup(
     manager,
     resolveClient: () => client,
     broadcast: () => {},
+    streams: noStreams(),
     now: () => NOW,
     logger: { info: vi.fn(), warn: vi.fn(), error, debug: vi.fn() } as never,
   });
-  const deps = { manager, resolveClient: () => client, service, broadcast: () => {} };
+  const deps = {
+    manager,
+    resolveClient: () => client,
+    service,
+    broadcast: () => {},
+    streams: noStreams(),
+  };
   return {
     service,
     ops: new SessionOperationsService(deps),

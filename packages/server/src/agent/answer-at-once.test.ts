@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { AgentStreamEvent } from "@av-pi-studio/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { watchAllStreams } from "../test-support/stream-sink.js";
 import { HandlerRegistry, routeTextFrame } from "../ws/router.js";
 import type { Session } from "../ws/session.js";
 import { AgentManager } from "./agent-manager.js";
@@ -83,7 +84,6 @@ class Connection {
   readonly sent: unknown[] = [];
   readonly id = "conn-1";
   readonly clientId = "client-1";
-  readonly agentStreams = undefined;
 
   send(frame: unknown): void {
     this.sent.push(frame);
@@ -146,10 +146,15 @@ function harness() {
     deleteAgent: () => Promise.resolve(true),
     now: () => NOW,
   });
+  // Every agent's stream goes to the connection while it is open, in order with the other frames.
+  const streams = watchAllStreams((frame) => {
+    if (open.has(session)) connection.sent.push(frame);
+  });
   const service = new AgentService({
     manager,
     resolveClient: () => client,
     broadcast,
+    streams,
     now: () => NOW,
   });
   const ops = new SessionOperationsService({
@@ -157,6 +162,7 @@ function harness() {
     resolveClient: () => client,
     service,
     broadcast,
+    streams,
     now: () => NOW,
   });
   const registry = new HandlerRegistry();

@@ -18,7 +18,7 @@ through the daemon's current tail.
 ### Delivery paths
 | Path | Message | Guarantee |
 |------|---------|-----------|
-| Live stream | `agent_stream` | Immediacy; may be delta-shaped lifecycle updates. Sent only to sessions whose `hello.agentStreams` is `"all"` (default); a `"none"` session gets none and reads history |
+| Live stream | `agent_stream` | Immediacy; may be delta-shaped lifecycle updates. Sent only to the sessions subscribed to the agent (`agent_stream_subscribe_request`, sprint 166); a session that never subscribes gets none and reads history. A text/reasoning frame may carry several provider deltas (joined for 40 ms before they are recorded), and a `final` frame may carry text |
 | Authoritative history | `fetch_agent_timeline_request` → response | Full projected items, never deltas |
 
 ### Fetch request/response (shape)
@@ -46,8 +46,9 @@ through the daemon's current tail.
 on agent event:
     append projected row(s) to the timeline store (epoch, seq)
     persist alongside the agent record
-    send agent_stream to subscribed sessions with agentStreams "all" (delta or full per event);
-    sessions with "none" get none (the timeline is appended to regardless; history stays fetchable)
+    send agent_stream to the sessions subscribed to the agent (serialised once; nothing when there is none);
+    text/reasoning deltas of a turn are batched for 40 ms first: one event, one seq, one frame per batch
+    (the timeline is appended to regardless; history stays fetchable)
 
 on fetch_agent_timeline_request:
     return a bounded page of FULL projected items in the requested direction
@@ -77,7 +78,8 @@ apply agent_stream rows immediately; reconcile against authoritative fetch by se
 
 ## Data & Persistence
 - The timeline is **not persisted by the daemon**. It lives in memory as one row per message (chunks of
-  a streamed message merge on append; every chunk still takes its own sequence number), is evicted on
+  a streamed message merge on append; every event the daemon records takes its own sequence number, and a
+  batch of provider deltas is one event), is evicted on
   archive and delete, and after a restart is rebuilt from Pi's own session file (seeded before the
   first append). The store assigns epochs + sequence numbers; numbering after a rebuild restarts. See
   [../architecture/agent-timeline-persistence.md](../architecture/agent-timeline-persistence.md) (a file design, not adopted).

@@ -43,6 +43,9 @@ import { registerAgentTodosHandlers } from "../agent/agent-todos/agent-todos-rpc
 import { AgentTodosService } from "../agent/agent-todos/agent-todos-service.js";
 import { AgentManager } from "../agent/agent-manager.js";
 import { AgentService } from "../agent/agent-service.js";
+import { registerAgentStreamHandlers } from "../agent/agent-stream-rpc.js";
+import { AgentStreamSubscriptions } from "../agent/agent-stream-subscriptions.js";
+import { startIdleSessionReaper } from "../agent/idle-session-reaper.js";
 import { SessionOperationsService } from "../agent/session-operations.js";
 import { SlashCommandOperationsService } from "../agent/slash-command-operations.js";
 import { registerTimelineHandler } from "../agent/timeline-rpc.js";
@@ -147,6 +150,8 @@ export interface DaemonOptions {
    * installing anything.
    */
   onUpdateRestart?: (code: number) => void;
+  /** Test-only: how often the idle sweep runs (default 60 s). */
+  idleSweepPeriodMs?: number;
   /** Test-only: replaces update-service probes and apply-pipeline steps with fakes. */
   updateTestSeams?: {
     service?: Partial<Omit<UpdateServiceDeps, "pipeline">>;
@@ -371,17 +376,36 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
     logger,
   });
 
+  // Per-session push subscriptions (git status, file watch, terminals, provider auth, and the
+  // `agent_stream` subscriptions below), released when a session closes (`disposeSession`).
+  const subscriptions = new SessionSubscriptions();
+  const streamSubscriptions = new AgentStreamSubscriptions(subscriptions);
+
   // Forward archive/delete lifecycle events to every connected client (multi-tab/multi-client
   // sync) — `agent_update` for status changes is already broadcast per-call-site; these two are
   // manager-internal and only reach clients via this subscription. Also sweeps the extension-UI
-  // bridge: every pending dialog and retained surface for the agent is cancelled/dropped.
+  // bridge (every pending dialog and retained surface for the agent is cancelled/dropped) and
+  // drops the agent's stream subscribers.
   manager.subscribe((event) => {
     if (event.type === "agent_archived" || event.type === "agent_deleted") {
       logger.info({ agentId: event.agentId }, event.type.replace("_", " "));
       broadcast(getActiveSessions(), { type: "session", message: event });
+      streamSubscriptions.dropAgent(event.agentId);
       agentUiService.sweep(event.agentId, "aborted");
       agentTodosService.sweep(event.agentId);
     }
+  });
+
+  // ── Idle Pi processes (features/daemon-performance.md § Part A): closed after the configured
+  // idle period; not started at all when it is 0. Production only (the dev daemon's mock sessions
+  // stay). Stopped by the shutdown steps before the agents close.
+  const idleReaper = startIdleSessionReaper({
+    manager,
+    idleTimeoutMinutes: config.agents.idleTimeoutMinutes,
+    periodMs: opts.idleSweepPeriodMs,
+    hasPendingUi: (agentId) => agentUiService.listPending(agentId).length > 0,
+    releaseUi: (agentId) => agentUiService.sweep(agentId, "aborted"),
+    logger,
   });
 
   const registry = new HandlerRegistry(logger);
@@ -391,6 +415,7 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
     manager,
     resolveClient,
     broadcast,
+    streams: streamSubscriptions,
     logger,
     generateAgentTitle: createAgentTitleGenerator(
       resolvePiAuthPaths(config),
@@ -404,6 +429,7 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
     resolveClient,
     service: agentService,
     broadcast,
+    streams: streamSubscriptions,
   });
   sessionOps.registerHandlers(registry, getActiveSessions);
 
@@ -411,12 +437,14 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
     manager,
     resolveClient,
     broadcast,
+    streams: streamSubscriptions,
     logger,
     onTimelineReset: (agentId) => agentTodosService.reconcile(agentId),
   });
   slashCommandOps.registerHandlers(registry, getActiveSessions);
 
   registerTimelineHandler(registry, { manager, resolveClient });
+  registerAgentStreamHandlers(registry, { manager, resolveClient, streams: streamSubscriptions });
 
   registerAgentUiHandlers(registry, { service: agentUiService, logger });
   registerAgentTodosHandlers(registry, { service: agentTodosService });
@@ -633,7 +661,6 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
   }));
 
   // ── Git: status/diff streaming, operations, GitHub PRs, worktrees ─────────────
-  const subscriptions = new SessionSubscriptions();
   const gitService = new WorkspaceGitService();
   const diffManager = new CheckoutDiffManager();
   registerGitCheckoutHandlers(registry, {
@@ -948,6 +975,7 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
               updateService.close();
             },
           },
+          { name: "idle sweep", run: () => idleReaper?.stop() },
           { name: "agents", run: () => manager.closeAll() },
           { name: "terminals", run: () => terminalManager.killAll() },
           {

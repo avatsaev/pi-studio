@@ -30,6 +30,8 @@ export interface PiTransportSpawnArgs {
 }
 
 export interface PiRpcTransport {
+  /** The spawned process's id; `undefined` when the spawn failed (and for a fake with no process). */
+  readonly pid?: number;
   /** Send a command and await its correlated `{type:"response"}`. Resolves with `data` (or rejects). */
   request(command: string, params?: Record<string, unknown>): Promise<unknown>;
   /** Fire-and-forget command (no response awaited), e.g. `prompt`, `abort`. */
@@ -321,6 +323,7 @@ export function createProcessTransport(
   });
 
   return {
+    pid: child.pid,
     request(commandType, params = {}) {
       const id = `c${nextId++}`;
       return new Promise<unknown>((resolve, reject) => {

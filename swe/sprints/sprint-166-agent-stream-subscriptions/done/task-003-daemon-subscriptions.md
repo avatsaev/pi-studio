@@ -1,7 +1,7 @@
 # Task 003 — The daemon sends an agent's stream to its subscribers only
 
 - **Sprint:** sprints/sprint-166-agent-stream-subscriptions
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/server (agent service, ws sessions, both bootstraps)
 - **Priority:** P1

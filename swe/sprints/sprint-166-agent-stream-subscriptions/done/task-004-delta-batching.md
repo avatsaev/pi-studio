@@ -1,7 +1,7 @@
 # Task 004 — Text and reasoning deltas are batched for 40 ms
 
 - **Sprint:** sprints/sprint-166-agent-stream-subscriptions
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/server (agent service)
 - **Priority:** P2

@@ -1,7 +1,7 @@
 # Task 001 — Protocol: the stream subscription messages; `hello.agentStreams` removed
 
 - **Sprint:** sprints/sprint-166-agent-stream-subscriptions
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/protocol
 - **Priority:** P1

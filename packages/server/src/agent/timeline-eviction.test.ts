@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import type { AgentRecord } from "../persistence/entity-schemas.js";
 import { agentCalls } from "../test-support/answer-then-run.js";
+import { noStreams } from "../test-support/stream-sink.js";
 import { HandlerRegistry } from "../ws/router.js";
 import { AgentManager, PARENT_AGENT_ID_LABEL } from "./agent-manager.js";
 import { AgentService, timelineFor } from "./agent-service.js";
@@ -121,6 +122,7 @@ async function setup(records: AgentRecord[]): Promise<{
     manager,
     resolveClient: () => client,
     broadcast: () => {},
+    streams: noStreams(),
     now: () => NOW,
   });
   const registry = new HandlerRegistry();

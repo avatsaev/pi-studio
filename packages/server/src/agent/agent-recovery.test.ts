@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { agentCalls } from "../test-support/answer-then-run.js";
+import { noStreams } from "../test-support/stream-sink.js";
 import { AgentManager } from "./agent-manager.js";
 import { AgentService } from "./agent-service.js";
 import { PiAgentClient } from "./providers/pi/agent.js";
@@ -90,6 +91,7 @@ function setup(behaviours: Behaviour[][]): {
     manager,
     resolveClient: () => client,
     broadcast: () => {},
+    streams: noStreams(),
     now: () => NOW,
   });
   return { service, manager, processes };

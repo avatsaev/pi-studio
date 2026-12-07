@@ -5,6 +5,7 @@ import type { AgentStreamEvent, AgentTodo, AgentTodosSnapshot } from "@av-pi-stu
 
 import type { AgentRecord } from "../persistence/entity-schemas.js";
 import { agentCalls } from "../test-support/answer-then-run.js";
+import { noStreams, watchAllStreams } from "../test-support/stream-sink.js";
 import type { AgentClient, AgentSession, AgentTodoList } from "./provider-contract.js";
 import { AgentTodosService } from "./agent-todos/agent-todos-service.js";
 import { AgentManager } from "./agent-manager.js";
@@ -41,12 +42,14 @@ function makeSetup(): {
     manager,
     resolveClient: () => client,
     broadcast: (_, m) => broadcasts.push(m),
+    streams: watchAllStreams((m) => broadcasts.push(m)),
     now: () => NOW,
   });
   const ops = new SlashCommandOperationsService({
     manager,
     resolveClient: () => client,
     broadcast: (_, m) => broadcasts.push(m),
+    streams: watchAllStreams((m) => broadcasts.push(m)),
   });
   return { manager, service, ops, broadcasts, saved };
 }
@@ -154,6 +157,7 @@ describe("delegation to optional AgentSession methods", () => {
         manager: setup.manager,
         resolveClient: () => client,
         broadcast: () => {},
+        streams: noStreams(),
       });
       return { ...setup, ops };
     }
@@ -759,6 +763,7 @@ describe("agent_fork_request — post-fork resync (sprint-071/task-003)", () => 
       manager,
       resolveClient: () => client,
       broadcast: (_, m) => broadcasts.push(m),
+      streams: watchAllStreams((m) => broadcasts.push(m)),
     });
     return { manager, ops, broadcasts };
   }
@@ -950,6 +955,7 @@ describe("agent_fork_request — post-fork resync (sprint-071/task-003)", () => 
         },
       }),
       broadcast: (_, m) => order.push(`broadcast:${(m as { type: string }).type}`),
+      streams: watchAllStreams((m) => order.push(`broadcast:${(m as { type: string }).type}`)),
     });
     await seedAgent(manager, agentId, forkingSession(rows));
 
@@ -1002,6 +1008,7 @@ describe("agent_fork_request — agent todos reconcile (sprint-079/task-007)", (
       manager,
       resolveClient: () => client,
       broadcast: (_, m) => broadcasts.push(m),
+      streams: watchAllStreams((m) => broadcasts.push(m)),
       onTimelineReset: (agentId) => todos.reconcile(agentId),
     });
     await manager.add({

@@ -509,7 +509,7 @@ describe("production daemon shutdown", () => {
     });
   }, 15000);
 
-  it("stops in order: accepting, agents, terminals, installs, login flows, transfers, file watch, services, relay, sockets, HTTP, PID file", async () => {
+  it("stops in order: accepting, idle sweep, agents, terminals, installs, login flows, transfers, file watch, services, relay, sockets, HTTP, PID file", async () => {
     const { logger, lines } = recordingLogger();
     const booted = await boot({ logger, relay: true });
     handle = booted.handle;
@@ -518,6 +518,7 @@ describe("production daemon shutdown", () => {
 
     expect(doneSteps(lines)).toEqual([
       "stop accepting",
+      "idle sweep",
       "agents",
       "terminals",
       "installs",

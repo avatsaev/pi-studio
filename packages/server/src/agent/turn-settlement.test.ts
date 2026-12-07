@@ -4,6 +4,7 @@ import type { AgentStreamEvent } from "@av-pi-studio/protocol";
 import { describe, expect, it, vi } from "vitest";
 
 import { agentCalls } from "../test-support/answer-then-run.js";
+import { watchAllStreams } from "../test-support/stream-sink.js";
 import { AgentManager } from "./agent-manager.js";
 import { AgentService } from "./agent-service.js";
 import { MOCK_CAPABILITIES } from "./providers/mock/mock-provider.js";
@@ -103,6 +104,7 @@ function makeService(session: AgentSession) {
     manager,
     resolveClient: () => client,
     broadcast: (_sessions, msg) => broadcasts.push(msg as Record<string, unknown>),
+    streams: watchAllStreams((msg) => broadcasts.push(msg as Record<string, unknown>)),
     now: () => NOW,
   });
   return { service, manager, broadcasts, archiveAgent };

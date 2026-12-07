@@ -96,6 +96,9 @@ export const persistedConfigSchema = z
         metadataGeneration: z
           .object({ providers: z.array(metadataGenerationProviderSchema).default([]) })
           .default({}),
+        /** Minutes without activity after which an agent's Pi process is closed; 0 never closes
+         *  (features/daemon-performance.md § A1). */
+        idleTimeoutMinutes: z.number().min(0).default(20),
       })
       .default({}),
   })
@@ -170,6 +173,12 @@ export function overlayEnv(config: PersistedConfig, env: Env): PersistedConfig {
   if (env.PI_STUDIO_UPDATE_AUTOCHECK !== undefined) {
     const v = env.PI_STUDIO_UPDATE_AUTOCHECK.trim().toLowerCase();
     next.daemon.update.autoCheck = !(v === "false" || v === "0");
+  }
+  // Not a number >= 0 (empty, "abc", "-1"): ignored, so the file's value stands.
+  const idleMinutes = env.PI_STUDIO_AGENT_IDLE_TIMEOUT_MINUTES?.trim();
+  if (idleMinutes) {
+    const minutes = Number(idleMinutes);
+    if (Number.isFinite(minutes) && minutes >= 0) next.agents.idleTimeoutMinutes = minutes;
   }
 
   return next;

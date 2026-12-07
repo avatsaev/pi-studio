@@ -110,6 +110,8 @@ export interface AgentManagerDeps {
   onSessionAttached?: (agentId: string, session: AgentSession) => void;
   logger?: Logger;
   now?: () => string;
+  /** Milliseconds clock of the idle bookkeeping (`lastActivityAt`); tests drive it by hand. */
+  clock?: () => number;
 }
 
 /**
@@ -130,17 +132,21 @@ export class AgentManager {
   private readonly agents = new Map<string, ManagedAgent>();
   private readonly busy = new Map<string, { kind: BusyKind }>();
   private readonly spawns = new Map<string, Promise<AgentSession>>();
+  /** When each agent with a live session last did something (`touch`); the idle reaper reads it. */
+  private readonly activity = new Map<string, number>();
   private readonly subscribers = new Set<AgentManagerSubscriber>();
   private readonly save: (record: AgentRecord) => Promise<void>;
   private readonly loadAll: () => Promise<AgentRecord[]>;
   private readonly delete: (cwd: string, id: string) => Promise<boolean>;
   private readonly now: () => string;
+  private readonly clock: () => number;
 
   constructor(private readonly deps: AgentManagerDeps) {
     this.save = deps.saveAgent ?? ((record) => saveAgentToDisk(deps.home, record));
     this.loadAll = deps.loadAllAgents;
     this.delete = deps.deleteAgent ?? ((cwd, id) => deleteAgentFromDisk(deps.home, cwd, id));
     this.now = deps.now ?? (() => new Date().toISOString());
+    this.clock = deps.clock ?? Date.now;
   }
 
   subscribe(cb: AgentManagerSubscriber): () => void {
@@ -190,9 +196,32 @@ export class AgentManager {
     if (held) throw new Error(`busy: agent ${id} ${BUSY_REASON[held.kind]}`);
     const claim = { kind };
     this.busy.set(id, claim);
+    this.touch(id);
     return () => {
-      if (this.busy.get(id) === claim) this.busy.delete(id);
+      if (this.busy.get(id) !== claim) return;
+      this.busy.delete(id);
+      this.touch(id);
     };
+  }
+
+  /** Whether a turn, compaction or session operation holds the agent's claim. */
+  isClaimed(id: string): boolean {
+    return this.busy.has(id);
+  }
+
+  /** Whether a session is being spawned or resumed for the agent. */
+  isSpawning(id: string): boolean {
+    return this.spawns.has(id);
+  }
+
+  /** Restart the agent's idle clock (no effect on an unknown agent). */
+  touch(id: string): void {
+    if (this.agents.has(id)) this.activity.set(id, this.clock());
+  }
+
+  /** When the agent last did something (`touch`, a claim, an attach); `undefined` before any. */
+  lastActivityAt(id: string): number | undefined {
+    return this.activity.get(id);
   }
 
   /** Run `fn` under the agent's claim (`claim`), released when `fn` settles, whatever the outcome. */
@@ -224,6 +253,7 @@ export class AgentManager {
     if (!managed) return;
     const previous = managed.session;
     managed.session = session;
+    this.touch(id);
     if (previous && previous !== session) {
       previous.close().catch((err: unknown) => {
         this.deps.logger?.warn(
@@ -262,6 +292,34 @@ export class AgentManager {
         "agent-manager: marking a dead session's agent as error failed",
       );
     });
+  }
+
+  /**
+   * Close the agent's Pi process because it sat idle (features/daemon-performance.md § A1, A5). The
+   * agent keeps its status and its record's `updatedAt`, and nothing is broadcast: it is left in the
+   * state every agent is in after a daemon restart, and its next prompt resumes it from the handle
+   * saved here. The session is detached before it closes, not claimed: a prompt that arrives
+   * during the close must resume a new process rather than be refused with `busy`, and the closing
+   * session's own exit finds it is no longer the attached one (`detachDeadSession`). The close runs
+   * in the background (a failure is logged); resolves once the handle is saved.
+   */
+  async closeIdleSession(id: string): Promise<void> {
+    const managed = this.agents.get(id);
+    const session = managed?.session;
+    if (!managed || !session) return;
+    const handle = session.describePersistence();
+    managed.session = null;
+    this.activity.delete(id);
+    if (handle) {
+      managed.record = { ...managed.record, persistence: handle as AgentRecord["persistence"] };
+    }
+    session.close().catch((err: unknown) => {
+      this.deps.logger?.warn(
+        { agentId: id, err: err instanceof Error ? err.message : String(err) },
+        "agent-manager: closing the idle agent session failed",
+      );
+    });
+    if (handle) await this.save(managed.record);
   }
 
   /**
@@ -393,6 +451,7 @@ export class AgentManager {
       await managed.session.close();
       managed.session = null;
     }
+    this.activity.delete(id);
 
     // The history leaves memory with the runtime; a later fetch rebuilds it from the provider's
     // file. A turn still ending keeps appending to the store object it holds, not to the registry.
@@ -429,6 +488,7 @@ export class AgentManager {
     const session = managed.session;
     managed.session = null;
     this.agents.delete(id);
+    this.activity.delete(id);
     this.timelines.evict(id);
     if (session) {
       try {

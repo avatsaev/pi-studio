@@ -250,10 +250,12 @@ export async function runExternalFixtureScenario(
   client.send({ type: "ping", requestId: "scenario-ping", clientSentAt: Date.now() });
   await waitFor(isType("pong"));
 
-  // Normal turn: user_message, turn_started, assistant_message, turn_completed, agent_update.
-  const agentId = await createAgent("hello");
+  // Normal turn: user_message, turn_started, assistant_message, turn_completed, agent_update. A
+  // connection receives an agent's stream only once subscribed, so the draft is watched first.
+  const agentId = await createAgent();
+  await client.subscribeStream(agentId, 100);
+  await sendAndSettle(agentId, "hello");
   await waitFor(isStream("turn_completed"));
-  await waitFor(isType("agent_update", (m) => m.status === "idle"));
 
   // Tool call with partials, then the `#stream` kinds the normal turn never produces.
   await sendAndSettle(agentId, "#tool shell");

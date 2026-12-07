@@ -1,7 +1,7 @@
 # Task 001 — A provider session can say whether it has child processes
 
 - **Sprint:** sprints/sprint-165-idle-pi-processes
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/server (agent providers)
 - **Priority:** P1

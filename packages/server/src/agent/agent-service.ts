@@ -4,9 +4,10 @@ import type { AgentStreamEvent, ImageAttachment } from "@av-pi-studio/protocol";
 
 import type { AgentRecord } from "../persistence/entity-schemas.js";
 import type { Logger } from "../logging/logger.js";
-import { agentStreamRecipients, type Session } from "../ws/session.js";
+import type { Session } from "../ws/session.js";
 import type { HandlerRegistry, RpcHandlerContext } from "../ws/router.js";
 import { AgentManager } from "./agent-manager.js";
+import type { AgentStreamSubscriptions } from "./agent-stream-subscriptions.js";
 import type {
   AgentClient,
   AgentSession,
@@ -15,6 +16,7 @@ import type {
 } from "./provider-contract.js";
 import type { AgentTimelineStore } from "./timeline-store.js";
 import { composeSystemPrompt } from "./compose-system-prompt.js";
+import { createStreamDeltaBatcher } from "./stream-delta-batcher.js";
 import type { AgentTitleGenerator } from "./structured-generation-runtime.js";
 
 /**
@@ -26,6 +28,8 @@ export interface AgentServiceDeps {
   manager: AgentManager;
   resolveClient: (provider: string) => AgentClient;
   broadcast: (sessions: Iterable<Session>, message: unknown) => void;
+  /** Who receives each agent's `agent_stream` frames. */
+  streams: AgentStreamSubscriptions;
   now?: () => string;
   /** Operational logger: agent created (info), turn started/finished (info), failures (error). */
   logger?: Logger;
@@ -149,42 +153,52 @@ function agentIsClosed(manager: AgentManager, agentId: string): boolean {
 }
 
 /**
- * Record `event` on `timeline` (`agentId`'s store, from `timelineFor`) and broadcast it as an
- * `agent_stream` frame carrying the daemon-owned seq/timestamp. The one append-and-broadcast path
- * for stream events: a turn's subscription and any operation that subscribes outside a turn
- * (today: compaction) both use it. Taking the store rather than looking it up means no caller can
- * append to an unseeded one.
+ * Record `event` on `timeline` (`agentId`'s store, from `timelineFor`) and send it as an
+ * `agent_stream` frame, carrying the daemon-owned seq/timestamp, to the sessions subscribed to the
+ * agent (`streams`). The one append-and-send path for stream events: a turn's subscription, the
+ * steer row and any operation that subscribes outside a turn (today: compaction) all use it. Taking
+ * the store rather than looking it up means no caller can append to an unseeded one. With no
+ * subscriber the event is recorded and nothing is serialised.
  *
  * Two kinds are EPHEMERAL (live-stream-only, see timeline-streaming.md § Timeline model): a partial
  * `tool_call` (a superseded in-flight output snapshot) and `queue_update` (a snapshot of the
- * pending steer/follow-up queues). They are broadcast with a daemon-owned `timestamp` but NO `seq`,
+ * pending steer/follow-up queues). They are sent with a daemon-owned `timestamp` but NO `seq`,
  * and are never appended to the timeline, so they never appear in fetched history.
  */
 export function appendStreamEvent(
   agentId: string,
   timeline: AgentTimelineStore,
   event: AgentStreamEvent,
-  broadcast: (sessions: Iterable<Session>, message: unknown) => void,
-  sessions: Iterable<Session>,
+  streams: AgentStreamSubscriptions,
 ): void {
   if ((event.kind === "tool_call" && event.partial) || event.kind === "queue_update") {
-    broadcast(agentStreamRecipients(sessions), {
-      type: "session",
-      message: { type: "agent_stream", agentId, timestamp: new Date().toISOString(), event },
-    });
+    sendStreamFrame(streams, agentId, undefined, new Date().toISOString(), event);
     return;
   }
   const row = timeline.append(event);
-  broadcast(agentStreamRecipients(sessions), {
+  sendStreamFrame(streams, agentId, row.seq, row.timestamp, event);
+}
+
+/** Send one `agent_stream` frame to `agentId`'s subscribers, serialised once; nothing when it has none. */
+function sendStreamFrame(
+  streams: AgentStreamSubscriptions,
+  agentId: string,
+  seq: number | undefined,
+  timestamp: string,
+  event: AgentStreamEvent,
+): void {
+  if (streams.count(agentId) === 0) return;
+  const text = JSON.stringify({
     type: "session",
-    message: {
-      type: "agent_stream",
-      agentId,
-      seq: row.seq,
-      timestamp: row.timestamp,
-      event,
-    },
+    message: { type: "agent_stream", agentId, seq, timestamp, event },
   });
+  for (const session of streams.of(agentId)) {
+    try {
+      session.sendText(text);
+    } catch {
+      // A dead socket: its close drops the subscription.
+    }
+  }
 }
 
 /**
@@ -247,7 +261,10 @@ export function ensureSession(
 ): Promise<AgentSession> {
   const managed = deps.manager.get(agentId);
   if (!managed) return Promise.reject(new Error(`unknown agent: ${agentId}`));
-  return managed.session ? Promise.resolve(managed.session) : spawnOrResumeSession(deps, agentId);
+  if (!managed.session) return spawnOrResumeSession(deps, agentId);
+  // Handing out the live session is activity: it restarts the agent's idle clock.
+  deps.manager.touch(agentId);
+  return Promise.resolve(managed.session);
 }
 
 /**
@@ -665,8 +682,7 @@ export class AgentService {
       agentId,
       timeline,
       { kind: "user_message", messageId: turn.userMessageId, text: prompt, images: opts.images },
-      this.deps.broadcast,
-      getSessions(),
+      this.deps.streams,
     );
   }
 
@@ -719,6 +735,11 @@ export class AgentService {
     this.maybeGenerateTitle(agentId, session, prompt, getSessions);
 
     let providerEndedTurn = false;
+    // Streamed text is joined for 40 ms before it is recorded and sent; the batch is flushed when
+    // the run settles, before the turn's own rows and its status.
+    const batcher = createStreamDeltaBatcher({
+      deliver: (event) => appendStreamEvent(agentId, timeline, event, this.deps.streams),
+    });
     const unsubscribe = session.subscribe((event: AgentStreamEvent) => {
       // The canonical user_message is already recorded (`beginTurn`): the provider's own copy
       // of it is not a second row.
@@ -729,7 +750,7 @@ export class AgentService {
         return;
       }
       if (isTurnEnd(event)) providerEndedTurn = true;
-      appendStreamEvent(agentId, timeline, event, this.deps.broadcast, getSessions());
+      batcher.accept(event);
     });
 
     // A turn MUST always leave the agent in a recoverable state, on every exit path. `session.run`
@@ -749,6 +770,7 @@ export class AgentService {
       runRejected = true;
     } finally {
       unsubscribe();
+      batcher.flush();
     }
 
     // The agent was archived or deleted while the turn ran (the close ended it): nothing is left to
@@ -794,13 +816,7 @@ export class AgentService {
       this.deps.logger?.info({ agentId: turn.agentId }, "turn ended: agent closed");
       return;
     }
-    appendStreamEvent(
-      turn.agentId,
-      turn.timeline,
-      { kind: "turn_canceled" },
-      this.deps.broadcast,
-      turn.getSessions(),
-    );
+    appendStreamEvent(turn.agentId, turn.timeline, { kind: "turn_canceled" }, this.deps.streams);
     await this.settleTurn(turn, "idle");
   }
 
@@ -812,8 +828,7 @@ export class AgentService {
       turn.agentId,
       turn.timeline,
       { kind: "turn_failed", error: text },
-      this.deps.broadcast,
-      turn.getSessions(),
+      this.deps.streams,
     );
   }
 

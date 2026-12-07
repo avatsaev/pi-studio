@@ -1,6 +1,6 @@
 # Agent stream events
 
-`AgentStreamEvent` is the provider-neutral event union the daemon broadcasts while an agent turn
+`AgentStreamEvent` is the provider-neutral event union the daemon sends while an agent turn
 runs — streamed text/thinking deltas, tool calls, and turn lifecycle transitions. It is the
 payload of the `agent_stream` session message (`type: "agent_stream"`, wrapping `agentId`, `seq`,
 `timestamp`, and `event`) and is also what a hydrated/replayed session timeline is built from
@@ -13,10 +13,27 @@ narrowed, so an old client silently ignoring a new kind is a supported, expected
 
 `create_agent_request` and `send_agent_prompt` answer when the prompt is **accepted**
 (`create_agent_response` / `agent_prompt_response`, `payload.agentId`), not when the turn ends; the
-answer comes before the turn's first `agent_stream` frame. The turn's outcome is its rows (a
+answer comes before the turn's first `agent_stream` frame (a connection receives an agent's frames
+only while it is subscribed to it, see the next section; a `create` has no agent id to subscribe to
+beforehand, so its connection subscribes after the answer and the snapshot holds the turn). The turn's outcome is its rows (a
 failure ends in a `turn_failed` row with the reason) plus exactly one `agent_update` with status
 `idle` or `error`. A slash command an extension handles inline has no `turn_*` rows; its
 `agent_update idle` is the end signal. See `swe/features/agent-sessions.md` § Create — Answer.
+
+## Who receives the frames
+
+A session receives an agent's `agent_stream` frames only while it is subscribed to that agent:
+`agent_stream_subscribe_request { agentId, limit?, known? }` registers it and answers, in one step,
+with the newest `limit` projected items of the agent's timeline (`items`, `seqStart`, `seqEnd`,
+`hasOlder`, `timelineId`), or `unchanged` (no `items`) when `known` is the timeline's id and last
+sequence number, or a refusal (`not_found`, `too_many_subscriptions`: at most 64 per session).
+The answer is on the wire before any frame of the subscription, so the page plus the frames after
+it hold every recorded row exactly once; a frame's `seq` above the answer's `seqEnd` is new.
+`agent_stream_unsubscribe_request { agentId }` stops them; closing the connection, or archiving or
+deleting the agent, ends the subscription. A fork keeps it (`agent_timeline_reset` goes to every
+session; a subscribed client subscribes again for the new `timelineId`). `agent_update`,
+`agent_timeline_reset`, `agent_todos_update`, `agent_ui_*`, `agent_archived` and `agent_deleted`
+still reach every session. An event nobody watches is recorded and never serialised.
 
 ## Wire event kinds — `AgentStreamEvent`
 
@@ -26,8 +43,8 @@ set the server can emit today:
 | `kind`             | Fields                                          | Meaning                                                                 |
 | ------------------ | ------------------------------------------------ | ------------------------------------------------------------------------ |
 | `user_message`      | `messageId?`, `text?`, `images?`                  | Echo of a submitted user prompt                                          |
-| `assistant_message` | `messageId?`, `text?`, `final?`                   | Streaming assistant text delta; `final: true` closes the block, no text  |
-| `reasoning`          | `text?`, `final?`                                | Streaming thinking delta; `final: true` closes the block, no text        |
+| `assistant_message` | `messageId?`, `text?`, `final?`                   | Streaming assistant text delta (several provider deltas when batched); `final: true` closes the block, may carry the batch's last text |
+| `reasoning`          | `text?`, `final?`                                | Streaming thinking delta (batched like text); `final: true` closes the block, may carry the batch's last text |
 | `tool_call`          | `callId?`, `tool: ToolCallDetail`, `status?`, `partial?` | Tool invocation start/progress/completion; `partial: true` = ephemeral in-flight output snapshot |
 | `turn_started`       | `turnId?`                                        | Turn began                                                                |
 | `turn_completed`     | `turnId?`                                        | Turn ended normally                                                      |
@@ -46,15 +63,15 @@ set the server can emit today:
 Two kinds are live-stream-only: a `tool_call` with `partial: true` (a superseded in-flight output
 snapshot — `output` is the tool's accumulated output so far) and `queue_update`. Everything else is
 persisted. `appendStreamEvent` (`packages/server/src/agent/agent-service.ts`) is the single rule
-site: for these two it broadcasts `agent_stream { agentId, timestamp, event }` with a daemon-owned
+site: for these two it sends `agent_stream { agentId, timestamp, event }` to the agent's subscribers with a daemon-owned
 `timestamp` and **no `seq`**, and never calls `timeline.append`, so they never appear in
-`fetch_agent_timeline_request` pages. All other events are appended and broadcast with
+`fetch_agent_timeline_request` pages. All other events are appended and sent with
 `seq`/`timestamp` from the stored row. That is why `agent_stream.seq` is optional on the wire. The
 persisted record of a tool call stays its start row + end row.
 
 Partials are produced from Pi's `tool_execution_update`, whose `partialResult` is a per-tool
 contract (replace vs. extend); only `bash` (accumulated snapshots) is verified, so a delta-style
-tool would show only its latest chunk. Before broadcast, the Pi provider's
+tool would show only its latest chunk. Before sending, the Pi provider's
 `createToolOutputCoalescer` (`providers/pi/tool-output-coalescer.ts`, called from
 `PiAgentSession`'s `emit()`) throttles them per `callId`:
 
@@ -74,6 +91,20 @@ the terminal `turn_completed`, which can be minutes away. `packages/web-client` 
 live for an open block (per-block, so the cost never scales with message length — see its
 `timeline/streaming-split.ts`), and uses these markers to swap that split render for one canonical
 full parse, complete with syntax highlighting, diagrams and math.
+
+## Text batching
+
+The daemon joins a turn's streamed text before it records and sends it (`createStreamDeltaBatcher`,
+`packages/server/src/agent/stream-delta-batcher.ts`, one batcher per turn in front of
+`appendStreamEvent`). Consecutive `assistant_message` chunks of one `messageId`, or `reasoning`
+chunks, are held and delivered as **one event** at most `STREAM_BATCH_MS` (40 ms) after the first:
+a `text`/`reasoning` frame may therefore carry several provider deltas, and a `final: true` frame
+may carry text (the joined tail, delivered at once). Any other event — a tool call, a chunk of
+another message, a turn end — delivers the held text first, so order is kept; when the run
+settles, held text is delivered before the turn's end row and before the status settles. The stored
+rows are unchanged (the store merges consecutive chunks into one row); a message spends fewer
+sequence numbers. A client must not assume one frame per provider delta. Partial tool output keeps
+its own 200 ms coalescer.
 
 ## `ToolCallDetail` — nested union
 

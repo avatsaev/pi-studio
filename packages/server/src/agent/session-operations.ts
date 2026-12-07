@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
 
 import type { AgentRecord } from "../persistence/entity-schemas.js";
-import { agentStreamRecipients, type Session } from "../ws/session.js";
+import type { Session } from "../ws/session.js";
 import type { HandlerRegistry } from "../ws/router.js";
 import type { AgentManager } from "./agent-manager.js";
+import type { AgentStreamSubscriptions } from "./agent-stream-subscriptions.js";
 import type { AgentClient } from "./provider-contract.js";
 import type { AgentService } from "./agent-service.js";
-import { spawnOrResumeSession } from "./agent-service.js";
+import { appendStreamEvent, spawnOrResumeSession } from "./agent-service.js";
 import type { ImageAttachment } from "@av-pi-studio/protocol";
 
 /**
@@ -23,6 +24,8 @@ export interface SessionOpsDeps {
   resolveClient: (provider: string) => AgentClient;
   service: AgentService;
   broadcast: (sessions: Iterable<Session>, message: unknown) => void;
+  /** Who receives each agent's `agent_stream` frames. */
+  streams: AgentStreamSubscriptions;
   now?: () => string;
 }
 
@@ -47,10 +50,10 @@ export class SessionOperationsService {
       this.handleImport(ctx.message as Record<string, unknown>, getActiveSessions),
     );
     registry.register("steer_agent_request", (ctx) =>
-      this.handleSteer(ctx.message as Record<string, unknown>, getActiveSessions, "steer"),
+      this.handleSteer(ctx.message as Record<string, unknown>, "steer"),
     );
     registry.register("follow_up_agent_request", (ctx) =>
-      this.handleSteer(ctx.message as Record<string, unknown>, getActiveSessions, "followUp"),
+      this.handleSteer(ctx.message as Record<string, unknown>, "followUp"),
     );
   }
 
@@ -115,11 +118,7 @@ export class SessionOperationsService {
    * history shows what the user asked for; the provider then confirms queue state asynchronously
    * via `queue_update` events, which flow through the in-flight turn's subscriber.
    */
-  async handleSteer(
-    msg: Record<string, unknown>,
-    getSessions: () => Iterable<Session>,
-    kind: "steer" | "followUp",
-  ): Promise<unknown> {
+  async handleSteer(msg: Record<string, unknown>, kind: "steer" | "followUp"): Promise<unknown> {
     const responseType = kind === "steer" ? "steer_agent_response" : "follow_up_agent_response";
     const agentId = msg.agentId as string;
     const message = msg.message as string;
@@ -134,17 +133,12 @@ export class SessionOperationsService {
     const timeline = this.deps.manager.timelines.get(agentId);
     if (timeline) {
       const messageId = (msg.clientMessageId as string | undefined) ?? randomUUID();
-      const row = timeline.append({ kind: "user_message", messageId, text: message, images });
-      this.broadcastAll(agentStreamRecipients(getSessions()), {
-        type: "session",
-        message: {
-          type: "agent_stream",
-          agentId,
-          seq: row.seq,
-          timestamp: row.timestamp,
-          event: { kind: "user_message", messageId, text: message, images },
-        },
-      });
+      appendStreamEvent(
+        agentId,
+        timeline,
+        { kind: "user_message", messageId, text: message, images },
+        this.deps.streams,
+      );
     }
 
     await fn.call(managed.session, message, images ? { images } : undefined);

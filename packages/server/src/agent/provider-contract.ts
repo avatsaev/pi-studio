@@ -225,6 +225,12 @@ export interface AgentSession {
   getRuntimeInfo(): ProviderRuntimeInfo;
 
   describePersistence(): PersistenceHandle | null;
+  /**
+   * Whether the session's runtime has child processes now (Pi: a stdio MCP server, a helper an
+   * extension started). The daemon never closes such a session for idleness; a runtime whose answer
+   * cannot be had answers `true`. Absent: the session is never closed for idleness.
+   */
+  hasChildProcesses?(): Promise<boolean>;
   interrupt(): Promise<void>;
   /**
    * Ends the runtime. A turn still running ends first as `turn_canceled` (never `turn_failed`), so

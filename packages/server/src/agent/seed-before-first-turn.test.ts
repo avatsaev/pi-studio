@@ -8,6 +8,7 @@ import { MockAgentClient } from "./providers/mock/mock-provider.js";
 import { registerTimelineHandler } from "./timeline-rpc.js";
 import type { TimelineRow } from "./timeline-store.js";
 import type { AgentRecord } from "../persistence/entity-schemas.js";
+import { noStreams } from "../test-support/stream-sink.js";
 import { HandlerRegistry } from "../ws/router.js";
 
 type StreamEvent = { kind: string; text?: string };
@@ -77,6 +78,7 @@ async function recoveredAgent(): Promise<{
     manager,
     resolveClient: () => client,
     broadcast: () => {},
+    streams: noStreams(),
     now: () => NOW,
   });
   const registry = new HandlerRegistry();

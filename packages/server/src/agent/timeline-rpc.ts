@@ -45,12 +45,14 @@ export function registerTimelineHandler(
         type: "fetch_agent_timeline_response",
         requestId: ctx.requestId ?? "",
         agentId,
+        timelineId: "",
         items: [],
         seqStart: 0,
         seqEnd: 0,
         sourceSeqRanges: [],
         collapsed: false,
         hasNewer: false,
+        hasOlder: false,
         startCursor: null,
         endCursor: null,
       };
@@ -61,6 +63,7 @@ export function registerTimelineHandler(
       type: "fetch_agent_timeline_response",
       requestId: ctx.requestId ?? "",
       agentId,
+      timelineId: timeline.id,
       ...page,
     };
   });

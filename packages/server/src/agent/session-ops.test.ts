@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { AgentRecord } from "../persistence/entity-schemas.js";
 import { agentCalls } from "../test-support/answer-then-run.js";
+import { noStreams, watchAllStreams } from "../test-support/stream-sink.js";
 import type { AgentClient, AgentSession } from "./provider-contract.js";
 import { AgentManager } from "./agent-manager.js";
 import { AgentService, spawnOrResumeSession } from "./agent-service.js";
@@ -34,6 +35,7 @@ function makeSetup(): {
     manager,
     resolveClient: () => client,
     broadcast: (_, m) => broadcasts.push(m),
+    streams: watchAllStreams((m) => broadcasts.push(m)),
     now: () => NOW,
   });
   const ops = new SessionOperationsService({
@@ -41,6 +43,7 @@ function makeSetup(): {
     resolveClient: () => client,
     service,
     broadcast: (_, m) => broadcasts.push(m),
+    streams: watchAllStreams((m) => broadcasts.push(m)),
     now: () => NOW,
   });
   return { manager, service, ops, broadcasts, saved };
@@ -348,6 +351,7 @@ describe("send prompt", () => {
       manager,
       resolveClient: () => fakeClient,
       broadcast: () => {},
+      streams: noStreams(),
       now: () => NOW,
     });
 
@@ -401,7 +405,12 @@ describe("send prompt", () => {
       isAvailable: () => true,
     } as unknown as AgentClient;
     const deps = { manager, resolveClient: () => fakeClient };
-    const service = new AgentService({ ...deps, broadcast: () => {}, now: () => NOW });
+    const service = new AgentService({
+      ...deps,
+      broadcast: () => {},
+      streams: noStreams(),
+      now: () => NOW,
+    });
 
     const created = await agentCalls(service).create({
       requestId: "req",
@@ -450,6 +459,7 @@ describe("send prompt", () => {
       manager,
       resolveClient: () => fakeClient,
       broadcast: () => {},
+      streams: noStreams(),
       now: () => NOW,
     });
 
@@ -509,6 +519,7 @@ describe("send prompt", () => {
       manager,
       resolveClient: () => fakeClient,
       broadcast: () => {},
+      streams: noStreams(),
       now: () => NOW,
     });
 
@@ -535,7 +546,6 @@ describe("steer / follow-up", () => {
 
     const result = (await ops.handleSteer(
       { agentId, message: "focus on error handling" },
-      () => [],
       "steer",
     )) as Record<string, unknown>;
 
@@ -558,7 +568,6 @@ describe("steer / follow-up", () => {
 
     const result = (await ops.handleSteer(
       { agentId, message: "then summarize" },
-      () => [],
       "followUp",
     )) as Record<string, unknown>;
 
@@ -576,7 +585,7 @@ describe("steer / follow-up", () => {
     const agentId = await createAgent(service, "first");
     const before = broadcasts.length;
 
-    await ops.handleSteer({ agentId, message: "steered text" }, () => [], "steer");
+    await ops.handleSteer({ agentId, message: "steered text" }, "steer");
 
     const streamed = broadcasts.slice(before).find((m) => {
       const rec = m as { type?: string; message?: { type?: string; event?: { kind?: string } } };
@@ -590,7 +599,7 @@ describe("steer / follow-up", () => {
     const { service, ops, manager } = makeSetup();
     const agentId = await createAgent(service, "first");
     manager.get(agentId)!.session = null;
-    const result = (await ops.handleSteer({ agentId, message: "x" }, () => [], "steer")) as Record<
+    const result = (await ops.handleSteer({ agentId, message: "x" }, "steer")) as Record<
       string,
       unknown
     >;
@@ -599,11 +608,10 @@ describe("steer / follow-up", () => {
 
   it("returns ok: false for an unknown agent", async () => {
     const { ops } = makeSetup();
-    const result = (await ops.handleSteer(
-      { agentId: "nope", message: "x" },
-      () => [],
-      "steer",
-    )) as Record<string, unknown>;
+    const result = (await ops.handleSteer({ agentId: "nope", message: "x" }, "steer")) as Record<
+      string,
+      unknown
+    >;
     expect(result.ok).toBe(false);
   });
 });
