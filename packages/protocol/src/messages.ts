@@ -310,6 +310,9 @@ export const toolCallDetailSchema = z.discriminatedUnion("kind", [
     output: z.string().optional(),
     images: z.array(imageAttachmentSchema).optional(),
     imagesOmitted: z.number().int().nonnegative().optional(),
+    /** The finished call's result `details` as a JSON value, trimmed like `arguments` (see `detailsCut`). Never on a start or partial event. */
+    details: z.unknown().optional(),
+    detailsCut: z.array(argumentsCutSchema).optional(),
   }),
 ]);
 export type ToolCallDetail = z.infer<typeof toolCallDetailSchema>;

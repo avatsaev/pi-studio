@@ -77,6 +77,8 @@ import { useNoticeStore } from "../../stores/notice-store.js";
 import { useSessionStore } from "../../stores/session-store.js";
 import { clearWhenIdle, speak, useToastStore } from "@av-pi-studio/ui-library";
 import { isTabVisible, tabIds } from "../../stores/tab-store.js";
+import { questionnaireAnnounceContext } from "../questionnaire/announce-context.js";
+import { isSubmitting } from "../questionnaire/draft-store.js";
 import { computeAnnouncements } from "./announce.js";
 import {
   notifyAnnouncement,
@@ -256,10 +258,15 @@ function announceTransitions(prev: AgentUiState, next: AgentUiState): void {
   const activeSession = sessionState.activeSessionId
     ? sessionState.sessions[sessionState.activeSessionId]
     : undefined;
+  const sessionOf = (agentId: string) =>
+    Object.values(sessionState.sessions).find((s) => s.agentId === agentId);
   const announcements = computeAnnouncements(prev, next, {
     activeAgentId: activeSession?.agentId ?? null,
-    sessionTitle: (agentId) =>
-      Object.values(sessionState.sessions).find((s) => s.agentId === agentId)?.title ?? null,
+    sessionTitle: (agentId) => sessionOf(agentId)?.title ?? null,
+    ...questionnaireAnnounceContext(prev, next, {
+      rows: (agentId) => sessionOf(agentId)?.timeline.rows ?? [],
+      isSubmitting,
+    }),
   });
   for (const announcement of announcements) speak(announcement.text, announcement.politeness);
   if (Object.keys(prev.pending).length > 0 && Object.keys(next.pending).length === 0) {

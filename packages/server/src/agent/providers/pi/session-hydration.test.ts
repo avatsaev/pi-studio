@@ -444,6 +444,7 @@ describe("hydrateTimelineFromSessionFile — extension tool calls", () => {
       name: "probe_lookup",
       output: "forecast for Paris",
       images: [{ mimeType: "image/png", data: "UE5H" }],
+      details: { rows: 3 },
     });
   });
 });

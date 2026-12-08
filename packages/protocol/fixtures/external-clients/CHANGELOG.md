@@ -198,3 +198,10 @@ Migration: treat an unknown `tool.kind` as the generic kind; read the tool's nam
 (formerly `task.description`) and its arguments from `tool.arguments`. File:
 `agent_stream.tool_call.tool.json` (new). Also additive in the same version: `agent_stream.custom_message.json`
 (a `custom_message` stream event: `customType`, `text?`, `images?`).
+
+## Additive — 2026-12-08 (formatVersion stays 4)
+
+`agent_stream.tool_call.tool.details.json` (pi-studio 0.0.143): the `tool` detail kind of a completed call gains
+`details` (the tool result's structured `details` as a JSON value, trimmed like `arguments`) and `detailsCut`
+(`ArgumentsCut[]`, JSON Pointers into `details`). Both are absent on a start or partial event. New file only; no
+existing fixture changed, no migration.

@@ -25,6 +25,19 @@ import type {
   Unsubscribe,
 } from "../../provider-contract.js";
 import {
+  askDialogPayload,
+  askEndEvent,
+  askScriptCalls,
+  askStartEvent,
+  buildAskEnvelope,
+  getAskScriptHelpText,
+  parseAskScript,
+  runAskWalk,
+  type AskDialog,
+  type AskDialogUi,
+  type AskScriptRecipe,
+} from "./ask-script.js";
+import {
   advanceTodos,
   blockedTodos,
   clearTodos,
@@ -212,6 +225,9 @@ export class MockAgentSession implements AgentSession {
     const extRecipe = parseExtScript(prompt);
     if (extRecipe !== null) return this.startExtScriptTurn(extRecipe);
 
+    const askRecipe = parseAskScript(prompt);
+    if (askRecipe !== null) return this.startAskScriptTurn(askRecipe);
+
     const turnId = randomUUID();
     this.activeTurn = turnId;
     this.emit({ kind: "turn_started", turnId });
@@ -316,6 +332,90 @@ export class MockAgentSession implements AgentSession {
     this.completionTimer = setTimeout(step, this.turnDelayMs);
 
     return Promise.resolve({ turnId });
+  }
+
+  /** `#ask ...` prompt: after `turnDelayMs`, play `ask_user_question` the way rpiv-ask-user-question
+   *  does in RPC mode (`runAskWalk`): a running tool call, one dialog per question each awaited
+   *  before the next, then the completed call with rpiv's envelope and `details`. `help` emits the
+   *  recipe list and no tool events. */
+  private startAskScriptTurn(recipe: AskScriptRecipe): Promise<{ turnId: string }> {
+    const turnId = randomUUID();
+    this.activeTurn = turnId;
+    this.emit({ kind: "turn_started", turnId });
+
+    this.completionTimer = setTimeout(() => {
+      this.completionTimer = null;
+      if (this.activeTurn !== turnId) return;
+      if (recipe === "help") {
+        this.emit({
+          kind: "assistant_message",
+          messageId: randomUUID(),
+          text: getAskScriptHelpText(),
+          final: true,
+        });
+        this.emit({ kind: "turn_completed", turnId });
+        this.activeTurn = null;
+        return;
+      }
+      void this.runAskScript(turnId, recipe);
+    }, this.turnDelayMs);
+
+    return Promise.resolve({ turnId });
+  }
+
+  /** Starts every call of the recipe at once (`#ask two` has two running tool rows), walks each
+   *  one's questions through scripted dialogs, ends each call when its own walk ends, then the turn. */
+  private async runAskScript(
+    turnId: string,
+    recipe: Exclude<AskScriptRecipe, "help">,
+  ): Promise<void> {
+    const calls = askScriptCalls(recipe).map((params) => ({ callId: randomUUID(), params }));
+    for (const { callId, params } of calls) this.emit(askStartEvent(callId, params));
+    // Pi's tool rows are recorded before the tool raises its first dialog; yield so the recorder's
+    // asynchronous stamp of the rows cannot land after the first dialog's own stamp.
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    if (this.activeTurn !== turnId) return;
+
+    const ui = this.askDialogUi(turnId);
+    await Promise.all(
+      calls.map(async ({ callId, params }) => {
+        const result = await runAskWalk(ui, params);
+        if (this.activeTurn !== turnId) return; // interrupted while a dialog was pending
+        this.emit(askEndEvent(callId, buildAskEnvelope(result, params)));
+      }),
+    );
+    if (this.activeTurn !== turnId) return;
+
+    this.emit({
+      kind: "assistant_message",
+      messageId: randomUUID(),
+      text: `echo: #ask ${recipe}`,
+      final: true,
+    });
+    this.emit({ kind: "turn_completed", turnId });
+    this.activeTurn = null;
+  }
+
+  /** rpiv's dialog primitives over the mock's scripted-dialog path: each call raises a dialog and
+   *  resolves with its answer (`undefined` when dismissed). Once the turn is no longer active it
+   *  raises nothing and dismisses, so an interrupted walk ends. */
+  private askDialogUi(turnId: string): AskDialogUi {
+    const raise = async (dialog: AskDialog): Promise<string | undefined> => {
+      if (this.activeTurn !== turnId) return undefined;
+      const response = await this.raiseScriptedDialog({
+        method: dialog.method,
+        payload: askDialogPayload(dialog),
+        expectsResponse: true,
+        await: true,
+      });
+      if (this.activeTurn !== turnId || response === null || response.cancelled) return undefined;
+      return response.value;
+    };
+    return {
+      select: (title, options) => raise({ method: "select", title, options }),
+      input: (title, placeholder) =>
+        raise({ method: "input", title, ...(placeholder !== undefined ? { placeholder } : {}) }),
+    };
   }
 
   /** `#ext ...` prompt: after `turnDelayMs`, do what the recipe says an extension does (a custom

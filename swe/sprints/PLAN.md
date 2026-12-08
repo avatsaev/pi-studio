@@ -4440,7 +4440,7 @@ and is planned by sprints 107–111; see its row at the end of the table.
 | features/extension-activity-timeline.md (survey and probe `notes/extension-compat-survey.md`, D1–D4, D8) | s169/t001-007 (wire and `stripAnsi`; Pi adapter; `#ext` recipes; session recorder; provider-started turns; custom rows in workbench and CLI; live check and close). **Built and live-checked 2026-12-08** |
 | features/extension-tool-calls.md (D5, D6 as amended) | s170/t001-004 (trimming and images; `tool` kind and name mapping, fixtures `formatVersion` 4; generic card; floor, live check, close). **Built and live-checked 2026-12-08** |
 | features/extension-surfaces.md (D7, D8) | s171/t001-005 (adapter hygiene and early requests; SDK selectors and mock recipes; notice rows; status chips and widgets; live check and close). **Built and live-checked 2026-12-08.** Not turned into tasks, by decision: `setTitle`, `ctx.ui.custom()`, factory widgets, header/footer, abort of a dialog by the extension (needs Pi) |
-| features/questionnaire-form.md (Q1–Q7, mockups approved 2026-12-08) | s172/t001-007 (`details` on the `tool` kind; `#ask` recipes; titles on ask cards; mirror, binding and submit logic; the form; the answered group; live check and close). **Planned.** Not turned into tasks, by decision: notes, rpiv's `rpiv:ask-user:answer` event, drafts kept across a reload or shared between windows |
+| features/questionnaire-form.md (Q1–Q7, mockups approved 2026-12-08) | s172/t001-007 (`details` on the `tool` kind; `#ask` recipes; titles on ask cards; mirror, binding and submit logic; the form; the answered group; live check and close). **Built and live-checked 2026-12-08.** Not turned into tasks, by decision: notes, rpiv's `rpiv:ask-user:answer` event, drafts kept across a reload or shared between windows |
 
 ## Open questions — TODO(verify)
 Carried from the scope; resolve against the live source while implementing the owning task.
@@ -4722,7 +4722,9 @@ Carried from the scope; resolve against the live source while implementing the o
 - [ ] Extension compatibility, findings for the owner (2026-12-08): the command-started run of P6 is two turns with a
       1–2 ms `idle` between them (Pi acknowledges the command before it starts the run); a steered extension command
       leaves an optimistic user row for a command that did not run. macOS and Windows not run.
-- [ ] Questionnaire form (`features/questionnaire-form.md` § TODO(verify)): Pi's `tool_execution_end` carries
-      `result.details` for an extension tool in RPC mode; the running `tool_call` with arguments reaches the client
-      before the call's first dialog; whether Pi runs two `ask_user_question` calls of one message in parallel
-      (s172/t007).
+- [x] Questionnaire form (`features/questionnaire-form.md` § TODO(verify)): answered by the live check of 2026-12-08
+      (`packages/server/docs/questionnaire-form-live-results.md`) — `result.details` reaches the client for an
+      extension tool; the tool row precedes its first dialog; Pi runs two calls of one message in parallel.
+- [ ] Questionnaire form, not seen live (2026-12-08): a collapsed pending card's title; the 10 s stop, a failed
+      respond and the disconnected state; the "Sending answers" progress line; Enter and Space keys; reload during
+      Submit; localised rpiv; the orphan-call fix (call left `running` by a dead Pi process; unit tests only).

@@ -193,7 +193,8 @@ Two consequences for anyone touching the Pi integration:
   `package.json` `bin.pi`, falling back to the two known entrypoints; a test asserts the resolved
   path equals the declared `bin` so a future relocation fails loudly instead of silently degrading
   to a global `pi` on `$PATH`.
-- **Five places deliberately mirror Pi internals** and must be re-checked after a Pi bump, since
+- **Six places deliberately mirror Pi internals or its curated extensions** and must be re-checked after a Pi
+  or extension bump, since
   none is importable: `providers/pi/thinking-levels.ts` (mirrors pi-ai's
   `getSupportedThinkingLevels` + its 7-level ladder), `extensions/pi-source.ts`'s
   `splitGitRef` (mirrors Pi's `splitRef`), `runtime/pi-overrides.ts` (sprint-139; the single binary
@@ -203,12 +204,20 @@ Two consequences for anyone touching the Pi integration:
   skill enable/disable pattern derivation of `ResourceList` in
   `dist/modes/interactive/components/config-selector.js`, so a Settings → Skills toggle writes
   exactly what `pi config` writes; differential-tested at 1.4.0 against Pi's own component; at 1.8.0
-  the component's diff touches only display paths and its internal selection key), and
+  the component's diff touches only display paths and its internal selection key),
   `providers/pi/todos.ts` (sprint-079; mirrors **`@juicesharp/rpiv-todo`**'s `isTaskDetails`/
   `replayFromBranch`, its `todo` tool name and `rpiv-todo-state` entry type — verified at rpiv-todo
   2.15.0 on Pi 1.4.0 — so it is re-checked on an **rpiv-todo** bump too: the curated pack source is
   unpinned, so it can drift without a repo change, and drift fails closed to an unchanged or empty
-  list; it also depends on Pi's `entry_appended`/`tool_execution_end` frame shapes).
+  list; it also depends on Pi's `entry_appended`/`tool_execution_end` frame shapes), and the
+  workbench's `features/questionnaire/rpiv-walker.ts` (sprint 172; mirrors
+  **`@juicesharp/rpiv-ask-user-question`**'s RPC walker — `rpc-fallback.ts` dialog titles, option lines and
+  reply parsing, `tool/types.ts` arguments, `tool/response-envelope.ts` result `details` — and is
+  re-checked on an **rpiv-ask-user-question** bump: the `core` pack's source is unpinned, so it can change
+  without a repo change, and drift fails closed to the ordinary tool card and ask cards; checked live
+  against rpiv-ask-user-question 2.16.0 on Pi 1.8.0, `packages/server/docs/questionnaire-form-live-results.md`.
+  The mock provider's `#ask` walk, `providers/mock/ask-script.ts`, is a test-side copy of the same source and
+  moves with it).
   The first two were re-verified at 1.8.0: `splitRef` and pi-ai's
   `getSupportedThinkingLevels` (+ `EXTENDED_THINKING_LEVELS`) are unchanged since 0.85.1, where
   `deriveThinkingLevels` was differential-tested against Pi's own `get_available_thinking_levels`
@@ -836,7 +845,10 @@ All communication uses a **single WebSocket connection** per client.
   persisted-vs-ephemeral decision. Partials are throttled upstream by the Pi provider's
   `tool-output-coalescer.ts` (200 ms per call, 64 KiB tail cap). The mock provider's `#tool` prompt
   (`#tool` / `#tool shell|empty|fail|slow|ext|help`) emits a scripted start → partials → end
-  tool call for credential-free smoke tests; `#stream reasoning|fail|error` emits the `reasoning`,
+  tool call for credential-free smoke tests; `#ask` / `#ask one|cut|big|two|help` plays
+  `ask_user_question` as rpiv-ask-user-question's RPC walk does (a running call, one awaited dialog per
+  question, then rpiv's envelope text as `output` and the result as `details`); `#stream
+  reasoning|fail|error` emits the `reasoning`,
   `turn_failed` and `error` kinds the normal mock turn never produces. See `docs/agent-stream-events.md`.
 - **External-client wire fixtures (sprint-083, `swe/architecture/external-client-fixtures.md`).**
   `packages/protocol/fixtures/external-clients/` holds one canonical JSON frame per wire message an
@@ -854,7 +866,10 @@ All communication uses a **single WebSocket connection** per client.
   sprint-097 reshaped the download fixtures (`formatVersion` 2, `since` 0.0.119; see the sprint-097
   bullet above) and added the range, rejected and cancel fixtures.
   Sprint 170 (`formatVersion` 4, `since` 0.0.143) removed the `fetch` and `task` tool-call kinds (a tool that is not
-  a Pi built-in is `{kind:"tool", name, arguments?, argumentsCut?, output?, images?, imagesOmitted?}`) and added
+  a Pi built-in is `{kind:"tool", name, arguments?, argumentsCut?, output?, images?, imagesOmitted?, details?, detailsCut?}`;
+  `details`/`detailsCut` are the completed call's result `details` trimmed like the arguments, added in sprint 172
+  as the additive `agent_stream.tool_call.tool.details.json`, `formatVersion` stays 4, absent on a start or partial
+  event, `swe/features/questionnaire-form.md` § Wire) and added
   `agent_stream.tool_call.tool.json` and `agent_stream.custom_message.json`.
   Sprint 166 (`formatVersion` 3, `since` 0.0.141) removed `hello.agentStreams.json`, added the six stream
   subscribe/unsubscribe fixtures (`agent_stream_subscribe_request`, `_response` with its `.unchanged` and

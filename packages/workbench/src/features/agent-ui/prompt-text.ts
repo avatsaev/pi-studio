@@ -45,3 +45,16 @@ export function confirmPromptParts(title: string, message?: string): ConfirmProm
     ...(message !== undefined ? { message: promptLines(message) } : {}),
   };
 }
+
+/**
+ * `cardLabel` — the one-line label a resolved or collapsed-pending card shows: the title's first
+ * non-blank line, else the dialog method. The full title belongs in the element's `title`.
+ */
+export function cardLabel(title: unknown, method: string): string {
+  if (typeof title !== "string") return method;
+  for (const line of title.split("\n")) {
+    const trimmed = line.trim();
+    if (trimmed !== "") return trimmed;
+  }
+  return method;
+}

@@ -1,7 +1,7 @@
 # Task 007 — Live check against a real Pi; documents; spec close
 
 - **Sprint:** sprints/sprint-172-questionnaire-form
-- **Status:** backlog
+- **Status:** done
 - **Type:** test
 - **Area:** server docs, workbench, root docs, swe
 - **Priority:** P1

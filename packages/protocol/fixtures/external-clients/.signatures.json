@@ -114,6 +114,21 @@
       "/message/type": "string",
       "/type": "string"
     },
+    "agent_stream.tool_call.tool.details.json": {
+      "/message/agentId": "string",
+      "/message/event/callId": "string",
+      "/message/event/kind": "string",
+      "/message/event/status": "string",
+      "/message/event/tool/details/city": "string",
+      "/message/event/tool/details/forecast": "string",
+      "/message/event/tool/kind": "string",
+      "/message/event/tool/name": "string",
+      "/message/event/tool/output": "string",
+      "/message/seq": "number",
+      "/message/timestamp": "string",
+      "/message/type": "string",
+      "/type": "string"
+    },
     "agent_stream.tool_call.tool.json": {
       "/message/agentId": "string",
       "/message/event/callId": "string",

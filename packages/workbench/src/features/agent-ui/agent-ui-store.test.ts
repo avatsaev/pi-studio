@@ -19,6 +19,8 @@ import {
   useToastStore,
 } from "@av-pi-studio/ui-library";
 import { useDraftStore } from "../../stores/draft-store.js";
+import { at, MULTI_DIALOG, PREVIEW_DIALOG, toolRow } from "../questionnaire/ask-fixtures.js";
+import { useQuestionnaireStore } from "../questionnaire/draft-store.js";
 import { useNoticeStore } from "../../stores/notice-store.js";
 import { useSessionStore } from "../../stores/session-store.js";
 import { tabIds, useTabStore } from "../../stores/tab-store.js";
@@ -656,7 +658,9 @@ describe("agent-ui-store — respondToUi", () => {
 describe("agent-ui-store — announcements (sprint-069/task-008)", () => {
   it("a pending question arriving in the active session speaks the prompt", async () => {
     useSessionStore.setState({
-      sessions: { s1: { id: "s1", agentId: "agent-1", title: "Active chat" } as never },
+      sessions: {
+        s1: { id: "s1", agentId: "agent-1", title: "Active chat", timeline: { rows: [] } } as never,
+      },
       order: ["s1"],
       activeSessionId: "s1",
     });
@@ -678,11 +682,88 @@ describe("agent-ui-store — announcements (sprint-069/task-008)", () => {
     });
   });
 
+  it("the first dialog of a questionnaire form speaks the question count and the session", async () => {
+    useSessionStore.setState({
+      sessions: {
+        s1: {
+          id: "s1",
+          agentId: "agent-1",
+          title: "Active chat",
+          timeline: { rows: [toolRow("c1")] },
+        } as never,
+      },
+      order: ["s1"],
+      activeSessionId: "s1",
+    });
+    const fake = makeFakeClient({ extensionUiAvailable: true });
+    await connectFake(fake);
+
+    fake.emitUiRequest(
+      pendingRequest({
+        agentId: "agent-1",
+        method: MULTI_DIALOG.method,
+        payload: MULTI_DIALOG.payload,
+        createdAt: at(5),
+      }),
+    );
+    await flush();
+
+    expect(useAnnouncerStore.getState().message).toBe("3 questions waiting in Active chat");
+  });
+
+  it("the dialogs of a questionnaire being submitted announce nothing", async () => {
+    useSessionStore.setState({
+      sessions: {
+        s1: {
+          id: "s1",
+          agentId: "agent-1",
+          title: "Active chat",
+          timeline: { rows: [toolRow("c1")] },
+        } as never,
+      },
+      order: ["s1"],
+      activeSessionId: "s1",
+    });
+    const fake = makeFakeClient({ extensionUiAvailable: true });
+    await connectFake(fake);
+    useQuestionnaireStore.setState({
+      byAgent: {
+        "agent-1": {
+          c1: {
+            draft: [],
+            active: null,
+            seenSent: 0,
+            submit: { kind: "submitting", question: 1 },
+          },
+        },
+      },
+      stopped: {},
+    });
+
+    fake.emitUiRequest(
+      pendingRequest({
+        agentId: "agent-1",
+        method: PREVIEW_DIALOG.method,
+        payload: PREVIEW_DIALOG.payload,
+        createdAt: at(5),
+      }),
+    );
+    await flush();
+
+    expect(useAnnouncerStore.getState().message).toBe("");
+    useQuestionnaireStore.setState({ byAgent: {}, stopped: {} });
+  });
+
   it("a pending question arriving in a background session speaks the session-name locator", async () => {
     useSessionStore.setState({
       sessions: {
-        s1: { id: "s1", agentId: "agent-1", title: "Active chat" } as never,
-        s2: { id: "s2", agentId: "agent-2", title: "Background chat" } as never,
+        s1: { id: "s1", agentId: "agent-1", title: "Active chat", timeline: { rows: [] } } as never,
+        s2: {
+          id: "s2",
+          agentId: "agent-2",
+          title: "Background chat",
+          timeline: { rows: [] },
+        } as never,
       },
       order: ["s1", "s2"],
       activeSessionId: "s1",
@@ -718,7 +799,14 @@ describe("agent-ui-store — announcements (sprint-069/task-008)", () => {
 
   it("resolving a pending question speaks the resolution and never echoes an answer value", async () => {
     useSessionStore.setState({
-      sessions: { s1: { id: "s1", agentId: "agent-1", title: "skill: connectivity" } as never },
+      sessions: {
+        s1: {
+          id: "s1",
+          agentId: "agent-1",
+          title: "skill: connectivity",
+          timeline: { rows: [] },
+        } as never,
+      },
       order: ["s1"],
       activeSessionId: null,
     });
@@ -746,7 +834,14 @@ describe("agent-ui-store — announcements (sprint-069/task-008)", () => {
 
   it("clearing the last pending question schedules a silent clear, not an immediate one", async () => {
     useSessionStore.setState({
-      sessions: { s1: { id: "s1", agentId: "agent-1", title: "skill: connectivity" } as never },
+      sessions: {
+        s1: {
+          id: "s1",
+          agentId: "agent-1",
+          title: "skill: connectivity",
+          timeline: { rows: [] },
+        } as never,
+      },
       order: ["s1"],
       activeSessionId: null,
     });
@@ -777,7 +872,9 @@ describe("agent-ui-store — announcements (sprint-069/task-008)", () => {
 
   it("a notify effect also speaks its § 11 announcement, at the level's politeness", async () => {
     useSessionStore.setState({
-      sessions: { s1: { id: "s1", agentId: "agent-1", title: "Active chat" } as never },
+      sessions: {
+        s1: { id: "s1", agentId: "agent-1", title: "Active chat", timeline: { rows: [] } } as never,
+      },
       order: ["s1"],
       activeSessionId: "s1",
     });

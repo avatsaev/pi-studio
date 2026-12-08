@@ -74,6 +74,11 @@
       "direction": "server_to_client"
     },
     {
+      "file": "agent_stream.tool_call.tool.details.json",
+      "type": "agent_stream",
+      "direction": "server_to_client"
+    },
+    {
       "file": "agent_stream.turn_canceled.json",
       "type": "agent_stream",
       "direction": "server_to_client"

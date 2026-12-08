@@ -70,6 +70,22 @@ describe("every other tool name", () => {
     expect(mapToolCall({ tool: "x" })).toEqual({ kind: "tool", name: "x" });
   });
 
+  it("carries a result's details on the end event only, trimmed with a cut report", () => {
+    const answers = { a: "ok" };
+    expect(
+      mapToolCall({ toolName: "probe", result: { details: { answers, cancelled: false } } }),
+    ).toEqual({ kind: "tool", name: "probe", details: { answers, cancelled: false } });
+    expect(mapToolCall({ toolName: "probe", args: { q: 1 } })).not.toHaveProperty("details");
+    const cut = mapToolCall({
+      toolName: "probe",
+      result: { details: { note: "n".repeat(100 * 1024) } },
+    });
+    expect(cut).toMatchObject({
+      details: { note: "n".repeat(STRING_CAP) },
+      detailsCut: [{ path: "/note", omittedBytes: 100 * 1024 - STRING_CAP }],
+    });
+  });
+
   it("trims a long argument string and reports the cut", () => {
     const detail = mapToolCall({ toolName: "probe", args: { note: "n".repeat(100 * 1024) } });
     expect(detail).toMatchObject({
@@ -142,7 +158,7 @@ describe("images of a generic tool's result", () => {
       },
     });
     expect(end?.kind === "tool_call" && end.tool).not.toHaveProperty("arguments");
-    expect(end?.kind === "tool_call" && end.tool).not.toHaveProperty("details");
+    expect(end?.kind === "tool_call" && end.tool).toMatchObject({ details: { rows: 3 } });
   });
 
   it("are counted when left out", () => {

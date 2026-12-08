@@ -1,7 +1,7 @@
 # Task 001 — Protocol and daemon: the tool result's `details` on the `tool` kind
 
 - **Sprint:** sprints/sprint-172-questionnaire-form
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/protocol, packages/server (Pi adapter, mock), fixtures
 - **Priority:** P1

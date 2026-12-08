@@ -54,7 +54,7 @@ import { deadline } from "./deadline.js";
 import { computeHint, pressEscape, submitKeyClaimsShift, type Hint } from "./keyboard.js";
 import { outcomeLine } from "./outcome-line.js";
 import { optionLayout } from "./option-layout.js";
-import { confirmPromptParts, promptLines } from "./prompt-text.js";
+import { cardLabel, confirmPromptParts, promptLines } from "./prompt-text.js";
 import styles from "./AskCard.module.css";
 
 export interface AskCardProps {
@@ -133,7 +133,9 @@ function CollapsedPendingCard({
     >
       <div className={clsx(styles.resolvedCard, styles.collapsedPendingCard)}>
         <span className={styles.askBadge}>ASK</span>
-        <span className={styles.resolvedMethodName}>{entry.method}</span>
+        <span className={styles.resolvedMethodName} title={readString(entry.payload, "title")}>
+          {cardLabel(entry.payload.title, entry.method)}
+        </span>
         {isRecovered(entry) && <RecoveredChip />}
       </div>
     </RowShell>
@@ -183,7 +185,9 @@ function ResolvedAskCard({
     >
       <div className={styles.resolvedCard}>
         <span className={clsx(styles.askBadge, styles.askBadgeNeutral)}>ASK</span>
-        <span className={styles.resolvedMethodName}>{entry.method}</span>
+        <span className={styles.resolvedMethodName} title={readString(entry.payload, "title")}>
+          {cardLabel(entry.payload.title, entry.method)}
+        </span>
         <span className={clsx(styles.outcome, line.tone === "success" && styles.outcomeSuccess)}>
           {line.glyph === "check" && <Check size={11} aria-hidden />}
           <span className={clsx(line.truncate && styles.outcomeText)}>{line.text}</span>

@@ -1,7 +1,7 @@
 # Task 004 — Workbench: the mirror, binding and submit logic (pure)
 
 - **Sprint:** sprints/sprint-172-questionnaire-form
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/workbench (`features/questionnaire/`)
 - **Priority:** P1

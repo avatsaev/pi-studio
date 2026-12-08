@@ -1,7 +1,7 @@
 # Task 006 — Workbench: the answered group
 
 - **Sprint:** sprints/sprint-172-questionnaire-form
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/workbench (questionnaire, chat rows)
 - **Priority:** P1

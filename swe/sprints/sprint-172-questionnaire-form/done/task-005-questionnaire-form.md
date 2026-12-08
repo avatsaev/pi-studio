@@ -1,7 +1,7 @@
 # Task 005 — Workbench: the questionnaire form
 
 - **Sprint:** sprints/sprint-172-questionnaire-form
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/workbench (questionnaire, chat timeline, agent UI)
 - **Priority:** P1

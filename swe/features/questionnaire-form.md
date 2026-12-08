@@ -1,6 +1,6 @@
 # Feature — Questionnaire form for `ask_user_question`
 
-> **Status: planned (sprint 172), owner decisions 2026-12-08.**
+> **Status: built (sprint 172), owner decisions 2026-12-08; live-checked against a real Pi 1.8.0 with rpiv-ask-user-question 2.16.0 on 2026-12-08** (`packages/server/docs/questionnaire-form-live-results.md`).
 > Part of: [../MAIN-SCOPE.md](../MAIN-SCOPE.md)
 > Dependencies: [extension-ui-rpc.md](extension-ui-rpc.md) (the `agent_ui_*` family),
 > [extension-ui-client-sdk.md](extension-ui-client-sdk.md) (reducer, controller, `respond`),
@@ -89,7 +89,7 @@ the `QuestionnaireResult` as `details`. A dismissal ends it with `User declined 
 | `#ask` | The three of the owner's screenshot: multi-select of 4 (`Multi 4 opts`), single-select with code previews (`Preview code`), single-select for an own answer (`Custom text`) |
 | `#ask one` | One single-select question, no header |
 | `#ask cut` | Previews over 8 KiB (the arguments arrive with `argumentsCut` on preview paths only) |
-| `#ask big` | Arguments over 64 KiB, so whole options are cut (recognition must fail closed) |
+| `#ask big` | Arguments over 64 KiB, so a whole question is cut (`argumentsCut` `{path:"/questions", omittedItems:1}`; recognition must fail closed). `#ask cut`'s end `details` can itself carry `detailsCut` (`/answers/0/preview`) |
 | `#ask two` | Two `ask_user_question` calls running at once (recognition must fail closed) |
 | `#ask help` | This list |
 
@@ -164,15 +164,19 @@ bindQuestionnaires(rows, pending, resolved):
     calls = rows where parseQuestionnaire(row.tool) != null, in row order
     owned = {}
     for each dialog d in pending ∪ resolved, by createdAt:
-        c = the newest call in calls whose timestamp <= d.createdAt and some question/step of which
+        c = the newest call in calls whose timestamp <= d.createdAt + START_SKEW_MS (250 ms; the daemon stamps a
+            dialog on arrival and a tool row after an async hop) and some question/step of which
             expectedDialog matches d (method, title prefix, options)
         if c: owned[d.requestId] = (c.callId, questionIndex, step)
     for each call c:
-        if c.status == "running":
-            if another parsed call is also running: state = "unrecognised"; release its dialogs from owned
+        if c is an orphan (running, owns no dialog, and the agent is idle or a row that is not a running tool call
+                           follows it; its Pi process died): state = "generic"; not counted as running
+        else if c.status == "running":
+            if another non-orphan parsed call is also running: state = "unrecognised"; release its dialogs from owned
             else if c's owned pending dialogs are not in question order: state = "unrecognised"; release them
             else state = "open" with current = first question whose dialog is pending (or awaited)
-        else state = answered group if answersFromDetails(c.tool.details) != null, else "generic"
+        else state = answered group if answersFromDetails(c.tool.details, c.tool.detailsCut) != null, else "generic"
+                     (generic and unrecognised calls release their dialogs; so does a call whose Submit stopped here)
     return { byCallId: state per call, owned: set of owned request ids }
 ```
 
@@ -229,6 +233,9 @@ stop(reason):
 - A pending owned dialog that resolves without this window answering it, while this window is not
   submitting, means another window answered: the form shows "Being answered in another window" and locks.
 - Dialogs carry no deadline from rpiv; a dialog that has one is never owned (recognition fails closed).
+- A pending dialog with `timeoutMs`, a call row without a usable timestamp, and a dialog that matches two
+  questions or steps are never owned. The view lists its owned pending dialogs as an ordered array `pending`
+  of `{questionIndex, step, entry}`.
 
 ### The answered group
 
@@ -334,12 +341,12 @@ stop(reason):
 
 ## TODO(verify)
 
-- Pi's `tool_execution_end` carries `result.details` for an extension tool in RPC mode as the `edit` path
-  suggests (live check, task 007).
-- The running `tool_call` with arguments always reaches the client before the first dialog of the call
-  (expected: Pi emits `tool_execution_start` before running the tool).
-- Pi runs two `ask_user_question` calls of one message in parallel, so their dialogs can interleave (the
-  binding treats it as unrecognised either way).
+- ~~Pi's `tool_execution_end` carries `result.details` for an extension tool in RPC mode.~~ **Yes** (live,
+  2026-12-08): the completed frame carries rpiv's `QuestionnaireResult`; a hydrated row after a restart the same.
+- ~~The running `tool_call` with arguments reaches the client before the first dialog.~~ **Yes** in every run (row
+  stamped 2 ms earlier). `START_SKEW_MS` stays as a tolerance; it was not exercised against the real Pi.
+- ~~Pi runs two `ask_user_question` calls of one message in parallel.~~ **Yes**: both dialogs are raised together
+  and answerable in any order; both calls render as ordinary cards until one ends, then the survivor becomes a form.
 
 ## Appendix — approved mockups (2026-12-08)
 

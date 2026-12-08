@@ -46,6 +46,10 @@ import {
 } from "../agent-ui/ask-list.js";
 import { mergeTimedLists, placeTimedItems, type TimedItem } from "../agent-ui/ask-placement.js";
 import { useAgentUiPending, useAgentUiResolved } from "../agent-ui/agent-ui-store.js";
+import { bindQuestionnaires, type QuestionnaireView } from "../questionnaire/binding.js";
+import { useStoppedCalls } from "../questionnaire/draft-store.js";
+import { AnsweredGroup } from "../questionnaire/AnsweredGroup.js";
+import { QuestionnaireCard } from "../questionnaire/QuestionnaireCard.js";
 import { shouldShowProviderOnboardingNudge } from "./onboarding-nudge.js";
 import { AssistantRow } from "./rows/AssistantRow.js";
 import { ReasoningRow } from "./rows/ReasoningRow.js";
@@ -115,6 +119,15 @@ function foldInputs(composed: readonly ComposedItem[]): (FoldInput & { id: strin
 
 const NO_FOLDS: ReadonlyMap<string, boolean> = new Map();
 
+/** What a tool row needs to render as a questionnaire form (`features/questionnaire/`): the view of each
+ * recognised `ask_user_question` call, and the focus rule the first owned dialog follows. */
+interface QuestionnaireWiring {
+  agentId: string | null;
+  views: ReadonlyMap<string, QuestionnaireView>;
+  autoFocusRequestId: string | null;
+  sessionTitle: string;
+}
+
 function renderRow(
   row: TimelineRow,
   isLast: boolean,
@@ -123,6 +136,7 @@ function renderRow(
   workspaceCwd: string | undefined,
   fork: ForkRowWiring,
   folds: ReadonlyMap<string, boolean>,
+  questionnaire: QuestionnaireWiring,
 ) {
   switch (row.kind) {
     case "user": {
@@ -150,7 +164,33 @@ function renderRow(
           connector={!isLast}
         />
       );
-    case "tool":
+    case "tool": {
+      const form = questionnaire.views.get(row.callId);
+      if (form?.kind === "open" && questionnaire.agentId !== null) {
+        return (
+          <QuestionnaireCard
+            agentId={questionnaire.agentId}
+            row={row}
+            view={form}
+            connector={!isLast}
+            autoFocus={
+              form.pending[0] !== undefined &&
+              form.pending[0].entry.requestId === questionnaire.autoFocusRequestId
+            }
+            sessionTitle={questionnaire.sessionTitle}
+          />
+        );
+      }
+      if (form?.kind === "answered" || form?.kind === "declined") {
+        return (
+          <AnsweredGroup
+            row={row}
+            view={form}
+            defaultExpanded={folds.get(row.id) ?? false}
+            connector={!isLast}
+          />
+        );
+      }
       return (
         <ToolCard
           row={row}
@@ -161,6 +201,7 @@ function renderRow(
           connector={!isLast}
         />
       );
+    }
     case "error":
       return <ErrorRow row={row} connector={!isLast} />;
     case "system":
@@ -198,6 +239,7 @@ function renderComposedItem(
   sessionTitle: string,
   fork: ForkRowWiring,
   folds: ReadonlyMap<string, boolean>,
+  questionnaire: QuestionnaireWiring,
 ) {
   if (item.kind === "ask")
     return (
@@ -212,7 +254,16 @@ function renderComposedItem(
   if (item.kind === "ask-more")
     return <AskMoreRow count={item.count} connector={!isLast} onExpand={onExpandMoreAsks} />;
   if (item.kind === "notice") return <NoticeRow notice={item.notice} connector={!isLast} />;
-  return renderRow(item.row, isLast, assetBase, owningPaneId, workspaceCwd, fork, folds);
+  return renderRow(
+    item.row,
+    isLast,
+    assetBase,
+    owningPaneId,
+    workspaceCwd,
+    fork,
+    folds,
+    questionnaire,
+  );
 }
 
 function renderEmpty(view: EmptyTimelineView, openSettings: () => void) {
@@ -274,8 +325,23 @@ export function Timeline({ session, owningPaneId, workspaceCwd }: TimelineProps)
   const autoFocusRequestId =
     isActiveSession && isFocusedPane ? (pendingAsks[0]?.requestId ?? null) : null;
   const notices = useNotices(session.agentId);
+  // Questionnaire forms (`features/questionnaire/`): a recognised running `ask_user_question` renders
+  // as one form, and the dialogs it owns leave the ask layout. A call whose Submit stopped in this
+  // window is released: its form shows the reason and what is left of its dialogs are ordinary cards.
+  const stoppedCalls = useStoppedCalls(session.agentId);
+  const questionnaires = useMemo(
+    () => bindQuestionnaires(rows, pendingAsks, resolvedAsks, stoppedCalls, running),
+    [rows, pendingAsks, resolvedAsks, stoppedCalls, running],
+  );
   const composed: ComposedItem[] = useMemo(() => {
-    const askLayout = layoutAskEntries(mergeAskEntries(pendingAsks, resolvedAsks), expandedAsks);
+    const { owned } = questionnaires;
+    const askLayout = layoutAskEntries(
+      mergeAskEntries(
+        owned.size === 0 ? pendingAsks : pendingAsks.filter((e) => !owned.has(e.requestId)),
+        owned.size === 0 ? resolvedAsks : resolvedAsks.filter((e) => !owned.has(e.requestId)),
+      ),
+      expandedAsks,
+    );
     const asks = askLayout.map((layoutItem): TimedItem<ComposedItem> => {
       if (layoutItem.kind === "more")
         return { kind: "glued", value: { kind: "ask-more", count: layoutItem.count } };
@@ -296,7 +362,7 @@ export function Timeline({ session, owningPaneId, workspaceCwd }: TimelineProps)
       kind: "row",
       row,
     }));
-  }, [rows, pendingAsks, resolvedAsks, expandedAsks, notices]);
+  }, [rows, pendingAsks, resolvedAsks, questionnaires, expandedAsks, notices]);
 
   // Onboarding nudge (sprint-065/task-006): the empty-timeline slot doubles as the "you have no
   // model provider configured" affordance. Mirrors `ConnectionBar`'s own capability check — see
@@ -414,6 +480,12 @@ export function Timeline({ session, owningPaneId, workspaceCwd }: TimelineProps)
                     session.title,
                     fork,
                     folds,
+                    {
+                      agentId: session.agentId,
+                      views: questionnaires.byCallId,
+                      autoFocusRequestId,
+                      sessionTitle: session.title,
+                    },
                   )}
                 </div>
               );

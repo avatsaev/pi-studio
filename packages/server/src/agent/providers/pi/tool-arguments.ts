@@ -3,7 +3,7 @@ import type { ArgumentsCut, ImageAttachment } from "@av-pi-studio/protocol";
 /**
  * Bounds what a tool call carries over the wire (features/extension-tool-calls.md § `ToolCallDetail`,
  * § Behavior & algorithms): its arguments, trimmed INSIDE the value so they stay valid JSON the client
- * can lay out field by field, and its result's images, capped by count and size. Pure; the Pi event
+ * can lay out field by field (arguments and result details alike), and its result's images, capped by count and size. Pure; the Pi event
  * mapper applies both.
  */
 
@@ -146,13 +146,13 @@ function shrink(root: Json, found: Found, size: number, log: CutLog): number {
 }
 
 /**
- * Bounds a tool call's arguments for the wire: strings over {@link STRING_CAP} are cut at a whole
+ * Bounds a JSON value a tool call carries (its arguments, its result details) for the wire: strings over {@link STRING_CAP} are cut at a whole
  * character; if the value is still over {@link TOTAL_CAP} the longest array loses items from its end
  * (first in document order on a tie) until it fits, then, as a last resort, object fields past the
  * budget are dropped. The result is always a valid JSON value; every trim is reported once per path
  * as a JSON Pointer with what was left out. A value under both caps is returned as is.
  */
-export function trimArguments(value: unknown): { value: unknown; cuts?: ArgumentsCut[] } {
+export function trimJson(value: unknown): { value: unknown; cuts?: ArgumentsCut[] } {
   const json = JSON.stringify(value);
   // Total bytes at most the string cap: no leaf is over it and the whole is under the total cap.
   if (json === undefined || Buffer.byteLength(json) <= STRING_CAP) return { value };

@@ -1,7 +1,7 @@
 # Task 002 — Mock provider: `#ask` recipes mirroring rpiv's dialog walk
 
 - **Sprint:** sprints/sprint-172-questionnaire-form
-- **Status:** backlog
+- **Status:** done
 - **Type:** test
 - **Area:** packages/server (mock provider)
 - **Priority:** P1

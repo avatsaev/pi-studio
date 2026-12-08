@@ -1,7 +1,7 @@
 # Task 003 — Workbench: dialog titles on ask cards
 
 - **Sprint:** sprints/sprint-172-questionnaire-form
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/workbench (agent UI)
 - **Priority:** P1

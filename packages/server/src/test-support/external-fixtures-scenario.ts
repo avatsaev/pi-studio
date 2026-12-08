@@ -54,14 +54,20 @@ export function variantKey(frame: WireFrame): string | undefined {
     case "status":
       return "status.server_info";
     case "agent_stream": {
-      const event = m.event as { kind: string; partial?: boolean; tool?: { kind?: string } };
+      const event = m.event as {
+        kind: string;
+        partial?: boolean;
+        tool?: { kind?: string; details?: unknown };
+      };
       const variant =
         event.kind !== "tool_call"
           ? ""
           : event.partial
             ? ".partial"
             : event.tool?.kind === "tool"
-              ? ".tool"
+              ? event.tool.details !== undefined
+                ? ".tool.details"
+                : ".tool"
               : "";
       return `agent_stream.${event.kind}${variant}`;
     }

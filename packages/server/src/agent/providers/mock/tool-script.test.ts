@@ -74,6 +74,8 @@ describe("toolScriptEvents: ext", () => {
       arguments: { city: "Paris", days: 3, options: { hours: [6, 12, 18] } },
     });
     expect(end).toMatchObject({ kind: "tool", name: "probe_lookup", output: "forecast for Paris" });
+    expect(end).toMatchObject({ details: { city: "Paris" } });
+    expect(start).not.toHaveProperty("details");
     expect(end).not.toHaveProperty("arguments");
   });
 

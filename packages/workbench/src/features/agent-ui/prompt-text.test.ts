@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { confirmPromptParts, promptLines } from "./prompt-text.js";
+import { cardLabel, confirmPromptParts, promptLines } from "./prompt-text.js";
 
 describe("promptLines", () => {
   it("a plain single-line title is a single line", () => {
@@ -56,5 +56,19 @@ describe("confirmPromptParts", () => {
   it("an empty-string message is still a present message (distinct from omitted)", () => {
     const parts = confirmPromptParts("Proceed?", "");
     expect(parts.message).toEqual([""]);
+  });
+});
+
+describe("cardLabel", () => {
+  it("multi-line title → first line", () => {
+    expect(cardLabel("Which color?\n\nType your answer:", "input")).toBe("Which color?");
+  });
+  it("leading blank lines are skipped", () => {
+    expect(cardLabel("\n  \nPick one\nmore", "select")).toBe("Pick one");
+  });
+  it("blank or absent title → method", () => {
+    expect(cardLabel("", "select")).toBe("select");
+    expect(cardLabel(" \n ", "input")).toBe("input");
+    expect(cardLabel(undefined, "editor")).toBe("editor");
   });
 });
