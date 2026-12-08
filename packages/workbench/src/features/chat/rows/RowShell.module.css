@@ -63,6 +63,14 @@
  * Lives in this file (not `rows.module.css`, which is UserRow-specific) because CSS Modules hash
  * class names per file: the `.shellRow:hover`/`:focus-within` selector below must resolve
  * against THIS file's own `.shellRow`, the one class RowShell.tsx actually applies to the DOM. */
+.copyAction {
+  display: inline-flex;
+  align-items: center;
+  margin-left: auto;
+  opacity: 0;
+  transition: opacity 0.12s ease-out;
+}
+
 .forkButton {
   position: relative;
   opacity: 0;
@@ -70,7 +78,10 @@
 }
 
 .shellRow:hover .forkButton,
-.shellRow:focus-within .forkButton {
+.shellRow:focus-within .forkButton,
+.shellRow:hover .copyAction,
+.shellRow:focus-within .copyAction,
+.copyActionPersistent {
   opacity: 1;
 }
 
@@ -81,6 +92,10 @@
  * box stays 20×20; the `::after` pseudo-element pads the actual hit area to 44×44 (WCAG 2.5.5)
  * without affecting layout, overlapping the meta line's own dead space either side. */
 @media (max-width: 575px), (hover: none) {
+  .copyAction {
+    opacity: 0.55;
+  }
+
   .forkButton {
     opacity: 0.55;
   }
@@ -100,6 +115,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .copyAction,
   .forkButton {
     transition: none;
   }

@@ -26,6 +26,13 @@ describe("SETTINGS_CATEGORIES", () => {
     expect(appearance.available(buildSettingsCategoryCapabilities(undefined, NO_HOST))).toBe(true);
   });
 
+  it("Models is always available, with no server capabilities and no host members", () => {
+    const models = SETTINGS_CATEGORIES.find((c) => c.id === "models")!;
+    expect(models.label).toBe("Models");
+    expect(models.available(buildSettingsCategoryCapabilities(undefined, NO_HOST))).toBe(true);
+    expect(models.available(buildSettingsCategoryCapabilities({}, NO_HOST))).toBe(true);
+  });
+
   it("at least one category is available with no server capabilities — the settings gear must be reachable", () => {
     const caps = buildSettingsCategoryCapabilities(undefined, NO_HOST);
     expect(SETTINGS_CATEGORIES.some((c) => c.available(caps))).toBe(true);

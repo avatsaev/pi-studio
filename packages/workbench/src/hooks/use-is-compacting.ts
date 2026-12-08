@@ -10,6 +10,14 @@ import { useCompactionStore } from "../stores/compaction-store.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { isCompactionPending } from "../timeline/compaction.js";
 
+/** The same answer read once, outside React (a global shortcut). */
+export function isSessionCompacting(sessionId: string): boolean {
+  return (
+    isCompactionPending(useSessionStore.getState().sessions[sessionId]?.timeline.rows ?? []) ||
+    useCompactionStore.getState().pendingBySession[sessionId] === true
+  );
+}
+
 export function useIsCompacting(sessionId: string | null): boolean {
   const timelinePending = useSessionStore((s) =>
     sessionId ? isCompactionPending(s.sessions[sessionId]?.timeline.rows ?? []) : false,

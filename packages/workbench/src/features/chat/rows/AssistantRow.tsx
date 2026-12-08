@@ -16,6 +16,7 @@ import { Bot } from "lucide-react";
 import { Icon } from "@av-pi-studio/ui-library";
 import { formatMetaTime } from "../../../timeline/format-meta-time.js";
 import type { AssistantRow as AssistantRowModel } from "../../../timeline/row-model.js";
+import { CopyButton } from "../../../timeline/CopyButton.js";
 import { Markdown, StreamingMarkdown } from "../../../timeline/markdown.js";
 import { RowShell } from "./RowShell.js";
 import shellStyles from "./RowShell.module.css";
@@ -48,6 +49,11 @@ export function AssistantRow({
           Assistant
           {time && <span className={shellStyles.metaTime}> · {time}</span>}
         </>
+      }
+      metaTrailing={
+        <span className={shellStyles.copyAction}>
+          <CopyButton text={row.text} label="Copy" ariaLabel="Copy message" />
+        </span>
       }
     >
       <div className={styles.assistantBody}>

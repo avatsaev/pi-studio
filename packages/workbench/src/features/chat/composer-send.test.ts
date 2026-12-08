@@ -4,9 +4,16 @@ import type { AgentStreamEvent } from "@av-pi-studio/protocol";
 import { resetToastStoreForTests, useToastStore } from "@av-pi-studio/ui-library";
 import type { QueryClient } from "@tanstack/react-query";
 import { applyAgentStreamEvent } from "../../hooks/agent-stream-events.js";
+import { useDraftStore } from "../../stores/draft-store.js";
 import { useSessionStore, type SessionEntry } from "../../stores/session-store.js";
 import { EMPTY_WINDOW } from "../../timeline/window.js";
-import { SEND_FAILED_TOAST, sendFailureToast, sendPrompt } from "./composer-send.js";
+import {
+  SEND_FAILED_TOAST,
+  draftAfterFailure,
+  failUserMessage,
+  sendFailureToast,
+  sendPrompt,
+} from "./composer-send.js";
 
 interface SentPrompt {
   agentId: string;
@@ -84,7 +91,12 @@ function agentUpdate(status: string): void {
 /** What `Composer.submit` does before the request: the optimistic row, then the send. */
 async function send(client: PiStudioClient, prompt = "hello"): Promise<void> {
   store().addOptimisticUserMessage("s1", "m1", prompt);
-  await sendPrompt(client, { sessionId: "s1", prompt, clientMessageId: "m1" });
+  await sendPrompt(client, {
+    sessionId: "s1",
+    prompt,
+    restoreText: prompt,
+    clientMessageId: "m1",
+  });
 }
 
 function userRow() {
@@ -96,6 +108,7 @@ function userRow() {
 beforeEach(() => {
   vi.useFakeTimers();
   useSessionStore.setState({ sessions: {}, order: [], activeSessionId: null });
+  useDraftStore.setState({ drafts: {}, pendingFeedback: {} });
   resetToastStoreForTests();
 });
 
@@ -245,11 +258,76 @@ describe("sendPrompt — refused", () => {
     expect(toasts()).toEqual(["Couldn't send: the agent is running."]);
   });
 
+  it("puts the prompt back into the empty composer", async () => {
+    store().hydrate(entry());
+    await send(fakeClient(refused("busy: agent a1 is running")).client, "hello");
+    expect(useDraftStore.getState().drafts["s1"]).toBe("hello");
+  });
+
+  it("leaves a draft typed in the meantime alone", async () => {
+    store().hydrate(entry());
+    useDraftStore.getState().setDraft("s1", "newer thought");
+    await send(fakeClient(refused("busy: agent a1 is running")).client, "hello");
+    expect(useDraftStore.getState().drafts["s1"]).toBe("newer thought");
+    expect(userRow()).toMatchObject({ failed: true, text: "hello" });
+  });
+
+  it("restores nothing for an image-only send or an accepted one", async () => {
+    store().hydrate(entry());
+    store().addOptimisticUserMessage("s1", "m1", "Describe this image");
+    await sendPrompt(fakeClient(refused("busy: agent a1 is running")).client, {
+      sessionId: "s1",
+      prompt: "Describe this image",
+      restoreText: "",
+      clientMessageId: "m1",
+    });
+    expect(useDraftStore.getState().drafts["s1"]).toBeUndefined();
+    store().hydrate(entry({ id: "s2", agentId: "a2" }));
+    store().addOptimisticUserMessage("s2", "m2", "ok");
+    await sendPrompt(fakeClient(accepted).client, {
+      sessionId: "s2",
+      prompt: "ok",
+      restoreText: "ok",
+      clientMessageId: "m2",
+    });
+    expect(useDraftStore.getState().drafts["s2"]).toBeUndefined();
+  });
+
+  it("does not restore a prompt the daemon already confirmed", async () => {
+    store().hydrate(entry());
+    store().addOptimisticUserMessage("s1", "m1", "hello");
+    store().applyStreamEvent("s1", { kind: "user_message", text: "hello", messageId: "m1" });
+    failUserMessage("s1", "m1", "hello");
+    expect(useDraftStore.getState().drafts["s1"]).toBeUndefined();
+  });
+
   it("does nothing for a session that is gone", async () => {
     const { client, sent } = fakeClient(accepted);
     await sendPrompt(client, { sessionId: "gone", prompt: "x", clientMessageId: "m1" });
     expect(sent).toEqual([]);
     expect(toasts()).toEqual([]);
+  });
+});
+
+describe("failUserMessage (a refused steer)", () => {
+  it("fails the pending row and restores its text into an empty composer", () => {
+    store().hydrate(entry({ status: "running" }));
+    store().addOptimisticUserMessage("s1", "m1", "nudge", undefined, true);
+    failUserMessage("s1", "m1", "nudge");
+    expect(userRow()).toMatchObject({ failed: true });
+    expect(useDraftStore.getState().drafts["s1"]).toBe("nudge");
+  });
+});
+
+describe("draftAfterFailure", () => {
+  it("restores into an empty or blank draft only", () => {
+    expect(draftAfterFailure("", "hi")).toBe("hi");
+    expect(draftAfterFailure("  \n", "hi")).toBe("hi");
+    expect(draftAfterFailure("typed", "hi")).toBeNull();
+  });
+
+  it("never restores blank text", () => {
+    expect(draftAfterFailure("", "  ")).toBeNull();
   });
 });
 

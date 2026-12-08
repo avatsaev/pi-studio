@@ -9,6 +9,7 @@
 
 import { useResolvedTheme } from "@av-pi-studio/ui-library";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { CodeFrame } from "./CopyButton.js";
 import styles from "./markdown.module.css";
 import {
   prepareSvgImage,
@@ -25,6 +26,7 @@ export interface SvgBlockProps {
   renderSource: (code: string) => ReactNode;
 }
 
+const SVG_LABEL = "svg";
 const TOO_LARGE_MESSAGE = "SVG too large to preview";
 const NOT_SVG_MESSAGE = "Not an SVG image";
 const RENDER_FAILED_MESSAGE = "Could not render SVG";
@@ -50,8 +52,11 @@ interface SvgFigureProps extends SvgBlockProps {
 function SvgFigure({ image, code, renderSource, onError }: SvgFigureProps) {
   const [showSource, setShowSource] = useState(false);
   return (
-    <figure className={styles.svg}>
-      <div className={styles.svgBar}>
+    <CodeFrame
+      language={SVG_LABEL}
+      text={code}
+      className={styles.codeFrame}
+      actions={
         <button
           type="button"
           className={styles.svgToggle}
@@ -60,21 +65,34 @@ function SvgFigure({ image, code, renderSource, onError }: SvgFigureProps) {
         >
           Source
         </button>
-      </div>
+      }
+    >
       {showSource ? (
         renderSource(code)
       ) : (
-        <img
-          className={styles.svgImage}
-          src={image.src}
-          alt={image.alt}
-          width={image.width}
-          height={image.height}
-          decoding="sync"
-          onError={onError}
-        />
+        <figure className={styles.svg}>
+          <img
+            className={styles.svgImage}
+            src={image.src}
+            alt={image.alt}
+            width={image.width}
+            height={image.height}
+            decoding="sync"
+            onError={onError}
+          />
+        </figure>
       )}
-    </figure>
+    </CodeFrame>
+  );
+}
+
+/** A block with no image to show: the reason, then the source. */
+function SvgFailure({ message, code, renderSource }: SvgBlockProps & { message: string }) {
+  return (
+    <CodeFrame language={SVG_LABEL} text={code} className={styles.codeFrame}>
+      <p className={styles.svgMessage}>{message}</p>
+      {renderSource(code)}
+    </CodeFrame>
   );
 }
 
@@ -87,22 +105,16 @@ export function SvgBlock({ code, renderSource }: SvgBlockProps) {
 
   if (!prepared.ok) {
     return (
-      <div className={styles.svgError}>
-        <p className={styles.svgMessage}>
-          {prepared.error === "too_large" ? TOO_LARGE_MESSAGE : NOT_SVG_MESSAGE}
-        </p>
-        {renderSource(code)}
-      </div>
+      <SvgFailure
+        message={prepared.error === "too_large" ? TOO_LARGE_MESSAGE : NOT_SVG_MESSAGE}
+        code={code}
+        renderSource={renderSource}
+      />
     );
   }
 
   if (failedSrc === prepared.src) {
-    return (
-      <div className={styles.svgError}>
-        <p className={styles.svgMessage}>{RENDER_FAILED_MESSAGE}</p>
-        {renderSource(code)}
-      </div>
-    );
+    return <SvgFailure message={RENDER_FAILED_MESSAGE} code={code} renderSource={renderSource} />;
   }
 
   return (
@@ -173,6 +185,12 @@ function useLastLoaded(prepared: PreparedSvg): SvgImage | undefined {
 export function StreamingSvgBlock({ code, renderSource }: SvgBlockProps) {
   const frame = usePartialSvg(code);
   const image = useLastLoaded(usePreparedSvg(frame?.svg ?? ""));
-  if (!image) return renderSource(code);
+  if (!image) {
+    return (
+      <CodeFrame language={SVG_LABEL} text={code} className={styles.codeFrame}>
+        {renderSource(code)}
+      </CodeFrame>
+    );
+  }
   return <SvgFigure image={image} code={code} renderSource={renderSource} />;
 }

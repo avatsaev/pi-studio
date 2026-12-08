@@ -1,17 +1,40 @@
 /**
  * Global keymap: Ctrl/Cmd+T new terminal, Ctrl/Cmd+W close active tab, Esc close overlays
  * (POC `document.addEventListener("keydown", …)`, POC_TO_APP_PLAN_UI.md §4.8), and Ctrl/Cmd + = / − / 0
- * zoom when the host has `zoom` (a browser keeps its own zoom keys).
+ * zoom when the host has `zoom` (a browser keeps its own zoom keys), and Alt+] / Alt+[ cycling the
+ * active chat's model through the favourites.
  */
 
 import { useEffect } from "react";
-import { useTabStore, openNewTerminal, closeTab } from "../stores/tab-store.js";
+import { useQueryClient } from "@tanstack/react-query";
+import { cycleFavouriteModel } from "../features/chat/switch-model.js";
+import { useConnectionStore } from "../lib/connection/connection-store.js";
+import { useTabStore, openNewTerminal, closeTab, type ChatTabData } from "../stores/tab-store.js";
 import { useUiStore } from "../stores/ui-store.js";
 import { useZoomStore, zoomShortcut } from "../stores/zoom-store.js";
 import { getHost } from "../host/install.js";
 import { useToastStore } from "@av-pi-studio/ui-library";
 
+/**
+ * Alt+] (`1`, next favourite) / Alt+[ (`-1`, previous). Matched on `event.code`, not the
+ * character, so macOS Option (which types `'`/`"`) and non-US layouts work; `altKey` alone.
+ */
+function cycleDirection(ev: KeyboardEvent): 1 | -1 | null {
+  if (!ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return null;
+  if (ev.code === "BracketRight") return 1;
+  if (ev.code === "BracketLeft") return -1;
+  return null;
+}
+
+/** The chat session of the focused pane's active tab; `null` for any other kind of tab. */
+function activeChatSessionId(): string | null {
+  const { activeTabId, tabs } = useTabStore.getState();
+  const tab = tabs.find((t) => t.id === activeTabId);
+  return tab?.kind === "chat" ? (tab.data as ChatTabData).sessionId : null;
+}
+
 export function useShortcuts(): void {
+  const queryClient = useQueryClient();
   useEffect(() => {
     function onKeyDown(ev: KeyboardEvent) {
       const ui = useUiStore.getState();
@@ -29,6 +52,25 @@ export function useShortcuts(): void {
         // handler, which prevents this listener from observing the event at all.
         if (!document.querySelector('[role="dialog"], [role="alertdialog"]')) {
           useToastStore.getState().dismissTop();
+        }
+        return;
+      }
+
+      const direction = cycleDirection(ev);
+      if (direction !== null) {
+        // A focused terminal keeps its own Alt+] / Alt+[ (xterm sends them to the shell).
+        if ((ev.target as Element | null)?.closest?.(".xterm")) return;
+        const sessionId = activeChatSessionId();
+        if (sessionId === null) return;
+        // Also when nothing is cycled: the key never types a character into the composer.
+        ev.preventDefault();
+        if (!ev.repeat) {
+          void cycleFavouriteModel(
+            queryClient,
+            useConnectionStore.getState().client,
+            sessionId,
+            direction,
+          );
         }
         return;
       }
@@ -70,5 +112,5 @@ export function useShortcuts(): void {
       document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("keydown", onZoomKey, true);
     };
-  }, []);
+  }, [queryClient]);
 }

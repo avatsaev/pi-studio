@@ -1,0 +1,15 @@
+.block {
+  margin: 0.5em 0;
+}
+.bar {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--pi-spacing-4);
+  margin-bottom: var(--pi-spacing-4);
+}
+.scroll {
+  overflow-x: auto;
+}
+.scroll > table {
+  margin: 0;
+}

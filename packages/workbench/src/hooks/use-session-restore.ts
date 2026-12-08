@@ -22,6 +22,7 @@ import { daemonHomeDir, useConnectionStore } from "../lib/connection/connection-
 import { withoutScienceAgents } from "../features/onboarding/science-agents.js";
 import { applyPendingAgentDeepLink } from "../features/sessions/apply-agent-deep-link.js";
 import { useDeepLinkStore } from "../stores/deep-link-store.js";
+import { pruneDraftsToLiveSessions } from "../stores/draft-store.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { useTabStore, tabIds } from "../stores/tab-store.js";
 import { useUiStore } from "../stores/ui-store.js";
@@ -159,6 +160,7 @@ export async function runSessionRestore(client: PiStudioClient): Promise<void> {
 
 async function restoreAgents(client: PiStudioClient): Promise<void> {
   let agents: RestoredAgent[] = [];
+  let listed = false;
   try {
     const result = await client.connection.request<{ agents?: RestoredAgent[] }>(
       "list_agents_request",
@@ -166,6 +168,7 @@ async function restoreAgents(client: PiStudioClient): Promise<void> {
     );
     // The science step's temporary agent is never a session (S7), whichever window left it.
     agents = withoutScienceAgents(result.agents ?? []);
+    listed = true;
   } catch {
     agents = [];
   }
@@ -194,6 +197,9 @@ async function restoreAgents(client: PiStudioClient): Promise<void> {
       thinkingLevel: agent.thinkingLevel,
     });
   }
+  // Drafts of sessions the daemon no longer has are dropped, but only against a list that arrived:
+  // after a failed request every session would look gone.
+  if (listed) pruneDraftsToLiveSessions();
 
   const { order, sessions } = useSessionStore.getState();
   const first = order.length > 0 ? sessions[order[0] ?? ""] : undefined;

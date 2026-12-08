@@ -90,6 +90,29 @@
   white-space: nowrap;
 }
 
+/* Favourite toggle at the row's right edge. Outline and muted when off, filled warning-amber when
+   on. Never focused (the row owns keyboard focus), so there is no focus ring to style. */
+.star {
+  margin-left: auto;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--pi-spacing-2);
+  background: none;
+  border: none;
+  border-radius: var(--pi-radius-base);
+  cursor: pointer;
+  color: var(--pi-color-foregroundMuted);
+}
+.star:hover {
+  color: var(--pi-color-foreground);
+}
+.star.starOn,
+.star.starOn:hover {
+  color: var(--pi-color-statusWarning);
+}
+
 .state {
   display: flex;
   align-items: center;

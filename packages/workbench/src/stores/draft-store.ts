@@ -13,9 +13,17 @@
  * are rendered as is owned entirely by `Composer.tsx`, not this store. One-shot by design: § 11's
  * background-pane note "appears the first time the pane is shown, then expires" — `consumeFeedback`
  * pops the entry so a second mount/visibility-flip of the same composer sees nothing.
+ *
+ * Drafts persist in `host.storage` (`draft-persistence.ts`): seeded when the host is installed,
+ * which is before any composer renders, written through on a 500 ms debounce, flushed on
+ * `pagehide`, and dropped when the session store removes the session (delete and archive both do).
+ * `pruneDraftsToLiveSessions` runs once session restore knows which sessions still exist.
  */
 
 import { create } from "zustand";
+import { getHost, onHostInstalled } from "../host/install.js";
+import { createDraftPersistence, sessionDraftKey } from "./draft-persistence.js";
+import { useSessionStore } from "./session-store.js";
 
 export interface DraftFeedback {
   /** "filled" when the prior draft was empty, "replaced" otherwise — § 11's two copy variants
@@ -45,12 +53,24 @@ interface DraftStoreState {
   consumeFeedback(sessionId: string): DraftFeedback | undefined;
 }
 
+const persistence = createDraftPersistence({
+  storage: () => getHost().storage,
+  now: () => Date.now(),
+  readDraft: (sessionId) => useDraftStore.getState().drafts[sessionId] ?? "",
+  // Only a session still in the session store has an agent bound; the draft key follows it.
+  keyOf: (sessionId) =>
+    sessionDraftKey(sessionId, useSessionStore.getState().sessions[sessionId]?.agentId),
+  onBadShape: () =>
+    console.warn("[workbench] Ignoring unreadable composer drafts in storage; starting empty."),
+});
+
 export const useDraftStore = create<DraftStoreState>()((set, get) => ({
   drafts: {},
   pendingFeedback: {},
 
   setDraft(sessionId, text) {
     set((s) => ({ drafts: { ...s.drafts, [sessionId]: text } }));
+    persistence.touch(sessionId);
   },
 
   replaceDraft(sessionId, text, visible) {
@@ -60,6 +80,7 @@ export const useDraftStore = create<DraftStoreState>()((set, get) => ({
       drafts: { ...s.drafts, [sessionId]: text },
       pendingFeedback: { ...s.pendingFeedback, [sessionId]: feedback },
     }));
+    persistence.touch(sessionId);
   },
 
   consumeFeedback(sessionId) {
@@ -73,3 +94,44 @@ export const useDraftStore = create<DraftStoreState>()((set, get) => ({
     return feedback;
   },
 }));
+
+/**
+ * Seeds the store from the installed host's storage. `WorkbenchProvider` installs the host during
+ * its first render, before any composer exists, so no composer ever mounts with a stale empty
+ * draft. A draft already in memory wins over a stored one.
+ */
+onHostInstalled(() => {
+  const stored = persistence.load();
+  useDraftStore.setState((s) => ({ drafts: { ...stored, ...s.drafts } }));
+});
+
+// A removed session (deleted or archived: every path ends in `session-store`'s `remove`) leaves no
+// draft behind, in storage or in memory. Only `order` shrinking can mean a removal, so the many
+// other session-store updates (stream events) cost one comparison.
+useSessionStore.subscribe((state, prev) => {
+  if (state.order === prev.order || state.order.length >= prev.order.length) return;
+  const gone = prev.order.filter((id) => !state.sessions[id]);
+  if (gone.length === 0) return;
+  for (const id of gone) persistence.forget(id, sessionDraftKey(id, prev.sessions[id]?.agentId));
+  useDraftStore.setState((s) => {
+    const drafts = { ...s.drafts };
+    for (const id of gone) delete drafts[id];
+    return { drafts };
+  });
+});
+
+/**
+ * Drops stored drafts of sessions the daemon no longer lists. Called by session restore once it has
+ * hydrated the daemon's agent list (never when that request failed: an empty list would wipe every
+ * draft).
+ */
+export function pruneDraftsToLiveSessions(): void {
+  const { sessions } = useSessionStore.getState();
+  const live = new Set(Object.values(sessions).map((s) => sessionDraftKey(s.id, s.agentId)));
+  persistence.pruneToLive(live);
+}
+
+if (typeof window !== "undefined") {
+  // A reload inside the write debounce would otherwise drop the last keystrokes.
+  window.addEventListener("pagehide", () => persistence.flush());
+}

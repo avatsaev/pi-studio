@@ -68,11 +68,12 @@ import {
 } from "react";
 import { clsx } from "clsx";
 import { ArrowUp, Brain, ChevronDown, Cpu, Navigation, Plus, Slash, Square } from "lucide-react";
-import { Button, Spinner, TextArea, filterOptions } from "@av-pi-studio/ui-library";
+import { Button, TextArea, filterOptions } from "@av-pi-studio/ui-library";
 import { useConnectionStore } from "../../lib/connection/connection-store.js";
 import { randomId } from "../../lib/random-id.js";
 import { useDraftStore } from "../../stores/draft-store.js";
 import { ensureMaterialized } from "../../stores/materialize.js";
+import { useModelSwitchNoticeStore } from "../../stores/model-switch-notice-store.js";
 import { useSessionStore } from "../../stores/session-store.js";
 import { useIsTabVisible, tabIds } from "../../stores/tab-store.js";
 import { useAgentCommands } from "../../hooks/use-agent-commands.js";
@@ -80,7 +81,6 @@ import { useProviderModels } from "../../hooks/use-provider-models.js";
 import { useThinkingLevels } from "../../hooks/use-thinking-levels.js";
 import { useIsCompacting } from "../../hooks/use-is-compacting.js";
 import { useCompactionStore } from "../../stores/compaction-store.js";
-import { compactionLabel, pendingCompaction } from "../../timeline/compaction.js";
 import { composerDropProps, hasPathRef, readPathRef } from "../workspace/external-drag.js";
 import { useHomeDir } from "../../hooks/use-home-dir.js";
 import { useLayoutStore } from "../../stores/layout-store.js";
@@ -88,9 +88,18 @@ import { Attachments, readImageFile, type PendingImage } from "./Attachments.js"
 import { isComposerBusy } from "./composer-busy.js";
 import { canCompact, canSubmitDraft, shouldRestoreCompactDraft } from "./composer-gate.js";
 import { decideComposerDrop, refRoot, type InsertionPlan } from "./composer-path-drop.js";
-import { sendPrompt } from "./composer-send.js";
+import { failUserMessage, sendPrompt } from "./composer-send.js";
 import { CommandMenu } from "./CommandMenu.js";
 import { ModelMenu } from "./ModelMenu.js";
+import {
+  escapeHistory,
+  historyEntries,
+  stepHistory,
+  type HistoryBrowse,
+} from "./prompt-history.js";
+import { StatusLine } from "./StatusLine.js";
+import { switchModel } from "./switch-model.js";
+import { escStop } from "./status-line.js";
 import { ThinkingMenu } from "./ThinkingMenu.js";
 import { levelsForModel } from "./thinking-level-source.js";
 import {
@@ -135,8 +144,6 @@ export function Composer({ sessionId, workspaceCwd, owningPaneId }: ComposerProp
   const client = useConnectionStore((s) => s.client);
   const session = useSessionStore((s) => s.sessions[sessionId]);
   const addOptimisticUserMessage = useSessionStore((s) => s.addOptimisticUserMessage);
-  const markUserMessageFailed = useSessionStore((s) => s.markUserMessageFailed);
-  const setModel = useSessionStore((s) => s.setModel);
   const setThinkingLevel = useSessionStore((s) => s.setThinkingLevel);
   const serverInfo = useConnectionStore((s) => s.serverInfo);
   const [thinkingOpen, setThinkingOpen] = useState(false);
@@ -206,6 +213,27 @@ export function Composer({ sessionId, workspaceCwd, owningPaneId }: ComposerProp
   const everFocusedRef = useRef(false);
   const homeDir = useHomeDir();
 
+  /** The transient note under the card, gone after 4 s or when the next one replaces it. */
+  function showNote(message: string): void {
+    setNote(message);
+    if (noteTimeoutRef.current !== null) window.clearTimeout(noteTimeoutRef.current);
+    noteTimeoutRef.current = window.setTimeout(() => setNote(null), 4000);
+  }
+
+  // A model switch made by the Alt+] / Alt+[ shortcut: `Model: <label>`, or why it was refused.
+  const modelNotice = useModelSwitchNoticeStore((s) => s.notices[sessionId]);
+  useEffect(() => {
+    if (modelNotice === undefined) return;
+    const notice = useModelSwitchNoticeStore.getState().consume(sessionId);
+    if (!notice) return;
+    if (notice.kind === "note") {
+      setPickError(null);
+      showNote(notice.text);
+    } else {
+      setPickError(notice.text);
+    }
+  }, [modelNotice, sessionId]);
+
   // Consumes this session's queued feedback the instant it is both PENDING and VISIBLE — either
   // condition can arrive first (an effect while already visible; becoming visible with a feedback
   // already queued from a background replacement), and either transition must re-check. Never
@@ -215,9 +243,7 @@ export function Composer({ sessionId, workspaceCwd, owningPaneId }: ComposerProp
     if (!visible || pendingFeedback === undefined) return;
     const feedback = useDraftStore.getState().consumeFeedback(sessionId);
     if (!feedback) return;
-    setNote(feedback.copy === "filled" ? "Your message was filled in" : "Your draft was replaced");
-    if (noteTimeoutRef.current !== null) window.clearTimeout(noteTimeoutRef.current);
-    noteTimeoutRef.current = window.setTimeout(() => setNote(null), 4000);
+    showNote(feedback.copy === "filled" ? "Your message was filled in" : "Your draft was replaced");
     // Caret at the end of the new text (§ 11) — never calls `.focus()`, so this never steals focus
     // from a pending-question card (sprint-068/task-008) or a composer the user is typing in.
     const el = textareaRef.current;
@@ -231,6 +257,12 @@ export function Composer({ sessionId, workspaceCwd, owningPaneId }: ComposerProp
       );
     }
   }, [visible, pendingFeedback, sessionId]);
+
+  // Draft text written from outside a keystroke (a restored refused prompt, history recall,
+  // `set_editor_text`) never went through `autoResize`; every change of the text re-fits it.
+  useEffect(() => {
+    if (textareaRef.current) autoResize(textareaRef.current);
+  }, [text]);
 
   useEffect(() => {
     return () => {
@@ -259,7 +291,17 @@ export function Composer({ sessionId, workspaceCwd, owningPaneId }: ComposerProp
   const cancelCompaction = useCompactionStore((s) => s.cancelCompaction);
   const clearCompactError = useCompactionStore((s) => s.clearError);
   const hasAgent = Boolean(session?.agentId);
+  // Prompt-history recall in progress (stashed working text + position); `null` when not browsing.
+  const browseRef = useRef<HistoryBrowse | null>(null);
   const busy = isComposerBusy(running, sending, steering);
+
+  // The first Esc's deadline (epoch ms). Only meaningful while there is something to stop:
+  // leaving running/compacting drops it, so a stale arm never carries into the next turn.
+  const [stopArmedUntil, setStopArmedUntil] = useState<number | undefined>(undefined);
+  const stoppable = running || compacting;
+  useEffect(() => {
+    if (!stoppable) setStopArmedUntil(undefined);
+  }, [stoppable]);
   const canSubmit = canSubmitDraft({
     hasClient: Boolean(client),
     busy,
@@ -283,10 +325,6 @@ export function Composer({ sessionId, workspaceCwd, owningPaneId }: ComposerProp
   const commandNames = [...CLIENT_BUILTIN_COMMANDS, ...commands].map((c) => c.name);
   // The span to highlight in the textarea — only a token Pi will actually recognize as a command.
   const span = knownCommandSpan(text, commandNames);
-  // While compacting, the composer is read-only and shows its own status line: the timeline's
-  // divider may be scrolled out of view, and a field that still accepts typing reads as "ready".
-  const pendingRow = compacting ? pendingCompaction(session?.timeline.rows ?? []) : undefined;
-  const compactingLabel = pendingRow ? compactionLabel(pendingRow) : "Compacting context…";
 
   async function addImageFile(file: File): Promise<void> {
     if (!file.type.startsWith("image/")) return;
@@ -321,6 +359,7 @@ export function Composer({ sessionId, workspaceCwd, owningPaneId }: ComposerProp
   /** The draft's change pipeline — typing and a path drop's `setRangeText` fallback share it, so
    *  both write the draft, autosize, recompute the `/` menu and clear the inline errors. */
   function applyDraftChange(el: HTMLTextAreaElement, next: string): void {
+    browseRef.current = null;
     setDraftText(sessionId, next);
     autoResize(el);
     // `/` at the very start opens the menu and keeps it open while the name is still being typed;
@@ -404,13 +443,11 @@ export function Composer({ sessionId, workspaceCwd, owningPaneId }: ComposerProp
   }
 
   function handleKeyDown(ev: KeyboardEvent<HTMLTextAreaElement>): void {
-    // Read-only while compacting: Escape cancels (the keyboard twin of the Stop button), and
-    // nothing below may run — the Backspace-chip and menu branches would edit the frozen draft.
+    // Read-only while compacting: Escape follows the double-Esc stop rule (the keyboard twin of
+    // the Stop button), and nothing below may run — the Backspace-chip and menu branches would
+    // edit the frozen draft.
     if (compacting) {
-      if (ev.key === "Escape") {
-        ev.preventDefault();
-        void cancelCompaction(sessionId);
-      }
+      if (ev.key === "Escape") handleEscapeStop(ev);
       return;
     }
     // A single Backspace deletes the WHOLE recognized command token, like a chip/mention, instead
@@ -454,10 +491,70 @@ export function Composer({ sessionId, workspaceCwd, owningPaneId }: ComposerProp
       setMenuOpen(false);
       return;
     }
+    if (ev.key === "Escape") {
+      // Leaving a prompt recall comes before the stop rule: Esc puts the working text back.
+      const working = escapeHistory(browseRef.current, text);
+      if (working !== null) {
+        ev.preventDefault();
+        browseRef.current = null;
+        putRecalledText(ev.currentTarget, working);
+        return;
+      }
+      handleEscapeStop(ev);
+      return;
+    }
+    if (
+      (ev.key === "ArrowUp" || ev.key === "ArrowDown") &&
+      !menuOpen &&
+      !ev.shiftKey &&
+      !ev.altKey &&
+      !ev.ctrlKey &&
+      !ev.metaKey &&
+      !ev.nativeEvent.isComposing
+    ) {
+      const el = ev.currentTarget;
+      const step = stepHistory({
+        browse: browseRef.current,
+        text,
+        selStart: el.selectionStart,
+        selEnd: el.selectionEnd,
+        key: ev.key,
+        entries: historyEntries(session?.timeline.rows ?? []),
+      });
+      if (step.kind !== "none") {
+        ev.preventDefault();
+        browseRef.current = step.kind === "show" ? step.browse : null;
+        putRecalledText(el, step.text);
+        return;
+      }
+    }
     if (ev.key === "Enter" && !ev.shiftKey) {
       ev.preventDefault();
       void submit(running ? "steer" : "send");
     }
+  }
+
+  /** One Esc of the double-Esc rule (`escStop`): the first arms the stop for 3 s (the status line
+   *  shows it), a second inside the window runs the Stop button's path. A composer with nothing
+   *  to stop leaves Esc alone. */
+  function handleEscapeStop(ev: KeyboardEvent<HTMLTextAreaElement>): void {
+    // Esc while an IME composition is open cancels the composition, not the turn.
+    if (ev.nativeEvent.isComposing) return;
+    const step = escStop(
+      { armedUntil: stopArmedUntil, stoppable: stoppable && hasAgent },
+      Date.now(),
+    );
+    if (step.action === "none") return;
+    ev.preventDefault();
+    setStopArmedUntil(step.armedUntil);
+    if (step.action === "stop") handleStop();
+  }
+
+  /** Put a recalled (or restored) prompt in the draft, caret at its end once React has committed
+   *  the new value. */
+  function putRecalledText(el: HTMLTextAreaElement, next: string): void {
+    setDraftText(sessionId, next);
+    window.requestAnimationFrame(() => el.setSelectionRange(next.length, next.length));
   }
 
   function applySelectedCommand(name: string): void {
@@ -483,6 +580,7 @@ export function Composer({ sessionId, workspaceCwd, owningPaneId }: ComposerProp
     // Enter reaches here without going through the Send button's `disabled`, so the same gate
     // applies: compacting blocks everything, and a `/compact` draft never becomes a steer.
     if (!canSubmit) return;
+    browseRef.current = null;
 
     // Client built-ins run here and never reach `send`/`steer`: no optimistic user row. The draft
     // clears up front like an ordinary send — the RPC resolves only when the compaction ends, and
@@ -527,7 +625,13 @@ export function Composer({ sessionId, workspaceCwd, owningPaneId }: ComposerProp
     if (mode === "send") {
       setSending(true);
       try {
-        await sendPrompt(client, { sessionId, prompt, clientMessageId, images: rpcImages });
+        await sendPrompt(client, {
+          sessionId,
+          prompt,
+          restoreText: trimmed,
+          clientMessageId,
+          images: rpcImages,
+        });
       } finally {
         setSending(false);
       }
@@ -541,13 +645,13 @@ export function Composer({ sessionId, workspaceCwd, owningPaneId }: ComposerProp
       const result = await client
         .agent(session.agentId!)
         .steer(prompt, { clientMessageId, images: rpcImages });
-      if (isOkFalse(result)) markUserMessageFailed(sessionId, clientMessageId);
+      if (isOkFalse(result)) failUserMessage(sessionId, clientMessageId, trimmed);
     } catch {
       // RPC rejection before any `user_message` broadcast arrived (e.g. dropped connection) —
       // the optimistic row would otherwise stay pending forever with no feedback. If the daemon
       // *did* manage to broadcast `user_message` first (the row is already reconciled), this is
-      // a no-op — `markUserMessageFailed` only touches a still-pending row.
-      markUserMessageFailed(sessionId, clientMessageId);
+      // a no-op — `failUserMessage` only touches a still-pending row.
+      failUserMessage(sessionId, clientMessageId, trimmed);
     } finally {
       setSteering(false);
     }
@@ -561,38 +665,15 @@ export function Composer({ sessionId, workspaceCwd, owningPaneId }: ComposerProp
     else void client?.agent(session.agentId).interrupt();
   }
 
-  /**
-   * `modelProvider` is the model's OWN underlying LLM provider (e.g. `"anthropic"`) — REQUIRED by
-   * `client.agent(id).setModel(provider, modelId)`'s `provider` argument. Never hardcode the
-   * pi-studio provider id ("pi") here; Pi has no model registered under a provider literally
-   * named "pi" (sprint-043's "Model not found: pi/<modelId>" bug).
-   *
-   * Single path regardless of whether the session is already materialized: `ensureMaterialized`
-   * is a no-op once bound (the common case now that `tab-store.ts` `openNewChat` materializes
-   * eagerly) and otherwise awaits whatever in-flight materialize is already running — the
-   * `setModel` optimistic pick two lines up already updated the entry that materialize reads
-   * `config.model`/`config.modelProvider` from, so there is no dropped-pick race even when this
-   * fires while the eager materialize is still in flight.
-   */
+  /** A menu pick: the shared `switchModel` path (also behind Alt+] / Alt+[), its refusal shown
+   *  inline until the next edit/pick. */
   function handleSelectModel(modelId: string, modelProvider?: string): void {
-    const previous = { model: session?.model, provider: session?.modelProvider };
-    setModel(sessionId, modelId, modelProvider); // optimistic display pick either way
     setPickError(null);
-    if (!client || !modelProvider) return;
-    void (async () => {
-      const agentId = await ensureMaterialized(client, sessionId);
-      await client.agent(agentId).setModel(modelProvider, modelId);
-    })().catch((rejection: unknown) => {
-      // Undo the optimistic pick — unless something newer (another pick, an `agent_update`)
-      // already replaced it — so the picker never claims a model the agent isn't on.
-      const current = useSessionStore.getState().sessions[sessionId];
-      if (current?.model === modelId && current.modelProvider === modelProvider) {
-        setModel(sessionId, previous.model, previous.provider);
-      }
-      const message = rejection instanceof Error ? rejection.message : String(rejection);
-      setPickError(`Couldn't switch model: ${message}`);
+    void switchModel(client, sessionId, modelId, modelProvider).then((failure) => {
+      if (failure !== null) setPickError(failure);
     });
   }
+
   /**
    * Sprint-070 thinking-level pick, mirroring `handleSelectModel`'s optimistic-then-materialize
    * shape: the store flips immediately, `ensureMaterialized` is a no-op once bound, the response's
@@ -620,6 +701,7 @@ export function Composer({ sessionId, workspaceCwd, owningPaneId }: ComposerProp
 
   return (
     <div className={styles.composer}>
+      <StatusLine sessionId={sessionId} stopArmedUntil={stopArmedUntil} />
       <div
         className={clsx(
           styles.card,
@@ -652,7 +734,7 @@ export function Composer({ sessionId, workspaceCwd, owningPaneId }: ComposerProp
             readOnly={compacting}
             placeholder={
               compacting
-                ? "Compacting context…  esc cancel"
+                ? "Compacting context…  esc esc stop"
                 : running
                   ? "Steer the running turn…  ⏎ steer · ⇧⏎ newline"
                   : "Ask anything…  ⏎ send · ⇧⏎ newline · / commands"
@@ -783,22 +865,6 @@ export function Composer({ sessionId, workspaceCwd, owningPaneId }: ComposerProp
             </Button>
           </div>
         </div>
-      </div>
-      <div role="status">
-        {compacting && (
-          <div className={styles.compactStatus}>
-            <Spinner size="xs" aria-label="Compacting" />
-            <span className={styles.compactStatusText}>{compactingLabel}</span>
-            <button
-              type="button"
-              className={styles.compactCancel}
-              title="Cancel the compaction (Esc)"
-              onClick={() => void cancelCompaction(sessionId)}
-            >
-              Cancel
-            </button>
-          </div>
-        )}
       </div>
       {note !== null && <div className={styles.note}>{note}</div>}
       {compactError && (

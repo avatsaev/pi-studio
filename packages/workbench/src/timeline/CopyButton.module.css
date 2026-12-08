@@ -1,0 +1,81 @@
+/* CopyButton and the CodeFrame header bar. Tokens only. */
+
+.button {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--pi-spacing-4);
+  padding: var(--pi-spacing-2) var(--pi-spacing-8);
+  border: none;
+  background: none;
+  cursor: pointer;
+  color: var(--pi-color-foregroundMuted);
+  font: inherit;
+  font-size: var(--pi-font-size-xs);
+  white-space: nowrap;
+}
+
+.bordered {
+  border: var(--pi-border-width-1) solid var(--pi-color-surface3);
+  border-radius: var(--pi-radius-base);
+}
+
+.ghost {
+  padding: 0;
+}
+
+.button:hover {
+  color: var(--pi-color-foreground);
+}
+
+.button.copied {
+  color: var(--pi-color-statusSuccess);
+}
+
+.button.failed {
+  color: var(--pi-color-statusDanger);
+}
+
+/* A block with a header: the frame clips the body to its rounded corners; only the body scrolls. */
+.frame {
+  margin: 0.5em 0;
+  border-radius: var(--pi-radius-md);
+  overflow: hidden;
+  background: var(--pi-color-surface0);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pi-spacing-8);
+  padding: var(--pi-spacing-4) var(--pi-spacing-8) var(--pi-spacing-4) var(--pi-spacing-12);
+  border-bottom: var(--pi-border-width-1) solid var(--pi-color-border);
+}
+
+.language {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--pi-color-foregroundMuted);
+  font-family: var(--pi-font-mono);
+  font-size: var(--pi-font-size-xs);
+}
+
+.actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--pi-spacing-6);
+}
+
+.body {
+  min-width: 0;
+}
+
+/* The scrolling element is the `pre` itself, below the header. Specificity beats `.prose pre`. */
+.frame .body pre {
+  margin: 0;
+  border-radius: 0;
+}

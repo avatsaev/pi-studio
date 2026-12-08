@@ -1,0 +1,119 @@
+/* StatusLine — one line above the composer card: `<phrase> · m:ss` at the left, the stop hint at
+   the right; amber "Waiting for your answer above" + Show while a dialog is pending. Truncation
+   order in a narrow pane (container queries, the pane is what is narrow, not the viewport): hint
+   first, then the timer, and the phrase always ellipsizes. */
+
+.root {
+  container-type: inline-size;
+  min-width: 0;
+  padding-bottom: var(--pi-spacing-6);
+}
+
+.line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--pi-spacing-12);
+  min-width: 0;
+  padding: 0 var(--pi-spacing-6);
+  font-size: var(--pi-font-size-2xs);
+  color: var(--pi-color-foregroundMuted);
+}
+
+.left {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+}
+
+/* Shimmer: a muted → foreground → muted band sliding across the glyphs. */
+.phrase {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: linear-gradient(
+    90deg,
+    var(--pi-color-foregroundMuted) 0%,
+    var(--pi-color-foregroundMuted) 40%,
+    var(--pi-color-foreground) 50%,
+    var(--pi-color-foregroundMuted) 60%,
+    var(--pi-color-foregroundMuted) 100%
+  );
+  background-size: 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+  animation: phraseShimmer 2.4s linear infinite;
+}
+
+@keyframes phraseShimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+
+.timer {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+.timer::before {
+  content: "·";
+  margin: 0 var(--pi-spacing-6);
+}
+
+.hint {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.hintArmed {
+  color: var(--pi-color-foreground);
+}
+
+.waiting {
+  color: var(--pi-color-statusWarning);
+}
+.waitingText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.show {
+  flex-shrink: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.show:hover {
+  color: var(--pi-color-foreground);
+}
+
+@container (max-width: 26rem) {
+  .hint {
+    display: none;
+  }
+}
+@container (max-width: 12rem) {
+  .timer {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .phrase {
+    animation: none;
+    background: none;
+    -webkit-text-fill-color: currentColor;
+    color: var(--pi-color-foregroundMuted);
+  }
+}
