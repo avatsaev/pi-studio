@@ -14,6 +14,9 @@ import type { AgentStreamEvent } from "@av-pi-studio/protocol";
  *
  *   #tool shell   start row, 3 growing partial snapshots, completed row with the full output
  *   #tool empty   same, but the completed row carries an EMPTY output (terminal-authority edge)
+ *   #tool fail    same, but the terminal row is an `error` with a failing output
+ *   #tool slow    the `shell` events, one per step (the provider spaces them), so the call stays
+ *                 `running` long enough to look at
  *   #tool ext     a tool that is not a Pi built-in (the generic `tool` kind): nested arguments on
  *                 the start row, then a completed row with its text output and one image
  *   #tool help    this list
@@ -21,7 +24,7 @@ import type { AgentStreamEvent } from "@av-pi-studio/protocol";
  * A bare `#tool` runs the `shell` recipe; an unrecognised recipe shows help.
  */
 
-export const TOOL_SCRIPT_RECIPES = ["shell", "empty", "ext", "help"] as const;
+export const TOOL_SCRIPT_RECIPES = ["shell", "empty", "fail", "slow", "ext", "help"] as const;
 
 export type ToolScriptRecipe = (typeof TOOL_SCRIPT_RECIPES)[number];
 
@@ -30,6 +33,8 @@ const RECIPE_SET: ReadonlySet<string> = new Set(TOOL_SCRIPT_RECIPES);
 const HELP_TEXT = `#tool script recipes:
   #tool shell   a shell tool call streaming 3 growing output snapshots, then completing
   #tool empty   the same, but the completed call carries an empty final output
+  #tool fail    the same, but the call ends in an error
+  #tool slow    the shell call, one event at a time, so it can be seen running
   #tool ext     an extension tool (generic kind): nested arguments, then text output and one image
   #tool help    this list`;
 
@@ -150,14 +155,16 @@ export function toolScriptEvents(
       tool: { kind: "shell", command: SHELL_COMMAND, output: OUTPUT_LINES.slice(0, i).join("\n") },
     });
   }
+  const failed = recipe === "fail";
+  const lastLine = failed ? "1 failed\nexit code 1" : "all passed";
   events.push({
     kind: "tool_call",
     callId,
-    status: "completed",
+    status: failed ? "error" : "completed",
     tool: {
       kind: "shell",
       command: SHELL_COMMAND,
-      output: recipe === "empty" ? "" : `${OUTPUT_LINES.join("\n")}\nall passed`,
+      output: recipe === "empty" ? "" : `${OUTPUT_LINES.join("\n")}\n${lastLine}`,
     },
   });
   return events;

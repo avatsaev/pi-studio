@@ -13,3 +13,5 @@ bundled Pi 1.4.0 running a probe extension with a local stub model; `-mock` agai
 | `170-generic-tool-card-expanded.png`, `170-generic-tool-card-and-thinking-light.png` | Extension tool: header preview, labelled Arguments field list, Output, Images; light theme |
 | `171-styled-select-dialog-real-pi.png`, `171-styled-select-answered-real-pi.png` | A `theme.fg`-styled select shown plain, answered; the extension's reply notice |
 | `171-surfaces-status-widgets-notice-mock.png` | Status chip, widgets above and below the composer, a long notice cut with "Show all" |
+| `tool-card-states-dark.png`, `tool-card-states-light.png` | Tool card states after the border change (mock): completed is plain, failed has a red header wash and `✕`, running an accent wash; the border is the same for all |
+| `tool-card-failed-open-dark.png` | A failed card open (it stays open by the fold rule): red header over a neutral body |

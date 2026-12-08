@@ -47,6 +47,16 @@ describe("toolScriptEvents", () => {
     expect(outputs[1]!.startsWith(outputs[0]!)).toBe(true);
     expect(outputs[2]!.startsWith(outputs[1]!)).toBe(true);
   });
+
+  it("fail: the same lifecycle, ending in an error row with a failing output", () => {
+    const events = toolScriptEvents("fail", "c1");
+    expect(events).toHaveLength(5);
+    const end = events.at(-1);
+    expect(end).toMatchObject({ kind: "tool_call", status: "error", tool: { kind: "shell" } });
+    expect(end?.kind === "tool_call" && end.tool.kind === "shell" ? end.tool.output : "").toContain(
+      "1 failed",
+    );
+  });
 });
 
 describe("toolScriptEvents: ext", () => {

@@ -222,22 +222,6 @@
   overflow: hidden;
 }
 
-.toolCardBodyRunning {
-  border-color: color-mix(in srgb, var(--pi-color-accent) 45%, transparent);
-}
-
-.toolCardBodyCompleted {
-  border-color: color-mix(in srgb, var(--pi-color-statusSuccess) 45%, transparent);
-}
-
-.toolCardBodyCanceled {
-  border-color: color-mix(in srgb, var(--pi-color-border) 80%, transparent);
-}
-
-.toolCardBodyError {
-  border-color: color-mix(in srgb, var(--pi-color-destructive) 45%, transparent);
-}
-
 .toolHeader {
   display: flex;
   align-items: center;
@@ -266,12 +250,22 @@
 
 .toolHeader.toolHeaderRunning:hover:not([aria-disabled="true"]) {
   /* Running cards are already accent-washed at rest; hovering intensifies that same wash instead
-     of switching to the generic surface1 lift above, which would clash with the accent border. */
+     of switching to the generic surface1 lift above. */
   background: color-mix(in srgb, var(--pi-color-accent) 16%, transparent);
 }
 
 .toolHeaderRunning {
   background: color-mix(in srgb, var(--pi-color-accent) 10%, transparent);
+}
+
+/* State lives in the header, never in the card's border: only the two states that need attention
+   are washed (running in accent, failed in destructive); completed and canceled stay plain. */
+.toolHeader.toolHeaderError:hover:not([aria-disabled="true"]) {
+  background: color-mix(in srgb, var(--pi-color-destructive) 16%, transparent);
+}
+
+.toolHeaderError {
+  background: color-mix(in srgb, var(--pi-color-destructive) 10%, transparent);
 }
 
 .toolChevron {
@@ -320,15 +314,11 @@
   color: var(--pi-color-accentBright);
 }
 
-.toolStatusSuccess {
-  color: var(--pi-color-statusSuccess);
-}
-
 .toolStatusError {
   color: var(--pi-color-destructive);
 }
 
-.toolStatusUnknown {
+.toolStatusMuted {
   color: var(--pi-color-foregroundMuted);
 }
 

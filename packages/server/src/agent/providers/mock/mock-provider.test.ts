@@ -1,5 +1,5 @@
 import type { AgentStreamEvent } from "@av-pi-studio/protocol";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { AgentClient } from "../../provider-contract.js";
 import {
@@ -594,6 +594,63 @@ describe("#tool scenario (sprint-058, task-004)", () => {
   it("an unrecognised #tool recipe shows help", async () => {
     const { events } = await toolEvents("#tool banana");
     expect(events.some((e) => e.kind === "tool_call")).toBe(false);
+  });
+
+  it("#tool fail ends in an error row", async () => {
+    const { events } = await toolEvents("#tool fail");
+    const tools = events.filter((e) => e.kind === "tool_call");
+    expect(tools).toHaveLength(5);
+    expect(tools.at(-1)!.status).toBe("error");
+    expect(events.at(-1)!.kind).toBe("turn_completed");
+  });
+
+  it("#tool slow emits the same events one step at a time, running until its end", async () => {
+    const client = new MockAgentClient({ toolStepMs: 15 });
+    const session = (await client.createSession({
+      provider: "mock",
+      cwd: "/tmp",
+    })) as MockAgentSession;
+    const { events } = collect(session);
+    const firstPartial = waitForEvent(session, (e) => e.kind === "tool_call" && e.partial === true);
+    const done = session.run("#tool slow");
+
+    await firstPartial;
+    // The call has started and streamed once; its end is still at least one step away.
+    expect(events.filter((e) => e.kind === "tool_call")).toHaveLength(2);
+
+    await done;
+    const tools = events.filter((e) => e.kind === "tool_call");
+    expect(tools.map((e) => e.status)).toEqual([
+      "running",
+      "running",
+      "running",
+      "running",
+      "completed",
+    ]);
+    expect(events.at(-1)!.kind).toBe("turn_completed");
+  });
+
+  it("interrupting #tool slow stops its remaining events", async () => {
+    vi.useFakeTimers();
+    try {
+      const client = new MockAgentClient({ toolStepMs: 15 });
+      const session = (await client.createSession({
+        provider: "mock",
+        cwd: "/tmp",
+      })) as MockAgentSession;
+      const { events } = collect(session);
+      const done = session.run("#tool slow");
+      await vi.advanceTimersByTimeAsync(25); // the start row at 5 ms, the first partial at 20 ms
+      expect(events.filter((e) => e.kind === "tool_call")).toHaveLength(2);
+
+      await session.interrupt();
+      await done;
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(events.filter((e) => e.kind === "tool_call")).toHaveLength(2);
+      expect(events.at(-1)!.kind).toBe("turn_canceled");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

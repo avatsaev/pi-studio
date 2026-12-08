@@ -80,19 +80,19 @@ function diffPreview(
 
 function statusTrailing(row: ToolRow) {
   if (row.status === "completed") {
-    return <span className={styles.toolStatusSuccess}>✓ completed</span>;
+    return <span className={styles.toolStatusMuted}>✓ completed</span>;
   }
   if (row.status === "error") {
-    return <span className={styles.toolStatusError}>{row.statusText || "error"}</span>;
+    return <span className={styles.toolStatusError}>✕ {row.statusText || "error"}</span>;
   }
   if (row.status === "canceled") {
-    return <span className={styles.toolStatusUnknown}>{row.statusText || "canceled"}</span>;
+    return <span className={styles.toolStatusMuted}>{row.statusText || "canceled"}</span>;
   }
   // row.status === "running": the wire's free-form statusText may carry a value other than
   // "running" itself (e.g. "awaiting_approval") that the normalized enum collapses into
   // "running" — render those as plain muted text instead of a misleading spinner.
   if (row.statusText && row.statusText !== "running") {
-    return <span className={styles.toolStatusUnknown}>{row.statusText}</span>;
+    return <span className={styles.toolStatusMuted}>{row.statusText}</span>;
   }
   return (
     <span className={styles.toolStatusRunning}>
@@ -162,21 +162,17 @@ export function ToolCard({
       discClassName={styles.toolDisc}
       connector={connector}
     >
-      <div
-        className={clsx(
-          styles.toolCardBody,
-          row.status === "running" && styles.toolCardBodyRunning,
-          row.status === "completed" && styles.toolCardBodyCompleted,
-          row.status === "error" && styles.toolCardBodyError,
-          row.status === "canceled" && styles.toolCardBodyCanceled,
-        )}
-      >
+      <div className={styles.toolCardBody}>
         <div
           role="button"
           tabIndex={hasBody ? 0 : -1}
           aria-expanded={hasBody ? expanded : undefined}
           aria-disabled={!hasBody}
-          className={clsx(styles.toolHeader, row.status === "running" && styles.toolHeaderRunning)}
+          className={clsx(
+            styles.toolHeader,
+            row.status === "running" && styles.toolHeaderRunning,
+            row.status === "error" && styles.toolHeaderError,
+          )}
           onClick={toggle}
           onKeyDown={handleHeaderKeyDown}
         >

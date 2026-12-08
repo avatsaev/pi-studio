@@ -99,6 +99,8 @@ const MOCK_COMPACT_TOKENS_BEFORE = 168_000;
 const MOCK_COMPACT_TOKENS_AFTER = 14_000;
 /** Default spacing of `#ext idle`'s out-of-turn activity. */
 const MOCK_EXT_DELAY_MS = 1000;
+/** Default spacing of `#tool slow`'s tool events. */
+const MOCK_TOOL_STEP_MS = 1500;
 
 export interface MockSessionOptions {
   /** Delay before a started turn completes (ms). Small but non-zero so `interrupt` can win. */
@@ -110,6 +112,8 @@ export interface MockSessionOptions {
    * session starts on its own after twice this, and that turn runs for this long. Defaults to 1 s.
    */
   extDelayMs?: number;
+  /** Spacing of `#tool slow`'s tool events (ms). Defaults to 1.5 s. */
+  toolStepMs?: number;
 }
 
 /** What `#ext early` leaves for the next session the same client creates. */
@@ -133,6 +137,7 @@ export class MockAgentSession implements AgentSession {
   private readonly turnDelayMs: number;
   private readonly compactDelayMs: number;
   private readonly extDelayMs: number;
+  private readonly toolStepMs: number;
   /** Timers of `#ext idle`'s out-of-turn activity; `close()` cancels them. */
   private readonly extTimers = new Set<ReturnType<typeof setTimeout>>();
   private activeTurn: string | null = null;
@@ -170,6 +175,7 @@ export class MockAgentSession implements AgentSession {
     this.turnDelayMs = options.turnDelayMs ?? 5;
     this.compactDelayMs = options.compactDelayMs ?? MOCK_COMPACT_DELAY_MS;
     this.extDelayMs = options.extDelayMs ?? MOCK_EXT_DELAY_MS;
+    this.toolStepMs = options.toolStepMs ?? MOCK_TOOL_STEP_MS;
     // `#ext early`: this session was created after one, so it speaks before anything subscribes.
     if (clientState.earlyArmed) {
       clientState.earlyArmed = false;
@@ -282,26 +288,32 @@ export class MockAgentSession implements AgentSession {
   }
 
   /** `#tool ...` prompt (sprint-058/task-004): after `turnDelayMs`, emit the scripted tool-call
-   *  lifecycle (start, 3 partials, end) synchronously — no timers between tool events — then the
-   *  usual echo and `turn_completed`. `help` emits the recipe list and no tool events. */
+   *  lifecycle (start, 3 partials, end) in one go, then the usual echo and `turn_completed`. `slow`
+   *  emits one tool event per `toolStepMs` instead, so the call stays `running` long enough to look
+   *  at. `help` emits the recipe list and no tool events. */
   private startToolScriptTurn(recipe: ToolScriptRecipe): Promise<{ turnId: string }> {
     const turnId = randomUUID();
     this.activeTurn = turnId;
     this.emit({ kind: "turn_started", turnId });
 
-    setTimeout(() => {
+    const events = recipe === "help" ? [] : toolScriptEvents(recipe, randomUUID());
+    const stepMs = recipe === "slow" ? this.toolStepMs : 0;
+    let next = 0;
+    const step = (): void => {
       if (this.activeTurn !== turnId) return;
-      let text: string;
-      if (recipe === "help") {
-        text = getToolScriptHelpText();
-      } else {
-        for (const event of toolScriptEvents(recipe, randomUUID())) this.emit(event);
-        text = `echo: #tool ${recipe}`;
+      this.completionTimer = null;
+      const end = stepMs === 0 ? events.length : Math.min(next + 1, events.length);
+      while (next < end) this.emit(events[next++]!);
+      if (next < events.length) {
+        this.completionTimer = setTimeout(step, stepMs);
+        return;
       }
+      const text = recipe === "help" ? getToolScriptHelpText() : `echo: #tool ${recipe}`;
       this.emit({ kind: "assistant_message", messageId: randomUUID(), text, final: true });
       this.emit({ kind: "turn_completed", turnId });
       this.activeTurn = null;
-    }, this.turnDelayMs);
+    };
+    this.completionTimer = setTimeout(step, this.turnDelayMs);
 
     return Promise.resolve({ turnId });
   }

@@ -827,7 +827,7 @@ All communication uses a **single WebSocket connection** per client.
   `appendStreamEvent` (`packages/server/src/agent/agent-service.ts`) is the single rule site for the
   persisted-vs-ephemeral decision. Partials are throttled upstream by the Pi provider's
   `tool-output-coalescer.ts` (200 ms per call, 64 KiB tail cap). The mock provider's `#tool` prompt
-  (`#tool` / `#tool shell` / `#tool empty` / `#tool help`) emits a scripted start → partials → end
+  (`#tool` / `#tool shell|empty|fail|slow|ext|help`) emits a scripted start → partials → end
   tool call for credential-free smoke tests; `#stream reasoning|fail|error` emits the `reasoning`,
   `turn_failed` and `error` kinds the normal mock turn never produces. See `docs/agent-stream-events.md`.
 - **External-client wire fixtures (sprint-083, `swe/architecture/external-client-fixtures.md`).**

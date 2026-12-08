@@ -1994,6 +1994,9 @@ daemon derives an agent's todo list itself and serves it as the `agent_todos_*` 
   `startToolScriptTurn`): `#tool` / `#tool shell` emits a `shell` start row, 3 `partial: true`
   snapshots with growing accumulated output, a `completed` end row, then the usual echo; `#tool empty`
   ends with an empty final output (exercises the terminal-output-authority edge on the client);
+  `#tool fail` ends in an `error` row with a failing output; `#tool slow` emits the `shell` events one
+  per `toolStepMs` (`MockSessionOptions`, 1.5 s by default) so the call can be seen `running`, and an
+  interrupt stops the rest;
   `#tool ext` emits a non-built-in tool (the generic `tool` kind, `probe_lookup`: nested arguments on
   the running row, then a completed row with its output and one generated PNG);
   `#tool help` answers the recipe list with no tool events. Mock partials bypass the Pi coalescer

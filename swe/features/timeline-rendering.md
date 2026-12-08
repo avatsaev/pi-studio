@@ -158,10 +158,12 @@ args/result): `displayName`, `summary`, `errorText`, icon, and flags (`isLoading
 > - **Primary field** — the tool's full, untruncated `path`/`command`/`query`/`url`/`description`,
 >   monospace, CSS-ellipsised (full value in `title`) — not a basename/first-line summary.
 > - **Trailing status** — `edit`'s `+N −N` diff counts, then per-status text: `✓ completed` in
->   `statusSuccess`; the wire's raw status in `destructive` when `error`; a `Spinner` + "running" in
->   `accentBright` when `running`; any other free-form status string (e.g. `awaiting_approval`,
->   which the normalized status collapses into `running`) as plain muted text instead of a
->   misleading spinner. `running`/`error` additionally tint the card border + header wash.
+>   `foregroundMuted`; `✕` and the wire's raw status in `destructive` when `error`; a `Spinner` +
+>   "running" in `accentBright` when `running`; any other free-form status string (e.g.
+>   `awaiting_approval`, which the normalized status collapses into `running`) as plain muted text
+>   instead of a misleading spinner. The card's border is the same for every status. Only the two
+>   states that need attention wash the header: `running` in `accent`, `error` in `destructive`
+>   (10%, 16% on hover); a completed or canceled card carries no colour (owner's pick, 2026-12-08).
 > - **Output strip** — a distinct `surface0` `output · N lines` region below the header whenever
 >   output is present, independent of expand/collapse (a reserved slot for a future live tail).
 > - **Diff preview** — collapsed `edit` cards show the first changed diff line (tinted
