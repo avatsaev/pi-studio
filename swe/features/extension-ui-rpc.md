@@ -479,9 +479,8 @@ divergence from them, not an oversight.
 
 ## Open questions
 
-- [ ] Whether any bundled `core`-pack extension emits a dialog **before** the daemon has attached its
-      UI channel (e.g. from a `session_start` handler racing session construction).
-      `AgentManager.attachSession` runs immediately after session creation on every path, which
-      narrows the window to the provider constructor itself; if a live run with the `core` pack shows
-      traffic in that window, the Pi adapter must buffer UI events until the first `onUiRequest`
-      subscriber arrives (a bounded internal queue, not a contract change).
+- [x] Whether any bundled `core`-pack extension emits a dialog **before** the daemon has attached its
+      UI channel (e.g. from a `session_start` handler racing session construction). **Answered
+      2026-12-08: yes.** A live probe saw `setStatus` and `notify` from a `session_start` handler lost
+      (`../notes/extension-compat-survey.md`, P8 and P9); the bounded buffer is specified in
+      [extension-surfaces.md](extension-surfaces.md) § Daemon.
