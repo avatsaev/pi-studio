@@ -16,6 +16,7 @@ import {
   Puzzle,
   Server,
   ShieldCheck,
+  Star,
   type LucideIcon,
 } from "lucide-react";
 import type { ComponentType } from "react";
@@ -65,6 +66,10 @@ const AppearancePanel = lazy(() =>
   import("./AppearancePanel.js").then((m) => ({ default: m.AppearancePanel })),
 );
 
+const ModelsPanel = lazy(() =>
+  import("./ModelsPanel.js").then((m) => ({ default: m.ModelsPanel })),
+);
+
 const PrivacyPanel = lazy(() =>
   import("./PrivacyPanel.js").then((m) => ({ default: m.PrivacyPanel })),
 );
@@ -88,6 +93,14 @@ export const SETTINGS_CATEGORIES: SettingsCategory[] = [
     label: "Appearance",
     icon: Palette,
     component: AppearancePanel,
+    available: () => true,
+  },
+  {
+    // Client-only (the favourites live in the device's storage), so always available.
+    id: "models",
+    label: "Models",
+    icon: Star,
+    component: ModelsPanel,
     available: () => true,
   },
   {

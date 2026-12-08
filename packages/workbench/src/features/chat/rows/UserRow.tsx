@@ -25,6 +25,7 @@
 import { Clock, GitFork, User } from "lucide-react";
 import { clsx } from "clsx";
 import { Icon, IconButton } from "@av-pi-studio/ui-library";
+import { CopyButton } from "../../../timeline/CopyButton.js";
 import { formatMetaTime } from "../../../timeline/format-meta-time.js";
 import type { UserRow as UserRowModel } from "../../../timeline/row-model.js";
 import { AttachedImages } from "./AttachedImages.js";
@@ -75,6 +76,15 @@ export function UserRow({ row, connector, onFork }: UserRowProps) {
               queued
             </span>
           )}
+          <span
+            className={clsx(shellStyles.copyAction, row.failed && shellStyles.copyActionPersistent)}
+          >
+            <CopyButton
+              text={row.text}
+              ariaLabel="Copy message"
+              hoverBase="var(--pi-color-surface3)"
+            />
+          </span>
           {onFork && (
             <IconButton
               className={shellStyles.forkButton}

@@ -1,0 +1,162 @@
+/* Settings → Models: the ordered favourite-models list and the Add picker. */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pi-spacing-12);
+}
+
+.intro,
+.note {
+  margin: 0;
+  font-size: var(--pi-font-size-xs);
+  color: var(--pi-color-foregroundMuted);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pi-spacing-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--pi-spacing-6);
+  padding: var(--pi-spacing-6) var(--pi-spacing-8);
+  border: 1px solid var(--pi-color-border);
+  border-radius: var(--pi-radius-md);
+  outline: none;
+}
+
+.row:hover {
+  background: var(--pi-color-surface1);
+}
+
+.row:focus-visible {
+  outline: 2px solid var(--pi-color-accentBright);
+  outline-offset: -2px;
+}
+
+.dragging {
+  opacity: 0.45;
+}
+
+/* The line shows where the dragged row will land: before the hovered row when dragging up,
+   after it when dragging down. */
+.dropBefore {
+  box-shadow: 0 -2px 0 var(--pi-color-accent);
+}
+
+.dropAfter {
+  box-shadow: 0 2px 0 var(--pi-color-accent);
+}
+
+.unavailable .main,
+.unavailable .handle {
+  opacity: 0.5;
+}
+
+.handle {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--pi-color-foregroundMuted);
+  cursor: grab;
+}
+
+.main {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--pi-spacing-2) var(--pi-spacing-6);
+  min-width: 0;
+}
+
+.label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--pi-font-size-sm);
+  color: var(--pi-color-foreground);
+}
+
+.detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--pi-font-size-xs);
+  color: var(--pi-color-foregroundMuted);
+}
+
+.unavailableNote {
+  flex-basis: 100%;
+  font-size: var(--pi-font-size-2xs);
+  color: var(--pi-color-statusWarning);
+}
+
+.picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pi-spacing-6);
+  padding: var(--pi-spacing-8);
+  border: 1px solid var(--pi-color-border);
+  border-radius: var(--pi-radius-md);
+}
+
+.search {
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--pi-spacing-6) var(--pi-spacing-8);
+  border: 1px solid var(--pi-color-border);
+  border-radius: var(--pi-radius-md);
+  background: var(--pi-color-surface2);
+  color: var(--pi-color-foreground);
+  font-size: var(--pi-font-size-xs);
+  outline: none;
+}
+
+.search::placeholder {
+  color: var(--pi-color-foregroundMuted);
+}
+
+.search:focus {
+  border-color: var(--pi-color-accent);
+}
+
+.options {
+  display: flex;
+  flex-direction: column;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.option {
+  display: flex;
+  align-items: baseline;
+  gap: var(--pi-spacing-6);
+  margin: 0;
+  padding: var(--pi-spacing-6) var(--pi-spacing-8);
+  border: none;
+  border-radius: var(--pi-radius-base);
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.option:hover,
+.option:focus-visible {
+  background: var(--pi-color-surface1);
+  outline: none;
+}
+
+.empty {
+  padding: var(--pi-spacing-8);
+  font-size: var(--pi-font-size-xs);
+  color: var(--pi-color-foregroundMuted);
+}

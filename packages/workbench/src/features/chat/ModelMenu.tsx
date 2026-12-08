@@ -21,11 +21,27 @@
  * a start-aligned popup would hang off the panel's right side. Search reuses the pure
  * `filterOptions` helper (case-insensitive substring on label + id) instead of a bespoke filter;
  * a group whose every row is filtered out disappears with its header.
+ *
+ * Favourites (sprint-178): every row ends in a star toggle backed by `useModelFavouritesStore`.
+ * Starred models that the daemon offers (and that survive the search) form a `Favourites` section
+ * above the provider groups, in stored order; `orderMenuOptions` moves them out of the provider
+ * groups so a model appears once. The Favourites header shows even with one provider, and the
+ * provider headers then show too, so rows after it are not read as favourites. The star neither
+ * picks nor closes (its click stops before the row's select). Radix's menu keyboard model keeps
+ * focus on the rows (Tab is swallowed and arrows only act on a focused row), so the star is
+ * mouse-first and keyboard users toggle the focused row with `F`.
  */
 
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { Check } from "lucide-react";
+import { Check, Star } from "lucide-react";
 import {
   MenuContent,
   MenuGroup,
@@ -35,8 +51,77 @@ import {
   type ComboboxOption,
 } from "@av-pi-studio/ui-library";
 import { useProviderModels } from "../../hooks/use-provider-models.js";
+import {
+  favouriteKey,
+  orderMenuOptions,
+  useModelFavouritesStore,
+} from "../../stores/model-favourites-store.js";
 import { sortCurrentFirst, dedupeByModelKey } from "./model-menu-sort.js";
 import styles from "./ModelMenu.module.css";
+
+const FAVOURITES_SECTION_LABEL = "Favourites";
+
+function modelKey(option: ComboboxOption<string>): string {
+  return favouriteKey({ provider: option.group ?? "", modelId: option.value });
+}
+
+interface ModelRowProps {
+  option: ComboboxOption<string>;
+  isCurrent: boolean;
+  starred: boolean;
+  onPick: (modelId: string, modelProvider?: string) => void;
+  /** `viaKeyboard` asks the menu to put focus back on the row once it has moved sections. */
+  onToggleStar: (option: ComboboxOption<string>, viaKeyboard: boolean) => void;
+}
+
+// `mousedown`'s default is what would focus the star; a focused star would take the row's
+// arrow-key navigation with it, so it never takes focus.
+function handleStarMouseDown(e: MouseEvent<HTMLButtonElement>) {
+  e.preventDefault();
+}
+
+function ModelRow({ option, isCurrent, starred, onPick, onToggleStar }: ModelRowProps) {
+  const label = option.label;
+  // Stopping the click here is what keeps Radix's row `onClick` from selecting the model.
+  function handleStarClick(e: MouseEvent<HTMLButtonElement>) {
+    e.stopPropagation();
+    onToggleStar(option, false);
+  }
+  function handleRowKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    if (e.target !== e.currentTarget || e.ctrlKey || e.altKey || e.metaKey) return;
+    if (e.key.toLowerCase() !== "f") return;
+    // Also keeps Radix's typeahead from jumping to the next model starting with "f".
+    e.preventDefault();
+    e.stopPropagation();
+    onToggleStar(option, true);
+  }
+  return (
+    <DropdownMenu.Item
+      className={styles.item}
+      data-model-key={modelKey(option)}
+      aria-keyshortcuts="F"
+      onSelect={() => onPick(option.value, option.group)}
+      onKeyDown={handleRowKeyDown}
+    >
+      <span className={styles.checkSlot} aria-hidden>
+        {isCurrent && <Check size={14} />}
+      </span>
+      <span className={styles.label}>{label}</span>
+      <span className={styles.modelId}>({option.value})</span>
+      <button
+        type="button"
+        tabIndex={-1}
+        className={starred ? `${styles.star} ${styles.starOn}` : styles.star}
+        aria-label={starred ? `Remove ${label} from favourites` : `Add ${label} to favourites`}
+        title={starred ? "Remove from favourites (F)" : "Add to favourites (F)"}
+        onMouseDown={handleStarMouseDown}
+        onClick={handleStarClick}
+      >
+        <Star size={14} fill={starred ? "currentColor" : "none"} aria-hidden />
+      </button>
+    </DropdownMenu.Item>
+  );
+}
 
 export interface ModelMenuProps {
   /** `session.model` — undefined for a brand-new session with no known model yet. */
@@ -92,11 +177,29 @@ export function ModelMenu({
     open || currentModel !== undefined,
   );
   const models = data ?? [];
+  const favourites = useModelFavouritesStore((s) => s.favourites);
+  const toggleFavourite = useModelFavouritesStore((s) => s.toggle);
+  // Key of a row starred or unstarred from the keyboard: the row moves between sections (a new
+  // element), so focus is put back on it after the render that moved it.
+  const refocusKey = useRef<string | null>(null);
 
   // Reset the search query every time the menu opens (focus is placed by `onOpenAutoFocus` below).
   useEffect(() => {
     if (open) setQuery("");
   }, [open]);
+
+  useEffect(() => {
+    const key = refocusKey.current;
+    if (key === null) return;
+    refocusKey.current = null;
+    const items = listRef.current?.querySelectorAll<HTMLElement>("[data-model-key]") ?? [];
+    for (const row of items) {
+      if (row.dataset.modelKey === key) {
+        row.focus();
+        break;
+      }
+    }
+  }, [favourites]);
 
   // Refresh in the background on every open — the cached rows stay on screen meanwhile. Catches
   // what no other refetch trigger sees: a `models.json` edit made in pi-studio's own editor, or a
@@ -119,13 +222,40 @@ export function ModelMenu({
   // the same id and the session knows which one it is on.
   const first = options[0];
   const currentOption = first?.value === currentModel ? first : undefined;
-  const groups = groupOptions(filterOptions(options, query), {
+  const filtered = filterOptions(options, query);
+  // Favourites the daemon does not offer, or the search rules out, are not in `filtered`, so
+  // they are not listed.
+  const ordered = orderMenuOptions(filtered, favourites);
+  const groups = groupOptions(ordered.rest, {
     priorityGroup: currentModelProvider,
     // Pi reports a provider for every model today; a future/custom entry without one gets an
     // honest header instead of silently joining whichever section rendered last.
     ungroupedLabel: "Other",
   });
-  const showHeaders = groups.length > 1;
+  const hasFavourites = ordered.favourites.length > 0;
+  // Provider headers also show under a Favourites header: without them the rows below it would
+  // read as favourites too.
+  const showHeaders = hasFavourites || groups.length > 1;
+  const starredKeys = new Set(favourites.map(favouriteKey));
+  const isEmpty = !hasFavourites && groups.length === 0;
+
+  function handleToggleStar(option: ComboboxOption<string>, viaKeyboard: boolean) {
+    if (viaKeyboard) refocusKey.current = modelKey(option);
+    toggleFavourite({ provider: option.group ?? "", modelId: option.value });
+  }
+  function renderRow(opt: ComboboxOption<string>): ReactNode {
+    return (
+      <ModelRow
+        // Provider-qualified: the same id under two providers is two real rows.
+        key={modelKey(opt)}
+        option={opt}
+        isCurrent={opt === currentOption}
+        starred={starredKeys.has(modelKey(opt))}
+        onPick={onSelect}
+        onToggleStar={handleToggleStar}
+      />
+    );
+  }
   const errorMessage = error instanceof Error ? error.message : "Failed to load models";
 
   // Radix's DropdownMenu.Content applies roving-focus typeahead to its Items; stop the search
@@ -195,27 +325,19 @@ export function ModelMenu({
         {!isLoading && isError && data === undefined && (
           <div className={styles.stateError}>{errorMessage}</div>
         )}
-        {!isLoading && data !== undefined && groups.length === 0 && (
+        {!isLoading && data !== undefined && isEmpty && (
           <div className={styles.state}>No models found</div>
         )}
-        {!isLoading && data !== undefined && groups.length > 0 && (
+        {!isLoading && data !== undefined && !isEmpty && (
           <div ref={listRef} className={styles.list}>
+            {hasFavourites && (
+              <MenuGroup label={FAVOURITES_SECTION_LABEL}>
+                {ordered.favourites.map(renderRow)}
+              </MenuGroup>
+            )}
             {groups.map((group) => (
               <MenuGroup key={group.key} label={showHeaders ? group.label : undefined}>
-                {group.options.map((opt) => (
-                  <DropdownMenu.Item
-                    // Provider-qualified: the same id under two providers is two real rows.
-                    key={`${opt.group ?? ""}/${opt.value}`}
-                    className={styles.item}
-                    onSelect={() => onSelect(opt.value, opt.group)}
-                  >
-                    <span className={styles.checkSlot} aria-hidden>
-                      {opt === currentOption && <Check size={14} />}
-                    </span>
-                    <span className={styles.label}>{opt.label}</span>
-                    <span className={styles.modelId}>({opt.value})</span>
-                  </DropdownMenu.Item>
-                ))}
+                {group.options.map(renderRow)}
               </MenuGroup>
             ))}
           </div>

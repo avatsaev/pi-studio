@@ -11,9 +11,19 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
-import type { ProviderModel } from "@av-pi-studio/client";
+import type { PiStudioClient, ProviderModel } from "@av-pi-studio/client";
 import { useConnectionStore } from "../lib/connection/connection-store.js";
 import { rpcKeys } from "../lib/connection/rpc-keys.js";
+
+/** The query function, shared with callers that read the same cache outside React. */
+export async function fetchProviderModels(
+  client: PiStudioClient,
+  provider: string,
+  agentId: string | null | undefined,
+): Promise<ProviderModel[]> {
+  const res = await client.providers.listModels(provider, agentId ? { agentId } : undefined);
+  return res.models;
+}
 
 export function useProviderModels(
   provider: string,
@@ -24,10 +34,9 @@ export function useProviderModels(
 
   return useQuery({
     queryKey: rpcKeys.providerModels(provider, agentId),
-    queryFn: async (): Promise<ProviderModel[]> => {
+    queryFn: (): Promise<ProviderModel[]> => {
       if (!client) throw new Error("not connected");
-      const res = await client.providers.listModels(provider, agentId ? { agentId } : undefined);
-      return res.models;
+      return fetchProviderModels(client, provider, agentId);
     },
     enabled: Boolean(client) && Boolean(provider) && enabled,
   });

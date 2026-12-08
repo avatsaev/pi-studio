@@ -1,6 +1,7 @@
 # SVG Diagram Rendering (Chat Timeline) — Scope
 
 > **Status: built (sprint 173), owner decision 2026-12-08: `<img>` + theme substitution; checked in a headless WebKit browser, not yet in Chromium or the desktop webview** (`packages/server/docs/svg-diagrams-live-results.md`).
+> **Live rendering while the block is written (§ Live rendering, S5–S7) built 2026-12-08**, checked in the same two WebKit browsers.
 > Part of: [MAIN-SCOPE.md](../MAIN-SCOPE.md)
 > Sibling of: [mermaid-diagram-rendering.md](mermaid-diagram-rendering.md) (same two halves, same
 > capability mechanism), [inline-image-rendering.md](inline-image-rendering.md).
@@ -21,13 +22,15 @@ the client can show it.
 
 Two halves, independent, exactly as for mermaid:
 
-- **Render half (workbench only).** A finalized ` ```svg ` fenced block becomes an `<img>` whose source is
-  the agent's SVG with the theme's colours substituted in, plus a toggle to show the source.
+- **Render half (workbench only).** A ` ```svg ` fenced block becomes an `<img>` whose source is the
+  agent's SVG with the theme's colours substituted in, plus a toggle to show the source. While the agent is
+  still writing the block, the image shows what has arrived so far and new elements fade in (§ Live rendering).
 - **Instruction half (protocol + daemon).** The client advertises `svg_diagram_markdown`; the daemon
   appends a short instruction to the session's system prompt at spawn time.
 
 **Out of scope:** `![](diagram.svg)` file images (already handled by inline-image rendering as an ordinary
-image, untouched), editing or exporting the SVG, interactive or animated SVG, SVG inside the CLI.
+image, untouched), editing or exporting the SVG, interactive SVG, animation written by the agent (the
+instruction forbids it; the only animation is the fade the client adds while a block streams), SVG inside the CLI.
 
 ## Decisions (owner, 2026-12-08)
 
@@ -37,6 +40,9 @@ image, untouched), editing or exporting the SVG, interactive or animated SVG, SV
 | S2 | The page's theme reaches the image by **substitution**: before encoding, the client replaces the documented theme variables and `currentColor` with the current resolved colours. An image cannot inherit the page's CSS, so this is the only way |
 | S3 | A fixed, documented palette of variable names (§ Palette) is the contract with the agent; the instruction names it |
 | S4 | Re-substitute when the theme changes (unlike mermaid, which keeps its mount-time colours): substitution is a cheap string pass, so the accepted mermaid gap is not repeated here |
+| S5 | A block still being written is drawn live: the image shows the source so far, completed into well-formed SVG, instead of the code. The image only, with the same Source toggle; the code is not shown beside it |
+| S6 | Elements that are new since the previous frame fade in (200 ms). Frames are at least 300 ms apart, so a frame never cuts a fade short |
+| S7 | With `prefers-reduced-motion: reduce` the live rendering stays and the fade is dropped |
 
 ## Public Contract
 
@@ -102,7 +108,8 @@ other            -> CodeBlock (Shiki)
 ```
 
 Unconditional on the client (as mermaid): the flag gates only the instruction. While a row streams, the lean
-renderer (`PlainCodeRenderer`) shows the block as plain code; it becomes an image once the fence closes.
+renderer (`PlainCodeRenderer`) shows every other block as plain code and dispatches `language-svg` to
+`StreamingSvgBlock` (§ Live rendering); the block becomes an `SvgBlock` once the fence closes.
 Every surface that uses `Markdown` (assistant, reasoning, custom-message rows, the Markdown file viewer) gets
 the branch.
 
@@ -135,7 +142,9 @@ governed by the image context (S1), so the substitution needs no sanitiser.
 
 - Reads the palette's CSS custom properties from `getComputedStyle(document.documentElement)` and calls
   `prepareSvgImage`; recomputed when `useResolvedTheme()` changes (S4) or the source changes.
-- Renders a figure: the `<img>` (`alt`, `loading="lazy"`, `max-width: 100%`, `height: auto`; a wide SVG
+- Draws `completePartialSvg(source)` (§ Live rendering, no fade marks), which for a whole SVG is the source
+  itself. A block cut short (the turn was stopped or failed inside it) therefore keeps the drawing it had.
+- Renders a figure: the `<img>` (`alt`, `decoding="sync"`, `max-width: 100%`, `height: auto`; a wide SVG
   scales down to the column, never scrolls), and a small **Source** toggle (a button with `aria-pressed`)
   that swaps the image for the ordinary Shiki `CodeBlock` with language `xml` (its copy button included).
 - `error: "too_large"` or `"not_svg"`: the code block with a muted line above it ("SVG too large to preview" /
@@ -143,14 +152,67 @@ governed by the image context (S1), so the substitution needs no sanitiser.
 - `<img>` `onError` (malformed XML, which the browser refuses): the code block with "Could not render SVG".
 - No background is painted behind the image: the row's surface shows through, as the palette expects.
 
+### Live rendering (`timeline/svg-partial.ts`, pure; `StreamingSvgBlock`)
+
+An `<img>` refuses SVG that is not well-formed, and a block being written is cut mid-tag. The client
+completes it:
+
+```
+completePartialSvg(source, fadeFrom?):       # fadeFrom: the previous frame's `end`; 0 for the first frame
+    if length(source) > 256 KiB or the root <svg …> start tag is not whole:  return nothing
+    scan from the root tag, keeping a stack of open elements:
+        comment, CDATA section, processing instruction   -> kept when whole
+        end tag                                           -> pops the stack; the scan ends when the root closes
+        start tag (its `>` outside every quoted value)    -> pushed unless self-closing
+        anything half-written                             -> the scan stops before it
+        trailing text                                     -> kept, up to a half-written entity (`&am`)
+    end = where the scan stopped, without trailing whitespace
+    svg = source[0 .. end] + an end tag for every element still open, innermost first
+    with fadeFrom: every element that starts at or after fadeFrom gets  data-pi-new=""  and one <style>
+        ( @keyframes from opacity 0; [data-pi-new] { animation … 200ms ease-out } ) goes right after the
+        root start tag. Not marked: the root, anything inside an element marked in the same frame (a new
+        group fades once, as a whole), and defs, style, title, desc, metadata, gradients, clipPath, mask,
+        marker, pattern, symbol, filter with everything inside them
+    return { svg, end }
+```
+
+Without `fadeFrom` nothing is marked and no style is added, so a frame whose root has closed is the source
+text itself, byte for byte.
+
+The fade lives inside the SVG because the image is replaced whole on every frame: the page's CSS cannot see
+what is new in it. CSS animation runs in an SVG loaded as an image; script still does not.
+
+`StreamingSvgBlock`:
+
+- Advances to a new frame at most once per 300 ms (`SVG_FRAME_INTERVAL_MS`), and only when `end` moved:
+  a half-written tag or indentation alone is no new frame. Each frame is completed with the previous
+  frame's `end` as `fadeFrom`, or with none under `prefers-reduced-motion: reduce` (S7).
+- The frame goes through `prepareSvgImage` like a finished block (theme substitution, `xmlns`, size from
+  the `viewBox`). The `viewBox` is in the root tag, so the figure has its final size from the first frame
+  and the row does not grow while elements appear.
+- Each frame is loaded off-screen first and shown once the browser accepted it; a frame the browser
+  refuses leaves the last good one up. Changing `src` on the same `<img>` keeps the old picture until the
+  new one is ready.
+- Until there is a first frame (the root tag has not arrived, the text is not SVG, the source is over the
+  cap) it shows the plain code, as any other streaming block.
+- The Source toggle shows the plain text so far (no Shiki while the block grows).
+- `markdown.module.css` turns off, for a block that holds an SVG figure, the fade every new streaming
+  block gets and the streaming caret: the finished block replaces the live one in place when the fence
+  closes, and fading the whole block in again would blink it.
+
 ## Security
 
 The agent's SVG is untrusted markup. It never enters the DOM as markup: the browser loads it as an image
-from a `data:` URL, where SVG runs in its secure static mode (standard browser behaviour, checked live in
+from a `data:` URL, where SVG runs in its secure image mode (standard browser behaviour, checked live in
 task 004 rather than assumed): scripts and event attributes do not run, external resources (images, fonts,
 stylesheets, `<use href>` to other files) are not fetched, links are not clickable, and the image's CSS
 cannot reach the page. `<foreignObject>` content does not render as interactive HTML. The cost is that the
 image cannot use the page's CSS, which is why § Substitution exists.
+
+Live rendering changes none of this: a partial frame takes the same path (text edits, then an `<img>`), and
+what the client adds to it is one attribute name and one fixed `<style>` element. Declarative animation
+(CSS, SMIL) does run in an image, so an agent that ignores the instruction can make its drawing move; it
+still cannot run script or reach the page.
 
 Content Security Policy: the desktop webview allows `img-src 'self' data: blob:` (`tauri.conf.json`); the
 web-client serves no CSP header. Neither needs a change.
@@ -176,7 +238,12 @@ system prompt already persisted for the sibling instructions.
 | `<script>`, `onload`, external `href`, `<foreignObject>` | Inert (image context); the rest of the drawing renders |
 | Web font named in `font-family` | Not loaded by an image; the generic family or the system default is used |
 | Theme switch after render | The image re-substitutes and recolours (S4) |
-| Block still streaming | Plain code until the fence closes |
+| Block still streaming | The image of what has arrived, new elements fading in (§ Live rendering) |
+| Streaming, before the root start tag is whole, or the text is not SVG | Plain code, as any streaming block |
+| Streaming, a tag, attribute value, entity, comment or CDATA section half-written | Left out of the frame until it is whole |
+| Streaming, a frame the browser refuses (malformed beyond an unfinished tail) | The last good frame stays; the finished block then shows "Could not render SVG" |
+| Turn stopped or failed inside the block | The drawing it had stays (the finished block completes it the same way); Source shows the text as written |
+| Reader prefers reduced motion | Live rendering without the fade |
 | Client without the flag (CLI) | No instruction; a ` ```svg ` block a model writes anyway is shown as text by that client |
 
 ## Known Limitations (accepted)
@@ -186,6 +253,9 @@ system prompt already persisted for the sibling instructions.
 - **No page fonts in the image**: text uses system fonts; text widths may differ slightly from the
   workbench's UI font.
 - **Text overflow is the agent's problem**: the client does not measure or wrap SVG text.
+- **About three frames a second while streaming** (S6): elements appear in small batches, not one per token.
+- **The last elements may arrive unfaded**: when the fence closes less than a frame after the final
+  elements, they first appear with the finished image.
 
 ## Dependencies
 
@@ -210,6 +280,13 @@ system prompt already persisted for the sibling instructions.
       (seen in the browser's network log).
 - [ ] The four mockups in [questionnaire-form.md](questionnaire-form.md)'s appendix render in the workbench.
 - [ ] Same in the desktop app's webview (Linux).
+- [ ] `completePartialSvg` unit tests: nothing before the root tag, open elements closed in order, half-written
+      tag / attribute value with `>` / entity / comment / CDATA / processing instruction left out, a whole
+      SVG returned as written, fade marks only on what is new (not the root, not inside a new group, not in
+      definitions), and a character-by-character stream where every frame is whole and each element fades once.
+- [ ] A streaming ` ```svg ` block renders live in the chat timeline at a fixed size, hands over to the
+      finished block without a blink or a change of height, and keeps its drawing when the turn is stopped
+      inside the block (mock `#stream svg`).
 
 ## TODO(verify)
 
@@ -218,3 +295,5 @@ system prompt already persisted for the sibling instructions.
 - An `<img>` refuses an SVG without `xmlns` in WebKitGTK as in Chromium (expected; the substitution adds it
   either way).
 - Every `Markdown` call site renders inside `ThemeBoundary` (so `useResolvedTheme` does not throw) — task 003.
+- CSS animation inside an SVG `<img>` runs in Chromium and in the desktop webview (seen in WebKit on macOS
+  and in headless WebKit on Linux; where it does not run, new elements appear without the fade).

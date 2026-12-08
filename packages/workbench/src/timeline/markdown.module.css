@@ -23,7 +23,8 @@
  * block caret (a styled box, not the `▍` glyph; § 07's no-glyph rule). A pseudo-element rather than
  * a sibling `<span>`, so it stays inline with the prose instead of starting a line of its own.
  * Blinks by default; `prefers-reduced-motion: reduce` holds it static. */
-.streaming > :last-child::after {
+.streaming > :last-child::after,
+.streaming > .codeFrame:last-child pre code::after {
   content: "";
   display: inline-block;
   width: var(--pi-spacing-7);
@@ -103,7 +104,7 @@
  * `overflow-x: auto` for the same reason as `.prose pre`/`.katex-display` above: a wide diagram
  * scrolls inside the chat column instead of overflowing it. */
 .mermaid {
-  margin: 0.5em 0;
+  padding: var(--pi-spacing-10) var(--pi-spacing-12);
   display: flex;
   justify-content: center;
   overflow-x: auto;
@@ -111,24 +112,31 @@
 .mermaid svg {
   max-width: 100%;
 }
-.mermaidError {
-  margin: 0.5em 0;
-}
 .mermaidErrorMessage {
-  margin: 0 0 0.25em;
+  margin: 0;
+  padding: var(--pi-spacing-8) var(--pi-spacing-12) 0;
   color: var(--pi-color-destructive);
   font-size: var(--pi-font-size-xs);
 }
-/* SVG diagrams (`language-svg` fenced blocks, `SvgBlock`): an `<img>` on the row's own surface (no
- * background of its own; the palette expects the surface to show through), scaled down to the chat
- * column instead of scrolling. */
-.svg {
-  margin: 0.5em 0;
+/* A code, mermaid or SVG block: `CodeFrame` (CopyButton.tsx) draws the header and clips the body;
+ * the streaming caret is drawn at the end of its last code line instead of below the whole frame. */
+.streaming > .codeFrame:last-child::after {
+  content: none;
 }
-.svgBar {
-  display: flex;
-  justify-content: flex-end;
-  margin-bottom: var(--pi-spacing-4);
+/* SVG diagrams (`language-svg` fenced blocks, `SvgBlock`): an `<img>` on the frame's own surface,
+ * scaled down to the chat column instead of scrolling. */
+.svg {
+  margin: 0;
+  padding: var(--pi-spacing-10) var(--pi-spacing-12);
+}
+/* A block still being written (`StreamingSvgBlock`): the image fades in what is new inside itself,
+ * and the finished block takes the live one's place when the fence closes. The block fade above
+ * would blink the whole frame at that moment, and the caret would add a line under the image. */
+.streaming > .codeFrame:has(.svg) {
+  animation: none;
+}
+.streaming > .codeFrame:has(.svg) pre code::after {
+  content: none;
 }
 .svgToggle {
   background: none;
@@ -143,7 +151,7 @@
   color: var(--pi-color-foreground);
 }
 .svgToggle[aria-pressed="true"] {
-  background: var(--pi-color-surface0);
+  background: var(--pi-color-surface2);
   color: var(--pi-color-foreground);
 }
 .svgImage {
@@ -152,11 +160,9 @@
   height: auto;
   margin: 0 auto;
 }
-.svgError {
-  margin: 0.5em 0;
-}
 .svgMessage {
-  margin: 0 0 0.25em;
+  margin: 0;
+  padding: var(--pi-spacing-8) var(--pi-spacing-12) 0;
   color: var(--pi-color-foregroundMuted);
   font-size: var(--pi-font-size-xs);
 }

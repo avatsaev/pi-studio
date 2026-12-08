@@ -10,8 +10,8 @@
  * Sprint-069/task-004 adds a third, independent source: a pending extension question, sourced
  * from sprint-068's store rather than `sessionStatus` (the two are orthogonal — a session can be
  * `idle` with a question pending). The pane's own *active* chat tab never gets a dot at all, for
- * any source: `TurnProgressBar` already sweeps under the strip while a turn runs, an `ErrorRow`
- * already renders a failed turn in the timeline, and sprint-068's own cards already render inline
+ * any source: the status line above the composer already names the work while a turn runs, an
+ * `ErrorRow` already renders a failed turn in the timeline, and sprint-068's own cards already render inline
  * for the active session — a dot directly above any of those would be the same information
  * twice. This is strictly the background-tab affordance.
  *

@@ -12,8 +12,9 @@
  *   offers Steer, not Send, so a second send cannot slip in between the answer and the turn's
  *   first event, or between the turn's last row and its end.
  * - **Refused** (`busy`, an unknown agent, a connection lost before the answer, or the draft could
- *   not be materialized): nothing was started. The optimistic row is marked failed and the reason
- *   is shown in a toast. The status is left as it was.
+ *   not be materialized): nothing was started. The optimistic row is marked failed, the reason
+ *   is shown in a toast, and the prompt text goes back into the composer when it is empty
+ *   (`failUserMessage`). The status is left as it was.
  *
  * A turn that fails after acceptance (Pi cannot start, no credential, the provider refuses the
  * prompt) is not a refusal: it ends as a `turn_failed` row carrying the reason, which the timeline
@@ -25,6 +26,7 @@
 
 import type { PiStudioClient } from "@av-pi-studio/client";
 import { useToastStore } from "@av-pi-studio/ui-library";
+import { useDraftStore } from "../../stores/draft-store.js";
 import { ensureMaterialized } from "../../stores/materialize.js";
 import { useSessionStore } from "../../stores/session-store.js";
 
@@ -46,9 +48,44 @@ export function sendFailureToast(error: unknown): string {
   return busy ? `Couldn't send: the agent ${busy[1]}.` : `Couldn't send: ${message}`;
 }
 
+/**
+ * The draft after a refusal: `restoreText` goes back into an empty (blank) draft, and a draft the
+ * user has typed since is left alone — the failed row's Copy action recovers the prompt then.
+ * `null` means leave the draft as it is.
+ */
+export function draftAfterFailure(currentDraft: string, restoreText: string): string | null {
+  if (restoreText.trim() === "" || currentDraft.trim() !== "") return null;
+  return restoreText;
+}
+
+/**
+ * A refused send or steer: mark the optimistic row failed and, when it really was still pending,
+ * hand its text back to an empty composer. A row the daemon already confirmed (its `user_message`
+ * arrived before the answer was lost) was sent after all, so nothing is restored. Images are never
+ * restored. `restoreText` is what the user typed, not the prompt sent (an image-only send goes out
+ * as a stand-in sentence).
+ */
+export function failUserMessage(
+  sessionId: string,
+  clientMessageId: string,
+  restoreText: string,
+): void {
+  const sessions = useSessionStore.getState();
+  const wasPending = sessions.sessions[sessionId]?.timeline.rows.some(
+    (r) => r.kind === "user" && r.pending && r.clientMessageId === clientMessageId,
+  );
+  sessions.markUserMessageFailed(sessionId, clientMessageId);
+  if (!wasPending) return;
+  const drafts = useDraftStore.getState();
+  const next = draftAfterFailure(drafts.drafts[sessionId] ?? "", restoreText);
+  if (next !== null) drafts.setDraft(sessionId, next);
+}
+
 export interface SendPromptArgs {
   sessionId: string;
   prompt: string;
+  /** The text to put back in the composer when the send is refused; none restores nothing. */
+  restoreText?: string;
   /** Round-tripped to the daemon, which echoes it as the `user_message` event's `messageId`. */
   clientMessageId: string;
   images?: Array<{ mimeType: string; data: string }>;
@@ -60,7 +97,7 @@ export interface SendPromptArgs {
  */
 export async function sendPrompt(
   client: PiStudioClient,
-  { sessionId, prompt, clientMessageId, images }: SendPromptArgs,
+  { sessionId, prompt, restoreText, clientMessageId, images }: SendPromptArgs,
 ): Promise<void> {
   const session = useSessionStore.getState().sessions[sessionId];
   if (!session) return;
@@ -74,7 +111,7 @@ export async function sendPrompt(
   } catch (error) {
     // A pending row only: one the daemon already confirmed (it accepted the prompt after all and
     // its `user_message` arrived) is not turned back into a failure.
-    useSessionStore.getState().markUserMessageFailed(sessionId, clientMessageId);
+    failUserMessage(sessionId, clientMessageId, restoreText ?? "");
     useToastStore.getState().error(sendFailureToast(error));
     return;
   }

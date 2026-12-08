@@ -485,7 +485,7 @@ src/
                                    (sprint-058, dev daemon): shell / empty / ext / help.
         tool-script.test.ts
         stream-script.ts          Pure `#stream` recipe parser + `streamScriptEvents` builders
-                                   (sprint-083, dev daemon): reasoning / fail / error / help.
+                                   (sprint-083, dev daemon): reasoning / fail / error / long / svg / help.
         stream-script.test.ts
         mock-provider.test.ts
 
@@ -2014,7 +2014,11 @@ daemon derives an agent's todo list itself and serves it as the `agent_todos_*` 
   marker), the echo and `turn_completed`; `#stream fail` ends in `turn_failed`; `#stream error` emits
   `error` then `turn_failed`; `#stream long` (sprint 167) emits 600 rounds of an assistant message of
   varying length and a completed shell call — about 1200 timeline items in one turn, the quick way to
-  build a history that spans many pages for the workbench's older-pages check; bare `#stream`,
+  build a history that spans many pages for the workbench's older-pages check; `#stream svg` writes one
+  assistant message (prose, a ` ```svg ` sign-in mockup that uses the palette, a marker and an entity,
+  prose) as 12-character `assistant_message` deltas, one per `streamStepMs` (`MockSessionOptions`, 40 ms by
+  default; an interrupt stops the rest), then `turn_completed` — the way to watch the workbench draw an SVG
+  block while it is written; bare `#stream`,
   `#stream help` or an unknown recipe answers the recipe list. These are the only mock paths that emit those event kinds (external-client fixtures).
   `MockAgentSession.fork(MOCK_REBIND_ENTRY_ID)` (`"mock-rebind"`) bumps a fork generation so
   `describePersistence().nativeHandle` changes and `handleFork` runs its real timeline-reset +

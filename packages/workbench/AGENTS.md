@@ -365,7 +365,11 @@ src/
                            notice-store (+ test — extension `notify` calls kept per agent as transcript
                            notices, newest 100, memory only, dropped with the agent's last session;
                            `useNotices(agentId)`, sprint-171/task-003),
-                           draft-store (per-session composer draft text lifted out
+                           model-favourites-store (+ test — per-device favourite models in `host.storage`, sprint-178),
+                           model-switch-notice-store (one-shot `Model: <label>` note or refusal per session for the
+                           Alt+] / Alt+[ shortcut), draft-persistence (+ test — pure parse/prune/serialize and the
+                           debounced writer behind draft-store, sprint-176),
+                           draft-store (per-session composer draft text, persisted via draft-persistence, lifted out
                            of Composer.tsx's own useState — sprint-069/task-007 — plus a one-shot
                            `pendingFeedback` queue Composer.tsx consumes to show the § 11
                            `set_editor_text` border-flash/note; exists precisely so an extension
@@ -836,7 +840,7 @@ src/
     workspace-picker/       OpenWorkspaceDialog (directory browser)
     settings/               SettingsDialog (+ module.css) — the settings shell (sprint-065): a
                             900px `Dialog` with an icon+label category sidebar and a scrollable
-                            content pane, opened by ConnectionBar's gear. `SETTINGS_CATEGORIES` +
+                            content pane, opened by ConnectionBar's gear. `SETTINGS_CATEGORIES` (incl. the always-available Models category, sprint-178) +
                             `buildSettingsCategoryCapabilities` live in settings-categories.ts, a
                             separate module from `SettingsDialog.tsx` itself (sprint-073/task-006)
                             so `ConnectionBar` can import the registry EAGERLY — to gate the gear
@@ -1194,9 +1198,12 @@ src/
                             capability and every provider is a confirmed `configured: false`;
                             `"unknown"` — a bounded-out `checkAuth()` — suppresses the nudge exactly
                             like a confirmed `true` does, kept out of the `.tsx` for the same
-                            jsdom-less reason as `slash-commands.ts` below), TurnProgressBar
-                            (indeterminate 2px running-turn bar, mounted absolutely at the top of
-                            ChatPanel — see AGENTS.md § Invariants "Turn progress bar"), Composer
+                            jsdom-less reason as `slash-commands.ts` below), StatusLine +
+                            status-line.ts (the one busy line above the composer card; pure
+                            `deriveStatusLine`/`escStop`, unit-tested — see AGENTS.md § Invariants
+                            "Agent status line"), prompt-history.ts (pure ↑/↓ recall helpers),
+                            switch-model.ts (the one model-switch action shared by the menu and
+                            Alt+] / Alt+[, plus pure `cycleTarget`), Composer
                             (bordered card: textarea + bottom action toolbar), ModelMenu (that
                             toolbar's model-selector searchable popup, grouped by provider,
                             sprint-043 — see AGENTS.md § Invariants "Model selector" and
@@ -2121,7 +2128,7 @@ string[]}`, no ids — best-effort text correlation) clears `queued` once the ro
   Both wire sources arrive in order on the one socket, so last-writer-wins needs no sequence
   numbers. After a reconnect the status still comes from the daemon's agent list
   (`use-session-resync.ts`), applied with `setStatus`. Everything that reads `session.status`
-  (Composer, Stop, `TurnProgressBar`, the sidebar and tab dots, fork and compact gates, the stats
+  (Composer, Stop, `StatusLine`, the sidebar and tab dots, fork and compact gates, the stats
   re-poll) therefore changes at the `agent_update`, a moment after the last row.
 - **Composer layout: one card, one bottom toolbar.** `Composer.tsx` renders a bordered `.card`
   (`Composer.module.css`) holding the autosizing textarea, the `Attachments` strip, and a
@@ -2769,7 +2776,7 @@ Infinity`, permanent leak). Do not migrate this cache onto Query — re-implemen
   composition both flags now share.
 
 - **Mermaid diagram rendering.** Sibling to inline image/file-link rendering, much simpler:
-  `timeline/markdown.tsx`'s `code` node-override (`CodeRenderer`) branches on the fenced block's
+  `timeline/markdown.tsx`'s `pre` node-override (`BlockPre`) branches on the fenced block's
   `language-xxx` tag — a `language-mermaid` block dispatches to `MermaidBlock` instead of the
   existing Shiki `CodeBlock` path. `MermaidBlock` dynamically imports `mermaid` (same lazy-chunk
   rationale as `@molviewer/core`'s vendor chunk — its parser/renderer is a few hundred KB nobody
@@ -2794,10 +2801,9 @@ Infinity`, permanent leak). Do not migrate this cache onto Query — re-implemen
   is unconditional on this flag — a `language-mermaid` block always renders as a diagram
   regardless of what any connection advertised; the flag only gates the agent instruction.
 
-- **SVG diagram rendering.** Sibling to mermaid in `CodeRenderer`: a `language-svg` fenced block
-  dispatches to `timeline/SvgBlock.tsx` (finalized blocks only — `PlainCodeRenderer` keeps showing
-  a streaming block as plain code). The agent's SVG never enters the DOM as markup: it renders as
-  `<img src="data:image/svg+xml,…">`, where the browser's static image mode blocks script and
+- **SVG diagram rendering.** Sibling to mermaid in `BlockPre`: a `language-svg` fenced block
+  dispatches to `timeline/SvgBlock.tsx`. The agent's SVG never enters the DOM as markup: it renders as
+  `<img src="data:image/svg+xml,…">`, where the browser's image mode blocks script and
   external loads. An image cannot inherit page CSS, so `timeline/svg-image.ts#prepareSvgImage`
   substitutes the documented palette (`var(--fg)`, `--muted`, `--accent`, `--c1`…`--c6`, any
   `--pi-color-*`, and `currentColor`) with the page's resolved colours
@@ -2811,6 +2817,23 @@ Infinity`, permanent leak). Do not migrate this cache onto Query — re-implemen
   `markdown.tsx`; this avoids an import cycle). **Capability gate:** `connection-store.ts`
   advertises `CLIENT_CAPS.svg_diagram_markdown` unconditionally; render dispatch does not depend
   on it — the flag gates only the daemon's agent instruction.
+  **Live while written** (`swe/features/svg-diagram-rendering.md` § Live rendering): `PlainPre`
+  (the lean renderer of a streaming row's tail) is plain code for every language except `svg`, which goes
+  to `StreamingSvgBlock`. `timeline/svg-partial.ts#completePartialSvg(source, fadeFrom?)` is the pure
+  half: it cuts the source where its last whole construct ends (a half-written tag, quoted `>`, entity,
+  comment, CDATA section is left out), closes every open element and, given the previous frame's `end`,
+  marks the elements that are new with `data-pi-new` and injects one `<style>` that fades them in
+  (the image is replaced whole each frame, so page CSS cannot animate what is new inside it; CSS
+  animation runs in an SVG `<img>`, script still does not). `StreamingSvgBlock` takes a frame at most
+  every 300 ms (`SVG_FRAME_INTERVAL_MS`, longer than the 200 ms fade) and only when `end` moved, drops the
+  fade under `prefers-reduced-motion: reduce`, loads each frame in an off-screen `Image` and shows it only
+  once it decoded (a frame the browser refuses keeps the last good one), and shows plain code until the
+  root start tag has arrived. The finished `SvgBlock` also draws `completePartialSvg(code).svg ?? code`,
+  so a block cut short by a stopped or failed turn keeps its drawing. Two rules in `markdown.module.css`
+  switch off, for a `pre` that holds an SVG figure, the streaming block fade and the caret: the finished
+  block replaces the live one in place when the fence closes, and fading it in again would blink. Don't
+  render the live block's code beside the image: it makes the row tall and then collapses it. Check it with
+  the mock's `#stream svg` prompt.
 
 - **Grouped pickers are a two-layer mechanic, not a per-menu feature.** `ui/option-groups.ts`'s
   pure `groupOptions(options, { priorityGroup?, ungroupedLabel? })` sections any
@@ -2965,18 +2988,83 @@ Infinity`, permanent leak). Do not migrate this cache onto Query — re-implemen
   it or deletes it. Only `closeTab`'s `discardIfEmpty` (above) or an explicit delete ever removes
   one.
 
-- **Turn progress bar (sprint-060).** `TurnProgressBar.tsx` (`features/chat/`) is the running
-  affordance — one indeterminate bar per pane, mounted absolutely at the top of `ChatPanel`
-  (`position: absolute`; `ChatPanel` gives it a `position: relative` host) so its mount/unmount
-  never reflows the virtualized `Timeline` beneath it or disturbs the bottom anchor (see
-  "Timeline bottom anchor" below).
-  Trigger is `session.status === "running"`, read straight off the store — not a local
-  `turn_started` listener — which is what makes a mid-turn page reload show it immediately (the
-  hydrated daemon status `use-session-restore.ts` sets, before any stream event arrives) instead of
-  waiting for the next event. It replaced the prior "Agent is working…" bouncing-dots indicator
-  (`Timeline.tsx`), retired in the same sprint. Every new CSS animation in this codebase MUST carry
-  its own `@media (prefers-reduced-motion: reduce)` override, local to that module — there is no
-  shared motion utility and none should be added for a single override.
+- **Agent status line (sprint-175, `swe/features/agent-status-line.md`).** `StatusLine.tsx` is the
+  only busy indicator of a chat: one line directly above the composer card (first child of
+  `.composer`), replacing the 2 px `TurnProgressBar` sweep (deleted, sprint-060) and the line
+  that used to sit under the card during a compaction. `status-line.ts` is pure and Node-tested:
+  `deriveStatusLine` picks `hidden | working | compacting | waiting` (waiting > compacting >
+  working; hidden when the agent is not running, nothing compacts and no dialog is pending), the
+  phrase comes from the newest running row after the last user row (shell → `Running <first line>`,
+  edit/write/read → the basename, search kind or a tool named grep/find/glob/ls → `Searching`,
+  other tool → `Using <name>`, reasoning or nothing → `Thinking`, text → `Writing`), and
+  `escStop` is the 3 s double-Esc step. There is no model name, no provider-retry state and no
+  end-of-turn line (owner decisions). The timer starts at the first `running` (or compaction)
+  this client saw: `turn_started` leaves no timeline row, so a chat opened mid-turn counts from
+  0:00. `aria-live="polite"` sits on the phrase only, never on the timer. The trigger stays
+  `session.status`, so a mid-turn reload shows it at once. **Esc** (`Composer.tsx#handleEscapeStop`):
+  the first Esc arms for 3 s (`stopArmedUntil`, shown as `Press Esc again to stop`), the second
+  stops the turn or cancels the compaction (`handleStop`); Esc with the `/` menu open only closes
+  the menu, an Esc browsing prompt history restores the working text first, and Esc during IME
+  composition is ignored. The waiting variant's **Show** finds the pending question by
+  `role="group"` and an `aria-label` starting `Question in` inside the panel's `data-chat-session`
+  attribute (`AskCard` has no DOM hook of its own). Every new CSS animation still MUST carry its own
+  `@media (prefers-reduced-motion: reduce)` override, local to the module (the phrase shimmer does).
+
+- **Prompt history, drafts, failed-send restore (sprint-176, `swe/features/composer-prompt-history.md`).**
+  ArrowUp/ArrowDown in the composer recall prompts from the user rows already loaded in the
+  agent's timeline (`prompt-history.ts#historyEntries`: newest first, consecutive duplicates
+  collapsed, no separate stored list, images ignored). ArrowUp enters only at caret 0 or on an
+  empty draft, ArrowDown only at the end; once recalling, the arrows continue from the first or
+  last line. The working text is stashed and restored by ArrowDown past the newest or by Esc; any
+  edit keeps the recalled text as the draft. The slash menu, compaction and IME composition take
+  precedence. **Drafts persist**: `stores/draft-persistence.ts` (pure `parseDrafts`/`pruneDrafts`/
+  `serializeDrafts`, injected debounced writer) behind `draft-store.ts`, in `host.storage` key
+  `pi-studio-composer-drafts` (`{version:1, drafts:{[key]:{text, updatedAt}}}`), written 500 ms
+  after a change and flushed on `pagehide`, seeded when the host is installed, dropped when a
+  session leaves the store and pruned (empty, over 30 days, cap 200, not a live session) after a
+  successful `list_agents`. The key is `s-<first 12 chars of agentId>` once a session has an agent
+  (the id `use-session-restore.ts` gives a chat after a reload; the formula is duplicated in
+  `sessionDraftKey` and must move with it). A bad stored shape reads as empty with one warning.
+  Text only: images are never stored or restored. **Failed send or steer** (`composer-send.ts`
+  `draftAfterFailure`/`failUserMessage`): when the row was still pending and the session's draft
+  is empty or blank, the typed text goes back into the composer; otherwise the draft is untouched
+  and the failed row's Copy recovers the text. A row the daemon already confirmed is not restored.
+
+- **Copy actions (sprint-177, `swe/features/timeline-copy-actions.md`).** Every copy control is an
+  icon-only `IconButton` (the same chromeless 20 px button as the row's Fork action; no label, the
+  name is its tooltip and `aria-label`). `timeline/CopyButton.tsx` holds `useCopyState` (writes
+  through `getHost().clipboard.writeText`; holds `copied`/`failed` for 1.5 s, shown as a check in
+  the success colour or a cross in the danger colour, never a toast), `CopyButton` (text or
+  `getText`, `ariaLabel`, optional `hoverBase`) and `CodeFrame` (the header bar: language, `text`
+  when none, then the copy icon; outside the scrolling `pre` so it stays put). `markdown.tsx`
+  overrides react-markdown's `pre` (not `code`), so fenced, mermaid, SVG and still-streaming
+  blocks share the frame and copy what has arrived. Tables: `TableBlock.tsx` is the `table`
+  component with one dimmed icon above its right edge (full on hover, focus or an open menu) that
+  opens a small menu, `Copy as Markdown` / `Copy as CSV`, built by `timeline/table-copy.ts` from the
+  hast `node` react-markdown passes (alignment row kept, `|` escaped; RFC 4180 CSV; formatting
+  stripped). Rows: assistant rows copy their own Markdown, user rows copy the prompt beside Fork,
+  shown on hover and focus-within and always on a failed user row. CSV cells are not neutralised
+  against spreadsheet formulas.
+
+- **Model favourites (sprint-178, `swe/features/model-favourites.md`).** Per device, never sent to
+  the daemon: `stores/model-favourites-store.ts` keeps an ordered `{provider, modelId}` list in
+  `host.storage` key `pi-studio-model-favourites` (`{version:1, favourites}`; bad shape → empty,
+  one warning) with the pure helpers `toggleFavourite`, `moveFavourite`, `orderMenuOptions`,
+  `nextFavourite`, `availableFavourites`. `ModelMenu` shows a star on every row and a `Favourites`
+  section first (stored order, search applies, models the daemon does not offer are not listed;
+  provider headers show whenever Favourites does). The star is mouse-only because Radix swallows
+  Tab inside the menu: `F` on a focused row toggles it. **Settings → Models**
+  (`features/settings/ModelsPanel.tsx`, `models-panel-view.ts`) reorders with native drag
+  (following `SessionList`), Up/Down and Alt+↑/↓, removes with ×, and adds from the same catalogue
+  (`useProviderModels("pi")`); an unavailable favourite stays stored, dimmed with `Not available
+  on this daemon`; with no catalogue the rows are not dimmed and Add is disabled. **Alt+] /
+  Alt+[** (`hooks/use-shortcuts.ts`) match `event.code` `BracketRight`/`BracketLeft` with Alt only,
+  ignore repeats, terminal focus (`.xterm`), non-chat tabs and compaction, call
+  `switch-model.ts#cycleFavouriteModel` (the same path as picking in the menu; reads the cached
+  catalogue) and show `Model: <label>` under the card via `model-switch-notice-store.ts`. The
+  catalogue's `provider` is part of the identity: a row without one cannot be cycled to (the mock
+  provider omits it; a real Pi always sets it). The shortcut is not suppressed while an overlay such
+  as Settings is open over a chat tab.
 
 - **Workspace tab strip (sprint-061).** `TabStrip.tsx`/`.module.css` (`features/workspace/`), the
   0.1.0 UI redesign's § 07. Six traps worth knowing before touching this file:
@@ -3005,7 +3093,7 @@ var(--pi-spacing-128); max-width: 200px`, and only `.tabLabel` ellipsises. `.tab
   - A tab's attention `StatusDot` is a projection of its session's status **plus** sprint-068's
     agent-ui store via `tab-attention.ts`, never new per-tab state — there is no unread/dirty flag
     on `Tab`, and the pane's active chat tab deliberately shows no dot (for any of the three
-    reasons) because `TurnProgressBar`/`ErrorRow`/the active session's own extension cards already
+    reasons) because `StatusLine`/`ErrorRow`/the active session's own extension cards already
     state that case under/in the strip. `tab-attention.ts` returns a `StatusDotInput`, not a bare
     status: needs-input (`hasPendingQuestion`, sourced by the caller from `useAgentUiPending`) is
     checked *before* the `sessionStatus === undefined` gap — it's independent of `sessionStatus`

@@ -200,8 +200,12 @@ Each sprint ends in a buildable, testable state. Tests run per-file with Vitest
 | 172 | `sprint-172-questionnaire-form` | protocol + server + workbench: **Questionnaire form for `ask_user_question`.** The tool result's `details` on the `tool` kind; `#ask` mock recipes mirroring rpiv's dialog walk; dialog titles on every ask card; the mirror, binding and submit logic in pure TypeScript; the form (tabs, Back, Review, one Submit); the answered group from `details`; live check against a real Pi. | 7 |
 | 173 | `sprint-173-svg-diagrams` | protocol + server + workbench: **SVG diagrams in chat.** The `svg_diagram_markdown` capability and its agent instruction; theme substitution into a `data:` image (pure TypeScript); `SvgBlock` with a source toggle and recolouring on theme change; live check in the browser and the desktop webview, hostile SVGs included. | 4 |
 | 174 | `sprint-174-custom-message-rows` | protocol + server + workbench: **Custom message rows.** `details` on `custom_message` (additive, no floor); `#ext` recipes and a fixture; markup detection and value-shape summaries (pure); stacking, shared prefix and the `custom` fold kind (pure); the row as a line, card, code view and Details; the stack item; live check with `pi-patty-bg-tasks`. | 7 |
+| 175 | `sprint-175-agent-status-line` | workbench: **Agent status line.** Pure `deriveStatusLine` and the double-Esc step; the line above the composer (activity, timer, waiting-for-answer, compaction moved in, the sweep removed); double Esc stops; live check. | 4 |
+| 176 | `sprint-176-prompt-history-drafts` | workbench: **Prompt history, persisted drafts, failed-send restore.** Pure history helpers; drafts in `host.storage`; ↑/↓ recall; a refused send or steer refills an empty composer; live check. | 5 |
+| 177 | `sprint-177-copy-actions` | workbench: **Copy actions.** Table serializers (pure); the copy button and code block header; table Markdown/CSV actions; Copy on assistant and user rows; live check in the browser and desktop. | 5 |
+| 178 | `sprint-178-model-favourites` | workbench: **Model favourites.** Store and helpers (per device); star and Favourites section in the model menu; Settings → Models to reorder and remove; Alt+] / Alt+[ cycle; live check. | 5 |
 
-Total: **168 sprints, 837 tasks** (bumped by 174, +1/+7, 2026-12-08; by 173, +1/+4, 2026-12-08; by 172, +1/+7, 2026-12-08; recomputed from the table on 2026-12-08 when 168–171 were added, +4/+19; the previous figure, 161/814, had drifted from the table's 161/800; earlier bumps: by 165–167, +3/+17, 2026-12-07; by 164, +1/+5, 2026-12-06; by 159–163, +5/+24, 2026-11-30; by 157–158, +2/+9, 2026-11-25; by 151–156, +6/+30, 2026-11-25), recomputed from the table above when sprints 082–087 were added
+Total: **172 sprints, 856 tasks** (bumped by 175–178, +4/+19, 2026-12-08; by 174, +1/+7, 2026-12-08; by 173, +1/+4, 2026-12-08; by 172, +1/+7, 2026-12-08; recomputed from the table on 2026-12-08 when 168–171 were added, +4/+19; the previous figure, 161/814, had drifted from the table's 161/800; earlier bumps: by 165–167, +3/+17, 2026-12-07; by 164, +1/+5, 2026-12-06; by 159–163, +5/+24, 2026-11-30; by 157–158, +2/+9, 2026-11-25; by 151–156, +6/+30, 2026-11-25), recomputed from the table above when sprints 082–087 were added
 (2026-11-13), bumped by 088–090 (+3/+15, 2026-11-14), by 091–096 (+6/+30, 2026-11-14), by 097–098 (+2/+11, 2026-11-15), by 099–101 (+3/+15, 2026-11-15), by 102–106 (+5/+25, 2026-11-20), by 107–111 (+5/+26, 2026-11-20), by two CI tasks in 106 and 111 (+0/+2, 2026-11-20), by 112–117 (+6/+32, 2026-11-21), by the design task 112/t008 (+0/+1, 2026-11-22), by 118–123 (+6/+27, 2026-11-22), by dropping 123/t002–t003 (+0/−2, 2026-11-22), by adding 123/t005 (+0/+1, 2026-11-22), by 124–130 (+7/+27, 2026-11-22), by 131–134 (+4/+14, 2026-11-23), by 135–138 (+4/+19, 2026-11-23), by 139–145 (+7/+29, 2026-11-24) and by 146–150 (+5/+27, 2026-11-24), less 140/t002 (dropped: pi-background-tasks left the baseline, +0/−1, 2026-11-24; the table sums to 144/729). The previous hand-maintained figure (79/420) had drifted. Numbers 028, 031, 033 and
 034 were never used (no folder exists), and 048/049 exist on disk but have no rows (gap below).
 Recompute from the table rather than trusting a hand-maintained figure.
@@ -4288,6 +4292,63 @@ t001 beside t002; t003; t004.
 
 t001 beside t003 and t004; then t002 beside t005; t006; t007.
 
+> **Composer and timeline features** (`features/agent-status-line.md`, `composer-prompt-history.md`,
+> `timeline-copy-actions.md`, `model-favourites.md`; owner decisions 2026-12-08). Workbench only: no protocol or
+> daemon change. The four sprints are independent except where two tasks edit the same file: `Composer.tsx`'s
+> `handleKeyDown` (s175/t003 → s176/t003) and `Composer.tsx` again (s176/t004 → s178/t004). Live checks use a
+> throwaway home and port and never touch the owner's daemon.
+
+### sprint-175-agent-status-line
+> **What it ships.** While an agent works you see what it is doing and for how long, right above where you type, and two presses of Esc stop it.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Pure `deriveStatusLine` and phrase table | feature | none | § Public contract, § Behavior |
+| task-002 | Status line component; compaction moves in; sweep removed | feature | task-001 | § Purpose, § Behavior |
+| task-003 | Double-Esc stops a turn or compaction | feature | task-002 | § Behavior (Esc) |
+| task-004 | Live check, docs, spec close | test | task-003 | § Acceptance criteria |
+
+t001; t002; t003; t004.
+
+### sprint-176-prompt-history-drafts
+> **What it ships.** Up arrow brings back earlier prompts, a half-written message survives a reload, and a failed send gives you your text back.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Pure prompt-history helpers | feature | none | § Public contract |
+| task-002 | Drafts persisted in `host.storage` | feature | none | § Behavior (Drafts) |
+| task-003 | ArrowUp/ArrowDown recall in the composer | feature | task-001, sprint-175/task-003 | § Behavior (recall) |
+| task-004 | Failed send or steer puts the text back | feature | task-003 | § Behavior (Failed send / steer) |
+| task-005 | Live check, docs, spec close | test | task-002, task-004 | § Acceptance criteria |
+
+t001 beside t002 (and beside s175); t003 after s175/t003; t004; t005.
+
+### sprint-177-copy-actions
+> **What it ships.** One click copies a code block, a table (as Markdown or CSV) or a whole message.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Pure `tableToMarkdown` / `tableToCsv` | feature | none | § Public contract (helpers) |
+| task-002 | Shared copy button; code block header | feature | none | § Public contract (code), § Behavior |
+| task-003 | Copy as Markdown / CSV on tables | feature | task-001, task-002 | § Public contract (tables) |
+| task-004 | Copy on assistant and user rows | feature | task-002 | § Public contract (rows) |
+| task-005 | Live check (browser and desktop), docs, spec close | test | task-003, task-004 | § Acceptance criteria |
+
+t001 beside t002 (independent of 175, 176, 178); t003 beside t004; t005.
+
+### sprint-178-model-favourites
+> **What it ships.** Star the models you use, see them first, order them in Settings, and flip between them with Alt+] and Alt+[.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Favourites store and pure helpers | feature | none | § Public contract (identity, storage, helpers) |
+| task-002 | Star toggle and Favourites section in ModelMenu | feature | task-001 | § Menu (A) |
+| task-003 | Settings → Models: reorder and remove | feature | task-001 | § Settings (C) |
+| task-004 | Alt+] / Alt+[ cycle favourites | feature | task-001, sprint-176/task-004 | § Shortcuts, § Behavior |
+| task-005 | Live check, docs, spec close | test | task-002, task-003, task-004 | § Acceptance criteria |
+
+t001 (beside 175–177); t002 beside t003; t004 after s176/t004; t005.
+
 ## Coverage check
 
 Every feature and architecture scope is covered by at least one task, with **two deliberate
@@ -4484,6 +4545,10 @@ and is planned by sprints 107–111; see its row at the end of the table.
 | features/questionnaire-form.md (Q1–Q7, mockups approved 2026-12-08) | s172/t001-007 (`details` on the `tool` kind; `#ask` recipes; titles on ask cards; mirror, binding and submit logic; the form; the answered group; live check and close). **Built and live-checked 2026-12-08.** Not turned into tasks, by decision: notes, rpiv's `rpiv:ask-user:answer` event, drafts kept across a reload or shared between windows |
 | features/svg-diagram-rendering.md (S1–S4, 2026-12-08) | s173/t001-004 (capability and instruction; theme substitution; `SvgBlock`; live check and close). **Built 2026-12-08 (browser-checked in headless WebKit; Chromium and desktop webview not run).** Not turned into tasks, by decision: `![](x.svg)` file images (inline-image rendering, unchanged), editing or exporting, animation, CLI rendering |
 | features/custom-message-rows.md (C1–C9, mockup 2026-12-08) | s174/t001-007 (`details` on the wire; recipes and fixture; markup and summary; stacks and fold kind; the row; the stack; live check and close). **Built 2026-12-08 (browser-checked; real `pi-patty-bg-tasks` run not done).** Not turned into tasks, by decision: renderers for named extensions, a styling convention for extensions, summaries built from `details`, `registerMessageRenderer` |
+| features/agent-status-line.md (owner decisions 2026-12-08) | s175/t001-004 (pure derivation; component and sweep removal; double Esc; live check and close). **Built 2026-12-08 (browser-checked on Chromium against the mock provider; desktop webview, reduced motion and a narrow pane not run).** Not turned into tasks, by decision: provider retry state, a "Worked for …" line |
+| features/composer-prompt-history.md (owner decisions 2026-12-08) | s176/t001-005 (helpers; persisted drafts; recall; failed-send restore; live check and close). **Built 2026-12-08 (browser-checked; desktop restart not run).** Not turned into tasks, by decision: images, a stored history list, a toast Restore action |
+| features/timeline-copy-actions.md (owner decisions 2026-12-08) | s177/t001-005 (serializers; copy button and code header; table actions; row copy; live check and close). **Built 2026-12-08 (browser-checked; desktop webview, non-secure origin and a spreadsheet paste not run).** |
+| features/model-favourites.md (mockups A + C, per device, 2026-12-08) | s178/t001-005 (store; menu star; Settings → Models; cycle shortcut; live check and close). **Built 2026-12-08 (browser-checked on Chromium with a patched mock catalogue; Firefox, desktop webview, macOS Option, drag and the `F` key not run).** Not turned into tasks, by decision: favourites synced through the daemon, the toolbar chips of mockup B |
 
 ## Open questions — TODO(verify)
 Carried from the scope; resolve against the live source while implementing the owning task.
@@ -4776,3 +4841,9 @@ Carried from the scope; resolve against the live source while implementing the o
       call site renders inside `ThemeBoundary` (s173/t003, t004).
 - [ ] Custom message rows (`features/custom-message-rows.md` § TODO(verify)): Pi's RPC `message_end` for a custom
       message carries `details`; whether 50 rendered members per open stack scroll smoothly (s174/t007).
+- [x] Copy actions (`features/timeline-copy-actions.md` § TODO(verify)): the `table` component's `node` prop is the
+      hast element the serializers take — confirmed (s177/t001), and the clipboard output was checked live.
+- [ ] Composer and timeline features (s175–178, built 2026-12-08), not run: the desktop webview for all four, Firefox and macOS Option for
+      Alt+] / Alt+[, reduced motion and a narrow pane for the status line, a spreadsheet paste of Copy as CSV, drag and
+      drop in Settings → Models and the `F` key in the model menu. Finding: a catalogue row without `provider` cannot be
+      cycled to (the stock mock provider omits it; a real Pi sets it).

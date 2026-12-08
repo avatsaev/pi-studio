@@ -2,7 +2,8 @@
  * react-markdown + remark-gfm rendering, replacing the POC's CDN `marked` + `innerHTML`
  * (POC_TO_APP_PLAN_UI.md §4.8). Sanitized by default — react-markdown never injects raw HTML.
  * Fenced code blocks highlight asynchronously via Shiki (`highlight.ts`), except `language-
- * mermaid` blocks, which render as a live diagram via `MermaidBlock` below. LaTeX math
+ * mermaid` blocks, which render as a live diagram via `MermaidBlock` below. Every block carries a
+ * header bar (language label + Copy of its source) from `CodeFrame` (`CopyButton.tsx`). LaTeX math
  * (`remark-math` + `rehype-katex`, KaTeX's own CSS below) renders inline `$...$` and block
  * `$$...$$`/`\[...\]` — rehype-katex builds real hast nodes, not a raw-HTML string, so it stays
  * compatible with react-markdown's default sanitization.
@@ -14,6 +15,8 @@
 
 import { useResolvedTheme } from "@av-pi-studio/ui-library";
 import {
+  Children,
+  isValidElement,
   memo,
   useEffect,
   useMemo,
@@ -28,20 +31,26 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import "katex/dist/katex.min.css";
 import { randomId } from "../lib/random-id.js";
+import { CodeFrame } from "./CopyButton.js";
 import { highlightToHtml } from "./highlight.js";
 import { readMermaidThemeVariables } from "./mermaid-theme.js";
 import styles from "./markdown.module.css";
 import { InlineImage } from "./InlineImage.js";
 import { FileLink } from "./FileLink.js";
-import { SvgBlock } from "./SvgBlock.js";
+import { TableBlock } from "./TableBlock.js";
+import { StreamingSvgBlock, SvgBlock } from "./SvgBlock.js";
 import { splitStreamingMarkdown } from "./streaming-split.js";
 
-interface CodeBlockProps {
+/** The label of a fence without a language. */
+const NO_LANGUAGE_LABEL = "text";
+
+interface CodeSourceProps {
   language: string;
   code: string;
 }
 
-function CodeBlock({ language, code }: CodeBlockProps) {
+/** A code block's source, highlighted once Shiki is ready; the frame (header, Copy) is the caller's. */
+function CodeSource({ language, code }: CodeSourceProps) {
   const [html, setHtml] = useState<string | null>(null);
 
   useEffect(() => {
@@ -59,11 +68,7 @@ function CodeBlock({ language, code }: CodeBlockProps) {
     // injected) — the only risk is `code`, which Shiki escapes internally before tokenizing.
     return <div className={styles.prose} dangerouslySetInnerHTML={{ __html: html }} />;
   }
-  return (
-    <pre>
-      <code>{code}</code>
-    </pre>
-  );
+  return renderPlainSource(code);
 }
 
 type MermaidRenderState =
@@ -122,20 +127,63 @@ function MermaidBlock({ code }: { code: string }) {
     };
   }, [id, code, theme]);
 
+  let body: ReactNode;
   if (state.status === "ready") {
     // mermaid's own SVG output, sanitized by `securityLevel: "strict"` above — not raw user HTML.
-    return <div className={styles.mermaid} dangerouslySetInnerHTML={{ __html: state.svg }} />;
-  }
-  if (state.status === "error") {
-    return (
-      <div className={styles.mermaidError}>
+    body = <div className={styles.mermaid} dangerouslySetInnerHTML={{ __html: state.svg }} />;
+  } else if (state.status === "error") {
+    body = (
+      <div>
         <p className={styles.mermaidErrorMessage}>Failed to render diagram: {state.message}</p>
-        <pre>
-          <code>{code}</code>
-        </pre>
+        {renderPlainSource(code)}
       </div>
     );
+  } else {
+    body = renderPlainSource(code);
   }
+  return (
+    <CodeFrame language="mermaid" text={code} className={styles.codeFrame}>
+      {body}
+    </CodeFrame>
+  );
+}
+
+/** The highlighted XML view `SvgBlock` shows for its Source toggle and its error states. */
+function renderXmlSource(code: string): ReactNode {
+  return <CodeSource language="xml" code={code} />;
+}
+
+type MarkdownCodeProps = ComponentPropsWithoutRef<"code"> & { className?: string };
+
+/** Inline code. Fenced and indented blocks never reach it: `BlockPre`/`PlainPre` read their props. */
+function InlineCode({ children, ...rest }: MarkdownCodeProps) {
+  return (
+    <code className={styles.inlineCode} {...rest}>
+      {children}
+    </code>
+  );
+}
+
+interface Fence {
+  /** The info string's language, `null` for a fence without one. */
+  language: string | null;
+  /** The block's source, without the trailing newline react-markdown leaves on it. */
+  code: string;
+}
+
+/** The fence inside the `<pre>` react-markdown builds for every code block. */
+function readFence(children: ReactNode): Fence | null {
+  const element = Children.toArray(children).find(isValidElement<MarkdownCodeProps>);
+  if (!element) return null;
+  const match = /language-(\w+)/.exec(element.props.className ?? "");
+  return {
+    language: match?.[1] ?? null,
+    code: String(element.props.children ?? "").replace(/\n$/, ""),
+  };
+}
+
+/** A code block as plain text: what a block still being written shows. */
+function renderPlainSource(code: string): ReactNode {
   return (
     <pre>
       <code>{code}</code>
@@ -143,48 +191,43 @@ function MermaidBlock({ code }: { code: string }) {
   );
 }
 
-/** The highlighted XML view `SvgBlock` shows for its Source toggle and its error states. */
-function renderXmlSource(code: string): ReactNode {
-  return <CodeBlock language="xml" code={code} />;
-}
-
-type MarkdownCodeProps = ComponentPropsWithoutRef<"code"> & { className?: string };
-
-function CodeRenderer({ className, children, ...rest }: MarkdownCodeProps) {
-  const match = /language-(\w+)/.exec(className ?? "");
-  const isBlock = Boolean(match);
-  const code = String(children).replace(/\n$/, "");
-  if (isBlock && match) {
-    const language = match[1] ?? "plaintext";
-    if (language === "mermaid") return <MermaidBlock code={code} />;
-    if (language === "svg") return <SvgBlock code={code} renderSource={renderXmlSource} />;
-    return <CodeBlock language={language} code={code} />;
-  }
+/**
+ * Every fenced or indented code block: the language picks the renderer, and the block's own
+ * frame (header with the language and Copy) is drawn here rather than in react-markdown's bare
+ * `<pre>`, whose scrolling would carry the header away with the code.
+ */
+function BlockPre({ children }: ComponentPropsWithoutRef<"pre">) {
+  const fence = readFence(children);
+  if (!fence) return <pre>{children}</pre>;
+  const { language, code } = fence;
+  if (language === "mermaid") return <MermaidBlock code={code} />;
+  if (language === "svg") return <SvgBlock code={code} renderSource={renderXmlSource} />;
   return (
-    <code className={styles.inlineCode} {...rest}>
-      {children}
-    </code>
+    <CodeFrame language={language ?? NO_LANGUAGE_LABEL} text={code} className={styles.codeFrame}>
+      {language ? <CodeSource language={language} code={code} /> : renderPlainSource(code)}
+    </CodeFrame>
   );
 }
 
 /**
- * `lean` counterpart of `CodeRenderer` for the block a model is still writing: an unclosed fence
+ * `lean` counterpart of `BlockPre` for the block a model is still writing: an unclosed fence
  * inside it would otherwise re-tokenize through Shiki (or re-render a half-written mermaid diagram)
  * on every token delta. Highlighting/diagramming happens once the block closes and moves into the
- * immutable half of the split.
+ * immutable half of the split. The header and Copy are there all the same, and Copy takes what has
+ * arrived. The exception is `language-svg`: `StreamingSvgBlock` draws what has arrived so far, at
+ * its own pace.
  */
-function PlainCodeRenderer({ className, children, ...rest }: MarkdownCodeProps) {
-  if (/language-(\w+)/.test(className ?? "")) {
-    return (
-      <pre>
-        <code>{String(children).replace(/\n$/, "")}</code>
-      </pre>
-    );
+function PlainPre({ children }: ComponentPropsWithoutRef<"pre">) {
+  const fence = readFence(children);
+  if (!fence) return <pre>{children}</pre>;
+  const { language, code } = fence;
+  if (language === "svg") {
+    return <StreamingSvgBlock code={code} renderSource={renderPlainSource} />;
   }
   return (
-    <code className={styles.inlineCode} {...rest}>
-      {children}
-    </code>
+    <CodeFrame language={language ?? NO_LANGUAGE_LABEL} text={code} className={styles.codeFrame}>
+      {renderPlainSource(code)}
+    </CodeFrame>
   );
 }
 
@@ -224,7 +267,9 @@ const MarkdownBody = memo(function MarkdownBody({
       remarkPlugins={REMARK_PLUGINS}
       rehypePlugins={lean ? NO_REHYPE_PLUGINS : REHYPE_PLUGINS}
       components={{
-        code: lean ? PlainCodeRenderer : CodeRenderer,
+        pre: lean ? PlainPre : BlockPre,
+        code: InlineCode,
+        table: TableBlock,
         img: (props) => (
           <InlineImage
             {...props}

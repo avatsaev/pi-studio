@@ -689,6 +689,29 @@ describe("mock provider — #stream recipes and fork rebind (sprint-083/task-002
     expect(message && "text" in message ? message.text : "").toContain("#stream reasoning");
   });
 
+  it("#stream svg writes its message one delta per step; an interrupt stops the rest", async () => {
+    vi.useFakeTimers();
+    try {
+      const client = new MockAgentClient({ streamStepMs: 15 });
+      const session = (await client.createSession({
+        provider: "mock",
+        cwd: "/tmp",
+      })) as MockAgentSession;
+      const { events } = collect(session);
+      const done = session.run("#stream svg");
+      await vi.advanceTimersByTimeAsync(40); // deltas at 5, 20 and 35 ms
+      expect(events.filter((e) => e.kind === "assistant_message")).toHaveLength(3);
+
+      await session.interrupt();
+      await done;
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(events.filter((e) => e.kind === "assistant_message")).toHaveLength(3);
+      expect(events.at(-1)!.kind).toBe("turn_canceled");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("fork(MOCK_REBIND_ENTRY_ID) changes the persisted native handle; other entries do not", async () => {
     const session = await makeMockSession();
     const before = session.describePersistence()?.nativeHandle;

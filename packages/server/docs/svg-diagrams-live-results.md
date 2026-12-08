@@ -38,3 +38,26 @@ theme and then switched to every other theme without a reload (`docs/screenshots
 
 Not checked: "Match the system" with an OS flip; Chromium and the desktop webview; the pie chart's low-contrast
 slices and legend swatches in some themes (text is readable; a separate polish item).
+
+## Live rendering while the block is written (2026-12-08, same method)
+
+Dev daemon (mock provider) on 6790, Vite on 5173; the page's WebSocket origin was rewritten by a throwaway TCP
+proxy (the headless browser's own origin is not on the dev daemon's allow-list), removed afterwards. Prompt
+`#stream svg`: one 12-character delta every 40 ms. Headless WebKit on Linux, 1365×768, a requestAnimationFrame
+sampler recording every change of the live figure. Screenshots: `docs/screenshots/svg-diagrams/05-08`.
+
+| Check | Result |
+|---|---|
+| The image replaces the streaming code | Seen: the figure appears at about 0.7 s, the first drawing 3 deltas after the root tag; no code is shown beside it (`05-live-early.png`, `06-live-mid.png`) |
+| Frames | Seen: about 3 a second (every 300 ms, 20 frames for a 1.7 KB SVG), each with 0–2 elements marked new; every frame decoded (`naturalWidth > 0` in all of them) |
+| Fixed size | Seen: the figure is 360 px tall from the first frame to the last; the block's height does not change at any step |
+| Handoff when the fence closes | Seen: same figure height and block height before and after, the `pre` has no animation and no caret at any step, and the figure is never missing from the DOM. The sampler (rAF) cannot see a single painted frame, so a one-frame blink is not excluded |
+| CSS animation inside an `<img>` | Seen in a separate probe: an element with `animation: … 8000ms` was half transparent 1.5 s in, an element with 1 ms was opaque (`headless WebKit`) |
+| A partial frame the browser refuses | Not seen: no frame failed to decode |
+| Turn stopped inside the block (Stop pressed mid-block) | Seen: one frame (`ok:false`) in the same tick as the swap to the finished block, then the drawing as it was (`08-live-stopped.png`), no "Could not render SVG" or "Not an SVG image" |
+| `prefers-reduced-motion: reduce` | Seen (`matchMedia` overridden in the page): 20 frames, none with a mark, no `<style>` added |
+| Source toggle after the block finished | Seen: the highlighted XML (the toggle while the block grows shows plain text; not looked at live) |
+| Chromium, the desktop webview, a real Pi turn | **Not run** |
+
+The one `ok:false` sample (`complete` false) lasts one rAF tick and is followed at once by `ok:true`; [INFERENCE] it is
+the `<img>` loading the final `src`, not a refused image (the sampler cannot tell the two apart).

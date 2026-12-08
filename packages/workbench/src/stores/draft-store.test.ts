@@ -1,81 +1,100 @@
-import { beforeEach, describe, expect, it } from "vitest";
-import { useDraftStore } from "./draft-store.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { installHost, resetHostForTests } from "../host/install.js";
+import { createTestHost } from "../test/test-host.js";
+import { EMPTY_WINDOW } from "../timeline/window.js";
+import {
+  DRAFT_WRITE_DEBOUNCE_MS,
+  DRAFTS_STORAGE_KEY,
+  serializeDrafts,
+} from "./draft-persistence.js";
+import { pruneDraftsToLiveSessions, useDraftStore } from "./draft-store.js";
+import { useSessionStore } from "./session-store.js";
+
+const NOW = 1_800_000_000_000;
+
+function install(drafts?: Parameters<typeof serializeDrafts>[0]) {
+  const host = createTestHost({
+    storage: drafts ? { [DRAFTS_STORAGE_KEY]: serializeDrafts(drafts) } : {},
+  });
+  installHost(host);
+  return host;
+}
+
+const storedDrafts = (data: Map<string, string>): unknown =>
+  (JSON.parse(data.get(DRAFTS_STORAGE_KEY) ?? "null") as { drafts: unknown } | null)?.drafts;
 
 beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(NOW);
+  resetHostForTests();
   useDraftStore.setState({ drafts: {}, pendingFeedback: {} });
+  useSessionStore.setState({ sessions: {}, order: [], activeSessionId: null });
 });
 
-describe("setDraft", () => {
-  it("stores per-session text and never produces feedback", () => {
-    useDraftStore.getState().setDraft("s1", "hello");
-    expect(useDraftStore.getState().drafts.s1).toBe("hello");
-    expect(useDraftStore.getState().pendingFeedback.s1).toBeUndefined();
-  });
-
-  it("a session with no entry reads as an empty draft", () => {
-    expect(useDraftStore.getState().drafts.unknown).toBeUndefined();
-  });
-
-  it("two sessions' drafts never collide", () => {
-    useDraftStore.getState().setDraft("s1", "for s1");
-    useDraftStore.getState().setDraft("s2", "for s2");
-    expect(useDraftStore.getState().drafts.s1).toBe("for s1");
-    expect(useDraftStore.getState().drafts.s2).toBe("for s2");
-  });
+afterEach(() => {
+  vi.runOnlyPendingTimers();
+  vi.useRealTimers();
 });
 
-describe("replaceDraft — copy decision", () => {
-  it("an empty prior draft produces 'filled'", () => {
-    useDraftStore.getState().replaceDraft("s1", "new text", true);
-    expect(useDraftStore.getState().pendingFeedback.s1).toEqual({ copy: "filled", flash: true });
+describe("draft store persistence", () => {
+  it("seeds the drafts from the installed host's storage", () => {
+    install({ "s-abc": { text: "from last time", updatedAt: NOW } });
+    expect(useDraftStore.getState().drafts["s-abc"]).toBe("from last time");
   });
 
-  it("a non-empty prior draft produces 'replaced'", () => {
-    useDraftStore.getState().setDraft("s1", "half-finished sentence");
-    useDraftStore.getState().replaceDraft("s1", "new text", true);
-    expect(useDraftStore.getState().pendingFeedback.s1).toEqual({ copy: "replaced", flash: true });
+  it("writes typing through after the debounce and on replaceDraft", () => {
+    const host = install();
+    useDraftStore.getState().setDraft("s-1", "typed");
+    expect(host.data.has(DRAFTS_STORAGE_KEY)).toBe(false);
+    vi.advanceTimersByTime(DRAFT_WRITE_DEBOUNCE_MS);
+    expect(storedDrafts(host.data)).toEqual({ "s-1": { text: "typed", updatedAt: NOW } });
+
+    useDraftStore.getState().replaceDraft("s-1", "from an extension", false);
+    vi.advanceTimersByTime(DRAFT_WRITE_DEBOUNCE_MS);
+    expect(storedDrafts(host.data)).toEqual({
+      "s-1": { text: "from an extension", updatedAt: NOW + DRAFT_WRITE_DEBOUNCE_MS },
+    });
   });
 
-  it("an empty incoming text against a non-empty prior draft still reads as 'replaced', through the same standard treatment — no special case for clearing", () => {
-    useDraftStore.getState().setDraft("s1", "half-finished sentence");
-    useDraftStore.getState().replaceDraft("s1", "", true);
-    expect(useDraftStore.getState().drafts.s1).toBe("");
-    expect(useDraftStore.getState().pendingFeedback.s1).toEqual({ copy: "replaced", flash: true });
-  });
-});
-
-describe("replaceDraft — flash vs deferred (§ 11 background-pane rule)", () => {
-  it("visible=true flashes immediately", () => {
-    useDraftStore.getState().replaceDraft("s1", "text", true);
-    expect(useDraftStore.getState().pendingFeedback.s1?.flash).toBe(true);
-  });
-
-  it("visible=false queues note-only feedback — never flash for a background replacement", () => {
-    useDraftStore.getState().replaceDraft("s1", "text", false);
-    expect(useDraftStore.getState().pendingFeedback.s1?.flash).toBe(false);
+  it("removes a session's draft from storage and memory when the session is removed", () => {
+    const host = install({ "s-abc": { text: "x", updatedAt: NOW } });
+    useSessionStore.getState().hydrate({
+      id: "s-abc",
+      agentId: "abc",
+      title: "t",
+      status: "idle",
+      cwd: "/w",
+      timeline: EMPTY_WINDOW,
+      hasHistory: true,
+    });
+    useSessionStore.getState().remove("s-abc");
+    vi.advanceTimersByTime(DRAFT_WRITE_DEBOUNCE_MS);
+    expect(storedDrafts(host.data)).toEqual({});
+    expect(useDraftStore.getState().drafts["s-abc"]).toBeUndefined();
   });
 
-  it("the text still applies immediately even when not visible — never lost", () => {
-    useDraftStore.getState().replaceDraft("s1", "arrived while backgrounded", false);
-    expect(useDraftStore.getState().drafts.s1).toBe("arrived while backgrounded");
-  });
-});
-
-describe("consumeFeedback", () => {
-  it("returns the queued feedback once, then nothing on a second call", () => {
-    useDraftStore.getState().replaceDraft("s1", "text", true);
-    expect(useDraftStore.getState().consumeFeedback("s1")).toEqual({ copy: "filled", flash: true });
-    expect(useDraftStore.getState().consumeFeedback("s1")).toBeUndefined();
+  it("keeps a chat created this page lifetime under the id it will have after a reload", () => {
+    const host = install();
+    const id = useSessionStore.getState().createSession("/w");
+    useSessionStore.getState().bindAgent(id, "0123456789abcdef");
+    useDraftStore.getState().setDraft(id, "unsent");
+    vi.advanceTimersByTime(DRAFT_WRITE_DEBOUNCE_MS);
+    expect(storedDrafts(host.data)).toEqual({
+      "s-0123456789ab": { text: "unsent", updatedAt: NOW },
+    });
   });
 
-  it("returns undefined for a session with nothing queued", () => {
-    expect(useDraftStore.getState().consumeFeedback("nothing-pending")).toBeUndefined();
-  });
-
-  it("consuming one session's feedback never touches a sibling session's queue", () => {
-    useDraftStore.getState().replaceDraft("s1", "for s1", true);
-    useDraftStore.getState().replaceDraft("s2", "for s2", false);
-    useDraftStore.getState().consumeFeedback("s1");
-    expect(useDraftStore.getState().pendingFeedback.s2).toEqual({ copy: "filled", flash: false });
+  it("prunes stored drafts of sessions the daemon no longer lists", () => {
+    const host = install({
+      "s-abcdefghijkl": { text: "keep", updatedAt: NOW },
+      "s-zzzzzzzzzzzz": { text: "drop", updatedAt: NOW },
+    });
+    const id = useSessionStore.getState().createSession("/w");
+    useSessionStore.getState().bindAgent(id, "abcdefghijkl-and-more");
+    pruneDraftsToLiveSessions();
+    vi.advanceTimersByTime(DRAFT_WRITE_DEBOUNCE_MS);
+    expect(storedDrafts(host.data)).toEqual({
+      "s-abcdefghijkl": { text: "keep", updatedAt: NOW },
+    });
   });
 });

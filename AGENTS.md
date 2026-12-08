@@ -849,7 +849,9 @@ All communication uses a **single WebSocket connection** per client.
   `ask_user_question` as rpiv-ask-user-question's RPC walk does (a running call, one awaited dialog per
   question, then rpiv's envelope text as `output` and the result as `details`); `#stream
   reasoning|fail|error` emits the `reasoning`,
-  `turn_failed` and `error` kinds the normal mock turn never produces. See `docs/agent-stream-events.md`.
+  `turn_failed` and `error` kinds the normal mock turn never produces; `#stream svg` writes an assistant
+  message with a ` ```svg ` block in 12-character deltas, one per 40 ms, for watching the workbench's live
+  SVG rendering. See `docs/agent-stream-events.md`.
 - **External-client wire fixtures (sprint-083, `swe/architecture/external-client-fixtures.md`).**
   `packages/protocol/fixtures/external-clients/` holds one canonical JSON frame per wire message an
   external client (the Rust dashboard) consumes or sends, shipped in the protocol package's npm

@@ -304,7 +304,7 @@ provider overrides (`agents.providers`), and `app.baseUrl`. Per-project `pi-stud
 | [features/inline-image-rendering.md](features/inline-image-rendering.md) | feature (UI) | Markdown images in chat resolved from local paths + capability-gated agent instruction |
 | [features/file-link-rendering.md](features/file-link-rendering.md)     | feature (UI) | Markdown file links in chat opened as an actionable file-tab dispatch + drag-to-split, capability-gated agent instruction |
 | [features/mermaid-diagram-rendering.md](features/mermaid-diagram-rendering.md) | feature (UI) | Fenced `mermaid` code blocks in chat rendered as live diagrams, capability-gated agent instruction |
-| [features/svg-diagram-rendering.md](features/svg-diagram-rendering.md) | feature (UI) | Fenced `svg` code blocks in chat rendered as a `data:` image with the theme's colours substituted in (recoloured on theme change), source toggle, capability-gated agent instruction — **built** (sprint 173; browser-checked 2026-12-08, desktop webview not run) |
+| [features/svg-diagram-rendering.md](features/svg-diagram-rendering.md) | feature (UI) | Fenced `svg` code blocks in chat rendered as a `data:` image with the theme's colours substituted in (recoloured on theme change), source toggle, drawn live while the agent writes the block (new elements fade in), capability-gated agent instruction — **built** (sprint 173; live rendering 2026-12-08; browser-checked in headless WebKit, desktop webview not run) |
 | [features/composer-ui.md](features/composer-ui.md)                       | feature (UI) | Composer regions, submit/queue, autocomplete, controls, attachments, voice    |
 | [features/composer-path-drop.md](features/composer-path-drop.md)         | feature (UI) | Drag a Files-tree file/folder onto the composer to insert its workspace-relative path at the caret (new composer-only path-ref drag payload) — **shipped (sprint-081)** |
 | [features/feature-panels-ui.md](features/feature-panels-ui.md)           | feature (UI) | File explorer/preview, git diff/PR/review, terminal, browser, subagents track |
@@ -325,6 +325,10 @@ provider overrides (`agents.providers`), and `app.baseUrl`. Per-project `pi-stud
 | [features/web-ui-agent-deep-link.md](features/web-ui-agent-deep-link.md) | feature (UI) | shipped (sprint-082) — Web UI `#agent=<agentId>` URL-fragment deep link: selects that agent's chat after connect + restore, coexists with `#offer=`, unknown-agent notice |
 | [features/daemon-status-rpc.md](features/daemon-status-rpc.md)           | feature      | **Shipped (sprint-084/085).** `daemonObservability` flag: `daemon_status_*` (version, uptime, cpu/mem, event-loop lag, agents by status, connected clients) + 5 s subscribe push |
 | [features/daemon-log-streaming.md](features/daemon-log-streaming.md)     | feature      | **Shipped (sprint-085).** `daemon_logs_subscribe/_unsubscribe` + `daemon_log_lines`: pino tap, in-memory tail ≤ 1000, minLevel filter, 200 lines/s cap with dropped counter |
+| [features/agent-status-line.md](features/agent-status-line.md)           | feature (UI) | Built 2026-12-08. One status line above the composer: current activity, elapsed time, double-Esc stop, waiting-for-answer; absorbs compaction status, replaces the turn sweep |
+| [features/composer-prompt-history.md](features/composer-prompt-history.md) | feature (UI) | Built 2026-12-08. ↑/↓ recall from loaded user rows, drafts persisted in `host.storage`, failed send/steer puts the text back |
+| [features/timeline-copy-actions.md](features/timeline-copy-actions.md)   | feature (UI) | Built 2026-12-08. Copy on code blocks, tables (Markdown/CSV), assistant and user rows |
+| [features/model-favourites.md](features/model-favourites.md)             | feature (UI) | Built 2026-12-08. Star models in the menu (listed first), Settings → Models to reorder/remove, Alt+] / Alt+[ cycle; per device |
 
 ### Architecture
 
@@ -491,3 +495,9 @@ provider overrides (`agents.providers`), and `app.baseUrl`. Per-project `pi-stud
 - [ ] Custom message rows (specified 2026-12-08): Pi's RPC `message_end` for a custom message carrying
       `details` on the wire (the 1.8.0 source sets it), and the 50-member bound of an open stack — see
       [features/custom-message-rows.md § TODO(verify)](features/custom-message-rows.md).
+- [ ] Composer and timeline features (built 2026-12-08, browser-checked on Chromium): the desktop webview, Firefox and
+      macOS Option, reduced motion and a narrow pane, a spreadsheet paste, drag and drop and the `F` key were not run — see
+      [features/agent-status-line.md](features/agent-status-line.md),
+      [features/composer-prompt-history.md](features/composer-prompt-history.md),
+      [features/timeline-copy-actions.md](features/timeline-copy-actions.md) and
+      [features/model-favourites.md](features/model-favourites.md) § TODO(verify).
