@@ -29,8 +29,9 @@
  * order. Exactly-once follows from the controller itself: `agent-ui-controller.ts`'s `commit()` is
  * the only place a listener ever fires, called exactly once per action (including once each for
  * queued transients replayed during `resync()`), and this module registers exactly one listener —
- * so there is no path that could process the same effects twice. `"notify"` routes to a toast
- * (`notify-effect.ts`'s pure decision helpers; sprint-069/task-006); `"replace_composer_text"`
+ * so there is no path that could process the same effects twice. `"notify"` routes to a notice row
+ * (`stores/notice-store.ts`) plus, only when the agent's chat is not visible in any pane, a toast
+ * (`notify-effect.ts`'s pure decision helpers; sprint-069/task-006, sprint-171/task-003); `"replace_composer_text"`
  * routes to `draft-store.ts` (sprint-069/task-007), the target SESSION's draft resolved from the
  * effect's own `agentId` — never whichever composer currently has focus; any other/future kind is
  * ignored, never thrown — the SDK's own `onUnknownMethod` above establishes the same "log or
@@ -44,9 +45,9 @@
  * copy. Both write through `stores/announcer-store.ts`'s one shared live region — never a second,
  * divergent one.
  *
- * **Retained surfaces are deliberately not exposed** — no `useAgentUiSurfaces` hook exists yet.
- * Sprint-070 renders them; an unused public selector today would invite a second, divergent
- * consumer before that design is settled.
+ * **Retained surfaces** (`setStatus` text, line `setWidget`) are exposed through `useAgentUiStatus`
+ * and `useAgentUiWidgets` over the SDK's `statusSurfaces`/`widgetSurfaces`, cached so an unrelated
+ * agent's commit hands the same array back. Rendering decisions live in `surface-model.ts`.
  */
 
 import { create } from "zustand";
@@ -56,17 +57,23 @@ import {
   pendingByAgent,
   pendingForAgent,
   resolvedForAgent,
+  statusSurfaces,
+  widgetSurfaces,
+  type AgentStatusSurface,
   type AgentUiController,
   type AgentUiEffect,
   type AgentUiPendingEntry,
   type AgentUiResolvedEntry,
   type AgentUiRespondResult,
   type AgentUiState,
+  type AgentWidgetPlacement,
+  type AgentWidgetSurface,
   type PiStudioClient,
 } from "@av-pi-studio/client";
 import type { AgentUiResponse } from "@av-pi-studio/protocol";
 import { useConnectionStore } from "../../lib/connection/connection-store.js";
 import { useDraftStore } from "../../stores/draft-store.js";
+import { useNoticeStore } from "../../stores/notice-store.js";
 import { useSessionStore } from "../../stores/session-store.js";
 import { clearWhenIdle, speak, useToastStore } from "@av-pi-studio/ui-library";
 import { isTabVisible, tabIds } from "../../stores/tab-store.js";
@@ -76,6 +83,7 @@ import {
   notifyDurationMs,
   notifyToastCopy,
   notifyVariant,
+  shouldToastNotify,
 } from "./notify-effect.js";
 
 export interface AgentUiStoreState {
@@ -105,11 +113,15 @@ let resolvedCache = new Map<string, readonly AgentUiResolvedEntry[]>();
 // the previous value when the content is unchanged" contract as `stableList` below, but for a Set
 // keyed by content rather than a per-agent-id cache.
 let pendingAgentIdsCache: ReadonlySet<string> = new Set();
+let statusCache = new Map<string, readonly AgentStatusSurface[]>();
+let widgetCache = new Map<string, readonly AgentWidgetSurface[]>();
 
 function resetCaches(): void {
   pendingCache = new Map();
   resolvedCache = new Map();
   pendingAgentIdsCache = new Set();
+  statusCache = new Map();
+  widgetCache = new Map();
 }
 
 function shallowArrayEqual<T>(a: readonly T[], b: readonly T[]): boolean {
@@ -129,6 +141,33 @@ function stableList<T>(
   const next = compute();
   const prev = cache.get(key);
   if (prev && shallowArrayEqual(prev, next)) return prev;
+  cache.set(key, next);
+  return next;
+}
+
+function sameStatus(a: AgentStatusSurface, b: AgentStatusSurface): boolean {
+  return a.surfaceKey === b.surfaceKey && a.text === b.text;
+}
+
+function sameWidget(a: AgentWidgetSurface, b: AgentWidgetSurface): boolean {
+  return (
+    a.surfaceKey === b.surfaceKey &&
+    a.lines.length === b.lines.length &&
+    a.lines.every((line, i) => line === b.lines[i])
+  );
+}
+
+/** Like `stableList`, but entries are compared by content (the SDK builds fresh objects). */
+function stableByContent<T>(
+  cache: Map<string, readonly T[]>,
+  key: string,
+  next: readonly T[],
+  same: (a: T, b: T) => boolean,
+): readonly T[] {
+  const prev = cache.get(key);
+  if (prev && prev.length === next.length && prev.every((e, i) => same(e, next[i] as T))) {
+    return prev;
+  }
   cache.set(key, next);
   return next;
 }
@@ -160,12 +199,22 @@ function notifyEffect(effect: Extract<AgentUiEffect, { type: "notify" }>): void 
   );
   const activeAgentId = activeSession?.agentId ?? null;
   const sessionTitle = effectSession?.title ?? null;
-  useToastStore
-    .getState()
-    .show(notifyToastCopy(effect.message, effect.agentId, activeAgentId, sessionTitle), {
-      variant: notifyVariant(effect.level),
-      durationMs: notifyDurationMs(effect.level),
-    });
+  // The notice row is the feedback; a toast is only for a chat that is on screen in no pane.
+  useNoticeStore.getState().add(effect.agentId, {
+    level: effect.level,
+    message: effect.message,
+    createdAt: effect.createdAt,
+  });
+  if (
+    shouldToastNotify(effectSession !== undefined && isTabVisible(tabIds.chat(effectSession.id)))
+  ) {
+    useToastStore
+      .getState()
+      .show(notifyToastCopy(effect.message, effect.agentId, activeAgentId, sessionTitle), {
+        variant: notifyVariant(effect.level),
+        durationMs: notifyDurationMs(effect.level),
+      });
+  }
   const announcement = notifyAnnouncement(
     effect.message,
     effect.level,
@@ -320,6 +369,40 @@ export function selectAgentUiResolved(
   return list.length === 0 ? EMPTY_RESOLVED : list;
 }
 
+const EMPTY_STATUS: readonly AgentStatusSurface[] = [];
+const EMPTY_WIDGETS: readonly AgentWidgetSurface[] = [];
+
+/** Pure selector core for status entries — see `selectAgentUiPending`. */
+export function selectAgentUiStatus(
+  s: AgentUiStoreState,
+  agentId: string,
+): readonly AgentStatusSurface[] {
+  if (!s.controller) return EMPTY_STATUS;
+  const list = stableByContent(
+    statusCache,
+    agentId,
+    statusSurfaces(s.uiState, agentId),
+    sameStatus,
+  );
+  return list.length === 0 ? EMPTY_STATUS : list;
+}
+
+/** Pure selector core for widgets of one placement — see `selectAgentUiPending`. */
+export function selectAgentUiWidgets(
+  s: AgentUiStoreState,
+  agentId: string,
+  placement: AgentWidgetPlacement,
+): readonly AgentWidgetSurface[] {
+  if (!s.controller) return EMPTY_WIDGETS;
+  const list = stableByContent(
+    widgetCache,
+    `${agentId}\n${placement}`,
+    widgetSurfaces(s.uiState, agentId, placement),
+    sameWidget,
+  );
+  return list.length === 0 ? EMPTY_WIDGETS : list;
+}
+
 const EMPTY_PENDING_AGENT_IDS: ReadonlySet<string> = new Set();
 
 /** Pure selector core for the set of agent ids with at least one pending question, across every
@@ -357,6 +440,19 @@ export function useAgentUiPending(agentId: string): readonly AgentUiPendingEntry
  *  `RESOLVED_HISTORY_LIMIT`. Same stability contract as `useAgentUiPending`. */
 export function useAgentUiResolved(agentId: string): readonly AgentUiResolvedEntry[] {
   return useAgentUiStore((s) => selectAgentUiResolved(s, agentId));
+}
+
+/** Status entries of `agentId`, sorted by status key. Stable empty array when there are none. */
+export function useAgentUiStatus(agentId: string): readonly AgentStatusSurface[] {
+  return useAgentUiStore((s) => selectAgentUiStatus(s, agentId));
+}
+
+/** Line widgets of `agentId` in one placement, sorted by widget key. Stable empty array when none. */
+export function useAgentUiWidgets(
+  agentId: string,
+  placement: AgentWidgetPlacement,
+): readonly AgentWidgetSurface[] {
+  return useAgentUiStore((s) => selectAgentUiWidgets(s, agentId, placement));
 }
 
 /** Answers a pending dialog. `{ ok: false, reason }` is a normal outcome (e.g. another client won

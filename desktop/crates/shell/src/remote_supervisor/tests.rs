@@ -188,9 +188,9 @@ fn a_daemon_the_app_reached_is_running_and_the_host_is_not_asked() {
 #[test]
 fn a_running_daemon_older_than_the_minimum_is_outdated_and_one_that_says_nothing_is_running() {
     for (said, expected) in [
-        (Some("0.0.140"), RemoteState::Outdated { version: "0.0.140".into() }),
-        (Some("0.0.141"), RemoteState::Running),
-        (Some("v0.0.141"), RemoteState::Running),
+        (Some("0.0.142"), RemoteState::Outdated { version: "0.0.142".into() }),
+        (Some("0.0.143"), RemoteState::Running),
+        (Some("v0.0.143"), RemoteState::Running),
         (Some("banana"), RemoteState::Running),
         (None, RemoteState::Running),
     ] {

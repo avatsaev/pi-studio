@@ -444,8 +444,8 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
   const slashCommandOps = new SlashCommandOperationsService({
     manager,
     resolveClient,
+    service: agentService,
     broadcast,
-    streams: streamSubscriptions,
     logger,
     onTimelineReset: (agentId) => agentTodosService.reconcile(agentId),
   });

@@ -174,7 +174,9 @@ Default action (no subcommand):
 
 `formatStreamEvent(event)` — renders an `AgentStreamEvent` as a single human-readable line, or `""`
 for events with nothing to show (textless `assistant_message.final` block-close markers, empty
-deltas). `logs` and `attach` skip empty renders rather than printing a blank line; `--json` mode
+deltas). A generic extension tool call renders `[tool <status>] <name>` (the `shell`/`read`/… kinds
+show their command, path or query), a `custom_message` `[<customType>] <text>`; `logs` shows both from
+history and `attach` live. `logs` and `attach` skip empty renders rather than printing a blank line; `--json` mode
 dumps every event verbatim, markers included.
 
 **Partial tool output is suppressed (sprint-058).** The daemon streams ephemeral `tool_call` events

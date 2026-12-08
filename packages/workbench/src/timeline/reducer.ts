@@ -354,6 +354,27 @@ function onUserMessage(
 }
 
 /**
+ * An extension's custom message is one more row, in order. Like a tool call it closes the streaming
+ * prose before it: a later delta must open a new row below it, not append above it.
+ */
+function onCustomMessage(
+  state: TimelineState,
+  event: Extract<AgentStreamEvent, { kind: "custom_message" }>,
+  timestamp?: string,
+): TimelineState {
+  const finalized = finalizeStreamingRows(state);
+  const row: TimelineRow = {
+    kind: "custom",
+    id: nextRowId(),
+    customType: event.customType,
+    text: event.text ?? "",
+    ...(event.images !== undefined ? { images: event.images } : {}),
+    timestamp,
+  };
+  return { ...finalized, rows: [...finalized.rows, row] };
+}
+
+/**
  * `queue_update` carries the pending-steering queue as raw strings, not ids (Pi's `steer`/
  * `follow_up` RPC has no message-id concept — see `provider-contract.ts`). Clear the `queued` flag
  * on any row whose text no longer appears in `steering[]`: Pi has handed it to the LLM. Rows are
@@ -381,6 +402,8 @@ export function applyStreamEvent(
       return onTurnStarted(state);
     case "user_message":
       return onUserMessage(state, event.text ?? "", event.images, event.messageId, timestamp);
+    case "custom_message":
+      return onCustomMessage(state, event, timestamp);
     case "assistant_message":
       return onAssistantMessage(state, event.text ?? "", event.final ?? false, timestamp);
     case "reasoning":

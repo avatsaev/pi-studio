@@ -271,7 +271,7 @@ binary that does not answer the pin, or a `current` that cannot be switched is `
 output; a `PI_STUDIO_HOME` that is not a folder is `failed(install_failed)` too. A start or restart whose last line is `{"up":false,"error":"unprotected_bind"}` or `"config_unreadable"` (the daemon refused to start; the CLI's own codes) is `failed(unprotected_bind)` or `failed(config_unreadable)`, the second with the path of `<home>/config.json` in `output`; any other `error`, or none, is `failed(not_healthy)`. Without an installer (the headless CLI,
 tests) the binary in place is run as it is, and none is `failed(spawn_failed)`. After a Start, Restart or Update that
 reached `running` the installer tidies: version folders other than `current` and the previous one are removed, and the
-archive cache keeps the pin's only. A running daemon older than 0.0.141, which `GET /api/health` tells (`pi-studio daemon status` has no
+archive cache keeps the pin's only. A running daemon older than 0.0.143, which `GET /api/health` tells (`pi-studio daemon status` has no
 version), is `outdated {version}`: that is how an npm daemon that was running before the app is found, through the binary's
 `daemon status` (the PID file and the folder are shared), and used as it is when it is current. Each call has its own
 limit (`--version` 15 s, `status` 5 s, `start` and `restart` 90 s, `stop` 20 s, which exceeds the CLI's own 15 s wait for the daemon to exit; a download has a 60 s stall limit and no
@@ -378,7 +378,7 @@ app holds, into `cat > <path>` on the host; the app's `ssh_session.rs`), `remote
 through a direct-tcpip channel to the daemon's loopback port, `Session::daemon_health`: the page's handshake is not
 visible to Rust) and `Services::archives` (the trait `ArchiveSource`, which the app's `LocalInstaller` implements over the
 same archive cache as the local install). The scripts are in `remote_supervisor/scripts.rs` and run as `/bin/sh -c '<script>'`.
-A probe: a daemon the last open reached is `running`, or `outdated` below 0.0.141; otherwise one facts script (`pi-studio-fact:` lines:
+A probe: a daemon the last open reached is `running`, or `outdated` below 0.0.143; otherwise one facts script (`pi-studio-fact:` lines:
 `uname`, musl, the home folder `$PI_STUDIO_HOME` or `~/.pi-studio`, the installed binary's `--version`) gives `unsupported`
 (Windows, musl, an unknown CPU, no `uname`; the host's words, sanitised, in `system`), `not_installed` or `stopped`. Start runs
 `<folder>/bin/current/pi-studio --json -H 127.0.0.1:<daemonPort> daemon start` (90 s), read by `cli_answers`

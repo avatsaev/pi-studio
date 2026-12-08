@@ -32,8 +32,10 @@ import { useProviderAuthList } from "../../hooks/use-provider-auth-list.js";
 import { useConnectionStore } from "../../lib/connection/connection-store.js";
 import { useLayoutStore } from "../../stores/layout-store.js";
 import { useSessionStore } from "../../stores/session-store.js";
+import { useNotices, type Notice } from "../../stores/notice-store.js";
 import { useUiStore } from "../../stores/ui-store.js";
 import { AT_BOTTOM_THRESHOLD_PX, lastRowUserId } from "../../timeline/bottom-anchor.js";
+import { applyFolds, type FoldInput } from "../../timeline/row-folding.js";
 import type { TimelineRow } from "../../timeline/row-model.js";
 import { AskCard, AskMoreRow } from "../agent-ui/AskCard.js";
 import {
@@ -42,7 +44,7 @@ import {
   mergeAskEntries,
   type AskEntry,
 } from "../agent-ui/ask-list.js";
-import { placeAsksInRows } from "../agent-ui/ask-placement.js";
+import { mergeTimedLists, placeTimedItems, type TimedItem } from "../agent-ui/ask-placement.js";
 import { useAgentUiPending, useAgentUiResolved } from "../agent-ui/agent-ui-store.js";
 import { shouldShowProviderOnboardingNudge } from "./onboarding-nudge.js";
 import { AssistantRow } from "./rows/AssistantRow.js";
@@ -52,6 +54,8 @@ import { UserRow } from "./rows/UserRow.js";
 import { ErrorRow } from "./rows/ErrorRow.js";
 import { SystemRow } from "./rows/SystemRow.js";
 import { CompactionRow } from "./rows/CompactionRow.js";
+import { CustomMessageRow } from "./rows/CustomMessageRow.js";
+import { NoticeRow } from "./rows/NoticeRow.js";
 import { emptyTimelineView, type EmptyTimelineView } from "./timeline-empty.js";
 import { useBottomAnchor } from "./use-bottom-anchor.js";
 import { useOlderPages } from "./use-older-pages.js";
@@ -77,17 +81,39 @@ const ESTIMATED_ROW_HEIGHT_PX = 160;
 // real-`pi` turn showed an answered dialog rendering below the reply that consumed it).
 // `"ask-more"` is the § 06 "N more waiting" marker `layoutAskEntries` splices into the sequence —
 // it carries no dialog identity of its own, so it gets a synthetic, always-unique key rather than
-// `askEntryKey`.
+// `askEntryKey`. Extension notices (sprint-171/task-003) are composed in the same way, from
+// `stores/notice-store.ts`, placed by their `createdAt` among the rows and the dialogs.
 type ComposedItem =
   | { kind: "row"; row: TimelineRow }
   | { kind: "ask"; item: AskEntry; collapsed: boolean }
-  | { kind: "ask-more"; count: number };
+  | { kind: "ask-more"; count: number }
+  | { kind: "notice"; notice: Notice };
 
 function composedItemKey(item: ComposedItem): string {
   if (item.kind === "ask") return `ask:${askEntryKey(item.item)}`;
   if (item.kind === "ask-more") return "ask-more";
+  if (item.kind === "notice") return item.notice.id;
   return item.row.id;
 }
+
+/** The tool and thinking rows of the composed list as fold inputs (`timeline/row-folding.ts`).
+ * `isNewest` is the composed list's last item: any row kind, dialog card or notice. */
+function foldInputs(composed: readonly ComposedItem[]): (FoldInput & { id: string })[] {
+  const inputs: (FoldInput & { id: string })[] = [];
+  composed.forEach((item, index) => {
+    if (item.kind !== "row") return;
+    const { row } = item;
+    const isNewest = index === composed.length - 1;
+    if (row.kind === "tool") {
+      inputs.push({ id: row.id, kind: "tool", status: row.status, isNewest });
+    } else if (row.kind === "reasoning") {
+      inputs.push({ id: row.id, kind: "reasoning", streaming: row.streaming, isNewest });
+    }
+  });
+  return inputs;
+}
+
+const NO_FOLDS: ReadonlyMap<string, boolean> = new Map();
 
 function renderRow(
   row: TimelineRow,
@@ -96,6 +122,7 @@ function renderRow(
   owningPaneId: string | null | undefined,
   workspaceCwd: string | undefined,
   fork: ForkRowWiring,
+  folds: ReadonlyMap<string, boolean>,
 ) {
   switch (row.kind) {
     case "user": {
@@ -117,6 +144,7 @@ function renderRow(
       return (
         <ReasoningRow
           row={row}
+          defaultExpanded={folds.get(row.id) ?? false}
           owningPaneId={owningPaneId}
           workspaceCwd={workspaceCwd}
           connector={!isLast}
@@ -126,6 +154,7 @@ function renderRow(
       return (
         <ToolCard
           row={row}
+          defaultExpanded={folds.get(row.id) ?? false}
           assetBase={assetBase}
           owningPaneId={owningPaneId}
           workspaceCwd={workspaceCwd}
@@ -136,6 +165,16 @@ function renderRow(
       return <ErrorRow row={row} connector={!isLast} />;
     case "system":
       return <SystemRow row={row} />;
+    case "custom":
+      return (
+        <CustomMessageRow
+          row={row}
+          assetBase={assetBase}
+          owningPaneId={owningPaneId}
+          workspaceCwd={workspaceCwd}
+          connector={!isLast}
+        />
+      );
     case "compaction":
       return (
         <CompactionRow
@@ -158,6 +197,7 @@ function renderComposedItem(
   autoFocusRequestId: string | null,
   sessionTitle: string,
   fork: ForkRowWiring,
+  folds: ReadonlyMap<string, boolean>,
 ) {
   if (item.kind === "ask")
     return (
@@ -171,7 +211,8 @@ function renderComposedItem(
     );
   if (item.kind === "ask-more")
     return <AskMoreRow count={item.count} connector={!isLast} onExpand={onExpandMoreAsks} />;
-  return renderRow(item.row, isLast, assetBase, owningPaneId, workspaceCwd, fork);
+  if (item.kind === "notice") return <NoticeRow notice={item.notice} connector={!isLast} />;
+  return renderRow(item.row, isLast, assetBase, owningPaneId, workspaceCwd, fork, folds);
 }
 
 function renderEmpty(view: EmptyTimelineView, openSettings: () => void) {
@@ -232,18 +273,30 @@ export function Timeline({ session, owningPaneId, workspaceCwd }: TimelineProps)
   );
   const autoFocusRequestId =
     isActiveSession && isFocusedPane ? (pendingAsks[0]?.requestId ?? null) : null;
+  const notices = useNotices(session.agentId);
   const composed: ComposedItem[] = useMemo(() => {
     const askLayout = layoutAskEntries(mergeAskEntries(pendingAsks, resolvedAsks), expandedAsks);
-    return placeAsksInRows<ComposedItem>(
-      rows,
-      askLayout,
-      (row) => ({ kind: "row", row }),
-      (layoutItem) =>
-        layoutItem.kind === "more"
-          ? { kind: "ask-more", count: layoutItem.count }
-          : { kind: "ask", item: layoutItem.item, collapsed: layoutItem.collapsed },
+    const asks = askLayout.map((layoutItem): TimedItem<ComposedItem> => {
+      if (layoutItem.kind === "more")
+        return { kind: "glued", value: { kind: "ask-more", count: layoutItem.count } };
+      return {
+        kind: "timed",
+        at: layoutItem.item.entry.createdAt,
+        value: { kind: "ask", item: layoutItem.item, collapsed: layoutItem.collapsed },
+      };
+    });
+    const timedNotices = notices.map(
+      (notice): TimedItem<ComposedItem> => ({
+        kind: "timed",
+        at: notice.createdAt,
+        value: { kind: "notice", notice },
+      }),
     );
-  }, [rows, pendingAsks, resolvedAsks, expandedAsks]);
+    return placeTimedItems<ComposedItem>(rows, mergeTimedLists(asks, timedNotices), (row) => ({
+      kind: "row",
+      row,
+    }));
+  }, [rows, pendingAsks, resolvedAsks, expandedAsks, notices]);
 
   // Onboarding nudge (sprint-065/task-006): the empty-timeline slot doubles as the "you have no
   // model provider configured" affordance. Mirrors `ConnectionBar`'s own capability check — see
@@ -301,6 +354,15 @@ export function Timeline({ session, owningPaneId, workspaceCwd }: TimelineProps)
 
   const { pinned, followTail, pinToBottom } = useBottomAnchor(virtualizer, scrollRef);
   const olderPages = useOlderPages(session.id, scrollRef);
+
+  // Fold state of the tool and thinking rows (`timeline/row-folding.ts`), owned here so a
+  // virtualised row that unmounts and mounts again comes back as it was. Applied during render
+  // (React's derive-state pattern, `applyFolds` is idempotent and returns the same map when
+  // nothing changed): rows that stop being newest fold only while the view is pinned to the bottom.
+  const [foldState, setFoldState] = useState<ReadonlyMap<string, boolean>>(NO_FOLDS);
+  const foldRows = useMemo(() => foldInputs(composed), [composed]);
+  const folds = applyFolds(foldState, foldRows, pinned);
+  if (folds !== foldState) setFoldState(folds);
   // A trailing user row is the user's own brand-new message (`Composer`'s optimistic echo): always
   // pull back to it, even from a detached state.
   const trailingUserRowId = lastRowUserId(rows);
@@ -351,6 +413,7 @@ export function Timeline({ session, owningPaneId, workspaceCwd }: TimelineProps)
                     autoFocusRequestId,
                     session.title,
                     fork,
+                    folds,
                   )}
                 </div>
               );

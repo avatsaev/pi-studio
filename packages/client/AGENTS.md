@@ -574,6 +574,12 @@ effects }`; every transition returns a new `AgentUiState` (`{ pending, surfaces,
 - Selectors (`pendingForAgent`, `pendingByAgent`, `surfacesForAgent`, `resolvedForAgent`,
   `remainingMs`) are all pure and stably ordered. `resolvedForAgent` uses the same
   `createdAt`/`requestId` comparator as `pendingForAgent`, by design (see the merge property above).
+- `statusSurfaces(state, agentId)` and `widgetSurfaces(state, agentId, placement)` read the retained
+  `setStatus`/`setWidget` surfaces for display (extension-surfaces.md): status entries
+  `{surfaceKey, statusKey, text}` sorted by `statusKey` (as Pi's TUI footer sorts them); line widgets
+  `{surfaceKey, widgetKey, lines, placement}` of one `placement` (`aboveEditor`, also for a missing or
+  unknown value, or `belowEditor`) sorted by `widgetKey`. The `notify` effect carries the request's
+  `createdAt` so a client can place it in a transcript.
 
 **`agent-ui-controller.ts` — the impure wiring layer**, `createAgentUiController(client, opts?) →
 { getState, subscribe, respond, resync, dispose }`. Owns everything a consumer would otherwise get

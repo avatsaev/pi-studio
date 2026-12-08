@@ -19,6 +19,7 @@ import {
   useToastStore,
 } from "@av-pi-studio/ui-library";
 import { useDraftStore } from "../../stores/draft-store.js";
+import { useNoticeStore } from "../../stores/notice-store.js";
 import { useSessionStore } from "../../stores/session-store.js";
 import { tabIds, useTabStore } from "../../stores/tab-store.js";
 import {
@@ -33,6 +34,8 @@ import {
   respondToUi,
   selectAgentUiPending,
   selectAgentUiResolved,
+  selectAgentUiStatus,
+  selectAgentUiWidgets,
   useAgentUiStore,
 } from "./agent-ui-store.js";
 
@@ -836,5 +839,104 @@ describe("agent-ui-store — announcements (sprint-069/task-008)", () => {
     // Still the earlier message — the visible case is never announced (the on-screen note is the
     // feedback).
     expect(useAnnouncerStore.getState().message).toBe("Draft replaced in One");
+  });
+});
+
+function surface(
+  surfaceKey: string,
+  method: string,
+  payload: Record<string, unknown>,
+): AgentUiSurface {
+  return { surfaceKey, agentId: "agent-1", method, payload, updatedAt: 1 };
+}
+
+describe("agent-ui-store — retained surfaces", () => {
+  it("returns sorted status and per-placement widgets, with stable references across unrelated commits", async () => {
+    const fake = makeFakeClient({ extensionUiAvailable: true });
+    fake.setListResult({
+      pending: [],
+      surfaces: [
+        surface("s-b", "setStatus", { statusKey: "b", statusText: "second" }),
+        surface("s-a", "setStatus", { statusKey: "a", statusText: "first" }),
+        surface("w-1", "setWidget", { widgetKey: "w", widgetLines: ["x", "y"] }),
+        surface("w-2", "setWidget", {
+          widgetKey: "v",
+          widgetLines: ["z"],
+          widgetPlacement: "belowEditor",
+        }),
+      ],
+    });
+    await connectFake(fake);
+
+    const state = useAgentUiStore.getState();
+    const status = selectAgentUiStatus(state, "agent-1");
+    expect(status.map((e) => e.text)).toEqual(["first", "second"]);
+    expect(selectAgentUiWidgets(state, "agent-1", "aboveEditor").map((w) => w.lines)).toEqual([
+      ["x", "y"],
+    ]);
+    expect(selectAgentUiWidgets(state, "agent-1", "belowEditor")).toHaveLength(1);
+
+    fake.emitUiRequest(pendingRequest({ agentId: "agent-1", requestId: "req-x" }));
+    await flush();
+    expect(selectAgentUiStatus(useAgentUiStore.getState(), "agent-1")).toBe(status);
+    expect(selectAgentUiStatus(useAgentUiStore.getState(), "other")).toBe(
+      selectAgentUiStatus(useAgentUiStore.getState(), "nobody"),
+    );
+  });
+});
+
+describe("agent-ui-store — notify as a notice row (sprint-171/task-003)", () => {
+  beforeEach(() => {
+    useNoticeStore.setState({ byAgent: {} });
+  });
+
+  function notify(agentId: string, message: string, createdAt: number): AgentUiRequest {
+    return pendingRequest({
+      agentId,
+      method: "notify",
+      expectsResponse: false,
+      payload: { message, level: "warning" },
+      createdAt,
+    });
+  }
+
+  it("keeps a notice with the request's createdAt and shows no toast while the chat is visible", async () => {
+    useSessionStore.setState({
+      sessions: { s1: { id: "s1", agentId: "agent-1", title: "One", cwd: "/ws" } as never },
+      order: ["s1"],
+      activeSessionId: "s1",
+    });
+    openChatTab("s1", "/ws");
+    const fake = makeFakeClient({ extensionUiAvailable: true });
+    await connectFake(fake);
+
+    fake.emitUiRequest(notify("agent-1", "line one\nline two", 1234));
+    await flush();
+
+    expect(useNoticeStore.getState().byAgent["agent-1"]).toMatchObject([
+      { level: "warning", message: "line one\nline two", createdAt: 1234 },
+    ]);
+    expect(useToastStore.getState().toasts).toEqual([]);
+  });
+
+  it("keeps the notice and toasts, naming the session, when the chat is not visible", async () => {
+    useSessionStore.setState({
+      sessions: {
+        s1: { id: "s1", agentId: "agent-1", title: "One", cwd: "/ws" } as never,
+        s2: { id: "s2", agentId: "agent-2", title: "Two", cwd: "/ws" } as never,
+      },
+      order: ["s1", "s2"],
+      activeSessionId: "s2",
+    });
+    openChatTab("s1", "/ws");
+    openChatTab("s2", "/ws"); // s2 is the one on screen; s1's chat is hidden behind it
+    const fake = makeFakeClient({ extensionUiAvailable: true });
+    await connectFake(fake);
+
+    fake.emitUiRequest(notify("agent-1", "done", 5));
+    await flush();
+
+    expect(useNoticeStore.getState().byAgent["agent-1"]).toHaveLength(1);
+    expect(useToastStore.getState().toasts[0]?.content).toBe("One — done");
   });
 });

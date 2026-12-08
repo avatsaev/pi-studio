@@ -106,6 +106,7 @@ function record(extra: Partial<AgentRecord> = {}): AgentRecord {
 
 interface Setup {
   manager: AgentManager;
+  service: AgentService;
   ops: SlashCommandOperationsService;
   agentId: string;
   active: Session[];
@@ -128,7 +129,7 @@ async function setup(
   const broadcast = (sessions: Iterable<Session>, message: unknown): void => {
     frames.push({ sessions, message: message as Record<string, unknown> });
   };
-  const ops = new SlashCommandOperationsService({
+  const service = new AgentService({
     manager,
     resolveClient: () => client,
     broadcast,
@@ -136,9 +137,16 @@ async function setup(
       frames.push({ sessions: [], message: message as Record<string, unknown> }),
     ),
   });
+  const ops = new SlashCommandOperationsService({
+    manager,
+    resolveClient: () => client,
+    service,
+    broadcast,
+  });
   const active: Session[] = [];
   return {
     manager,
+    service,
     ops,
     agentId: rec.id,
     active,
@@ -188,7 +196,7 @@ describe("agent_compact_request — recording", () => {
     });
   });
 
-  it("forwards only compaction events, not other events emitted during the call", async () => {
+  it("records the other events emitted during the call too, in order", async () => {
     const { manager, ops, agentId, active } = await setup(record());
     manager.attachSession(
       agentId,
@@ -201,7 +209,7 @@ describe("agent_compact_request — recording", () => {
     );
     await ops.handleCompact({ agentId }, () => active);
     const kinds = (manager.timelines.get(agentId)?.allRows() ?? []).map((r) => r.event.kind);
-    expect(kinds).toEqual(["compaction", "compaction"]);
+    expect(kinds).toEqual(["assistant_message", "compaction", "compaction"]);
   });
 });
 
@@ -385,7 +393,7 @@ describe("agent_compact_request — synthetic terminal", () => {
 describe("compaction during a turn (automatic path)", () => {
   it("a turn records compaction events — including failed — and the agent still ends idle", async () => {
     const rec = record();
-    const { manager, agentId } = await setup(rec);
+    const { manager, service, agentId } = await setup(rec);
     const session = new ScriptedSession();
     session.run = async () => {
       for (const cb of session.subscribers) {
@@ -402,14 +410,6 @@ describe("compaction during a turn (automatic path)", () => {
       }
     };
     manager.attachSession(agentId, session);
-    const frames: unknown[] = [];
-    const service = new AgentService({
-      manager,
-      resolveClient: () => ({}) as AgentClient,
-      broadcast: (_, m) => frames.push(m),
-      streams: watchAllStreams((m) => frames.push(m)),
-      now: () => NOW,
-    });
 
     await agentCalls(service).sendSettled({ agentId, prompt: "go" });
 

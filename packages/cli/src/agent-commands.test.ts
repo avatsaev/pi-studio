@@ -200,6 +200,34 @@ describe("formatStreamEvent", () => {
       formatStreamEvent({ kind: "tool_call", tool: { kind: "shell", command: "ls -la" } }),
     ).toContain("ls -la");
   });
+  it("renders an extension tool call as `[tool <status>] <name>`", () => {
+    expect(
+      formatStreamEvent({
+        kind: "tool_call",
+        status: "running",
+        tool: { kind: "tool", name: "probe_lookup", arguments: { city: "Paris" } },
+      }),
+    ).toBe("[tool running] probe_lookup");
+    expect(
+      formatStreamEvent({
+        kind: "tool_call",
+        status: "completed",
+        tool: { kind: "tool", name: "probe_lookup", output: "forecast", images: [] },
+      }),
+    ).toBe("[tool completed] probe_lookup");
+  });
+  it("renders a custom message as `[<customType>] <text>`", () => {
+    expect(
+      formatStreamEvent({
+        kind: "custom_message",
+        customType: "probe-note",
+        text: "note raised **during** the turn",
+      }),
+    ).toBe("[probe-note] note raised **during** the turn");
+    expect(formatStreamEvent({ kind: "custom_message", customType: "probe-note" })).toBe(
+      "[probe-note] ",
+    );
+  });
   it("renders a turn boundary", () => {
     expect(formatStreamEvent({ kind: "turn_completed" })).toContain("turn completed");
   });
@@ -429,6 +457,74 @@ describe("agent commands", () => {
       expect(text).toContain("hi");
       expect(out).toHaveLength(2);
     }
+  });
+
+  it("attach prints a custom message and an extension tool call as they arrive", async () => {
+    const fake = makeFake();
+    const { client, ctx, out } = await connectedClient(fake.transport);
+    const done = attachAgent(client, ctx, "a1", { untilTurnEnd: true });
+    await untilSubscribed(fake);
+    fake.push({
+      type: "agent_stream",
+      agentId: "a1",
+      event: { kind: "custom_message", customType: "probe-note", text: "hello" },
+    });
+    fake.push({
+      type: "agent_stream",
+      agentId: "a1",
+      event: {
+        kind: "tool_call",
+        callId: "c1",
+        status: "running",
+        tool: { kind: "tool", name: "probe_lookup", arguments: { city: "Paris" } },
+      },
+    });
+    fake.push({ type: "agent_stream", agentId: "a1", event: { kind: "turn_completed" } });
+    expect(await done).toBe(0);
+    expect(out.slice(0, 2)).toEqual(["[probe-note] hello", "[tool running] probe_lookup"]);
+  });
+
+  it("logs prints custom messages and extension tool calls from fetched history", async () => {
+    const fake = makeFake({
+      responses: {
+        [AGENT_RPC.timeline]: {
+          items: [
+            {
+              kind: "other",
+              event: { kind: "custom_message", customType: "probe-note", text: "earlier" },
+              sourceSeq: 0,
+            },
+            {
+              kind: "tool_call",
+              callId: "c1",
+              sourceSeqStart: 1,
+              sourceSeqEnd: 2,
+              events: [
+                {
+                  kind: "tool_call",
+                  callId: "c1",
+                  status: "running",
+                  tool: { kind: "tool", name: "probe_lookup", arguments: { days: 3 } },
+                },
+                {
+                  kind: "tool_call",
+                  callId: "c1",
+                  status: "completed",
+                  tool: { kind: "tool", name: "probe_lookup", output: "forecast" },
+                },
+              ],
+            },
+          ],
+        },
+      },
+    });
+    const { client, ctx, out } = await connectedClient(fake.transport);
+    expect(await logsAgent(client, ctx, "a1", {})).toBe(0);
+    expect(out).toEqual([
+      "[probe-note] earlier",
+      "[tool running] probe_lookup",
+      "[tool completed] probe_lookup",
+    ]);
   });
 
   it("attach resolves when the abort signal fires", async () => {

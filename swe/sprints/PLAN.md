@@ -193,8 +193,12 @@ Each sprint ends in a buildable, testable state. Tests run per-file with Vitest
 | 165 | `sprint-165-idle-pi-processes` | server: **Daemon performance, part 1 — idle Pi processes.** A provider session says whether it has child processes (probed first against the curated packs); an idle clock, a config key and a sweep close a Pi process after 20 idle minutes unless it is busy, has a pending dialog or has children; live check on a real Pi and the documents. | 3 |
 | 166 | `sprint-166-agent-stream-subscriptions` | protocol + server + client + cli + desktop: **Daemon performance, part 2 — stream subscriptions.** `agent_stream_subscribe`/`unsubscribe` replace `hello.agentStreams` (breaking); a timeline id and `hasOlder`; frames to subscribers only, with a gap-free newest page at subscribe; text deltas batched for 40 ms; the SDK subscribes and resubscribes; the CLI on subscriptions; fixtures `formatVersion` 3, the desktop transfer handshake, the version floor; live check with frame and byte counts. | 8 |
 | 167 | `sprint-167-lazy-history` | server + protocol + workbench + versions: **Daemon performance, part 3 — lazy history.** Pi's session file read in a worker thread; `hasHistory` in the agent list and idle timelines evicted; the workbench's timeline as a window (pure TypeScript); nothing fetched at connect and a tab loading its newest page; older pages on scroll-up; the version floor, a measured live check and the spec close. | 6 |
+| 168 | `sprint-168-timeline-row-folding` | workbench: **Timeline row folding.** The fold rule in pure TypeScript (open while newest, never folded under the reader); tool cards fold by position; thinking as a muted disclosure line over a `surface2` tint; documents and browser check. | 3 |
+| 169 | `sprint-169-extension-activity` | protocol + server + workbench + cli: **Extension compatibility, part 1 — activity in the timeline.** `custom_message` and `stripAnsi`; the Pi adapter maps user and custom messages, reports every run and holds early events; `#ext` mock recipes; one recorder per attached session with echo matching; a turn Pi starts runs like a client's; custom rows in the workbench and CLI; live check against a real Pi. | 7 |
+| 170 | `sprint-170-extension-tool-calls` | protocol + server + workbench + cli + versions + desktop: **Extension compatibility, part 2 — tool calls.** Argument trimming and image picking; the `tool` kind with built-in names narrowed and `fetch`/`task` removed (breaking, fixtures `formatVersion` 4); the generic card (preview, labels, field list, images); version floor, live check, close. | 4 |
+| 171 | `sprint-171-extension-surfaces` | server + client + workbench: **Extension compatibility, part 3 — surfaces.** UI text cleaned of ANSI with `select` answers mapped back and early requests held; SDK selectors and placeable `notify`; notice rows; status chips and widget blocks; live check against a real Pi. | 5 |
 
-Total: **161 sprints, 814 tasks** (bumped by 165–167, +3/+17, 2026-12-07; by 164, +1/+5, 2026-12-06; by 159–163, +5/+24, 2026-11-30; by 157–158, +2/+9, 2026-11-25; by 151–156, +6/+30, 2026-11-25), recomputed from the table above when sprints 082–087 were added
+Total: **165 sprints, 819 tasks** (recomputed from the table on 2026-12-08 when 168–171 were added, +4/+19; the previous figure, 161/814, had drifted from the table's 161/800; earlier bumps: by 165–167, +3/+17, 2026-12-07; by 164, +1/+5, 2026-12-06; by 159–163, +5/+24, 2026-11-30; by 157–158, +2/+9, 2026-11-25; by 151–156, +6/+30, 2026-11-25), recomputed from the table above when sprints 082–087 were added
 (2026-11-13), bumped by 088–090 (+3/+15, 2026-11-14), by 091–096 (+6/+30, 2026-11-14), by 097–098 (+2/+11, 2026-11-15), by 099–101 (+3/+15, 2026-11-15), by 102–106 (+5/+25, 2026-11-20), by 107–111 (+5/+26, 2026-11-20), by two CI tasks in 106 and 111 (+0/+2, 2026-11-20), by 112–117 (+6/+32, 2026-11-21), by the design task 112/t008 (+0/+1, 2026-11-22), by 118–123 (+6/+27, 2026-11-22), by dropping 123/t002–t003 (+0/−2, 2026-11-22), by adding 123/t005 (+0/+1, 2026-11-22), by 124–130 (+7/+27, 2026-11-22), by 131–134 (+4/+14, 2026-11-23), by 135–138 (+4/+19, 2026-11-23), by 139–145 (+7/+29, 2026-11-24) and by 146–150 (+5/+27, 2026-11-24), less 140/t002 (dropped: pi-background-tasks left the baseline, +0/−1, 2026-11-24; the table sums to 144/729). The previous hand-maintained figure (79/420) had drifted. Numbers 028, 031, 033 and
 034 were never used (no folder exists), and 048/049 exist on disk but have no rows (gap below).
 Recompute from the table rather than trusting a hand-maintained figure.
@@ -4159,6 +4163,67 @@ t001 and t002 in parallel; t003; then t004 beside t005; t006 beside t007; t008.
 
 t001 beside t003; t002 after t001; t004 after t002 and t003; t005; t006.
 
+> **Extension compatibility** (`features/extension-activity-timeline.md`, `extension-tool-calls.md`,
+> `extension-surfaces.md`; survey, live probe and owner decisions D1–D8 in `notes/extension-compat-survey.md`)
+> and **timeline row folding** (`features/timeline-row-folding.md`). Planned 2026-12-08. **168 is independent
+> and goes first** (workbench only). 169 introduces `stripAnsi` (s169/t001), which 170 and 171 use; 170 and 171
+> can run beside each other after 169. 170 is a breaking wire change with no compatibility path and raises the
+> version floor, `minDaemonVersion` and `MIN_CLI_VERSION` in its own pull request; 169 and 171 change no wire
+> shape that an older client rejects. 170/t003 and 171/t003 build on 168's fold wiring in `Timeline.tsx`.
+> Live checks rebuild the probe from the note's appendix on a throwaway home and port (a local stub model, no
+> credential) and never touch the owner's daemon.
+
+### sprint-168-timeline-row-folding
+> **What it ships.** A finished tool call stays open while it is the newest thing in the chat; thinking reads as a quiet, foldable line.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | The fold rule, in pure TypeScript | feature | none | § Fold rule |
+| task-002 | Tool cards fold by position | feature | task-001 | § Tool card, § Behavior |
+| task-003 | Thinking as a disclosure line; documents and browser check | feature | task-002 | § Thinking row, § Acceptance |
+
+Sequential.
+
+### sprint-169-extension-activity
+> **What it ships.** What extensions add to a conversation (their messages, injected prompts, turns they start on their own) shows up live and after a reload, and a turn Pi starts behaves like yours.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Protocol: `custom_message` stream event and `stripAnsi` | feature | none | § Wire, § Shared helper, D3, D4, D8 |
+| task-002 | Pi adapter: user and custom messages, any run, held early events | feature | task-001 | § Provider contract, § Pi adapter, § Hydration, P1, P3 |
+| task-003 | Mock provider: `#ext` recipes | test | task-001 | § Mock provider |
+| task-004 | One recorder per attached session | refactor | task-002, task-003 | § Recorder, § Echo matching, D2, P4 |
+| task-005 | A turn Pi starts runs like a client's | feature | task-004 | § A turn Pi starts on its own, D1, P5, P6 |
+| task-006 | Workbench and CLI show custom messages | feature | task-001 | § Shared helper, workbench, CLI |
+| task-007 | Live check against a real Pi; documents; spec close | test | task-005, task-006 | § Acceptance, § TODO(verify) |
+
+t001; then t002 beside t003 and t006; t004; t005; t007.
+
+### sprint-170-extension-tool-calls
+> **What it ships.** An extension's tool call shows its arguments as a readable field list, its output and its images.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Daemon helpers: argument trimming and image picking | feature | sprint-169/task-001 | § `ToolCallDetail` caps, D6 |
+| task-002 | The `tool` kind on the wire; built-in names narrowed | feature | task-001 | § `ToolCallDetail`, § Name mapping, § CLI, D5, P7 |
+| task-003 | Workbench: the generic tool card | feature | task-002, sprint-168/task-002 | § Workbench, § Arguments field list |
+| task-004 | Version floor, live check, documents, spec close | test | task-003 | § Acceptance |
+
+Sequential.
+
+### sprint-171-extension-surfaces
+> **What it ships.** Extension notifications stay in the chat, their status shows in the status bar and their widgets beside the composer, all without escape codes, including what they set at startup.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Pi adapter: clean UI text, map select answers back, hold early requests | feature | sprint-169/task-001 | § Daemon, D8, P8, P9 |
+| task-002 | SDK selectors and notify timestamp; mock recipes | feature | none | § SDK |
+| task-003 | Workbench: notifications as notice rows | feature | task-002, sprint-168/task-002 | § Notification row, D7 |
+| task-004 | Workbench: status chips and widget blocks | feature | task-002 | § Status, § Widget |
+| task-005 | Live check against a real Pi; documents; spec close | test | task-001, task-003, task-004 | § Acceptance |
+
+t001 beside t002; then t003 beside t004; t005.
+
 ## Coverage check
 
 Every feature and architecture scope is covered by at least one task, with **two deliberate
@@ -4348,6 +4413,10 @@ and is planned by sprints 107–111; see its row at the end of the table.
 | features/desktop-onboarding.md § Addition 2026-12-06 (grill round 6, D28–D34) | s164/t001-005 (flow and summary rows; runner, cleanup and sidebar filter; app name; step screen; live check and documents). **Built 2026-12-06.** Not turned into tasks, by decision: `/molagent:init` in the onboarding (D31), an Appearance switch for the app name (D34) |
 | architecture/workbench-host-adapter.md § `onboarding` (2026-11-30) | s161/t001 (types), s161/t005 (desktop host), s163/t004 (folded into the main contract); `setAppName` s164/t003 |
 | features/daemon-performance.md (performance audit and owner choices O1–O4, 2026-12-07) | Part A: s165/t001-003 (child-process check with the pack probe; idle clock, config and sweep; live check and documents). Part B: s166/t001-008 (wire; timeline id; subscriptions on the daemon; delta batching; SDK; CLI; fixtures, desktop transfer handshake and floor; live check). Part C: s167/t001-006 (session-file worker; `hasHistory` and idle eviction; window model; lazy restore and tab load; older pages on scroll; floor, measured live check, close). **Built 2026-12-07.** Not turned into tasks, by decision: native ciphers for the relay channel, a cheaper `page()`, the terminal's headless grid (measured, not bottlenecks); a daemon-owned timeline file (not adopted 2026-11-25) |
+| features/timeline-row-folding.md (owner decisions 2026-12-08: rule A; thinking option 1 with option 3's tint) | s168/t001-003 (fold rule; tool cards; thinking row, documents, browser check). **Built and live-checked 2026-12-08** |
+| features/extension-activity-timeline.md (survey and probe `notes/extension-compat-survey.md`, D1–D4, D8) | s169/t001-007 (wire and `stripAnsi`; Pi adapter; `#ext` recipes; session recorder; provider-started turns; custom rows in workbench and CLI; live check and close). **Built and live-checked 2026-12-08** |
+| features/extension-tool-calls.md (D5, D6 as amended) | s170/t001-004 (trimming and images; `tool` kind and name mapping, fixtures `formatVersion` 4; generic card; floor, live check, close). **Built and live-checked 2026-12-08** |
+| features/extension-surfaces.md (D7, D8) | s171/t001-005 (adapter hygiene and early requests; SDK selectors and mock recipes; notice rows; status chips and widgets; live check and close). **Built and live-checked 2026-12-08.** Not turned into tasks, by decision: `setTitle`, `ctx.ui.custom()`, factory widgets, header/footer, abort of a dialog by the extension (needs Pi) |
 
 ## Open questions — TODO(verify)
 Carried from the scope; resolve against the live source while implementing the owning task.
@@ -4623,3 +4692,9 @@ Carried from the scope; resolve against the live source while implementing the o
       a closed agent's open tab logs two `warn` lines about every 12 s (`agent_session_stats_request`,
       `agent_thinking_levels_request`, "has no live session"); a gap under 40 ms between two text frames in 2 of 10
       live runs, not attributed.
+- [x] Extension activity (`features/extension-activity-timeline.md` § TODO(verify)): a steer of an extension command is
+      accepted, shows the optimistic user row and never runs (no echo) — checked live 2026-12-08
+      (`packages/server/docs/extension-activity-live-results.md`, finding 2).
+- [ ] Extension compatibility, findings for the owner (2026-12-08): the command-started run of P6 is two turns with a
+      1–2 ms `idle` between them (Pi acknowledges the command before it starts the run); a steered extension command
+      leaves an optimistic user row for a command that did not run. macOS and Windows not run.

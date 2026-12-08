@@ -1,0 +1,5 @@
+# Task 004 summary — version floor, live check, documents
+
+`npm run version:set -- 0.0.143` (floor was 0.0.141; npm already had 0.0.142 from `main`): 8 lockstep package versions, internal ranges, generated version files and `package-lock.json`. `MIN_CLI_VERSION` and the page's `minDaemonVersion` are 0.0.143 (`desktop/crates/shell/src/cli_answers.rs`, tests in `cli_answers.rs`, `daemons.rs`, `page.rs`, `remote_supervisor/tests.rs`, `supervisor/tests.rs`, `src-tauri/src/commands/tests.rs`, the macOS platform check), `desktop/AGENTS.md` and `desktop/docs/*` updated. Live: P7 seen on the real Pi (card with name, arguments, output, image; same detail after a daemon restart) — `packages/server/docs/extension-activity-live-results.md`. Docs: `docs/agent-stream-events.md` (tool kinds), root `AGENTS.md`, protocol/server/workbench/cli AGENTS.
+
+Commands: `cd desktop && cargo fmt --all && cargo xtask ci` — all 8 steps passed (after the version change); the final full gate is in the final report. Acceptance: met. Note: the version line only takes effect through the release run; `main` published 0.0.142 meanwhile.

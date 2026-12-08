@@ -115,8 +115,8 @@ async function setup() {
   const slash = new SlashCommandOperationsService({
     manager,
     resolveClient: () => client,
+    service,
     broadcast,
-    streams,
   });
   const ops = new SessionOperationsService({
     manager,
@@ -156,7 +156,8 @@ describe("send while a turn runs", () => {
     await service.turnSettled(agentId);
 
     expect(session.runs).toBe(1);
-    expect(session.subscribers.size).toBe(0);
+    // The session recorder's one subscription lasts the session's life, not the turn's.
+    expect(session.subscribers.size).toBe(1);
     expect(streamKinds()).toEqual([
       "user_message",
       "turn_started",

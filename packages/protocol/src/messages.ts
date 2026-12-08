@@ -267,6 +267,15 @@ export const agentArchivedSchema = z.object({
 // Tool-call details + stream events
 // ===========================================================================
 
+/** Where the daemon trimmed a tool call's arguments: a JSON Pointer (RFC 6901) and what was left out. */
+export const argumentsCutSchema = z.object({
+  path: z.string(),
+  omittedBytes: z.number().int().nonnegative().optional(),
+  omittedItems: z.number().int().nonnegative().optional(),
+  omittedFields: z.number().int().nonnegative().optional(),
+});
+export type ArgumentsCut = z.infer<typeof argumentsCutSchema>;
+
 /** `ToolCallDetail` — normalized across providers, discriminated on `kind`. */
 export const toolCallDetailSchema = z.discriminatedUnion("kind", [
   z.object({
@@ -291,11 +300,16 @@ export const toolCallDetailSchema = z.discriminatedUnion("kind", [
     query: z.string().optional(),
     output: z.string().optional(),
   }),
-  z.object({ kind: z.literal("fetch"), url: z.string().optional(), output: z.string().optional() }),
   z.object({
-    kind: z.literal("task"),
-    description: z.string().optional(),
+    kind: z.literal("tool"),
+    /** The tool's own name, verbatim (an extension tool, or any name that is not a Pi built-in). */
+    name: z.string(),
+    /** The call's arguments as a JSON value, trimmed to stay valid and at most 64 KiB (see `argumentsCut`). */
+    arguments: z.unknown().optional(),
+    argumentsCut: z.array(argumentsCutSchema).optional(),
     output: z.string().optional(),
+    images: z.array(imageAttachmentSchema).optional(),
+    imagesOmitted: z.number().int().nonnegative().optional(),
   }),
 ]);
 export type ToolCallDetail = z.infer<typeof toolCallDetailSchema>;
@@ -305,6 +319,14 @@ export const agentStreamEventSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("user_message"),
     messageId: z.string().optional(),
+    text: z.string().optional(),
+    images: z.array(imageAttachmentSchema).optional(),
+  }),
+  z.object({
+    kind: z.literal("custom_message"),
+    /** The extension's own message type, verbatim. */
+    customType: z.string(),
+    /** Markdown text, ANSI escape sequences removed. */
     text: z.string().optional(),
     images: z.array(imageAttachmentSchema).optional(),
   }),

@@ -86,14 +86,15 @@ export function formatStreamEvent(event: AgentStreamEvent): string {
       return `${event.text ?? ""}`;
     case "reasoning":
       return `· ${event.text ?? ""}`;
+    case "custom_message":
+      return `[${event.customType}] ${event.text ?? ""}`;
     case "tool_call": {
       const t = event.tool;
       const detail =
         ("command" in t && t.command) ||
         ("path" in t && t.path) ||
         ("query" in t && t.query) ||
-        ("url" in t && t.url) ||
-        ("description" in t && t.description) ||
+        ("name" in t && t.name) ||
         "";
       return `[${t.kind}${event.status ? ` ${event.status}` : ""}] ${detail}`;
     }

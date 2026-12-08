@@ -3,7 +3,7 @@
  * (task-002/004) all render on the shared `RowShell` gutter-rail scaffold now — none of them use
  * a `.row`/`.who` bubble wrapper anymore. */
 
-/* ─── Meta-line chips (shared by User/Reasoning rows' `RowShell` meta line) ──────────────────── */
+/* ─── Meta-line chips (the User row's `RowShell` meta line) ──────────────────── */
 
 .queuedBadge {
   display: inline-flex;
@@ -14,14 +14,6 @@
   border-radius: var(--pi-radius-sm);
   font-size: var(--pi-font-size-4xs);
   font-weight: 600;
-  color: var(--pi-color-foregroundMuted);
-}
-
-.finalChip {
-  padding: 0 var(--pi-spacing-4);
-  border: var(--pi-border-width-1) solid var(--pi-color-border);
-  border-radius: var(--pi-radius-sm);
-  font-size: var(--pi-font-size-4xs);
   color: var(--pi-color-foregroundMuted);
 }
 
@@ -103,19 +95,118 @@
   line-height: 1.5;
 }
 
-/* ─── Reasoning (design spec § 04 — italic muted body, `final` chip once the block closes) ────── */
+/* ─── Reasoning (sprint-168/task-003 — muted disclosure line over a faint `surface2` body) ────── */
 
 .reasoningDisc {
   background: var(--pi-color-surface3);
 }
 
+.reasoningHeader {
+  display: flex;
+  align-items: center;
+  gap: var(--pi-spacing-6);
+  padding: var(--pi-spacing-2) 0;
+  font-size: var(--pi-font-size-2xs);
+  color: var(--pi-color-foregroundMuted);
+  cursor: pointer;
+  /* A click target, not selectable copy (same as `.toolHeader`). */
+  user-select: none;
+}
+
+.reasoningHeader[aria-disabled="true"] {
+  cursor: default;
+}
+
+.reasoningChevron {
+  flex-shrink: 0;
+  transition: transform 120ms ease;
+}
+
+.reasoningChevronOpen {
+  transform: rotate(90deg);
+}
+
 .reasoningBody {
-  /* A touch dimmer than plain `foregroundMuted` (user feedback) — mixed toward transparent
-   * rather than a new token, so it fades with whatever surface it sits on. */
-  color: color-mix(in srgb, var(--pi-color-foregroundMuted) 82%, transparent);
-  font-style: italic;
+  margin-top: var(--pi-spacing-3);
+  padding: var(--pi-spacing-6) var(--pi-spacing-10);
+  border-radius: var(--pi-radius-base);
+  background: var(--pi-color-surface2);
+  color: var(--pi-color-foregroundMuted);
+  font-size: var(--pi-font-size-sm);
+  line-height: 1.5;
+}
+
+/* The markdown root (`.prose`) sets its own colour and size; thinking inherits the muted, smaller ones. */
+.reasoningBody > :is(div, p) {
+  color: inherit;
+  font-size: inherit;
+}
+
+/* ─── Custom message (sprint-169/task-006 — `[customType]` caption above markdown) ─────────────── */
+
+.customDisc {
+  background: var(--pi-color-surface3);
+}
+
+.customLabel {
+  font-family: var(--pi-font-mono);
+}
+
+.customBody {
+  font-size: var(--pi-font-size-sm);
+  line-height: 1.5;
+}
+
+/* ─── Notice (sprint-171/task-003 — extension `notify`, a status-token rail on warning/error) ───── */
+
+.noticeDiscInfo {
+  background: var(--pi-color-surface3);
+}
+
+.noticeDiscWarning {
+  background: color-mix(in srgb, var(--pi-color-statusWarning) 20%, var(--pi-color-surface3));
+}
+
+.noticeDiscError {
+  background: color-mix(in srgb, var(--pi-color-statusDanger) 20%, var(--pi-color-surface3));
+}
+
+.noticeBody {
+  --noticeRail: var(--pi-color-surface3);
+  padding: var(--pi-spacing-2) 0 var(--pi-spacing-2) var(--pi-spacing-10);
+  border-left: var(--pi-border-width-2) solid var(--noticeRail);
+  color: var(--pi-color-foregroundMuted);
   font-size: var(--pi-font-size-2xs);
   line-height: 1.5;
+}
+
+.noticeWarning {
+  --noticeRail: var(--pi-color-statusWarning);
+  color: var(--pi-color-foreground);
+}
+
+.noticeError {
+  --noticeRail: var(--pi-color-statusDanger);
+  color: var(--pi-color-foreground);
+}
+
+.noticeText {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.noticeToggle {
+  margin-top: var(--pi-spacing-3);
+  padding: 0;
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: var(--pi-color-accentBright);
+  font-size: var(--pi-font-size-3xs);
+}
+
+.noticeToggle:hover {
+  text-decoration: underline;
 }
 
 /* ─── Tool ─────────────────────────────────────────────────────────────── */
@@ -129,22 +220,6 @@
   border-radius: var(--pi-radius-lg);
   background: var(--pi-color-surface1);
   overflow: hidden;
-}
-
-.toolCardBodyRunning {
-  border-color: color-mix(in srgb, var(--pi-color-accent) 45%, transparent);
-}
-
-.toolCardBodyCompleted {
-  border-color: color-mix(in srgb, var(--pi-color-statusSuccess) 45%, transparent);
-}
-
-.toolCardBodyCanceled {
-  border-color: color-mix(in srgb, var(--pi-color-border) 80%, transparent);
-}
-
-.toolCardBodyError {
-  border-color: color-mix(in srgb, var(--pi-color-destructive) 45%, transparent);
 }
 
 .toolHeader {
@@ -175,12 +250,22 @@
 
 .toolHeader.toolHeaderRunning:hover:not([aria-disabled="true"]) {
   /* Running cards are already accent-washed at rest; hovering intensifies that same wash instead
-     of switching to the generic surface1 lift above, which would clash with the accent border. */
+     of switching to the generic surface1 lift above. */
   background: color-mix(in srgb, var(--pi-color-accent) 16%, transparent);
 }
 
 .toolHeaderRunning {
   background: color-mix(in srgb, var(--pi-color-accent) 10%, transparent);
+}
+
+/* State lives in the header, never in the card's border: only the two states that need attention
+   are washed (running in accent, failed in destructive); completed and canceled stay plain. */
+.toolHeader.toolHeaderError:hover:not([aria-disabled="true"]) {
+  background: color-mix(in srgb, var(--pi-color-destructive) 16%, transparent);
+}
+
+.toolHeaderError {
+  background: color-mix(in srgb, var(--pi-color-destructive) 10%, transparent);
 }
 
 .toolChevron {
@@ -229,15 +314,11 @@
   color: var(--pi-color-accentBright);
 }
 
-.toolStatusSuccess {
-  color: var(--pi-color-statusSuccess);
-}
-
 .toolStatusError {
   color: var(--pi-color-destructive);
 }
 
-.toolStatusUnknown {
+.toolStatusMuted {
   color: var(--pi-color-foregroundMuted);
 }
 
@@ -421,4 +502,54 @@
   background: var(--pi-color-surface1);
   color: var(--pi-color-foreground);
   font-size: var(--pi-font-size-2xs);
+}
+
+/* ─── Tool card sections (labels, argument preview, images) ──────────────────────────────────── */
+
+.toolArgPreview {
+  margin-left: var(--pi-spacing-8);
+  color: var(--pi-color-foregroundMuted);
+}
+
+.toolSection + .toolSection {
+  border-top: var(--pi-border-width-1) solid
+    color-mix(in srgb, var(--pi-color-border) 60%, transparent);
+}
+
+.toolSectionLabel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--pi-spacing-6) var(--pi-spacing-12) 0;
+  font-size: var(--pi-font-size-3xs);
+  letter-spacing: 0.06em;
+  color: var(--pi-color-foregroundMuted);
+}
+
+.toolImages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--pi-spacing-6);
+  padding: var(--pi-spacing-8) var(--pi-spacing-12);
+}
+
+.toolImage {
+  max-width: 200px;
+  max-height: 150px;
+  border-radius: var(--pi-radius-base);
+  display: block;
+  object-fit: cover;
+  cursor: pointer;
+}
+
+.toolImagesOmitted {
+  display: inline-flex;
+  align-items: center;
+  align-self: stretch;
+  padding: 0 var(--pi-spacing-12);
+  border: var(--pi-border-width-1) dashed var(--pi-color-border);
+  border-radius: var(--pi-radius-base);
+  font-size: var(--pi-font-size-3xs);
+  color: var(--pi-color-foregroundMuted);
 }

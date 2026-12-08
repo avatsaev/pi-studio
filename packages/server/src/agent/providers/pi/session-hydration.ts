@@ -4,6 +4,7 @@ import type { AgentStreamEvent } from "@av-pi-studio/protocol";
 import type { AgentTodoList } from "../../provider-contract.js";
 import type { TimelineRow } from "../../timeline-store.js";
 import { mapToolCall } from "./event-mapper.js";
+import { customMessageEvent, imagesOf, textOf } from "./message-content.js";
 import { replayTodosFromBranch } from "./todos.js";
 
 /**
@@ -22,32 +23,6 @@ import { replayTodosFromBranch } from "./todos.js";
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
-}
-
-function textOf(content: unknown): string {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-  return content
-    .filter((block): block is { type: string; text?: string } => asRecord(block).type === "text")
-    .map((block) => block.text ?? "")
-    .join("");
-}
-
-/** Extract `ImageContent` blocks (`{type:"image", data, mimeType}`, session-format.md) from a
- * persisted user message's `content` array back into the client's `ImageAttachment` shape
- * (`{mimeType, data}`, protocol `imageAttachmentSchema`) — the inverse of `toPiImages()`
- * (`agent.ts`), which is how they got written into Pi's session file in the first place. Returns
- * `undefined` (not `[]`) when there are none, matching the live `user_message` event's shape
- * (`opts.images` is `undefined` for a text-only prompt — `session-operations.ts`). */
-function imagesOf(content: unknown): { mimeType?: string; data?: string }[] | undefined {
-  if (!Array.isArray(content)) return undefined;
-  const images = content
-    .filter(
-      (block): block is { type: string; data?: string; mimeType?: string } =>
-        asRecord(block).type === "image",
-    )
-    .map((block) => ({ mimeType: block.mimeType, data: block.data }));
-  return images.length > 0 ? images : undefined;
 }
 
 /** ISO timestamp for an entry: session entries use ISO strings; message timestamps are epoch-ms. */
@@ -124,6 +99,11 @@ function mapMessage(message: unknown): AgentStreamEvent[] {
 /** Map one session-file entry (message or otherwise) to zero or more stream events. */
 function mapEntry(entry: SessionEntry): AgentStreamEvent[] {
   if (entry.type === "message") return mapMessage(entry.message);
+  // An extension's `pi.sendMessage`: shown only when it asked for that (`display`), at the entry's
+  // own place in the branch, which is where the live row landed.
+  if (entry.type === "custom_message") {
+    return entry.display ? [customMessageEvent(entry.customType, entry.content)] : [];
+  }
   // Pi persists neither `reason` nor `estimatedTokensAfter`, and writes nothing for a failed or
   // cancelled compaction — so a replayed one is always a lone `completed` row.
   if (entry.type === "compaction") {

@@ -8,6 +8,7 @@ import type {
 } from "@av-pi-studio/protocol";
 
 import { capAgentTodos } from "../../agent-todos/todo-limits.js";
+import { HeldEvents } from "../../held-events.js";
 import type {
   AgentClient,
   AgentCommandDefinition,
@@ -36,6 +37,16 @@ import {
   planTodos,
   type TodoScriptRecipe,
 } from "./todo-script.js";
+import {
+  EXT_IDLE_PROMPT,
+  extCustomMessage,
+  extEarlyMessage,
+  extIdleMessage,
+  extInjectedUserMessage,
+  getExtScriptHelpText,
+  parseExtScript,
+  type ExtScriptRecipe,
+} from "./ext-script.js";
 import {
   getStreamScriptHelpText,
   parseStreamScript,
@@ -86,12 +97,29 @@ const MOCK_THINKING_LEVELS = ["off", "low", "medium", "high"];
 const MOCK_COMPACT_DELAY_MS = 1500;
 const MOCK_COMPACT_TOKENS_BEFORE = 168_000;
 const MOCK_COMPACT_TOKENS_AFTER = 14_000;
+/** Default spacing of `#ext idle`'s out-of-turn activity. */
+const MOCK_EXT_DELAY_MS = 1000;
+/** Default spacing of `#tool slow`'s tool events. */
+const MOCK_TOOL_STEP_MS = 1500;
 
 export interface MockSessionOptions {
   /** Delay before a started turn completes (ms). Small but non-zero so `interrupt` can win. */
   turnDelayMs?: number;
   /** How long a mock `compact()` stays in its `started` phase (ms). */
   compactDelayMs?: number;
+  /**
+   * Spacing of `#ext idle` (ms): its custom message comes this long after the turn ends, the turn the
+   * session starts on its own after twice this, and that turn runs for this long. Defaults to 1 s.
+   */
+  extDelayMs?: number;
+  /** Spacing of `#tool slow`'s tool events (ms). Defaults to 1.5 s. */
+  toolStepMs?: number;
+}
+
+/** What `#ext early` leaves for the next session the same client creates. */
+interface MockClientState {
+  /** Set by `#ext early`; the next session created sends its message before any subscriber and clears it. */
+  earlyArmed: boolean;
 }
 
 /** Exported so tests (this file's, and downstream sprint-066 task-003/004 daemon-level tests) can
@@ -103,9 +131,15 @@ export class MockAgentSession implements AgentSession {
   readonly capabilities = MOCK_CAPABILITIES;
 
   private readonly subscribers = new Set<(event: AgentStreamEvent) => void>();
+  /** Events emitted before the first subscriber (`HeldEvents`), as the Pi adapter holds them. */
+  private readonly heldEvents = new HeldEvents<AgentStreamEvent>(() => {});
   private readonly history: AgentStreamEvent[] = [];
   private readonly turnDelayMs: number;
   private readonly compactDelayMs: number;
+  private readonly extDelayMs: number;
+  private readonly toolStepMs: number;
+  /** Timers of `#ext idle`'s out-of-turn activity; `close()` cancels them. */
+  private readonly extTimers = new Set<ReturnType<typeof setTimeout>>();
   private activeTurn: string | null = null;
   private completionTimer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
@@ -136,19 +170,29 @@ export class MockAgentSession implements AgentSession {
   constructor(
     private readonly config: AgentSessionConfig,
     options: MockSessionOptions = {},
+    private readonly clientState: MockClientState = { earlyArmed: false },
   ) {
     this.turnDelayMs = options.turnDelayMs ?? 5;
     this.compactDelayMs = options.compactDelayMs ?? MOCK_COMPACT_DELAY_MS;
+    this.extDelayMs = options.extDelayMs ?? MOCK_EXT_DELAY_MS;
+    this.toolStepMs = options.toolStepMs ?? MOCK_TOOL_STEP_MS;
+    // `#ext early`: this session was created after one, so it speaks before anything subscribes.
+    if (clientState.earlyArmed) {
+      clientState.earlyArmed = false;
+      this.emit(extEarlyMessage());
+    }
   }
 
   private emit(event: AgentStreamEvent): void {
     // Private script/stats list: ephemeral partial tool snapshots reach subscribers but are not kept.
     if (!(event.kind === "tool_call" && event.partial)) this.history.push(event);
+    if (this.heldEvents.hold(event)) return;
     for (const cb of this.subscribers) cb(event);
   }
 
   subscribe(cb: (event: AgentStreamEvent) => void): Unsubscribe {
     this.subscribers.add(cb);
+    for (const event of this.heldEvents.takeAll()) cb(event);
     return () => this.subscribers.delete(cb);
   }
 
@@ -164,6 +208,9 @@ export class MockAgentSession implements AgentSession {
 
     const streamRecipe = parseStreamScript(prompt);
     if (streamRecipe !== null) return this.startStreamScriptTurn(streamRecipe);
+
+    const extRecipe = parseExtScript(prompt);
+    if (extRecipe !== null) return this.startExtScriptTurn(extRecipe);
 
     const turnId = randomUUID();
     this.activeTurn = turnId;
@@ -241,28 +288,108 @@ export class MockAgentSession implements AgentSession {
   }
 
   /** `#tool ...` prompt (sprint-058/task-004): after `turnDelayMs`, emit the scripted tool-call
-   *  lifecycle (start, 3 partials, end) synchronously — no timers between tool events — then the
-   *  usual echo and `turn_completed`. `help` emits the recipe list and no tool events. */
+   *  lifecycle (start, 3 partials, end) in one go, then the usual echo and `turn_completed`. `slow`
+   *  emits one tool event per `toolStepMs` instead, so the call stays `running` long enough to look
+   *  at. `help` emits the recipe list and no tool events. */
   private startToolScriptTurn(recipe: ToolScriptRecipe): Promise<{ turnId: string }> {
     const turnId = randomUUID();
     this.activeTurn = turnId;
     this.emit({ kind: "turn_started", turnId });
 
-    setTimeout(() => {
+    const events = recipe === "help" ? [] : toolScriptEvents(recipe, randomUUID());
+    const stepMs = recipe === "slow" ? this.toolStepMs : 0;
+    let next = 0;
+    const step = (): void => {
       if (this.activeTurn !== turnId) return;
-      let text: string;
-      if (recipe === "help") {
-        text = getToolScriptHelpText();
-      } else {
-        for (const event of toolScriptEvents(recipe, randomUUID())) this.emit(event);
-        text = `echo: #tool ${recipe}`;
+      this.completionTimer = null;
+      const end = stepMs === 0 ? events.length : Math.min(next + 1, events.length);
+      while (next < end) this.emit(events[next++]!);
+      if (next < events.length) {
+        this.completionTimer = setTimeout(step, stepMs);
+        return;
+      }
+      const text = recipe === "help" ? getToolScriptHelpText() : `echo: #tool ${recipe}`;
+      this.emit({ kind: "assistant_message", messageId: randomUUID(), text, final: true });
+      this.emit({ kind: "turn_completed", turnId });
+      this.activeTurn = null;
+    };
+    this.completionTimer = setTimeout(step, this.turnDelayMs);
+
+    return Promise.resolve({ turnId });
+  }
+
+  /** `#ext ...` prompt: after `turnDelayMs`, do what the recipe says an extension does (a custom
+   *  message or an injected user message inside the turn, a message and a whole turn outside it
+   *  after the turn ends, or arm the next session's early message), then end the turn with a short
+   *  assistant text, as the other recipes do. */
+  private startExtScriptTurn(recipe: ExtScriptRecipe): Promise<{ turnId: string }> {
+    const turnId = randomUUID();
+    this.activeTurn = turnId;
+    this.emit({ kind: "turn_started", turnId });
+
+    this.completionTimer = setTimeout(() => {
+      if (this.activeTurn !== turnId) return;
+      let text = `echo: #ext ${recipe}`;
+      switch (recipe) {
+        case "help":
+          text = getExtScriptHelpText();
+          break;
+        case "custom":
+          this.emit(extCustomMessage());
+          break;
+        case "inject": {
+          const injected = extInjectedUserMessage();
+          this.emit(injected);
+          text = `echo: ${injected.kind === "user_message" ? injected.text : ""}`;
+          break;
+        }
+        case "early":
+          this.clientState.earlyArmed = true;
+          break;
+        case "idle":
+          break;
       }
       this.emit({ kind: "assistant_message", messageId: randomUUID(), text, final: true });
       this.emit({ kind: "turn_completed", turnId });
       this.activeTurn = null;
+      this.completionTimer = null;
+      if (recipe === "idle") this.scheduleIdleActivity();
     }, this.turnDelayMs);
 
     return Promise.resolve({ turnId });
+  }
+
+  private schedule(delayMs: number, fire: () => void): ReturnType<typeof setTimeout> {
+    const timer = setTimeout(() => {
+      this.extTimers.delete(timer);
+      fire();
+    }, delayMs);
+    this.extTimers.add(timer);
+    return timer;
+  }
+
+  /** What `#ext idle` leaves behind once its turn has ended: a custom message with no turn
+   *  running, then a whole turn nobody asked for (no `run()` is in flight: the session started it). */
+  private scheduleIdleActivity(): void {
+    this.schedule(this.extDelayMs, () => this.emit(extIdleMessage()));
+    this.schedule(2 * this.extDelayMs, () => {
+      const turnId = randomUUID();
+      this.activeTurn = turnId;
+      this.emit({ kind: "turn_started", turnId });
+      this.emit({ kind: "user_message", text: EXT_IDLE_PROMPT });
+      this.completionTimer = this.schedule(this.extDelayMs, () => {
+        if (this.activeTurn !== turnId) return;
+        this.emit({
+          kind: "assistant_message",
+          messageId: randomUUID(),
+          text: `echo: ${EXT_IDLE_PROMPT}`,
+          final: true,
+        });
+        this.emit({ kind: "turn_completed", turnId });
+        this.activeTurn = null;
+        this.completionTimer = null;
+      });
+    });
   }
 
   /** `#stream ...` prompt (sprint-083/task-002): after `turnDelayMs`, emit the event kinds the
@@ -349,6 +476,8 @@ export class MockAgentSession implements AgentSession {
       expectsResponse: step.expectsResponse,
       payload: step.payload,
       ...(step.timeoutMs !== undefined ? { timeoutMs: step.timeoutMs } : {}),
+      ...(step.surfaceKey !== undefined ? { surfaceKey: step.surfaceKey } : {}),
+      ...(step.removed ? { removed: true } : {}),
     };
     for (const cb of this.uiSubscribers) cb(req);
     if (!step.expectsResponse) return Promise.resolve(null);
@@ -621,6 +750,8 @@ export class MockAgentSession implements AgentSession {
     if (this.closed) return;
     clearTimeout(this.completionTimer ?? undefined);
     this.completionTimer = null;
+    for (const timer of this.extTimers) clearTimeout(timer);
+    this.extTimers.clear();
     if (this.activeTurn !== null) {
       this.activeTurn = null;
       this.emit({ kind: "turn_failed", error: reason });
@@ -647,6 +778,8 @@ export class MockAgentSession implements AgentSession {
     if (this.completionTimer) clearTimeout(this.completionTimer);
     this.completionTimer = null;
     this.activeTurn = null;
+    for (const timer of this.extTimers) clearTimeout(timer);
+    this.extTimers.clear();
     this.subscribers.clear();
     this.exitListeners.clear();
     return Promise.resolve();
@@ -661,6 +794,9 @@ export class MockAgentClient implements AgentClient {
   readonly provider = "mock";
   readonly capabilities = MOCK_CAPABILITIES;
 
+  /** Shared by the sessions this client creates (`#ext early`). */
+  private readonly state: MockClientState = { earlyArmed: false };
+
   constructor(private readonly options: MockSessionOptions = {}) {}
 
   createSession(
@@ -668,7 +804,7 @@ export class MockAgentClient implements AgentClient {
     _launchContext?: LaunchContext,
     _options?: CreateSessionOptions,
   ): Promise<AgentSession> {
-    return Promise.resolve(new MockAgentSession(config, this.options));
+    return Promise.resolve(new MockAgentSession(config, this.options, this.state));
   }
 
   resumeSession(
@@ -678,7 +814,11 @@ export class MockAgentClient implements AgentClient {
   ): Promise<AgentSession> {
     const cwd = launchContext?.cwd ?? overrides?.cwd ?? ".";
     return Promise.resolve(
-      new MockAgentSession({ provider: "mock", cwd, model: "mock-model" }, this.options),
+      new MockAgentSession(
+        { provider: "mock", cwd, model: "mock-model" },
+        this.options,
+        this.state,
+      ),
     );
   }
 
@@ -724,7 +864,11 @@ export class MockAgentClient implements AgentClient {
     session: import("../../provider-contract.js").AgentSession;
     persistence: import("../../provider-contract.js").PersistenceHandle;
   }> {
-    const session = new MockAgentSession({ provider: "mock", cwd: args.cwd }, this.options);
+    const session = new MockAgentSession(
+      { provider: "mock", cwd: args.cwd },
+      this.options,
+      this.state,
+    );
     return {
       session,
       persistence: { provider: "mock", sessionId: session.id, nativeHandle: `mock:${session.id}` },

@@ -100,8 +100,8 @@ export class SessionOperationsService {
     }
 
     await managed.session.interrupt();
-    // The provider session will emit turn_canceled which goes through the turn's subscriber and
-    // settles the status. With no turn in flight (the status is stale) nothing will: force it to
+    // The provider session will emit turn_canceled which the session recorder records; the turn
+    // (a client's, or one Pi started on its own) settles the status. With no turn in flight (the status is stale) nothing will: force it to
     // idle.
     if (!turnInFlight && managed.record.lastStatus === "running") {
       await this.deps.manager.setStatus(agentId, "idle");
@@ -116,7 +116,7 @@ export class SessionOperationsService {
    * never starts a turn (`AgentService`), never changes agent status, and is only meaningful while the
    * turn is running. We optimistically append the injected text as a `user_message` timeline row so
    * history shows what the user asked for; the provider then confirms queue state asynchronously
-   * via `queue_update` events, which flow through the in-flight turn's subscriber.
+   * via `queue_update` events, which the session recorder records.
    */
   async handleSteer(msg: Record<string, unknown>, kind: "steer" | "followUp"): Promise<unknown> {
     const responseType = kind === "steer" ? "steer_agent_response" : "follow_up_agent_response";
@@ -131,8 +131,8 @@ export class SessionOperationsService {
 
     // Optimistic user_message row (best-effort — only if a live timeline exists for this turn).
     const timeline = this.deps.manager.timelines.get(agentId);
+    const messageId = (msg.clientMessageId as string | undefined) ?? randomUUID();
     if (timeline) {
-      const messageId = (msg.clientMessageId as string | undefined) ?? randomUUID();
       appendStreamEvent(
         agentId,
         timeline,
@@ -142,6 +142,8 @@ export class SessionOperationsService {
     }
 
     await fn.call(managed.session, message, images ? { images } : undefined);
+    // Pi echoes the message when it delivers it; the row above already stands for it.
+    if (timeline) this.deps.service.expectEcho(agentId, message, messageId);
     return { type: responseType, agentId, ok: true };
   }
 

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  toolArgumentPreview,
   toolBody,
+  toolInlineDetail,
+  toolStripText,
   toolBadge,
   toolDiffStats,
   toolOutputLineCount,
@@ -10,39 +13,81 @@ import {
 describe("toolBody", () => {
   it("returns [] for a tool with no input detail and no output", () => {
     expect(toolBody({ kind: "shell" })).toEqual([]);
+    expect(toolBody({ kind: "tool", name: "x" })).toEqual([]);
+    expect(toolBody({ kind: "tool", name: "x", arguments: {} })).toEqual([]);
   });
 
-  it("returns only the input-detail section when there is no output", () => {
-    expect(toolBody({ kind: "shell", command: "ls -la" })).toEqual([
-      { kind: "code", text: "ls -la" },
+  it("labels the input section by what it holds", () => {
+    expect(toolBody({ kind: "shell", command: "ls" })).toEqual([
+      { kind: "code", label: "COMMAND", text: "ls" },
     ]);
+    expect(toolBody({ kind: "read", path: "/a" })[0]?.label).toBe("PATH");
+    expect(toolBody({ kind: "write", path: "/a" })[0]?.label).toBe("PATH");
+    expect(toolBody({ kind: "edit", path: "/a" })[0]?.label).toBe("PATH");
+    expect(toolBody({ kind: "search", query: "q" })[0]?.label).toBe("QUERY");
   });
 
-  it("appends an output section after the input detail when both are present", () => {
-    expect(toolBody({ kind: "shell", command: "ls -la", output: "total 0\ndrwxr-xr-x" })).toEqual([
-      { kind: "code", text: "ls -la" },
-      { kind: "code", text: "total 0\ndrwxr-xr-x" },
+  it("appends a labelled output section after the input", () => {
+    expect(toolBody({ kind: "shell", command: "ls -la", output: "total 0" })).toEqual([
+      { kind: "code", label: "COMMAND", text: "ls -la" },
+      { kind: "code", label: "OUTPUT", text: "total 0" },
     ]);
-  });
-
-  it("returns only the output section when there is no input detail", () => {
     expect(toolBody({ kind: "shell", output: "total 0" })).toEqual([
-      { kind: "code", text: "total 0" },
+      { kind: "code", label: "OUTPUT", text: "total 0" },
     ]);
   });
 
-  it("renders the edit diff as a diff section, then output, never the raw diff text twice", () => {
+  it("renders the edit diff as a DIFF section, then output, never the raw diff text twice", () => {
     expect(toolBody({ kind: "edit", path: "/a.txt", diff: "+line", output: "ok" })).toEqual([
-      { kind: "diff", patch: "+line" },
-      { kind: "code", text: "ok" },
+      { kind: "diff", label: "DIFF", patch: "+line" },
+      { kind: "code", label: "OUTPUT", text: "ok" },
     ]);
   });
 
-  it("falls back to the path code section for edit when there is no diff", () => {
-    expect(toolBody({ kind: "edit", path: "/a.txt", output: "ok" })).toEqual([
-      { kind: "code", text: "/a.txt" },
-      { kind: "code", text: "ok" },
+  it("gives a tool call ARGUMENTS, OUTPUT and IMAGES in order", () => {
+    const sections = toolBody({
+      kind: "tool",
+      name: "probe",
+      arguments: { city: "Paris" },
+      argumentsCut: [{ path: "/city", omittedBytes: 1 }],
+      output: "sunny",
+      images: [{ mimeType: "image/png", data: "AA" }],
+      imagesOmitted: 2,
+    });
+    expect(sections.map((x) => x.label)).toEqual(["ARGUMENTS", "OUTPUT", "IMAGES"]);
+    expect(sections[0]).toMatchObject({ kind: "arguments", arguments: { city: "Paris" } });
+    expect(sections[2]).toMatchObject({ kind: "images", omitted: 2 });
+  });
+
+  it("shows only IMAGES for a result with only images, and for omitted-only images", () => {
+    expect(
+      toolBody({ kind: "tool", name: "p", images: [{ data: "AA", mimeType: "image/png" }] }).map(
+        (x) => x.label,
+      ),
+    ).toEqual(["IMAGES"]);
+    expect(toolBody({ kind: "tool", name: "p", imagesOmitted: 1 }).map((x) => x.label)).toEqual([
+      "IMAGES",
     ]);
+  });
+});
+
+describe("toolInlineDetail / toolStripText", () => {
+  it("gives a tool call its name and argument preview", () => {
+    expect(
+      toolInlineDetail({ kind: "tool", name: "probe", arguments: { city: "Paris", d: 3 } }),
+    ).toBe("probe  city: Paris · d: 3");
+    expect(toolInlineDetail({ kind: "tool", name: "probe" })).toBe("probe");
+    expect(toolArgumentPreview({ kind: "shell", command: "ls" })).toBe("");
+  });
+
+  it("adds the image count to the output strip", () => {
+    const img = { mimeType: "image/png", data: "AA" };
+    expect(toolStripText({ kind: "tool", name: "p", output: "a\nb", images: [img] })).toBe(
+      "output · 2 lines · 1 image",
+    );
+    expect(toolStripText({ kind: "tool", name: "p", images: [img, img] })).toBe("2 images");
+    expect(toolStripText({ kind: "shell", output: "a" })).toBe("output · 1 lines");
+    expect(toolStripText({ kind: "shell" })).toBeNull();
   });
 });
 
@@ -53,18 +98,27 @@ describe("toolBadge", () => {
     expect(toolBadge({ kind: "write" })).toEqual({ label: "WRITE", token: "statusSuccess" });
     expect(toolBadge({ kind: "edit" })).toEqual({ label: "EDIT", token: "statusWarning" });
     expect(toolBadge({ kind: "search" })).toEqual({ label: "SEARCH", token: "statusInfo" });
-    expect(toolBadge({ kind: "fetch" })).toEqual({ label: "FETCH", token: "statusInfo" });
-    expect(toolBadge({ kind: "task" })).toEqual({ label: "TASK", token: "foregroundMuted" });
+    expect(toolBadge({ kind: "tool", name: "x" })).toEqual({
+      label: "TOOL",
+      token: "foregroundMuted",
+    });
   });
 
-  it("falls back to the task treatment for an unrecognized kind without throwing", () => {
+  it("falls back to the tool treatment for an unrecognized kind without throwing", () => {
     const unknown = { kind: "future-kind" } as unknown as Parameters<typeof toolBadge>[0];
-    expect(toolBadge(unknown)).toEqual({ label: "TASK", token: "foregroundMuted" });
+    expect(toolBadge(unknown)).toEqual({ label: "TOOL", token: "foregroundMuted" });
   });
 
   it("never returns the bare `success` token", () => {
-    for (const kind of ["shell", "read", "write", "edit", "search", "fetch", "task"] as const) {
-      expect(toolBadge({ kind }).token).not.toBe("success");
+    for (const tool of [
+      { kind: "shell" },
+      { kind: "read" },
+      { kind: "write" },
+      { kind: "edit" },
+      { kind: "search" },
+      { kind: "tool", name: "x" },
+    ] as const) {
+      expect(toolBadge(tool).token).not.toBe("success");
     }
   });
 });

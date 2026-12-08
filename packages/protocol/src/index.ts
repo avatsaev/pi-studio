@@ -16,6 +16,9 @@ export * from "./client-capabilities.js";
 // Binary frame codecs (terminal stream + file transfer).
 export * from "./binary-frames/index.js";
 
+// ANSI escape-sequence removal, shared by the daemon and clients.
+export * from "./ansi.js";
+
 // Endpoint/host parsing.
 export * from "./endpoint.js";
 

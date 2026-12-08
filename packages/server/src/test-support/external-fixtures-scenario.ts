@@ -54,8 +54,16 @@ export function variantKey(frame: WireFrame): string | undefined {
     case "status":
       return "status.server_info";
     case "agent_stream": {
-      const event = m.event as { kind: string; partial?: boolean };
-      return `agent_stream.${event.kind}${event.kind === "tool_call" && event.partial ? ".partial" : ""}`;
+      const event = m.event as { kind: string; partial?: boolean; tool?: { kind?: string } };
+      const variant =
+        event.kind !== "tool_call"
+          ? ""
+          : event.partial
+            ? ".partial"
+            : event.tool?.kind === "tool"
+              ? ".tool"
+              : "";
+      return `agent_stream.${event.kind}${variant}`;
     }
     case "agent_update":
       if ("model" in m) return "agent_update.model";
@@ -277,6 +285,9 @@ export async function runExternalFixtureScenario(
 
   // Tool call with partials, then the `#stream` kinds the normal turn never produces.
   await sendAndSettle(agentId, "#tool shell");
+  // An extension tool (the generic kind) and an extension's custom message.
+  await sendAndSettle(agentId, "#tool ext");
+  await sendAndSettle(agentId, "#ext custom");
   for (const recipe of ["reasoning", "fail", "error"]) {
     await sendAndSettle(agentId, `#stream ${recipe}`);
   }

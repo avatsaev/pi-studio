@@ -79,6 +79,12 @@ export interface DevBootstrapOptions {
    */
   mockTurnDelayMs?: number;
   /**
+   * Spacing (ms) of the mock provider's `#ext idle` recipe (`MockSessionOptions.extDelayMs`): its
+   * custom message comes this long after the turn ends and the turn the session starts itself
+   * after twice this. Defaults to 1 s; tests shorten it.
+   */
+  mockExtDelayMs?: number;
+  /**
    * Scripted self-update (`PI_STUDIO_DEV_UPDATE`). `undefined` reads the env var; `null` forces the
    * unscripted answer (kind `source`, nothing newer).
    */
@@ -180,7 +186,10 @@ export function startDevDaemon(opts: DevBootstrapOptions): DevBootstrapHandle {
   const timelineSweep = startTimelineSweep({ manager, streams: streamSubscriptions, logger });
 
   // ── Provider resolution: mock only in dev ───────────────────────────────────
-  const mockClient = createMockClient({ turnDelayMs: opts.mockTurnDelayMs });
+  const mockClient = createMockClient({
+    turnDelayMs: opts.mockTurnDelayMs,
+    extDelayMs: opts.mockExtDelayMs,
+  });
   const resolveClient = (_provider: string): AgentClient => mockClient;
 
   // Forward archive/delete lifecycle events to every connected client (see bootstrap.ts's
@@ -223,8 +232,8 @@ export function startDevDaemon(opts: DevBootstrapOptions): DevBootstrapHandle {
   const slashCommandOps = new SlashCommandOperationsService({
     manager,
     resolveClient,
+    service: agentService,
     broadcast,
-    streams: streamSubscriptions,
     logger,
     onTimelineReset: (agentId) => agentTodosService.reconcile(agentId),
   });

@@ -211,11 +211,22 @@ export interface AgentSession {
   run(prompt: string, opts?: RunOptions): Promise<void>;
   startTurn(prompt: string, opts?: StartTurnOptions): Promise<{ turnId: string }>;
 
+  /**
+   * Events the session emits, whenever it emits them: during a `run()`, between runs, and for a run
+   * the runtime started on its own (a Pi extension's `sendUserMessage` from a timer or a handler).
+   *
+   * - Events emitted before the first subscriber are held, at most 256 (when more arrive the oldest
+   *   are dropped and one `warn` is logged), and delivered to the first subscriber, in order, before
+   *   anything newer. A session can emit before the daemon attaches to it: Pi runs `session_start`
+   *   handlers at process start.
+   * - A provider emits a turn's `turn_started` and its one terminal event (`turn_completed`,
+   *   `turn_failed`, `turn_canceled`) for EVERY run, whoever started it.
+   */
   subscribe(cb: (event: AgentStreamEvent) => void): Unsubscribe;
   /**
    * Called once, with the reason, when the session's runtime ends without `close()` asking for it
-   * (Pi: the process was killed or exited). A turn in progress has already ended by then, with a
-   * `turn_failed` carrying the same reason; no turn is invented between turns. The session is dead
+   * (Pi: the process was killed or exited). A run in progress, whoever started it, has already ended
+   * by then, with a `turn_failed` carrying the same reason; no turn is invented between turns. The session is dead
    * from then on: the owner detaches it and the next prompt starts a fresh one. `close()` never
    * calls it. A session already dead when this is called reports at once. Absent on a provider
    * whose sessions have no runtime that can end on its own.
@@ -289,7 +300,12 @@ export interface AgentSession {
   // Extension UI (features/extension-ui-rpc.md) — present only where the provider supports it
   // (capabilities.supportsExtensionUi). The daemon never interprets `ProviderUiRequest.payload`;
   // all method-specific semantics live in the adapter that implements these two members.
-  /** Subscribe to provider-emitted UI dialogs and fire-and-forget events. */
+  /**
+   * Subscribe to provider-emitted UI dialogs and fire-and-forget events. Requests emitted before the
+   * first subscriber are held, at most 256 (when more arrive the oldest are dropped and one `warn` is
+   * logged), and delivered to it first, in order, as `subscribe` holds events: a session's
+   * `session_start` handlers can raise a status or a notification before the daemon attaches.
+   */
   onUiRequest?(cb: (req: ProviderUiRequest) => void): Unsubscribe;
   /** Answer a dialog by its provider-scoped `requestId` (never the daemon's minted wire id). */
   respondToUi?(providerRequestId: string, response: ProviderUiResponse): void;

@@ -136,11 +136,27 @@ export function hasHistory(record: AgentRecord): boolean {
   return record.lastUserMessageAt !== undefined || record.persistence !== undefined;
 }
 
+/** Watches the live sessions of every agent: told when one is attached and when it is gone. */
+export interface SessionObserver {
+  /** `session` is now the agent's live one (every spawn, resume and import path ends here). */
+  attached?(agentId: string, session: AgentSession): void;
+  /**
+   * `session` is no longer the agent's live one: replaced, ended on its own, closed idle, archived,
+   * deleted or closed at shutdown. Runs after the close was requested, for a session that may still
+   * deliver a last event.
+   */
+  detached?(agentId: string, session: AgentSession): void;
+}
+
 export class AgentManager {
   /** The in-memory timeline of every agent with history held; archive and delete evict. */
   readonly timelines: TimelineRegistry;
   private readonly agents = new Map<string, ManagedAgent>();
-  private readonly busy = new Map<string, { kind: BusyKind }>();
+  private readonly busy = new Map<
+    string,
+    { kind: BusyKind; released: PromiseWithResolvers<void> }
+  >();
+  private readonly sessionObservers = new Set<SessionObserver>();
   private readonly spawns = new Map<string, Promise<AgentSession>>();
   /** When each agent with a live session last did something (`touch`); the idle reaper reads it. */
   private readonly activity = new Map<string, number>();
@@ -163,6 +179,29 @@ export class AgentManager {
   subscribe(cb: AgentManagerSubscriber): () => void {
     this.subscribers.add(cb);
     return () => this.subscribers.delete(cb);
+  }
+
+  /** Watch every agent's live sessions (`SessionObserver`); a throwing observer is logged, never fatal. */
+  observeSessions(observer: SessionObserver): () => void {
+    this.sessionObservers.add(observer);
+    return () => this.sessionObservers.delete(observer);
+  }
+
+  private notifyObservers(
+    event: "attached" | "detached",
+    agentId: string,
+    session: AgentSession,
+  ): void {
+    for (const observer of this.sessionObservers) {
+      try {
+        observer[event]?.(agentId, session);
+      } catch (err) {
+        this.deps.logger?.warn(
+          { agentId, err: err instanceof Error ? err.message : String(err) },
+          `agent-manager: a session observer failed on ${event}`,
+        );
+      }
+    }
   }
 
   private broadcast(record: AgentRecord): void {
@@ -205,14 +244,20 @@ export class AgentManager {
   claim(id: string, kind: BusyKind): () => void {
     const held = this.busy.get(id);
     if (held) throw new Error(`busy: agent ${id} ${BUSY_REASON[held.kind]}`);
-    const claim = { kind };
+    const claim = { kind, released: Promise.withResolvers<void>() };
     this.busy.set(id, claim);
     this.touch(id);
     return () => {
       if (this.busy.get(id) !== claim) return;
       this.busy.delete(id);
       this.touch(id);
+      claim.released.resolve();
     };
+  }
+
+  /** Resolves once the agent's claim, if one is held now, has been released; at once when none is. */
+  whenUnclaimed(id: string): Promise<void> {
+    return this.busy.get(id)?.released.promise ?? Promise.resolve();
   }
 
   /** Whether a turn, compaction or session operation holds the agent's claim. */
@@ -273,7 +318,9 @@ export class AgentManager {
         );
       });
     }
+    if (previous && previous !== session) this.notifyObservers("detached", id, previous);
     session.onExit?.((reason) => this.detachDeadSession(id, session, reason));
+    this.notifyObservers("attached", id, session);
     if (!this.deps.onSessionAttached) return;
     try {
       this.deps.onSessionAttached(id, session);
@@ -295,6 +342,7 @@ export class AgentManager {
     const managed = this.agents.get(id);
     if (!managed || managed.session !== session) return;
     managed.session = null;
+    this.notifyObservers("detached", id, session);
     this.deps.logger?.warn({ agentId: id, reason }, "agent session ended on its own; detached");
     if (managed.record.lastStatus === "closed") return;
     this.setStatus(id, "error").catch((err: unknown) => {
@@ -330,6 +378,7 @@ export class AgentManager {
         "agent-manager: closing the idle agent session failed",
       );
     });
+    this.notifyObservers("detached", id, session);
     if (handle) await this.save(managed.record);
   }
 
@@ -466,8 +515,10 @@ export class AgentManager {
 
     // Close the runtime (kills the process if still running).
     if (managed.session) {
-      await managed.session.close();
+      const session = managed.session;
+      await session.close();
       managed.session = null;
+      this.notifyObservers("detached", id, session);
     }
     this.activity.delete(id);
 
@@ -517,6 +568,7 @@ export class AgentManager {
           "agent-manager: closing the deleted agent's session failed",
         );
       }
+      this.notifyObservers("detached", id, session);
     }
 
     await this.delete(managed.record.cwd, id);
@@ -563,6 +615,7 @@ export class AgentManager {
           );
         } finally {
           clearTimeout(timer);
+          this.notifyObservers("detached", managed.record.id, session);
         }
       }),
     );

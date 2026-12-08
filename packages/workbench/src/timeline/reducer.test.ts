@@ -49,6 +49,35 @@ describe("timeline reducer — tool-call detail merge", () => {
     expect(row.tool).toEqual({ kind: "edit", path: "demo.txt", diff: patch });
     expect(row.status).toBe("completed");
   });
+
+  it("keeps a tool call's arguments and cut notes across the end event that adds images", () => {
+    const cut = [{ path: "/text", omittedBytes: 10 }];
+    const image = { mimeType: "image/png", data: "AA" };
+    let s = EMPTY_TIMELINE;
+    s = applyStreamEvent(
+      s,
+      toolCall(
+        "c3",
+        { kind: "tool", name: "probe", arguments: { text: "abc", n: 1 }, argumentsCut: cut },
+        "running",
+      ),
+    );
+    s = applyStreamEvent(
+      s,
+      toolCall("c3", { kind: "tool", name: "probe", output: "done", images: [image] }, "completed"),
+    );
+
+    const row = s.rows[0];
+    if (row?.kind !== "tool") throw new Error("expected tool row");
+    expect(row.tool).toEqual({
+      kind: "tool",
+      name: "probe",
+      arguments: { text: "abc", n: 1 },
+      argumentsCut: cut,
+      output: "done",
+      images: [image],
+    });
+  });
 });
 
 function toolRows(s: typeof EMPTY_TIMELINE) {
@@ -586,5 +615,48 @@ describe("timeline reducer — compaction rows", () => {
       const phases = s.rows.filter((r) => r.kind === "compaction").map((r) => r.phase);
       expect(phases).toEqual(["completed", "canceled"]);
     }
+  });
+});
+
+describe("timeline reducer — custom messages", () => {
+  it("adds one custom row between the rows around it, images kept", () => {
+    const images = [{ mimeType: "image/png", data: "AAAA" }];
+    let s = EMPTY_TIMELINE;
+    s = applyStreamEvent(s, { kind: "user_message", text: "hi" }, "2026-12-08T10:00:00.000Z");
+    s = applyStreamEvent(
+      s,
+      { kind: "custom_message", customType: "my-ext", text: "**done**", images },
+      "2026-12-08T10:00:01.000Z",
+    );
+    s = applyStreamEvent(s, { kind: "assistant_message", text: "ok", final: true });
+
+    expect(s.rows.map((r) => r.kind)).toEqual(["user", "custom", "assistant"]);
+    expect(s.rows[1]).toMatchObject({
+      kind: "custom",
+      customType: "my-ext",
+      text: "**done**",
+      images,
+      timestamp: "2026-12-08T10:00:01.000Z",
+    });
+  });
+
+  it("a message with no text is a row with an empty text and no images", () => {
+    const s = applyStreamEvent(EMPTY_TIMELINE, { kind: "custom_message", customType: "ping" });
+    expect(s.rows).toHaveLength(1);
+    expect(s.rows[0]).toMatchObject({ kind: "custom", customType: "ping", text: "" });
+    expect(s.rows[0]).not.toHaveProperty("images");
+  });
+
+  it("closes the streaming prose before it, so a later delta opens a new row below", () => {
+    let s = EMPTY_TIMELINE;
+    s = applyStreamEvent(s, { kind: "reasoning", text: "thinking" });
+    s = applyStreamEvent(s, { kind: "assistant_message", text: "part one" });
+    s = applyStreamEvent(s, { kind: "custom_message", customType: "my-ext", text: "note" });
+    expect(s.rows[0]).toMatchObject({ kind: "reasoning", streaming: false });
+    expect(s.rows[1]).toMatchObject({ kind: "assistant", streaming: false });
+    expect(s.streamingAssistantIndex).toBeNull();
+
+    s = applyStreamEvent(s, { kind: "assistant_message", text: "part two" });
+    expect(s.rows.map((r) => r.kind)).toEqual(["reasoning", "assistant", "custom", "assistant"]);
   });
 });

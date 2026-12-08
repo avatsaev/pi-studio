@@ -324,14 +324,14 @@ describe("AgentStreamEvent + ToolCallDetail discrimination", () => {
   });
 
   it("discriminates tool-call kinds and rejects unknown ones", () => {
-    for (const kind of ["shell", "read", "edit", "write", "search", "fetch", "task"]) {
+    for (const kind of ["shell", "read", "edit", "write", "search"]) {
       expect(toolCallDetailSchema.safeParse({ kind }).success).toBe(true);
     }
     expect(toolCallDetailSchema.safeParse({ kind: "telepathy" }).success).toBe(false);
   });
 
   it("accepts an optional output field on every tool-call kind", () => {
-    for (const kind of ["shell", "read", "edit", "write", "search", "fetch", "task"]) {
+    for (const kind of ["shell", "read", "edit", "write", "search"]) {
       expect(toolCallDetailSchema.safeParse({ kind, output: "some result text" }).success).toBe(
         true,
       );
@@ -2362,5 +2362,38 @@ describe("agent stream subscription messages", () => {
     expect(parse({ type: "agent_stream_unsubscribe_request" })).toBe(false);
     expect(parse({ type: "agent_stream_unsubscribe_response", ok: true })).toBe(true);
     expect(parse({ type: "agent_stream_unsubscribe_response", ok: false })).toBe(false);
+  });
+});
+
+const streamEventOk = (event: unknown): boolean => agentStreamEventSchema.safeParse(event).success;
+const toolDetailOk = (tool: unknown): boolean => toolCallDetailSchema.safeParse(tool).success;
+
+describe("custom_message and tool stream details", () => {
+  it("accepts a custom_message with and without text and images, rejects a missing customType", () => {
+    const ok = streamEventOk;
+    expect(ok({ kind: "custom_message", customType: "x" })).toBe(true);
+    expect(
+      ok({
+        kind: "custom_message",
+        customType: "x",
+        text: "hi",
+        images: [{ mimeType: "image/png", data: "AA==" }],
+      }),
+    ).toBe(true);
+    expect(ok({ kind: "custom_message", text: "hi" })).toBe(false);
+  });
+  it("accepts a generic tool detail and rejects the removed kinds", () => {
+    const ok = toolDetailOk;
+    expect(
+      ok({
+        kind: "tool",
+        name: "probe_lookup",
+        arguments: { city: "Paris" },
+        argumentsCut: [{ path: "/a", omittedBytes: 3 }],
+      }),
+    ).toBe(true);
+    expect(ok({ kind: "tool" })).toBe(false);
+    expect(ok({ kind: "fetch" })).toBe(false);
+    expect(ok({ kind: "task" })).toBe(false);
   });
 });

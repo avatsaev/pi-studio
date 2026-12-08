@@ -188,3 +188,13 @@ Behaviour changes in the same release (no fixture leaf changed for them):
 when a prompt was accepted for the agent (the record's `lastUserMessageAt`) or the record has a
 persistence handle, `false` for a draft that never ran. A client no longer needs to fetch an
 agent's timeline to know whether it has a conversation. No leaf removed or retyped, no migration.
+
+## formatVersion 4 — 2026-12-08
+
+**Breaking:** the `agent_stream` `tool_call` detail kinds `fetch` and `task` are removed. A tool that is not
+one of Pi's built-ins (`bash`, `powershell`, `read`, `edit`, `write`, `grep`, `find`) now arrives as
+`{"kind":"tool","name","arguments?","argumentsCut?","output?","images?","imagesOmitted?"}`.
+Migration: treat an unknown `tool.kind` as the generic kind; read the tool's name from `tool.name`
+(formerly `task.description`) and its arguments from `tool.arguments`. File:
+`agent_stream.tool_call.tool.json` (new). Also additive in the same version: `agent_stream.custom_message.json`
+(a `custom_message` stream event: `customType`, `text?`, `images?`).

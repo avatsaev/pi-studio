@@ -13,8 +13,10 @@
  * with; this bar owns no `ModelMenu`, no `setModel`, and no `ensureMaterialized` call.
  */
 
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { ChevronRight, Coins, DollarSign, Folder, GitBranch, Gauge } from "lucide-react";
+import { statusChipModel } from "../agent-ui/surface-model.js";
+import { useAgentUiStatus } from "../agent-ui/agent-ui-store.js";
 import { useSessionStore } from "../../stores/session-store.js";
 import { useTabStore } from "../../stores/tab-store.js";
 import { useGitStore } from "../../stores/git-store.js";
@@ -61,6 +63,9 @@ export function StatusBar() {
   const stats = useStatsStore((s) => (activeSessionId ? s.bySession[activeSessionId] : undefined));
 
   useSessionStats(activeSessionId);
+
+  const statusEntries = useAgentUiStatus(session?.agentId ?? "");
+  const chipModel = useMemo(() => statusChipModel(statusEntries), [statusEntries]);
 
   const segments: Segment[] = [];
 
@@ -112,6 +117,16 @@ export function StatusBar() {
           </span>
         </span>
       ))}
+      {chipModel.chips.map((chip) => (
+        <span key={chip.key} className={styles.chip} title={chip.title}>
+          {chip.text}
+        </span>
+      ))}
+      {chipModel.overflow && (
+        <span className={styles.chip} title={chipModel.overflow.title}>
+          {chipModel.overflow.text}
+        </span>
+      )}
     </div>
   );
 }

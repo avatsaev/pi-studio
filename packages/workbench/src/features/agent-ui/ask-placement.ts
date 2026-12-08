@@ -1,6 +1,8 @@
 /**
- * `placeAsksInRows` — decides *where* in the transcript each extension-UI dialog card renders
- * (sprint-068 follow-up: the real-`pi` ordering bug).
+ * `placeTimedItems` — decides *where* in the transcript each timed item that is not a persisted row
+ * renders: extension-UI dialog cards (sprint-068 follow-up: the real-`pi` ordering bug) and, since
+ * sprint-171/task-003, notice rows. Every rule below was written for cards and holds for any item
+ * that carries a time (`TimedItem.at`); "card" reads as "item".
  *
  * Tasks 005–007 appended every card after the last persisted row. That is right only while the
  * dialog is the newest thing on screen — which is all the mock provider can produce, since each
@@ -33,12 +35,20 @@
  *   the *first* row newer than the card makes the decision purely prefix-based, and a clamp can
  *   only raise floors at or after that stopping point. (Written, tested, and removed — the test
  *   `"non-monotonic row timestamps"` pins the behaviour the clamp was meant to provide.)
- * - The § 06 `"more"` marker carries no time of its own; it stays glued immediately in front of the
- *   card it already precedes, so it travels with it.
+ * - The § 06 `"more"` marker carries no time of its own (`glued`); it stays immediately in front of
+ *   the card it already precedes, so it travels with it.
+ * - Asks and notices are two time-ordered lists; `mergeTimedLists` interleaves them (stable, the
+ *   first list first on a tie, a glued item moving with the item it precedes) before placement, so
+ *   `placeTimedItems` still sees one ordered list.
  */
 
 import type { TimelineRow } from "../../timeline/row-model.js";
-import type { AskLayoutItem } from "./ask-list.js";
+
+/** An item to place among the rows: timed (`at`, epoch ms or ISO string), or `glued` — no time of
+ *  its own, it rides in front of the next item of its list. */
+export type TimedItem<T> =
+  | { kind: "timed"; at: number | string | undefined; value: T }
+  | { kind: "glued"; value: T };
 
 /** Epoch ms, or `null` when the value is absent/unparseable — matching `ask-list.ts`'s tolerance
  *  for the wire's `number | string` timestamps. */
@@ -49,17 +59,55 @@ function toEpochMs(value: number | string | undefined): number | null {
 }
 
 /**
- * `rows` and `askLayout` merged into one render sequence, preserving both input orders exactly.
- * Generic over the row/card wrappers so the caller keeps its own `ComposedItem` union — this module
+ * Two time-ordered lists as one, keeping both orders. A glued item stays in front of the timed item
+ * after it; an item with no usable time sorts after every timed one (it lands at the end of the
+ * rows, as `placeTimedItems` does for it alone).
+ */
+export function mergeTimedLists<T>(
+  first: readonly TimedItem<T>[],
+  second: readonly TimedItem<T>[],
+): TimedItem<T>[] {
+  const groups = (list: readonly TimedItem<T>[]) => {
+    const out: { key: number; items: TimedItem<T>[] }[] = [];
+    let pending: TimedItem<T>[] = [];
+    for (const item of list) {
+      pending.push(item);
+      if (item.kind === "timed") {
+        out.push({ key: toEpochMs(item.at) ?? Number.POSITIVE_INFINITY, items: pending });
+        pending = [];
+      }
+    }
+    if (pending.length > 0) out.push({ key: Number.POSITIVE_INFINITY, items: pending });
+    return out;
+  };
+  const a = groups(first);
+  const b = groups(second);
+  const out: TimedItem<T>[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < a.length || j < b.length) {
+    const left = a[i];
+    const right = b[j];
+    const takeLeft = left !== undefined && (right === undefined || left.key <= right.key);
+    const group = takeLeft ? left : right;
+    if (takeLeft) i++;
+    else j++;
+    if (group) out.push(...group.items);
+  }
+  return out;
+}
+
+/**
+ * `rows` and `items` merged into one render sequence, preserving both input orders exactly.
+ * Generic over the row/item wrappers so the caller keeps its own `ComposedItem` union — this module
  * decides ordering and nothing else.
  */
-export function placeAsksInRows<T>(
+export function placeTimedItems<T>(
   rows: readonly TimelineRow[],
-  askLayout: readonly AskLayoutItem[],
+  items: readonly TimedItem<T>[],
   wrapRow: (row: TimelineRow) => T,
-  wrapAsk: (item: AskLayoutItem) => T,
 ): T[] {
-  if (askLayout.length === 0) return rows.map(wrapRow);
+  if (items.length === 0) return rows.map(wrapRow);
 
   const out: T[] = [];
   let rowIndex = 0;
@@ -81,17 +129,17 @@ export function placeAsksInRows<T>(
     }
   };
 
-  for (const layoutItem of askLayout) {
-    // The `"more"` marker has no identity in time — it rides in front of the next card, which is
-    // the one that decides the position for both.
-    if (layoutItem.kind === "more") {
-      out.push(wrapAsk(layoutItem));
+  for (const item of items) {
+    // A glued item has no identity in time — it rides in front of the next item, which is the one
+    // that decides the position for both.
+    if (item.kind === "glued") {
+      out.push(item.value);
       continue;
     }
-    // `askLayout` is ordered by the same key, so `rowIndex` only moves forward across the whole
-    // loop — the merge stays linear and a later card can never be placed before an earlier one.
-    flushRowsBefore(toEpochMs(layoutItem.item.entry.createdAt));
-    out.push(wrapAsk(layoutItem));
+    // `items` is ordered by time, so `rowIndex` only moves forward across the whole loop — the
+    // merge stays linear and a later item can never be placed before an earlier one.
+    flushRowsBefore(toEpochMs(item.at));
+    out.push(item.value);
   }
 
   for (; rowIndex < rows.length; rowIndex++) {

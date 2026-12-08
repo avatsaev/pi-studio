@@ -135,6 +135,7 @@ src/
                                    terminals (`registerTerminalHandlers` + binary handler), wired as
                                    in bootstrap.ts; also the scripted self-update family
                                    (`PI_STUDIO_DEV_UPDATE`, see "Daemon update service");
+                                   option `mockExtDelayMs` sets the mock's `#ext idle` spacing;
                                    `close()` is memoized and runs the same runner with the steps the
                                    dev daemon has (no file watch, relay or PID file).
     shutdown.ts                   `runShutdown(steps, logger)` and `SHUTDOWN_DEADLINE_MS` (10 s) — the
@@ -164,6 +165,9 @@ src/
 
   agent/                          Agent lifecycle, provider registry, session operations.
     agent-manager.ts              AgentManager — in-memory state + persistence + broadcast;
+                                   `observeSessions({attached, detached})` (the recorder's hook, next
+                                   to `onSessionAttached`) and `whenUnclaimed(id)` (resolves when no
+                                   turn/compaction/session-operation claim holds the agent);
                                    closeAll(timeoutMs = AGENT_CLOSE_TIMEOUT_MS) closes every live
                                    session at shutdown (see Agent subsystem); spawnOnce(id, fn)
                                    memoizes one in-flight spawn per agent. `manager.timelines` (a
@@ -227,6 +231,14 @@ src/
                                    (`agentId`); stopped by the `idle sweep` shutdown step (dev:
                                    `stop accepting`). A rebuilt store has a new `timelineId`, so a
                                    client holding the old one gets a page, not `unchanged`.
+    held-events.ts                HeldEvents<T> — hold/takeAll buffer of at most MAX_HELD_EVENTS (256)
+                                   for a producer with no subscriber yet (one `onOverflow` call when
+                                   the oldest is dropped); the Pi and mock sessions hold stream events
+                                   and UI requests in it.
+    session-recorder.ts           SessionRecorder — the ONE standing `session.subscribe` per attached
+                                   session (see "Extension activity" below): records every provider
+                                   event into the timeline + `agent_stream`, owns the echo matching,
+                                   provider-started turns (claim + status) and compaction rows.
     agent-service.ts              AgentService — RPC handler wiring for agent operations;
                                    ensureSession / spawnOrResumeSession — the one spawn path;
                                    `manager.timelines.reset(agentId, rows)` (sprint-071/task-002) —
@@ -397,7 +409,16 @@ src/
                                    below); PI_CAPABILITIES.supportsExtensionUi: true. Also the
                                    agent-todos channel (`onTodos`/`readTodos`, client `readTodos`;
                                    sprint-079, see "Agent todos"); PI_CAPABILITIES.supportsTodos: true.
-        event-mapper.ts           Maps raw Pi JSONL events → AgentStreamEvent.
+        event-mapper.ts           Maps raw Pi JSONL events → AgentStreamEvent (`message_end`: a
+                                   `user` message → `user_message`, a `custom` message with
+                                   `display` → `custom_message`; tool calls → `mapToolCall`, the
+                                   built-ins by name, any other tool → the generic `tool` kind).
+        message-content.ts        textOf / imagesOf / customMessageEvent — the content-block helpers
+                                   the mapper and `session-hydration.ts` share (`stripAnsi`, no
+                                   empty `text`).
+        tool-arguments.ts         trimArguments (80 KiB total / 8 KiB per string, `ArgumentsCut`
+                                   records) and pickImages (≤ 4 images, ≤ 512 KiB each, the rest
+                                   counted in `imagesOmitted`) for the generic `tool` kind.
         tool-output-coalescer.ts  createToolOutputCoalescer (sprint-058) — per-callId partial
                                    `tool_call` throttle for `PiAgentSession.emit()`; exports
                                    PARTIAL_MIN_INTERVAL_MS (200) and PARTIAL_OUTPUT_CAP_BYTES
@@ -441,14 +462,20 @@ src/
         pi-adapter.test.ts
       mock/
         mock-provider.ts          MockAgentClient — in-process stub, no credentials needed;
+                                   `#ext …` recipes and idle activity (`extDelayMs`, dev option
+                                   `mockExtDelayMs`, default 1000 ms);
                                    `MockAgentSession.emitUiRequest`/`uiResponses` (sprint-066) let
                                    tests script the generic UI channel with no `pi` process;
                                    `hasChildProcesses()` answers `false`.
                                    `emitTodos`/`readTodos` + `#todo …` recipes (sprint-079).
         todo-script.ts            Pure `#todo` recipe parser + builders (dev daemon).
         todo-script.test.ts
+        ext-script.ts             Pure `#ext` recipe parser + builders (sprint-169): custom / inject /
+                                   idle / early / help.
+        ext-script.test.ts
+        ext-recipes.test.ts       The `#ext` turns and idle timers through `MockAgentSession`.
         tool-script.ts            Pure `#tool` recipe parser + `toolScriptEvents` builders
-                                   (sprint-058, dev daemon): shell / empty / help.
+                                   (sprint-058, dev daemon): shell / empty / ext / help.
         tool-script.test.ts
         stream-script.ts          Pure `#stream` recipe parser + `streamScriptEvents` builders
                                    (sprint-083, dev daemon): reasoning / fail / error / help.
@@ -1142,9 +1169,10 @@ reconnect after a 1013 close and after the daemon's own cut-off).
   rejection); every outcome is a stream row plus the status. A spawn or resume that rejects ends the
   turn through `failTurn` — one `turn_failed {error}` row (the error's message, capped at 2048
   characters), status `error`, one `agent_update error`; the failure is logged (`warn`, "turn
-  failure recorded") and not thrown, as no request is left to carry it. `executeTurn` subscribes
-  after the user message and drops a provider `user_message` that carries the recorded id or none
-  (no second row). A `session.run` that rejects records the same `turn_failed` row unless the
+  failure recorded") and not thrown, as no request is left to carry it. `executeTurn` does not
+  subscribe: it registers a client run with the `SessionRecorder` (`beginClientRun`), runs the prompt
+  and awaits the recorder's drain; the recorder drops a provider `user_message` that carries the
+  recorded id or none (no second row; see "Extension activity"). A `session.run` that rejects records the same `turn_failed` row unless the
   provider already emitted a `turn_completed`/`turn_failed`/`turn_canceled` for the prompt (then no
   second one) and settles `error`. Every accepted prompt ends with exactly one `agent_update` `idle`
   or `error` (`settleTurn`), including a slash command an extension handles inline (Pi's
@@ -1371,10 +1399,10 @@ creation" above.
   `session.getRuntimeInfo().model` whenever the provider's own `getSessionStats()` result omits
   it — making the RPC a self-correcting model source for a poll-driven client (covers `/model`
   cycle and cross-client changes an `agent_update` broadcast alone can't fully convey).
-- **Stream events outside a turn are recorded only by an operation that explicitly subscribes**
-  (sprint-074; today: `handleCompact`). `AgentService.executeTurn` holds the only standing
-  `session.subscribe`, and the Pi adapter's `emit` reaches subscribers only, so an event emitted
-  while no turn runs is otherwise dropped. `SlashCommandOperationsService.handleCompact`:
+- **Stream events outside a turn are recorded by the `SessionRecorder`** (sprint-074 for
+  compaction, sprint-169 for every other event). It holds the one standing subscription of each
+  attached session, so an event emitted while no client turn runs is recorded too.
+  `SlashCommandOperationsService.handleCompact`:
   (1) rejects with `busy: …` through `AgentManager.runExclusive(id, "compaction", …)` when a turn,
   a compaction or a session operation holds the agent — Pi's `compact()` starts with `abort()`, so
   compacting mid-turn would kill the run and a second compact would cancel the first (a deliberate
@@ -1383,10 +1411,11 @@ creation" above.
   process-less record through
   `spawnOrResumeSession` (every record after a daemon restart) instead of failing with
   `has no live session`; (4) `timelineFor` BEFORE the first append (seeds history from the provider;
-  an unseeded first append would create an empty store that `seedTimeline` never overwrites); (5) holds a
-  subscription for the duration of `compact()` and forwards only `kind === "compaction"` events
-  through `appendStreamEvent`; (6) if `compact()` rejects after a `started` event with no terminal
-  seen, records and broadcasts a synthetic `failed` with the same `compactionId`. Status is never
+  an unseeded first append would create an empty store that `seedTimeline` never overwrites); (5) does not
+  subscribe: the recorder records the `compaction` rows and the handler awaits
+  `service.recorded(agentId)` before answering; (6) if `compact()` rejects, `service.failOpenCompaction`
+  records and broadcasts a synthetic `failed` with the same `compactionId` when a `started` row has no
+  terminal. Status is never
   touched. Automatic compactions need none of this: they sit inside `executeTurn`'s window, and a
   `failed` compaction is not `kind:"error"` so the final-status derivation is unaffected. The
   `compactionEvents` flag needs no wiring: `ws-server.ts` and `bootstrap.ts` advertise every
@@ -1872,6 +1901,9 @@ silently unusable in RPC mode.
   is wired here, not threaded through each call site. A throwing hook is logged and never blocks
   attachment. Sweeps first (`attach()` calls `sweep(agentId, "aborted")` before subscribing) so a
   forced respawn's new session never inherits a dead process's stale pending entries.
+  `AgentManager.observeSessions` is the second hook: `AgentService`'s constructor registers the
+  recorder's `attached`/`detached` there (replaced session, dead session, idle close, archive, delete
+  and shutdown all call `detached`), so the bootstraps compose nothing for it.
 - **`agent-ui-rpc.ts`**'s `registerAgentUiHandlers` is a pure pass-through (`agent_ui_respond_request`
   → `service.respond`, `agent_ui_list_request` → `service.listPending`/`listSurfaces`) — never
   throws for a domain failure (`not_found`/`unsupported` travel in `payload`), never stamps
@@ -1953,11 +1985,20 @@ daemon derives an agent's todo list itself and serves it as the `agent_todos_*` 
   task and starts the next; `many`: 12 tasks, 7 completed; `blocked`: `blockedBy` incl. a dangling id
   plus `description`/`owner`; `literal`: markdown/HTML in a subject; `huge`: 250 tasks with over-cap
   fields; `clear`: empty list). `#todo` alone or an unknown recipe answers the help text. The `#ui`
-  recipes (extension dialogs) are a separate family in `ui-script.ts`.
+  recipes (extension dialogs) are a separate family in `ui-script.ts`; besides the dialogs it raises
+  retained surfaces (`#ui status [text]` / `status:clear`, `#ui widget` / `widget:below` /
+  `widget:long` (40 lines) / `widget:clear`: fire-and-forget `setStatus`/`setWidget` requests with a
+  `surfaceKey` (`status:mock`, `widget:mock-widget`, `widget:mock-widget-below`) and `removed` for a
+  clear) and `#ui notify:long` (a 20-line report).
 - **Mock `#tool` recipe** (sprint-058, `providers/mock/tool-script.ts`, pure parser; `mock-provider.ts`
   `startToolScriptTurn`): `#tool` / `#tool shell` emits a `shell` start row, 3 `partial: true`
   snapshots with growing accumulated output, a `completed` end row, then the usual echo; `#tool empty`
   ends with an empty final output (exercises the terminal-output-authority edge on the client);
+  `#tool fail` ends in an `error` row with a failing output; `#tool slow` emits the `shell` events one
+  per `toolStepMs` (`MockSessionOptions`, 1.5 s by default) so the call can be seen `running`, and an
+  interrupt stops the rest;
+  `#tool ext` emits a non-built-in tool (the generic `tool` kind, `probe_lookup`: nested arguments on
+  the running row, then a completed row with its output and one generated PNG);
   `#tool help` answers the recipe list with no tool events. Mock partials bypass the Pi coalescer
   (by design) and are kept out of the mock's `history`. Separate family from `#ui` and `#todo`.
 - **Mock `#stream` recipe** (sprint-083, `providers/mock/stream-script.ts`, pure parser;
@@ -1974,6 +2015,64 @@ daemon derives an agent's todo list itself and serves it as the `agent_todos_*` 
   the frames recorded from a real Pi/rpiv-todo run), `providers/pi/todos-wiring.test.ts`, the
   mock's `todo-script.test.ts`, the fork case in `slash-command-ops.test.ts`, and the real-dev-daemon
   `daemon/agent-todos-e2e.test.ts`.
+
+### Extension activity (`agent/session-recorder.ts`, `agent/held-events.ts`, `providers/pi/`; sprints 169–171)
+
+Everything a Pi extension does between or inside turns reaches the timeline through one path
+(`features/extension-activity-timeline.md`, `extension-tool-calls.md`, `extension-surfaces.md`).
+
+- **One standing subscription per session.** `SessionRecorder` attaches through
+  `AgentManager.observeSessions` and records every provider event: `appendStreamEvent` (timeline +
+  `agent_stream`), batching of deltas, and ordering by an internal queue. `executeTurn` and
+  `handleCompact` no longer subscribe; they register a client run (`beginClientRun(agentId, session,
+  {prompt, messageId, timeline})`, which returns an `endRun` that waits for the queue to drain) or
+  await `service.recorded(agentId)`. Whether an event belongs to a client run is decided when it
+  arrives (`clientRuns > 0`), not when the queue processes it.
+- **Echo matching.** A provider `user_message` inside a client run is dropped when it matches the
+  prompt (exact text, else the first `/…` entry: skill and template expansions) or a known
+  `messageId`; a steer registers its text through `service.expectEcho` (`session-operations.ts`
+  `handleSteer`). Anything else is a message an extension injected (`sendUserMessage`) and is
+  recorded as a `user_message` row. Echo state is cleared at every turn end, so an inline-handled
+  `/command` cannot swallow the next run's echo.
+- **Provider-started turns.** A `turn_started` outside a client run (an idle `sendMessage` with
+  `triggerTurn`, a P6 chained run) opens a provider turn: the recorder takes the agent's claim
+  (`AgentManager.whenUnclaimed` first when a client turn, compaction or session operation holds it),
+  announces `running`, records the rows and, at the terminal event, sets `idle`/`error` and releases.
+  A send meanwhile is refused as `busy`. `AgentService.hasTurn` covers both kinds of turn. A session
+  that ends mid-run (`PiAgentSession.handleProcessExit` with `runActive` set from raw `agent_start`
+  until `agent_settled`) emits `turn_failed`; archive or delete during a provider turn settles it
+  (failed row + `error` for an alive agent, a claim release for a closed one). Events that arrive after
+  archive fall back to the recorder's last-known store.
+- **`custom_message`.** The Pi mapper turns `message_end` of role `custom` with `display === true`
+  into `custom_message {customType, text?, images?}` (`stripAnsi`, empty text omitted); other
+  custom messages and `message_start` are ignored. `session-hydration.ts` rebuilds the same row from a
+  `custom_message` session entry shown by its own `display`.
+- **Held events.** A producer with no subscriber yet holds up to 256 events (`HeldEvents`); the first
+  `subscribe` (the recorder's, at attach) gets them in order, so rows raised during session creation
+  are not lost. The same holds for `onUiRequest` (below). Overflow drops the oldest and logs one warning.
+- **Tool calls.** `mapToolCall` (`providers/pi/event-mapper.ts`) maps the built-ins by exact,
+  case-sensitive name (`bash`/`powershell` → `shell`, `read`, `edit`, `write`, `grep`/`find` →
+  `search`); any other tool becomes `{kind:"tool", name, arguments?, argumentsCut?, output?, images?,
+  imagesOmitted?}` through `tool-arguments.ts` (caps above; `output` through `stripAnsi`; images only
+  on the result row). The `fetch` and `task` kinds no longer exist.
+- **Extension UI text** (`PiAgentSession.forwardUiRequest`): every string of an
+  `extension_ui_request`, except the envelope (`type`, `id`, `method`), goes through `stripAnsi` at
+  any depth before `translateUiRequest`. A `select` with a styled option keeps the original string per
+  Pi request id (first option wins when two clean alike); `respondToUi` maps a matching string
+  `value` back, then stamps `id` last; the entry is dropped when answered or when the session
+  closes. A `cancelled` answer is sent as is. Tests: `providers/pi/extension-ui-hygiene.test.ts`.
+- **Mock recipes:** `#ext custom | inject | idle | early | help` (`providers/mock/ext-script.ts`; bare or
+  unknown answers the help text): `custom` raises a `custom_message` (`probe-note`) inside the turn;
+  `inject` an extension-sent user message; `idle` records a custom message `extDelayMs` after the
+  prompt and runs a whole provider turn at twice that, completing `extDelayMs` later; `early` makes the
+  next created, resumed or imported session of the client emit the custom message from its constructor
+  (held-events path). `close()` and `crash()` clear the timers. `#tool ext` and the `#ui` surface
+  recipes are listed under the mock files above.
+- **Tests:** `session-recorder.test.ts` (stub session), `providers/pi/{extension-messages,tool-mapping,
+  tool-arguments,extension-ui-hygiene}.test.ts`, `providers/mock/{ext-script,ext-recipes}.test.ts` and
+  the dev-daemon `daemon/extension-activity-e2e.test.ts`; the `custom_message` and generic-`tool`
+  external fixtures are produced by `test-support/external-fixtures-scenario.ts` (`#tool ext`,
+  `#ext custom`).
 
 ### Terminal subsystem (`terminal/`)
 

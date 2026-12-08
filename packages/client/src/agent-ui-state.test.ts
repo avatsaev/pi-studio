@@ -17,7 +17,9 @@ import {
   RESOLVED_HISTORY_LIMIT,
   resolvedForAgent,
   surfaceMapKey,
+  statusSurfaces,
   surfacesForAgent,
+  widgetSurfaces,
 } from "./agent-ui-state.js";
 import type { AgentUiEventMeta } from "./pistudio-client.js";
 
@@ -137,7 +139,9 @@ describe("agent-ui-state — routing taxonomy", () => {
       meta: makeMeta(),
     });
     expect(state).toBe(initialAgentUiState);
-    expect(effects).toEqual([{ type: "notify", agentId: "agent-1", message: "hi", level: "info" }]);
+    expect(effects).toEqual([
+      { type: "notify", agentId: "agent-1", message: "hi", level: "info", createdAt: 1000 },
+    ]);
   });
 
   it("set_editor_text (no surfaceKey, expectsResponse: false) routes to a transient effect, no state change", () => {
@@ -450,7 +454,13 @@ describe("agent-ui-state — transient effects", () => {
       meta: makeMeta(),
     });
     expect(effects).toEqual([
-      { type: "notify", agentId: "agent-1", message: "careful", level: "warning" },
+      {
+        type: "notify",
+        agentId: "agent-1",
+        message: "careful",
+        level: "warning",
+        createdAt: 1000,
+      },
     ]);
   });
 
@@ -965,5 +975,76 @@ describe("agent-ui-state — resolvedForAgent", () => {
     const after = mergePendingAndResolved(state, "agent-1");
     expect(after).toEqual(["req-early", "req-mid", "req-late"]);
     expect(after.indexOf("req-mid")).toBe(1);
+  });
+});
+
+const withSurfaces = (...surfaces: AgentUiSurface[]): AgentUiState =>
+  reduce(initialAgentUiState, { type: "snapshot", pending: [], surfaces }).state;
+
+describe("agent-ui-state — status and widget selectors", () => {
+  it("status entries are sorted by the extension's status key, for one agent only", () => {
+    const state = withSurfaces(
+      makeSurface({ surfaceKey: "status:zeta", payload: { statusKey: "zeta", statusText: "Z" } }),
+      makeSurface({ surfaceKey: "status:alpha", payload: { statusKey: "alpha", statusText: "A" } }),
+      makeSurface({
+        agentId: "agent-2",
+        surfaceKey: "status:beta",
+        payload: { statusKey: "beta", statusText: "B" },
+      }),
+    );
+    expect(statusSurfaces(state, "agent-1").map((s) => s.text)).toEqual(["A", "Z"]);
+    expect(statusSurfaces(state, "agent-2").map((s) => s.text)).toEqual(["B"]);
+  });
+
+  it("a cleared status (no text) is not listed", () => {
+    const state = withSurfaces(
+      makeSurface({ surfaceKey: "status:x", payload: { statusKey: "x" } }),
+    );
+    expect(statusSurfaces(state, "agent-1")).toEqual([]);
+  });
+
+  it("widgets are filtered by placement, sorted by key, and default to aboveEditor", () => {
+    const widget = (key: string, extra: Record<string, unknown>): AgentUiSurface =>
+      makeSurface({
+        method: "setWidget",
+        surfaceKey: `widget:${key}`,
+        payload: { widgetKey: key, widgetLines: [`${key} line`], ...extra },
+      });
+    const state = withSurfaces(
+      widget("b", { widgetPlacement: "belowEditor" }),
+      widget("z", {}),
+      widget("a", { widgetPlacement: "somewhereElse" }),
+      widget("c", { widgetPlacement: "aboveEditor" }),
+    );
+    expect(widgetSurfaces(state, "agent-1", "aboveEditor").map((w) => w.widgetKey)).toEqual([
+      "a",
+      "c",
+      "z",
+    ]);
+    expect(widgetSurfaces(state, "agent-1", "belowEditor").map((w) => w.lines)).toEqual([
+      ["b line"],
+    ]);
+  });
+
+  it("a removed widget disappears from the selector", () => {
+    const base = withSurfaces(
+      makeSurface({
+        method: "setWidget",
+        surfaceKey: "widget:k",
+        payload: { widgetKey: "k", widgetLines: ["x"] },
+      }),
+    );
+    const { state } = reduce(base, {
+      type: "ui_request",
+      event: makeRequest({
+        method: "setWidget",
+        expectsResponse: false,
+        surfaceKey: "widget:k",
+        removed: true,
+        payload: { widgetKey: "k" },
+      }),
+      meta: makeMeta(),
+    });
+    expect(widgetSurfaces(state, "agent-1", "aboveEditor")).toEqual([]);
   });
 });

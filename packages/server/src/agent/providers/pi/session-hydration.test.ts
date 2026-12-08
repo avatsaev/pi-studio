@@ -301,3 +301,149 @@ describe("hydrateTimelineFromSessionFile — compaction entries", () => {
     });
   });
 });
+
+describe("hydrateTimelineFromSessionFile — custom messages", () => {
+  const assistant = (text: string, timestamp: number, stopReason = "stop") => ({
+    role: "assistant" as const,
+    content: [{ type: "text" as const, text }],
+    api: "x",
+    provider: "p",
+    model: "m",
+    usage: USAGE,
+    stopReason: stopReason as "stop",
+    timestamp,
+  });
+
+  it("replays a displayed custom message at its place in the branch, ANSI removed and images kept", () => {
+    const sm = makeSessionManager();
+    sm.appendMessage({ role: "user", content: "look it up", timestamp: 1000 });
+    sm.appendMessage({
+      role: "assistant",
+      content: [{ type: "toolCall", id: "c1", name: "probe_lookup", arguments: { city: "Paris" } }],
+      api: "x",
+      provider: "p",
+      model: "m",
+      usage: USAGE,
+      stopReason: "toolUse",
+      timestamp: 2000,
+    });
+    sm.appendMessage({
+      role: "toolResult",
+      toolCallId: "c1",
+      toolName: "probe_lookup",
+      content: [{ type: "text", text: "forecast" }],
+      isError: false,
+      timestamp: 3000,
+    });
+    sm.appendCustomMessageEntry(
+      "probe-in-turn",
+      [
+        { type: "text", text: "\u001b[1mnote\u001b[22m raised" },
+        { type: "image", data: "Zm9v", mimeType: "image/png" },
+      ],
+      true,
+      { secret: 1 },
+    );
+    sm.appendMessage(assistant("answer", 4000));
+
+    const rows = hydrateTimelineFromSessionFile(sm.getSessionFile() as string);
+    expect(rows.map((r) => r.event.kind)).toEqual([
+      "user_message",
+      "turn_started",
+      "tool_call",
+      "tool_call",
+      "custom_message",
+      "assistant_message",
+      "turn_completed",
+    ]);
+    expect(rows[4]?.event).toEqual({
+      kind: "custom_message",
+      customType: "probe-in-turn",
+      text: "note raised",
+      images: [{ mimeType: "image/png", data: "Zm9v" }],
+    });
+  });
+
+  it("replays nothing for a custom message with display false", () => {
+    const sm = makeSessionManager();
+    sm.appendMessage({ role: "user", content: "hi", timestamp: 1000 });
+    sm.appendCustomMessageEntry("probe-hidden", "hidden context", false);
+    sm.appendMessage(assistant("hello", 2000));
+
+    const rows = hydrateTimelineFromSessionFile(sm.getSessionFile() as string);
+    expect(rows.map((r) => r.event.kind)).toEqual([
+      "user_message",
+      "turn_started",
+      "assistant_message",
+      "turn_completed",
+    ]);
+  });
+
+  it("replays an injected user message as an ordinary user row", () => {
+    const sm = makeSessionManager();
+    sm.appendMessage({ role: "user", content: "first", timestamp: 1000 });
+    sm.appendMessage(assistant("one", 2000));
+    sm.appendMessage({ role: "user", content: "injected by an extension", timestamp: 3000 });
+    sm.appendMessage(assistant("two", 4000));
+
+    const users = hydrateTimelineFromSessionFile(sm.getSessionFile() as string).filter(
+      (r) => r.event.kind === "user_message",
+    );
+    expect(users.map((r) => (r.event.kind === "user_message" ? r.event.text : null))).toEqual([
+      "first",
+      "injected by an extension",
+    ]);
+  });
+});
+
+describe("hydrateTimelineFromSessionFile — extension tool calls", () => {
+  it("rebuilds the generic tool card: arguments from the call, output and images from the result", () => {
+    const sm = makeSessionManager();
+    sm.appendMessage({ role: "user", content: "use tool please", timestamp: 1000 });
+    sm.appendMessage({
+      role: "assistant",
+      content: [
+        {
+          type: "toolCall",
+          id: "call_1",
+          name: "probe_lookup",
+          arguments: { city: "Paris", days: 3 },
+        },
+      ],
+      api: "x",
+      provider: "p",
+      model: "m",
+      usage: USAGE,
+      stopReason: "toolUse",
+      timestamp: 2000,
+    });
+    sm.appendMessage({
+      role: "toolResult",
+      toolCallId: "call_1",
+      toolName: "probe_lookup",
+      content: [
+        { type: "text", text: "\u001b[32mforecast\u001b[0m for Paris" },
+        { type: "image", data: "UE5H", mimeType: "image/png" },
+      ],
+      details: { rows: 3 },
+      isError: false,
+      timestamp: 3000,
+    });
+
+    const tools = hydrateTimelineFromSessionFile(sm.getSessionFile() as string)
+      .map((r) => r.event)
+      .filter((e) => e.kind === "tool_call");
+    expect(tools.map((e) => e.status)).toEqual(["running", "completed"]);
+    expect(tools[0]?.tool).toEqual({
+      kind: "tool",
+      name: "probe_lookup",
+      arguments: { city: "Paris", days: 3 },
+    });
+    expect(tools[1]?.tool).toEqual({
+      kind: "tool",
+      name: "probe_lookup",
+      output: "forecast for Paris",
+      images: [{ mimeType: "image/png", data: "UE5H" }],
+    });
+  });
+});

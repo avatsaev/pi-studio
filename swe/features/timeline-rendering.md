@@ -114,12 +114,16 @@ suppress their own outer margins via a context flag.
   `blockGroupId`/`blockIndex`
   block-group collapsing above is reference-app behavior this client does not implement — each
   `AssistantRow` is one contiguous text buffer per block, not a group of collapsible sub-blocks.
-- **Reasoning (web-client):** `RowShell` rail disc muted (`surface3` fill, a `Brain` icon in
-  `foregroundMuted`); meta line `"Reasoning · Mon D, HH:MM"` (timestamp of the row's first chunk, same
-  rule as `AssistantRow`) plus a small bordered `final` chip once the block
-  closes (`!streaming`). Body: italic `foregroundMuted`, `font-size-2xs`, no card, no shimmer —
-  same live block-by-block markdown and shared caret as the assistant row while streaming, then one
-  canonical parse once the block closes.
+- **Reasoning (web-client, sprint-168):** `RowShell` rail disc muted (`surface3` fill, a `Brain` icon in
+  `foregroundMuted`); no meta line and no `final` chip. A muted disclosure line (`role="button"`,
+  `aria-expanded`, Enter/Space/click): chevron, `Thinking` (`Thinking…` while streaming), ` · N lines`,
+  ` · HH:MM` (timestamp of the row's first chunk, same rule as `AssistantRow`). Open, the body is the
+  markdown in `foregroundMuted`, not italic, `font-size-sm`, on the `surface2` tint with a small radius
+  and inner padding (no border, no card, no shimmer) — same live block-by-block markdown and shared
+  caret as the assistant row while streaming, then one canonical parse once the block closes. It folds
+  by the tool card's rule ([timeline-row-folding.md](timeline-row-folding.md)): open while streaming or
+  while the newest item, folded once anything is rendered below it (never under the reader's eyes while
+  scrolled away from the bottom); a click wins while the row is mounted. Empty text: header only.
   Not a tool card with a brain icon (that description predates this row's own treatment).
 - **Tool-call card:** see § Tool-call cards.
 - **Activity log pill:** colored by type — system (gray), info (blue), success (green), error (red),
@@ -154,10 +158,12 @@ args/result): `displayName`, `summary`, `errorText`, icon, and flags (`isLoading
 > - **Primary field** — the tool's full, untruncated `path`/`command`/`query`/`url`/`description`,
 >   monospace, CSS-ellipsised (full value in `title`) — not a basename/first-line summary.
 > - **Trailing status** — `edit`'s `+N −N` diff counts, then per-status text: `✓ completed` in
->   `statusSuccess`; the wire's raw status in `destructive` when `error`; a `Spinner` + "running" in
->   `accentBright` when `running`; any other free-form status string (e.g. `awaiting_approval`,
->   which the normalized status collapses into `running`) as plain muted text instead of a
->   misleading spinner. `running`/`error` additionally tint the card border + header wash.
+>   `foregroundMuted`; `✕` and the wire's raw status in `destructive` when `error`; a `Spinner` +
+>   "running" in `accentBright` when `running`; any other free-form status string (e.g.
+>   `awaiting_approval`, which the normalized status collapses into `running`) as plain muted text
+>   instead of a misleading spinner. The card's border is the same for every status. Only the two
+>   states that need attention wash the header: `running` in `accent`, `error` in `destructive`
+>   (10%, 16% on hover); a completed or canceled card carries no colour (owner's pick, 2026-12-08).
 > - **Output strip** — a distinct `surface0` `output · N lines` region below the header whenever
 >   output is present, independent of expand/collapse (a reserved slot for a future live tail).
 > - **Diff preview** — collapsed `edit` cards show the first changed diff line (tinted
@@ -167,7 +173,10 @@ args/result): `displayName`, `summary`, `errorText`, icon, and flags (`isLoading
 >   `openFileTab` pane-targeted flow file links use.
 >
 > Expand/collapse (chevron, `aria-expanded`, re-measure on toggle) is preserved from the prior
-> design; there is no bottom-sheet variant, no hover-reveal chevron, and no `StatusBadge` (that
+> design; the default is decided by position (sprint-168, [timeline-row-folding.md](timeline-row-folding.md)):
+> open while running, failed or canceled, or while it is the newest item the timeline renders, folded
+> once anything appears below it (deferred while the reader is scrolled away from the bottom), and a
+> header click wins while the card is mounted; there is no bottom-sheet variant, no hover-reveal chevron, and no `StatusBadge` (that
 > primitive is still used elsewhere, just not here — a free-form wire status string can't fit a
 > fixed-variant badge). See `docs/UI design/redesign 0.1.0/Redesign Handoff Spec.dc.html` § 04 for the
 > full visual spec this implements.
