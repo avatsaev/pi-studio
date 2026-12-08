@@ -332,6 +332,9 @@ export const agentStreamEventSchema = z.discriminatedUnion("kind", [
     /** Markdown text, ANSI escape sequences removed. */
     text: z.string().optional(),
     images: z.array(imageAttachmentSchema).optional(),
+    /** The message's `details` as a JSON value, trimmed like a tool result's (see `detailsCut`). */
+    details: z.unknown().optional(),
+    detailsCut: z.array(argumentsCutSchema).optional(),
   }),
   z.object({
     kind: z.literal("assistant_message"),

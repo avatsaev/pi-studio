@@ -647,6 +647,30 @@ describe("timeline reducer — custom messages", () => {
     expect(s.rows[0]).not.toHaveProperty("images");
   });
 
+  it("copies details and detailsCut onto the row, and omits them when absent", () => {
+    const detailsCut = [{ path: "/log", omittedBytes: 70000 }];
+    const s = applyStreamEvent(EMPTY_TIMELINE, {
+      kind: "custom_message",
+      customType: "probe-status",
+      text: "done",
+      details: { jobId: "j1a2b3", status: "completed" },
+      detailsCut,
+    });
+    expect(s.rows[0]).toMatchObject({
+      kind: "custom",
+      details: { jobId: "j1a2b3", status: "completed" },
+      detailsCut,
+    });
+
+    const plain = applyStreamEvent(EMPTY_TIMELINE, {
+      kind: "custom_message",
+      customType: "probe-status",
+      text: "done",
+    });
+    expect(plain.rows[0]).not.toHaveProperty("details");
+    expect(plain.rows[0]).not.toHaveProperty("detailsCut");
+  });
+
   it("closes the streaming prose before it, so a later delta opens a new row below", () => {
     let s = EMPTY_TIMELINE;
     s = applyStreamEvent(s, { kind: "reasoning", text: "thinking" });

@@ -829,7 +829,7 @@ All communication uses a **single WebSocket connection** per client.
   `packages/relay/AGENTS.md`.
 - **Extension activity in the timeline (sprints 169–170, `swe/features/extension-activity-timeline.md`,
   `extension-tool-calls.md`).** Pi extensions add to a conversation without a client asking: `pi.sendMessage` becomes a
-  `custom_message` row (`display: true` only; `details` never goes on the wire), `pi.sendUserMessage` a plain
+  `custom_message` row (`display: true` only; `details` and `detailsCut` since sprint 174, additive), `pi.sendUserMessage` a plain
   `user_message` row, and a run Pi starts on its own is a turn like a client's: the agent is `running` (so a prompt is
   refused with `busy`, Interrupt works, the idle sweep skips it), with `turn_started`…`turn_completed` and one
   `agent_update idle`. One `SessionRecorder` per attached session (`AgentManager.observeSessions`) holds the daemon's
@@ -870,7 +870,7 @@ All communication uses a **single WebSocket connection** per client.
   `details`/`detailsCut` are the completed call's result `details` trimmed like the arguments, added in sprint 172
   as the additive `agent_stream.tool_call.tool.details.json`, `formatVersion` stays 4, absent on a start or partial
   event, `swe/features/questionnaire-form.md` § Wire) and added
-  `agent_stream.tool_call.tool.json` and `agent_stream.custom_message.json`.
+  `agent_stream.tool_call.tool.json` and `agent_stream.custom_message.json`; sprint 174 added `agent_stream.custom_message.details.json` (additive, `formatVersion` stays 4).
   Sprint 166 (`formatVersion` 3, `since` 0.0.141) removed `hello.agentStreams.json`, added the six stream
   subscribe/unsubscribe fixtures (`agent_stream_subscribe_request`, `_response` with its `.unchanged` and
   `.refused` variants, `agent_stream_unsubscribe_request`/`_response`) and gave

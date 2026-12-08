@@ -39,6 +39,93 @@ describe("#ext custom", () => {
   });
 });
 
+type Custom = Extract<AgentStreamEvent, { kind: "custom_message" }>;
+
+const customsOf = (events: AgentStreamEvent[]): Custom[] =>
+  events.filter((e): e is Custom => e.kind === "custom_message");
+
+describe("#ext details", () => {
+  it("emits one probe-status message with flat XML text and its details, inside the turn", async () => {
+    const { session, events } = await openSession();
+    await session.run("#ext details");
+
+    expect(kinds(events)).toEqual([
+      "turn_started",
+      "custom_message",
+      "assistant_message",
+      "turn_completed",
+    ]);
+    expect(events[1]).toEqual({
+      kind: "custom_message",
+      customType: "probe-status",
+      text: "<probe-status><job_id>j1a2b3</job_id><state>completed</state><log_file>/tmp/probe/j1.log</log_file><summary>Probe run finished &amp; cleaned up</summary></probe-status>",
+      details: { jobId: "j1a2b3", state: "completed", exitCode: 0, durationMs: 1840 },
+    });
+  });
+});
+
+describe("#ext details:big", () => {
+  it("trims details to 64 KiB and lists what was cut", async () => {
+    const { session, events } = await openSession();
+    await session.run("#ext details:big");
+
+    const [message] = customsOf(events);
+    expect(customsOf(events)).toHaveLength(1);
+    expect(Buffer.byteLength(JSON.stringify(message?.details))).toBeLessThanOrEqual(64 * 1024);
+    const cuts = message?.detailsCut ?? [];
+    expect(cuts.map((cut) => cut.path).toSorted()).toEqual(["/lines", "/log"]);
+    expect(cuts.find((cut) => cut.path === "/log")).toHaveProperty("omittedBytes");
+    expect(cuts.find((cut) => cut.path === "/lines")).toHaveProperty("omittedItems");
+  });
+});
+
+describe("#ext markup", () => {
+  it("emits five custom messages of different types: flat JSON, nested XML, an array, {}, prose with a tag", async () => {
+    const { session, events } = await openSession();
+    await session.run("#ext markup");
+
+    expect(kinds(events)).toEqual([
+      "turn_started",
+      "custom_message",
+      "custom_message",
+      "custom_message",
+      "custom_message",
+      "custom_message",
+      "assistant_message",
+      "turn_completed",
+    ]);
+    const customs = customsOf(events);
+    expect(new Set(customs.map((c) => c.customType)).size).toBe(5);
+    const texts = customs.map((c) => c.text ?? "");
+    expect(JSON.parse(texts[0] ?? "")).toMatchObject({ result: { passed: 12 } });
+    expect(texts[1]).toMatch(/^<probe-report><job>.*<\/job>.*<\/probe-report>$/);
+    expect(JSON.parse(texts[2] ?? "")).toBeInstanceOf(Array);
+    expect(texts[3]).toBe("{}");
+    expect(texts[4]).toBe("Use <b> for bold");
+  });
+});
+
+describe("#ext stack", () => {
+  it("emits a run of five probe-tick, one probe-other, then two more probe-tick", async () => {
+    const { session, events } = await openSession();
+    await session.run("#ext stack");
+
+    const customs = customsOf(events);
+    expect(customs.map((c) => [c.customType, c.text])).toEqual([
+      ["probe-tick", "Probe stream: tick 1"],
+      ["probe-tick", "Probe stream: tick 2"],
+      ["probe-tick", "Probe stream: tick 3"],
+      ["probe-tick", "Probe stream: tick 4"],
+      ["probe-tick", "Probe stream: done"],
+      ["probe-other", "Something else happened"],
+      ["probe-tick", "Probe stream: tick 6"],
+      ["probe-tick", "Probe stream: tick 7"],
+    ]);
+    expect(kinds(events).at(0)).toBe("turn_started");
+    expect(kinds(events).slice(-2)).toEqual(["assistant_message", "turn_completed"]);
+  });
+});
+
 describe("#ext inject", () => {
   it("emits a user message with no messageId, then the assistant's answer to it", async () => {
     const { session, events } = await openSession();
@@ -162,7 +249,16 @@ describe("#ext help", () => {
 
     expect(kinds(events)).toEqual(["turn_started", "assistant_message", "turn_completed"]);
     const text = events[1]?.kind === "assistant_message" ? events[1].text : "";
-    for (const recipe of ["custom", "inject", "idle", "early"])
+    for (const recipe of [
+      "custom",
+      "details",
+      "details:big",
+      "markup",
+      "stack",
+      "inject",
+      "idle",
+      "early",
+    ])
       expect(text).toContain(`#ext ${recipe}`);
   });
 });

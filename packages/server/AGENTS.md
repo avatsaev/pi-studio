@@ -1305,7 +1305,8 @@ reconnect after a 1013 close and after the daemon's own cut-off).
   `handleCreate` calls `composeSystemPrompt(config.systemPrompt, (flag) => wsSession?.supports(flag)
   ?? false)`, which walks `compose-system-prompt.ts`'s ordered `CAPABILITY_INSTRUCTIONS` list
   (`inline_image_markdown` → `INLINE_IMAGE_INSTRUCTIONS`, then `file_link_markdown` →
-  `FILE_LINK_INSTRUCTIONS`, then `mermaid_diagram_markdown` → `MERMAID_DIAGRAM_INSTRUCTIONS`) and
+  `FILE_LINK_INSTRUCTIONS`, then `mermaid_diagram_markdown` → `MERMAID_DIAGRAM_INSTRUCTIONS`, then
+  `svg_diagram_markdown` → `SVG_DIAGRAM_INSTRUCTIONS`) and
   appends every block whose flag `wsSession` advertises, in that
   fixed order regardless of the `hello` frame's own declaration order. The result becomes
   `effectiveConfig` — a NEW object, never a mutation of the incoming `msg.config`: a caller-supplied
@@ -2051,7 +2052,8 @@ Everything a Pi extension does between or inside turns reaches the timeline thro
   (failed row + `error` for an alive agent, a claim release for a closed one). Events that arrive after
   archive fall back to the recorder's last-known store.
 - **`custom_message`.** The Pi mapper turns `message_end` of role `custom` with `display === true`
-  into `custom_message {customType, text?, images?}` (`stripAnsi`, empty text omitted); other
+  into `custom_message {customType, text?, images?, details?, detailsCut?}` (`stripAnsi` on the text, empty text omitted;
+  `details` trimmed by `trimJson` like a tool result's, not ANSI-stripped, absent when there is none); other
   custom messages and `message_start` are ignored. `session-hydration.ts` rebuilds the same row from a
   `custom_message` session entry shown by its own `display`.
 - **Held events.** A producer with no subscriber yet holds up to 256 events (`HeldEvents`); the first
@@ -2068,8 +2070,10 @@ Everything a Pi extension does between or inside turns reaches the timeline thro
   Pi request id (first option wins when two clean alike); `respondToUi` maps a matching string
   `value` back, then stamps `id` last; the entry is dropped when answered or when the session
   closes. A `cancelled` answer is sent as is. Tests: `providers/pi/extension-ui-hygiene.test.ts`.
-- **Mock recipes:** `#ext custom | inject | idle | early | help` (`providers/mock/ext-script.ts`; bare or
-  unknown answers the help text): `custom` raises a `custom_message` (`probe-note`) inside the turn;
+- **Mock recipes:** `#ext custom | details | details:big | markup | stack | inject | idle | early | help` (`providers/mock/ext-script.ts`; bare or
+  unknown answers the help text): `custom` raises a `custom_message` (`probe-note`) inside the turn; `details`, `details:big`, `markup` and `stack`
+  raise the scripted messages of `swe/features/custom-message-rows.md` through the real `customMessageEvent`
+  (`extRecipeMessages`);
   `inject` an extension-sent user message; `idle` records a custom message `extDelayMs` after the
   prompt and runs a whole provider turn at twice that, completing `extDelayMs` later; `early` makes the
   next created, resumed or imported session of the client emit the custom message from its constructor

@@ -1,6 +1,8 @@
 import { stripAnsi } from "@av-pi-studio/protocol";
 import type { AgentStreamEvent } from "@av-pi-studio/protocol";
 
+import { trimJson } from "./tool-arguments.js";
+
 /**
  * Readers for a Pi message's `content` (a string, or an array of `{type:"text"}` / `{type:"image"}`
  * blocks), shared by the live event mapper and the session-file hydration so both show the same text.
@@ -37,17 +39,24 @@ export function imagesOf(content: unknown): { mimeType?: string; data?: string }
   return images.length > 0 ? images : undefined;
 }
 
-/** A `custom_message` event from a Pi custom message's `customType` and `content` (live or persisted). */
+/** A `custom_message` event from a Pi custom message's `customType`, `content` and `details` (live or persisted). */
 export function customMessageEvent(
   customType: string,
   content: unknown,
+  details?: unknown,
 ): Extract<AgentStreamEvent, { kind: "custom_message" }> {
   const text = stripAnsi(textOf(content));
   const images = imagesOf(content);
-  return {
+  const event: Extract<AgentStreamEvent, { kind: "custom_message" }> = {
     kind: "custom_message",
     customType,
     ...(text ? { text } : {}),
     ...(images ? { images } : {}),
   };
+  if (details !== undefined && JSON.stringify(details) !== undefined) {
+    const trimmed = trimJson(details);
+    event.details = trimmed.value;
+    if (trimmed.cuts) event.detailsCut = trimmed.cuts;
+  }
+  return event;
 }

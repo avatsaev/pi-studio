@@ -15,6 +15,7 @@ describe("capability flag sets", () => {
     expect(CLIENT_CAPS.inline_image_markdown).toBe("inline_image_markdown");
     expect(CLIENT_CAPS.file_link_markdown).toBe("file_link_markdown");
     expect(CLIENT_CAPS.mermaid_diagram_markdown).toBe("mermaid_diagram_markdown");
+    expect(CLIENT_CAPS.svg_diagram_markdown).toBe("svg_diagram_markdown");
   });
 
   it("exports SERVER_FEATURES keys", () => {

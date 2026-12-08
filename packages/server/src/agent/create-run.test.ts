@@ -9,6 +9,7 @@ import { INLINE_IMAGE_INSTRUCTIONS } from "./inline-image-instructions.js";
 import { FILE_LINK_INSTRUCTIONS } from "./file-link-instructions.js";
 import { MERMAID_DIAGRAM_INSTRUCTIONS } from "./mermaid-diagram-instructions.js";
 import { MockAgentClient } from "./providers/mock/mock-provider.js";
+import { SVG_DIAGRAM_INSTRUCTIONS } from "./svg-diagram-instructions.js";
 
 const NOW = "2026-06-11T12:00:00.000Z";
 
@@ -153,12 +154,14 @@ function fakeSession(options: {
   supportsInlineImages?: boolean;
   supportsFileLinks?: boolean;
   supportsMermaid?: boolean;
+  supportsSvg?: boolean;
 }): Pick<Session, "supports"> {
   return {
     supports: (flag) => {
       if (flag === CLIENT_CAPS.inline_image_markdown) return options.supportsInlineImages ?? false;
       if (flag === CLIENT_CAPS.file_link_markdown) return options.supportsFileLinks ?? false;
       if (flag === CLIENT_CAPS.mermaid_diagram_markdown) return options.supportsMermaid ?? false;
+      if (flag === CLIENT_CAPS.svg_diagram_markdown) return options.supportsSvg ?? false;
       return false;
     },
   };
@@ -251,6 +254,26 @@ describe("capability-gated instruction composition (task-005)", () => {
     );
     expect(prompt).toBe(
       `${INLINE_IMAGE_INSTRUCTIONS}\n\n${FILE_LINK_INSTRUCTIONS}\n\n${MERMAID_DIAGRAM_INSTRUCTIONS}`,
+    );
+  });
+
+  it("only svg_diagram_markdown advertised: persisted systemPrompt is the SVG instruction alone", async () => {
+    expect(await systemPromptOf({}, fakeSession({ supportsSvg: true }))).toBe(
+      SVG_DIAGRAM_INSTRUCTIONS,
+    );
+  });
+
+  it("all four advertised: stable order (image, file-link, mermaid, SVG), after a caller prompt when given", async () => {
+    const session = fakeSession({
+      supportsInlineImages: true,
+      supportsFileLinks: true,
+      supportsMermaid: true,
+      supportsSvg: true,
+    });
+    const blocks = `${INLINE_IMAGE_INSTRUCTIONS}\n\n${FILE_LINK_INSTRUCTIONS}\n\n${MERMAID_DIAGRAM_INSTRUCTIONS}\n\n${SVG_DIAGRAM_INSTRUCTIONS}`;
+    expect(await systemPromptOf({}, session)).toBe(blocks);
+    expect(await systemPromptOf({ systemPrompt: "be terse" }, session)).toBe(
+      `be terse\n\n${blocks}`,
     );
   });
 });

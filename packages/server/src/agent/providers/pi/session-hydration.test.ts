@@ -361,6 +361,7 @@ describe("hydrateTimelineFromSessionFile — custom messages", () => {
       customType: "probe-in-turn",
       text: "note raised",
       images: [{ mimeType: "image/png", data: "Zm9v" }],
+      details: { secret: 1 },
     });
   });
 

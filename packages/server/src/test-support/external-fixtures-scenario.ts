@@ -58,17 +58,22 @@ export function variantKey(frame: WireFrame): string | undefined {
         kind: string;
         partial?: boolean;
         tool?: { kind?: string; details?: unknown };
+        details?: unknown;
       };
       const variant =
-        event.kind !== "tool_call"
-          ? ""
-          : event.partial
-            ? ".partial"
-            : event.tool?.kind === "tool"
-              ? event.tool.details !== undefined
-                ? ".tool.details"
-                : ".tool"
-              : "";
+        event.kind === "custom_message"
+          ? event.details !== undefined
+            ? ".details"
+            : ""
+          : event.kind !== "tool_call"
+            ? ""
+            : event.partial
+              ? ".partial"
+              : event.tool?.kind === "tool"
+                ? event.tool.details !== undefined
+                  ? ".tool.details"
+                  : ".tool"
+                : "";
       return `agent_stream.${event.kind}${variant}`;
     }
     case "agent_update":
@@ -294,6 +299,7 @@ export async function runExternalFixtureScenario(
   // An extension tool (the generic kind) and an extension's custom message.
   await sendAndSettle(agentId, "#tool ext");
   await sendAndSettle(agentId, "#ext custom");
+  await sendAndSettle(agentId, "#ext details");
   for (const recipe of ["reasoning", "fail", "error"]) {
     await sendAndSettle(agentId, `#stream ${recipe}`);
   }

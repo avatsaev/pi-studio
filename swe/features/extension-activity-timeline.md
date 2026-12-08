@@ -47,7 +47,7 @@ extension (D2).
 | `text` | `string?` | The message's text blocks joined, ANSI escape sequences removed; markdown |
 | `images` | `ImageAttachment[]?` | The message's image blocks (`{mimeType, data}`) |
 
-- A message with `display: false` never produces this event (D3). Its `details` is never carried (D4).
+- A message with `display: false` never produces this event (D3). Its `details` is carried since sprint 174 (D4 reversed, `features/custom-message-rows.md`).
 - It is a persisted row (it has a `seq`, it is on fetched pages and in the subscribe snapshot), like
   `user_message`.
 - No feature flag: a client that does not know the kind ignores it (`docs/agent-stream-events.md`).

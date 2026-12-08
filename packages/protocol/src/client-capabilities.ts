@@ -29,6 +29,8 @@ export const CLIENT_CAPS = {
   file_link_markdown: "file_link_markdown",
   /** Client renders `language-mermaid` fenced code blocks as a live diagram (flowcharts, sequence diagrams, etc.). */
   mermaid_diagram_markdown: "mermaid_diagram_markdown",
+  /** Client renders `language-svg` fenced code blocks as an inline image (custom figures Mermaid cannot draw). */
+  svg_diagram_markdown: "svg_diagram_markdown",
 } as const;
 
 export type ClientCapabilityKey = keyof typeof CLIENT_CAPS;

@@ -28,7 +28,7 @@ Two changes to how the chat timeline folds rows, decided by the owner on 2026-12
 
 ```ts
 type FoldInput = {
-  kind: "tool" | "reasoning";
+  kind: "tool" | "reasoning" | "custom";   // custom (sprint 174): markup custom rows, open exactly while newest
   status?: "running" | "completed" | "error" | "canceled";  // tool rows
   streaming?: boolean;                                        // reasoning rows
   isNewest: boolean;   // no composed item is rendered after this one

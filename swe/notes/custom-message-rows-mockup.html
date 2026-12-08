@@ -1,0 +1,134 @@
+<!doctype html>
+<html><head><meta charset="utf-8" />
+<style>
+  :root { --bg:#1c1d1f; --surface:#232427; --surface2:#2a2b2f; --surface3:#34363b; --border:#393b40; --fg:#e8e8ea; --fg2:#c9cbd0; --muted:#8b8d93; --accent:#3b5bdb; --link:#7ea2ff;
+    --ok:#3fb27f; --okbg:rgba(63,178,127,.14);
+    --mono: "JetBrains Mono", ui-monospace, Menlo, "DejaVu Sans Mono", monospace; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#151618; color:var(--fg); font:15px/1.5 Inter, system-ui, sans-serif; }
+  .wrap { display:grid; grid-template-columns:1fr 1fr; gap:20px; padding:20px; align-items:start; width:1500px; }
+  .pane { background:var(--bg); border:1px solid var(--border); border-radius:12px; padding:16px 18px 8px; }
+  .pane h2 { margin:0 0 12px; font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); font-weight:600; }
+  .pane h2 b { color:var(--fg); }
+  .row { display:grid; grid-template-columns:28px 1fr; gap:12px; position:relative; padding-bottom:12px; }
+  .row::before { content:""; position:absolute; left:13px; top:30px; bottom:0; width:2px; background:var(--surface3); }
+  .row.last::before { display:none; }
+  .disc { width:28px; height:28px; border-radius:50%; display:grid; place-items:center; font-size:14px; background:var(--surface3); color:var(--muted); }
+  .disc.assistant { background:var(--accent); color:#fff; }
+  .meta { font-size:13px; color:var(--muted); margin:3px 0 6px; }
+  .bubble { background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:9px 14px; }
+  code { font-family:var(--mono); background:var(--surface3); border-radius:4px; padding:1px 5px; font-size:.92em; }
+
+  /* event rows */
+  .row.ev { padding-bottom:6px; }
+  .row.ev .disc { width:20px; height:20px; margin:4px; font-size:11px; }
+  .row.ev::before { top:28px; }
+  .line { display:flex; align-items:center; gap:10px; min-height:28px; font-size:13.5px; cursor:pointer; border-radius:6px; padding:0 6px; margin-left:-6px; }
+  .line:hover { background:var(--surface); }
+  .lbl { color:var(--muted); font-size:12.5px; font-weight:600; white-space:nowrap; }
+  .head { color:var(--fg2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+  .dim { color:var(--muted); }
+  .sp { flex:1; }
+  .time { color:var(--muted); font-size:12px; white-space:nowrap; }
+  .chev { color:var(--muted); font-size:12px; width:10px; text-align:center; }
+  .chip { font-size:11.5px; font-weight:600; border-radius:999px; padding:1px 8px; white-space:nowrap; background:var(--surface3); color:var(--fg2); }
+  .chip.ok { background:var(--okbg); color:var(--ok); }
+  .count { font-size:11.5px; color:var(--muted); background:var(--surface2); border:1px solid var(--border); border-radius:999px; padding:0 7px; }
+
+  .card { background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:10px 14px 8px; margin:4px 0 6px; }
+  .card .title { font-size:14px; color:var(--fg); margin-bottom:8px; }
+  .props { display:grid; grid-template-columns:110px 1fr; row-gap:4px; column-gap:12px; font-size:13px; }
+  .props dt { color:var(--muted); }
+  .props dd { margin:0; color:var(--fg2); min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .props .m { font-family:var(--mono); font-size:12.5px; }
+  .props a { color:var(--link); text-decoration:none; }
+  .foot { display:flex; gap:14px; margin-top:10px; padding-top:7px; border-top:1px solid var(--border); font-size:12px; color:var(--muted); }
+  .foot .on { color:var(--fg2); }
+  .log { background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:6px 12px; margin:4px 0 6px; font-size:13px; }
+  .log .r { display:grid; grid-template-columns:70px 1fr; gap:10px; padding:2px 0; }
+  .log .r span:first-child { color:var(--muted); font-family:var(--mono); font-size:12px; padding-top:1px; }
+  .log .r span:last-child { color:var(--fg2); }
+  .log .hdr { color:var(--muted); font-size:12.5px; padding:2px 0 4px; border-bottom:1px solid var(--border); margin-bottom:4px; }
+  .cap { font-size:12px; color:var(--muted); margin:0 0 10px; font-style:italic; }
+  ul.rules { margin:2px 0 10px; padding-left:18px; font-size:12.5px; color:var(--fg2); }
+  ul.rules li { margin:2px 0; } ul.rules b { color:var(--fg); }
+</style></head>
+<body>
+<div class="wrap">
+
+<!-- TODAY -->
+<div class="pane">
+  <h2><b>Today</b></h2>
+  <div class="row"><div class="disc assistant">▣</div><div><div class="meta">Assistant · Dec 8, 19:58</div><div class="bubble">The monitor is running. Its events arrive as separate notifications, so I'll wait for them to show up.</div></div></div>
+  <div class="row"><div class="disc">✱</div><div><div class="meta"><span style="font-family:var(--mono)">[bg-monitor-event]</span> · Dec 8, 19:58</div>◉ Demo: 3 events, one per second event 1</div></div>
+  <div class="row"><div class="disc">✱</div><div><div class="meta"><span style="font-family:var(--mono)">[bg-monitor-event]</span> · Dec 8, 19:58</div>◉ Demo: 3 events, one per second event 2</div></div>
+  <div class="row"><div class="disc">✱</div><div><div class="meta"><span style="font-family:var(--mono)">[bg-monitor-event]</span> · Dec 8, 19:58</div>◉ Demo: 3 events, one per second event 3</div></div>
+  <div class="row"><div class="disc">✱</div><div><div class="meta"><span style="font-family:var(--mono)">[bg-monitor-event]</span> · Dec 8, 19:58</div>◉ Demo: 3 events, one per second monitor done</div></div>
+  <div class="row"><div class="disc">✱</div><div><div class="meta"><span style="font-family:var(--mono)">[task-notification]</span> · Dec 8, 19:58</div>&lt;task-notification&gt; &lt;task_id&gt;mggtny6ur&lt;/task_id&gt; &lt;tool_use_id&gt;toolu_bdrk_01CkBDn5Ty7FVSWd71HpLbNQ&lt;/tool_use_id&gt; &lt;output_file&gt;/tmp/pi-bg/mggtny6ur.log&lt;/output_file&gt; &lt;status&gt;completed&lt;/status&gt; &lt;summary&gt;Monitor "Demo: 3 events, one per second" stream ended&lt;/summary&gt; &lt;/task-notification&gt;</div></div>
+  <div class="row last"><div class="disc assistant">▣</div><div><div class="meta">Assistant · Dec 8, 19:58</div><div class="bubble">Each line arrived as its own notification (<code>event 1</code>, <code>event 2</code>, <code>event 3</code>, <code>monitor done</code>), then a final completion notice. So <code>monitor</code> works.</div></div></div>
+</div>
+
+<!-- PROPOSED DEFAULT -->
+<div class="pane">
+  <h2><b>With this feature</b> · same conversation</h2>
+  <div class="row"><div class="disc assistant">▣</div><div><div class="meta">Assistant · Dec 8, 19:58</div><div class="bubble">The monitor is running. Its events arrive as separate notifications, so I'll wait for them to show up.</div></div></div>
+
+  <div class="row ev"><div class="disc">✱</div><div>
+    <div class="line"><span class="chev">›</span><span class="lbl">BG monitor event</span><span class="head"><span class="dim">◉ Demo: 3 events, one per second —</span> monitor done</span><span class="count">4</span><span class="sp"></span><span class="time">19:58</span></div>
+  </div></div>
+
+  <div class="row ev"><div class="disc">✱</div><div>
+    <div class="line"><span class="chev">›</span><span class="lbl">Task notification</span><span class="head">Monitor "Demo: 3 events, one per second" stream ended</span><span class="chip ok">completed</span><span class="sp"></span><span class="time">19:58</span></div>
+  </div></div>
+
+  <div class="row last"><div class="disc assistant">▣</div><div><div class="meta">Assistant · Dec 8, 19:58</div><div class="bubble">Each line arrived as its own notification (<code>event 1</code>, <code>event 2</code>, <code>event 3</code>, <code>monitor done</code>), then a final completion notice. So <code>monitor</code> works.</div></div></div>
+  <p class="cap">Seven rows of noise become two lines. Each is a click to open.</p>
+</div>
+
+<!-- NOTIFICATION OPEN -->
+<div class="pane">
+  <h2><b>With this feature</b> · notification open (newest row)</h2>
+  <div class="row ev last"><div class="disc">✱</div><div>
+    <div class="line"><span class="chev">⌄</span><span class="lbl">Task notification</span><span class="sp"></span><span class="time">Dec 8, 19:58:04</span></div>
+    <div class="card">
+      <div class="title">Monitor "Demo: 3 events, one per second" stream ended</div>
+      <dl class="props">
+        <dt>Status</dt><dd><span class="chip ok">completed</span></dd>
+        <dt>Output file</dt><dd><a href="#">/tmp/pi-bg/mggtny6ur.log ↗</a></dd>
+        <dt>Task ID</dt><dd class="m">mggtny6ur</dd>
+        <dt>Tool use ID</dt><dd class="m">toolu_bdrk_01CkBDn5Ty7FVSWd71HpLbNQ</dd>
+      </dl>
+      <div class="foot"><span>Details</span><span>Raw text</span><span class="sp"></span><span>⧉ Copy</span></div>
+    </div>
+  </div></div>
+  <ul class="rules">
+    <li><b>Title</b>: the first field whose value reads as a sentence (has spaces).</li>
+    <li><b>Chip</b>: a one-word value or a boolean. Green, red or amber from fixed English status-word lists (C7); any other word is neutral.</li>
+    <li><b>Path</b>: an absolute path opens in a file tab, as tool cards do.</li>
+    <li><b>IDs</b>: values with no spaces and mixed letters and digits are mono and go last.</li>
+    <li>Labels: <code>output_file</code>, <code>outputFile</code> → "Output file". <code>bg-monitor-event</code> → "BG monitor event" (fixed acronym list, C8). Details is a footer link, never deduplicated (C9).</li>
+  </ul>
+</div>
+
+<!-- STACK OPEN -->
+<div class="pane">
+  <h2><b>With this feature</b> · monitor stack opened by a click</h2>
+  <div class="row ev last"><div class="disc">✱</div><div>
+    <div class="line"><span class="chev">⌄</span><span class="lbl">BG monitor event</span><span class="count">4</span><span class="sp"></span><span class="time">19:58</span></div>
+    <div class="log">
+      <div class="hdr">◉ Demo: 3 events, one per second</div>
+      <div class="r"><span>19:58:01</span><span>event 1</span></div>
+      <div class="r"><span>19:58:02</span><span>event 2</span></div>
+      <div class="r"><span>19:58:03</span><span>event 3</span></div>
+      <div class="r"><span>19:58:04</span><span>monitor done</span></div>
+    </div>
+  </div></div>
+  <ul class="rules">
+    <li><b>Shared prefix</b>: the text every member starts with (cut at a word) becomes the header. Each line shows only what differs. Applies only when every member is one plain-text line.</li>
+    <li>Times get seconds when members share a minute.</li>
+    <li>A click wins: new members never close an open stack.</li>
+  </ul>
+</div>
+
+</div>
+</body></html>
