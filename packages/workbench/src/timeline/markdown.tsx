@@ -12,10 +12,12 @@
  * the per-token-delta cost stays off the whole message (`streaming-split.ts`).
  */
 
+import { useResolvedTheme } from "@av-pi-studio/ui-library";
 import {
   memo,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ComponentPropsWithoutRef,
   type ReactNode,
@@ -77,10 +79,15 @@ type MermaidRenderState =
  * untrusted input is `code`, which mermaid parses strictly as diagram syntax, never as HTML —
  * same trust boundary as Shiki's `dangerouslySetInnerHTML` above. Invalid diagram syntax (a model
  * hallucinating mermaid grammar) falls back to the raw fenced code plus mermaid's own error
- * message, rather than losing the rest of the message.
+ * message, rather than losing the rest of the message. The diagram is re-rendered when the resolved
+ * theme changes: mermaid bakes the theme colors into the SVG it returns, so a diagram drawn under
+ * one theme would otherwise keep its old text colors on the new theme's background (light text on a
+ * light page). The old SVG stays on screen until the new one is ready.
  */
 function MermaidBlock({ code }: { code: string }) {
+  const theme = useResolvedTheme();
   const [id] = useState(() => `mermaid-${randomId()}`);
+  const renderCount = useRef(0);
   const [state, setState] = useState<MermaidRenderState>({ status: "pending" });
 
   useEffect(() => {
@@ -88,6 +95,8 @@ function MermaidBlock({ code }: { code: string }) {
     void (async () => {
       try {
         const { default: mermaid } = await import("mermaid");
+        // Read after the dynamic import and inside the effect, so the colors are the ones the
+        // theme change just applied to the document.
         mermaid.initialize({
           startOnLoad: false,
           theme: "base",
@@ -95,7 +104,9 @@ function MermaidBlock({ code }: { code: string }) {
           securityLevel: "strict",
           fontFamily: "var(--pi-font-ui)",
         });
-        const { svg } = await mermaid.render(id, code);
+        // A fresh element id per render: a render that was cancelled by a quick second theme change
+        // can still be in flight, and mermaid uses the id for its scratch element.
+        const { svg } = await mermaid.render(`${id}-${(renderCount.current += 1)}`, code);
         if (!cancelled) setState({ status: "ready", svg });
       } catch (err) {
         if (!cancelled) {
@@ -109,7 +120,7 @@ function MermaidBlock({ code }: { code: string }) {
     return () => {
       cancelled = true;
     };
-  }, [id, code]);
+  }, [id, code, theme]);
 
   if (state.status === "ready") {
     // mermaid's own SVG output, sanitized by `securityLevel: "strict"` above — not raw user HTML.

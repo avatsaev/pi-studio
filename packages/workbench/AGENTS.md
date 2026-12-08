@@ -2781,8 +2781,12 @@ Infinity`, permanent leak). Do not migrate this cache onto Query — re-implemen
   `khroma` color engine computes derived shades in JS before any CSS reaches the DOM, so it cannot
   resolve a `var(--pi-color-*)` reference. `timeline/mermaid-theme.ts#readMermaidThemeVariables`
   reads pi-studio's live theme off `document.documentElement`'s COMPUTED custom properties instead,
-  handing mermaid concrete hex strings. Read once per diagram mount — a diagram already on screen
-  does not retheme without remounting if the user switches theme mid-session; accepted, not fixed.
+  handing mermaid concrete hex strings. Mermaid bakes those colors into the SVG, so `MermaidBlock`
+  reads `useResolvedTheme()` and re-renders when the resolved theme changes (the old SVG stays up until
+  the new one is ready; each render uses a fresh element id): without that, a diagram drawn under Dark
+  kept its light text on a Light page and its labels drawn straight on the page (sequence messages,
+  pie title and legend) became invisible. Checked live across all six themes, both directions
+  (`packages/server/docs/svg-diagrams-live-results.md`, `docs/screenshots/theme-switch/`).
   **Capability gate:** `connection-store.ts` advertises `CLIENT_CAPS.mermaid_diagram_markdown`
   unconditionally, alongside `inline_image_markdown`/`file_link_markdown` — see
   `packages/server/AGENTS.md` § Agent subsystem for the daemon-side `composeSystemPrompt`

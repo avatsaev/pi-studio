@@ -19,3 +19,22 @@ prompt, so a ` ```svg ` block in a prompt comes back as the assistant's markdown
 TODO(verify) answers: a `data:` SVG image blocked scripts and external fetches in WebKit only. Every `Markdown`
 call site is under `ThemeBoundary` (code reading). The recolour depends on the appearance store applying CSS
 variables before React's deferred re-render (comment in `SvgBlock.tsx`); it worked in the check.
+
+## Theme switch, SVG and Mermaid (2026-12-08, same method)
+
+A user reported unreadable text in Mermaid diagrams. Reproduced first: a Mermaid diagram rendered in Dark and then
+shown after a switch to Light kept its light text colours (the sequence messages "Hello Bob" and "Hi", the pie
+title and legend labels were invisible on the white page); `docs/screenshots/mermaid-theme-bug/`. Cause:
+`MermaidBlock`'s effect depended on `[id, code]` only. Fix: it also depends on `useResolvedTheme()`.
+
+After the fix, one chat with an SVG block, a Mermaid sequence diagram and a Mermaid pie chart, rendered under one
+theme and then switched to every other theme without a reload (`docs/screenshots/theme-switch/`):
+
+| Start | Switched to | Result |
+|---|---|---|
+| Dark | Light, Zinc, Midnight, Claude, Ghostty | Seen: SVG, sequence and pie text readable on every target (`dark-start-to-<theme>.png`) |
+| Light | Dark, Zinc, Midnight, Claude, Ghostty | Seen: same (`light-start-to-<theme>.png`) |
+| Light, then Dark and Zinc in quick succession | Zinc | Seen: ends on Zinc colours; both Mermaid scratch ids are unique per render (`rapid-switch-Light-Dark-Zinc.png`) |
+
+Not checked: "Match the system" with an OS flip; Chromium and the desktop webview; the pie chart's low-contrast
+slices and legend swatches in some themes (text is readable; a separate polish item).
