@@ -74,7 +74,7 @@ Esc in the composer (not compacting-only path, menu closed):
 - Shimmer on the phrase is disabled under `prefers-reduced-motion`.
 - Screen readers: the line is `aria-live="polite"`, updating on phrase changes only (never on the timer).
 - Removes `TurnProgressBar.tsx` / `.module.css` and its mount in `ChatPanel.tsx`. `tab-attention.ts`
-  references it: keep whatever signal it reads, from the new source.
+  only names it in a comment (no import, no signal); the comment is updated.
 
 ## Excluded (owner decision)
 
@@ -107,4 +107,4 @@ Esc in the composer (not compacting-only path, menu closed):
 
 ## TODO(verify)
 
-- What `tab-attention.ts` takes from `TurnProgressBar` and whether it needs a replacement source.
+- Resolved at planning (2026-12-08): `tab-attention.ts` has no dependency on `TurnProgressBar`, only a comment.

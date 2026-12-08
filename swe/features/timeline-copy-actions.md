@@ -19,7 +19,8 @@ code blocks. Add explicit copy actions. Client-only.
 | Assistant row | Hover action **Copy** | That row's Markdown text |
 | User row | Hover action **Copy**, next to the existing Fork action (`UserRow.tsx`) | The prompt text |
 
-All copies go through one host clipboard helper (`host` capability or `navigator.clipboard.writeText`).
+All copies go through `host.clipboard.writeText` (`HostClipboard`, `host/types.ts`; the browser host's
+`browser-clipboard.ts` has the non-secure-context fallback).
 Feedback: the button shows a check and `Copied` for 1.5 s; failure shows `Copy failed` there (no toast).
 
 Pure helpers (unit tested):
@@ -59,6 +60,5 @@ tableToCsv(tableNode): string          // RFC 4180 quoting; cell text with inlin
 
 ## TODO(verify)
 
-- Whether `WorkbenchHost` already exposes a clipboard write the desktop host implements, or the
-  webview's `navigator.clipboard` suffices.
-- How the table AST node is reachable from react-markdown's `table` component (the `node` prop).
+- Resolved at planning (2026-12-08): `WorkbenchHost.clipboard` exists and both hosts implement it.
+- How the table's hast node reaches react-markdown's `table` component (`node` prop) — confirm in the first task.

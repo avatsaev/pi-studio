@@ -33,7 +33,7 @@ availableFavourites(list, catalogue): list               // drops models the dae
 ## Behavior
 
 ```
-Alt+] / Alt+[ (handled while focus is anywhere in the chat panel, including the composer):
+Alt+] / Alt+[ (global keymap; ignored while focus is in a terminal; acts on the active tab's chat session):
     favs = availableFavourites(stored, current model catalogue)
     if favs is empty: do nothing (no toast)
     target = nextFavourite(favs, session.currentModel, direction)
@@ -59,7 +59,7 @@ Alt+] / Alt+[ (handled while focus is anywhere in the chat panel, including the 
 | Storage unreadable / wrong shape | Empty list, logged once, overwritten on next change |
 | Same model id under two providers | Distinct favourites (key includes provider) |
 | Agent compacting | Shortcut does nothing (composer is read-only) |
-| Text field outside the chat panel focused | Shortcut not handled |
+| Focus in a terminal, or the active tab is not a chat | Shortcut not handled |
 
 ## Acceptance criteria
 
@@ -72,5 +72,8 @@ Alt+] / Alt+[ (handled while focus is anywhere in the chat panel, including the 
 
 ## TODO(verify)
 
-- Whether the drag-reorder primitive exists in `@av-pi-studio/ui-library` (otherwise Up/Down only plus a small drag implementation).
-- Where a chat-panel-scoped key handler should live so it does not fight the terminal's key capture.
+- Resolved at planning (2026-12-08): `@av-pi-studio/ui-library` has no sortable primitive; the workbench already
+  uses native HTML drag in `features/sessions/SessionList.tsx`, which the Models list follows, plus Up/Down
+  buttons for the keyboard.
+- Resolved at planning (2026-12-08): the shortcut lives in `hooks/use-shortcuts.ts` (the global keymap), and is
+  ignored when focus is inside a terminal so xterm keeps Alt+] / Alt+[.

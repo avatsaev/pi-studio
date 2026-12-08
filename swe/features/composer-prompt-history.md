@@ -57,10 +57,11 @@ on session delete/archive: remove its entry
 Failed send / steer:
 
 ```
-on send refused (composer-send catch) or steer refused:
+on send refused (composer-send catch) or steer refused (Composer.tsx `submit`, steer branch:
+                 `{ok:false}` or a rejection):
     if composer draft for the session is empty: setDraft(session, prompt)
-    else: leave the draft; the toast offers "Restore" that replaces it (with the existing
-          "Your draft was replaced" feedback)
+    else: leave the draft as it is; the failed user row keeps the text and its Copy action
+          (timeline-copy-actions.md) is the way back (the toast store has no action buttons)
 ```
 
 ## Error handling & edge cases
@@ -76,7 +77,7 @@ on send refused (composer-send catch) or steer refused:
 | Two windows on the same draft | Last write wins; no live sync between windows |
 | `set_editor_text` effect | Persists like typing |
 | Prompt with images fails | Text restored; images not restored |
-| Send refused after the user typed new text | Draft kept; toast offers Restore |
+| Send refused after the user typed new text | Draft kept; the failed row's Copy recovers the prompt |
 
 ## Acceptance criteria
 
@@ -89,6 +90,6 @@ on send refused (composer-send catch) or steer refused:
 
 ## TODO(verify)
 
-- Where the steer refusal is handled in `Composer.tsx` (the send path is `composer-send.ts`).
-- Whether `host.storage` in the desktop host is synchronous at first render for this key (see the
-  `storage` comment in `host/types.ts`).
+- Resolved at planning (2026-12-08): the steer refusal is handled in `Composer.tsx` `submit` (steer branch);
+  `host.storage` is synchronous by contract (`host/types.ts`: a host with async storage loads before the
+  first render), so drafts can seed the store at startup.
