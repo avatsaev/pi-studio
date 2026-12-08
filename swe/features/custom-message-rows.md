@@ -1,5 +1,6 @@
 # Feature (UI) — Custom message rows: summaries, details, stacks
-> **Status: specified 2026-12-08 (owner decisions below, presentation revised the same day); not planned, not built.**
+
+> **Status: specified 2026-12-08 (owner decisions below, presentation revised the same day); planned as sprint 174 ([../sprints/PLAN.md](../sprints/PLAN.md)), not built.**
 > Part of: [../MAIN-SCOPE.md](../MAIN-SCOPE.md)
 > Dependencies: [extension-activity-timeline.md](extension-activity-timeline.md) (the `custom_message` event,
 > its mapping, hydration and the workbench `custom` row), [extension-tool-calls.md](extension-tool-calls.md)
@@ -346,8 +347,8 @@ isCustom(item) = item.kind == "row" and item.row.kind == "custom"
 ## Test plan
 
 - Protocol: schema accepts both fields; fixture Layer A (after `npm run fixtures:update -w @av-pi-studio/protocol`).
-- Server: `message-content` / `event-mapper.test.ts` (`details` trimmed, absent, non-JSON), `session-hydration.test.ts`
-  (entry with and without `details`), mock `ext-script` recipes, fixture Layer B, an `extension-activity-e2e`
+- Server: `extension-messages.test.ts` (`details` trimmed, absent, non-JSON), `session-hydration.test.ts`
+  (entry with and without `details`), `ext-recipes.test.ts`, fixture Layer B, an `extension-activity-e2e`
   case for `#ext details`.
 - Workbench:
   - `custom-markup.test.ts`: flat XML incl. entities, repeats, `<x/>`, `__proto__`, attributes, nesting, CDATA,

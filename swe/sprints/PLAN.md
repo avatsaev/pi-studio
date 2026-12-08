@@ -199,8 +199,9 @@ Each sprint ends in a buildable, testable state. Tests run per-file with Vitest
 | 171 | `sprint-171-extension-surfaces` | server + client + workbench: **Extension compatibility, part 3 — surfaces.** UI text cleaned of ANSI with `select` answers mapped back and early requests held; SDK selectors and placeable `notify`; notice rows; status chips and widget blocks; live check against a real Pi. | 5 |
 | 172 | `sprint-172-questionnaire-form` | protocol + server + workbench: **Questionnaire form for `ask_user_question`.** The tool result's `details` on the `tool` kind; `#ask` mock recipes mirroring rpiv's dialog walk; dialog titles on every ask card; the mirror, binding and submit logic in pure TypeScript; the form (tabs, Back, Review, one Submit); the answered group from `details`; live check against a real Pi. | 7 |
 | 173 | `sprint-173-svg-diagrams` | protocol + server + workbench: **SVG diagrams in chat.** The `svg_diagram_markdown` capability and its agent instruction; theme substitution into a `data:` image (pure TypeScript); `SvgBlock` with a source toggle and recolouring on theme change; live check in the browser and the desktop webview, hostile SVGs included. | 4 |
+| 174 | `sprint-174-custom-message-rows` | protocol + server + workbench: **Custom message rows.** `details` on `custom_message` (additive, no floor); `#ext` recipes and a fixture; markup detection and value-shape summaries (pure); stacking, shared prefix and the `custom` fold kind (pure); the row as a line, card, code view and Details; the stack item; live check with `pi-patty-bg-tasks`. | 7 |
 
-Total: **167 sprints, 830 tasks** (bumped by 173, +1/+4, 2026-12-08; by 172, +1/+7, 2026-12-08; recomputed from the table on 2026-12-08 when 168–171 were added, +4/+19; the previous figure, 161/814, had drifted from the table's 161/800; earlier bumps: by 165–167, +3/+17, 2026-12-07; by 164, +1/+5, 2026-12-06; by 159–163, +5/+24, 2026-11-30; by 157–158, +2/+9, 2026-11-25; by 151–156, +6/+30, 2026-11-25), recomputed from the table above when sprints 082–087 were added
+Total: **168 sprints, 837 tasks** (bumped by 174, +1/+7, 2026-12-08; by 173, +1/+4, 2026-12-08; by 172, +1/+7, 2026-12-08; recomputed from the table on 2026-12-08 when 168–171 were added, +4/+19; the previous figure, 161/814, had drifted from the table's 161/800; earlier bumps: by 165–167, +3/+17, 2026-12-07; by 164, +1/+5, 2026-12-06; by 159–163, +5/+24, 2026-11-30; by 157–158, +2/+9, 2026-11-25; by 151–156, +6/+30, 2026-11-25), recomputed from the table above when sprints 082–087 were added
 (2026-11-13), bumped by 088–090 (+3/+15, 2026-11-14), by 091–096 (+6/+30, 2026-11-14), by 097–098 (+2/+11, 2026-11-15), by 099–101 (+3/+15, 2026-11-15), by 102–106 (+5/+25, 2026-11-20), by 107–111 (+5/+26, 2026-11-20), by two CI tasks in 106 and 111 (+0/+2, 2026-11-20), by 112–117 (+6/+32, 2026-11-21), by the design task 112/t008 (+0/+1, 2026-11-22), by 118–123 (+6/+27, 2026-11-22), by dropping 123/t002–t003 (+0/−2, 2026-11-22), by adding 123/t005 (+0/+1, 2026-11-22), by 124–130 (+7/+27, 2026-11-22), by 131–134 (+4/+14, 2026-11-23), by 135–138 (+4/+19, 2026-11-23), by 139–145 (+7/+29, 2026-11-24) and by 146–150 (+5/+27, 2026-11-24), less 140/t002 (dropped: pi-background-tasks left the baseline, +0/−1, 2026-11-24; the table sums to 144/729). The previous hand-maintained figure (79/420) had drifted. Numbers 028, 031, 033 and
 034 were never used (no folder exists), and 048/049 exist on disk but have no rows (gap below).
 Recompute from the table rather than trusting a hand-maintained figure.
@@ -4265,6 +4266,28 @@ t001 beside t003; then t002 beside t004; t005; t006; t007.
 
 t001 beside t002; t003; t004.
 
+> **Custom message rows** (`features/custom-message-rows.md`, owner decisions C1–C9 and the mockup,
+> 2026-12-08). Extension custom messages read as quiet lines, machine-oriented markup as a titled card, and
+> streams as one stack, with no code that knows an extension: every rule reads the shape of a message or value.
+> The only wire change is additive (`details`/`detailsCut` on `custom_message`, no floor, reverses D4).
+> Independent of 173 (different files); both may run at once. Live checks use a throwaway home and port and
+> never touch the owner's daemon.
+
+### sprint-174-custom-message-rows
+> **What it ships.** An extension's messages stop flooding the chat: a notification reads as one line with its status, opens to a tidy card with its data, and a stream of events is one line you can open.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Protocol and daemon: `details` on `custom_message` | feature | none | § Wire, § Daemon, C2 |
+| task-002 | Mock provider: `#ext` recipes; external fixture; e2e case | test | task-001 | § Mock provider, § Wire (fixture) |
+| task-003 | Workbench: markup detection and field summary (pure) | feature | none | § Markup detection, § Field summary, C1, C7, C8 |
+| task-004 | Workbench: stacking, shared prefix, `custom` fold kind (pure) | feature | none | § Fold rule, § Stacks, C3, C4 |
+| task-005 | Workbench: the custom message row (line, card, code, Details) | feature | task-001, task-003, task-004 | § One custom message, C3, C5, C6, C9 |
+| task-006 | Workbench: the stack item | feature | task-004, task-005 | § Stacks, C4 |
+| task-007 | Live check against a real Pi; documents; spec close | test | task-002, task-006 | § Acceptance, § TODO(verify) |
+
+t001 beside t003 and t004; then t002 beside t005; t006; t007.
+
 ## Coverage check
 
 Every feature and architecture scope is covered by at least one task, with **two deliberate
@@ -4460,6 +4483,7 @@ and is planned by sprints 107–111; see its row at the end of the table.
 | features/extension-surfaces.md (D7, D8) | s171/t001-005 (adapter hygiene and early requests; SDK selectors and mock recipes; notice rows; status chips and widgets; live check and close). **Built and live-checked 2026-12-08.** Not turned into tasks, by decision: `setTitle`, `ctx.ui.custom()`, factory widgets, header/footer, abort of a dialog by the extension (needs Pi) |
 | features/questionnaire-form.md (Q1–Q7, mockups approved 2026-12-08) | s172/t001-007 (`details` on the `tool` kind; `#ask` recipes; titles on ask cards; mirror, binding and submit logic; the form; the answered group; live check and close). **Built and live-checked 2026-12-08.** Not turned into tasks, by decision: notes, rpiv's `rpiv:ask-user:answer` event, drafts kept across a reload or shared between windows |
 | features/svg-diagram-rendering.md (S1–S4, 2026-12-08) | s173/t001-004 (capability and instruction; theme substitution; `SvgBlock`; live check and close). **Planned.** Not turned into tasks, by decision: `![](x.svg)` file images (inline-image rendering, unchanged), editing or exporting, animation, CLI rendering |
+| features/custom-message-rows.md (C1–C9, mockup 2026-12-08) | s174/t001-007 (`details` on the wire; recipes and fixture; markup and summary; stacks and fold kind; the row; the stack; live check and close). **Planned.** Not turned into tasks, by decision: renderers for named extensions, a styling convention for extensions, summaries built from `details`, `registerMessageRenderer` |
 
 ## Open questions — TODO(verify)
 Carried from the scope; resolve against the live source while implementing the owning task.
@@ -4750,3 +4774,5 @@ Carried from the scope; resolve against the live source while implementing the o
 - [ ] SVG diagrams (`features/svg-diagram-rendering.md` § TODO(verify)): a `data:` SVG image blocks scripts and
       external fetches in Chromium and WebKitGTK; WebKitGTK refuses an SVG without `xmlns` too; every `Markdown`
       call site renders inside `ThemeBoundary` (s173/t003, t004).
+- [ ] Custom message rows (`features/custom-message-rows.md` § TODO(verify)): Pi's RPC `message_end` for a custom
+      message carries `details`; whether 50 rendered members per open stack scroll smoothly (s174/t007).
