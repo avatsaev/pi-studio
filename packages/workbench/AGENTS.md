@@ -1870,9 +1870,13 @@ client`'s `parsePairingUrl` and switches to `createRelayTransport` when the link
   tool runs. `reducer.ts`'s `onToolCall` upserts the row by `callId` exactly as before — while
   `running`, `mergeToolForStatus` replaces `output` with each non-empty snapshot — and `partial` is
   not copied onto the row, so an old reducer already renders streamed output in the expanded body.
-  `ToolCard.tsx` adds the live tail: while `row.status === "running"` and `tool.output` is
-  non-empty it renders a block (`styles.toolLiveTail`, height-capped) of `liveTail(output)` —
-  `timeline/live-tail.ts`, the last `LIVE_TAIL_LINES = 12` lines, newest last — even when collapsed.
+  `ToolCard.tsx` shows streamed output two ways. A card is expanded by default while its status is
+  not `completed` (running, error, canceled) and collapses when it completes; a header click sets
+  `userExpanded` and wins from then on. Expanded, the body (`styles.toolBody`, 420 px cap) holds the
+  full output and follows the newest line unless the reader scrolled up. Collapsed (by the user)
+  while `row.status === "running"` with non-empty `tool.output`, it renders the live tail instead
+  (`styles.toolLiveTail`, height-capped) of `liveTail(output)` —
+  `timeline/live-tail.ts`, the last `LIVE_TAIL_LINES = 12` lines, newest last.
   Three rules keep it honest: (1) **the terminal event's `output` is authoritative** — on
   `completed`/`error`, `mergeToolForStatus` takes `output` verbatim (absent/empty included) instead
   of keeping the last partial, so the live view equals a reload of the persisted start + end rows;

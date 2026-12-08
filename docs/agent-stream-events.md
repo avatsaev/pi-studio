@@ -211,9 +211,10 @@ row rendering.
 
 **Live tail (partial `tool_call`).** `onToolCall` upserts the tool row by `callId`; while the row is
 `"running"`, each incoming non-empty `output` snapshot replaces the previous one (`partial` is not
-copied onto the row). `features/chat/rows/ToolCard.tsx` renders a live tail block — the last
-`LIVE_TAIL_LINES` (12, `timeline/live-tail.ts`) lines of `output` — whenever the row is `"running"`
-and has output, even when collapsed. A terminal `completed`/`error` `tool_call`'s `output` is
+copied onto the row). `features/chat/rows/ToolCard.tsx` expands a card by default while it is not
+`completed` (so the body shows the streamed output, following the newest line) and collapses it on
+completion; a card the user collapsed while `"running"` with output renders a live tail block — the
+last `LIVE_TAIL_LINES` (12, `timeline/live-tail.ts`) lines of `output`. A terminal `completed`/`error` `tool_call`'s `output` is
 authoritative: the reducer takes it verbatim (absent/empty included) rather than keeping the last
 partial, so the live view equals a reload of the persisted start + end rows. On `turn_canceled` /
 `turn_failed`, any tool row still `"running"` is closed to `"canceled"` (a client-local

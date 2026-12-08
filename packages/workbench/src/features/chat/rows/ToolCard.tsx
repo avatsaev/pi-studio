@@ -1,8 +1,11 @@
 /**
  * Tool call card (design spec § 04, sprint-059/task-004) — a kind badge + full primary field +
- * status in the header, on the shared `RowShell` rail. Collapsed by default; clicking the header
- * reveals the full detail as an ordered list of sections: input detail (`edit` diffs render
- * through the shared `<DiffView>`; shell command/path/query/url/task description render in a
+ * status in the header, on the shared `RowShell` rail. Expanded while the call is not
+ * successfully completed (running, error, canceled) so streaming output is visible, and collapsed
+ * once it completes; clicking the header overrides that default for the card's lifetime and the
+ * body follows the newest output while it streams. The expanded body is an ordered list of
+ * sections: input detail (`edit` diffs render through the shared `<DiffView>`; shell
+ * command/path/query/url/task description render in a
  * monospace block) followed by tool output (stdout, file content, etc.), when present. Cards with
  * no expandable sections (`toolBody` → `[]`) show only the header. The virtualized timeline
  * re-measures on expand via `measureElement`, so height changes need no special handling here.
@@ -18,7 +21,15 @@
  * Open's own handlers keeps it from also toggling the card.
  */
 
-import { useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type MouseEvent,
+  type UIEvent,
+} from "react";
 import { ArrowUpRight, ChevronRight } from "lucide-react";
 import { clsx } from "clsx";
 import { Icon, Spinner } from "@av-pi-studio/ui-library";
@@ -93,7 +104,10 @@ export function ToolCard({
   workspaceCwd = null,
   connector,
 }: ToolCardProps) {
-  const [expanded, setExpanded] = useState(false);
+  const [userExpanded, setUserExpanded] = useState<boolean | null>(null);
+  const expanded = userExpanded ?? row.status !== "completed";
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const pinnedToEnd = useRef(true);
   const badge = toolBadge(row.tool);
   const body = toolBody(row.tool);
   const hasBody = body.length > 0;
@@ -104,8 +118,19 @@ export function ToolCard({
   const preview =
     row.tool.kind === "edit" && row.tool.diff && !expanded ? diffPreview(row.tool.diff) : null;
 
+  // Follow the newest output while a call streams, unless the reader scrolled up in the body.
+  useLayoutEffect(() => {
+    const el = bodyRef.current;
+    if (el && row.status === "running" && pinnedToEnd.current) el.scrollTop = el.scrollHeight;
+  }, [row.tool.output, row.status, expanded]);
+
+  function handleBodyScroll(event: UIEvent<HTMLDivElement>) {
+    const el = event.currentTarget;
+    pinnedToEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+  }
+
   function toggle() {
-    if (hasBody) setExpanded((v) => !v);
+    if (hasBody) setUserExpanded(!expanded);
   }
 
   function handleHeaderKeyDown(event: KeyboardEvent<HTMLDivElement>) {
@@ -187,7 +212,7 @@ export function ToolCard({
             )}
           </span>
         </div>
-        {row.status === "running" && row.tool.output && (
+        {row.status === "running" && row.tool.output && !(expanded && hasBody) && (
           <pre className={clsx(styles.toolCode, styles.toolLiveTail)}>
             {liveTail(row.tool.output)}
           </pre>
@@ -211,7 +236,7 @@ export function ToolCard({
           </div>
         )}
         {expanded && hasBody && (
-          <div className={styles.toolBody}>
+          <div ref={bodyRef} className={styles.toolBody} onScroll={handleBodyScroll}>
             {body.map((section, i) =>
               section.kind === "diff" ? (
                 <DiffView key={i} patch={section.patch} />
