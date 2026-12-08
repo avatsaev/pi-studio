@@ -213,7 +213,7 @@ Every row starts with one **line**: the disc, then (for a foldable view) a chevr
   - Both are local to the component (they last while it is mounted, like a tool card's sections) and report
     `aria-expanded`.
 - The line of a foldable view follows the ToolCard / ReasoningRow header pattern: `role="button"`,
-  `aria-expanded`, Enter and Space toggle, no box (a `surface` tint on hover).
+  `aria-expanded`, Enter and Space toggle, no box, flush with the content column so the card, code block or log under it shares its edges (as `ReasoningRow`); hovering brightens the chevron, label and time.
 - Images render under the body (or the card) in every view.
 - Sizes (C6): label and time `--pi-font-size-2xs` (the ReasoningRow header's size); line content and card
   `--pi-font-size-sm`. Chips use `StatusBadge`. No new tokens, no `RowShell` variant.
