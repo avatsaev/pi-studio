@@ -79,7 +79,11 @@ export function UserRow({ row, connector, onFork }: UserRowProps) {
           <span
             className={clsx(shellStyles.copyAction, row.failed && shellStyles.copyActionPersistent)}
           >
-            <CopyButton text={row.text} label="Copy" ariaLabel="Copy message" />
+            <CopyButton
+              text={row.text}
+              ariaLabel="Copy message"
+              hoverBase="var(--pi-color-surface3)"
+            />
           </span>
           {onFork && (
             <IconButton

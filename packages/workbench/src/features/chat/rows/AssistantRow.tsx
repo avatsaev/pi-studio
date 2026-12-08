@@ -52,7 +52,11 @@ export function AssistantRow({
       }
       metaTrailing={
         <span className={shellStyles.copyAction}>
-          <CopyButton text={row.text} label="Copy" ariaLabel="Copy message" />
+          <CopyButton
+            text={row.text}
+            ariaLabel="Copy message"
+            hoverBase="var(--pi-color-surface3)"
+          />
         </span>
       }
     >

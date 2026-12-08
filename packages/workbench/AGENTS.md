@@ -3030,17 +3030,21 @@ Infinity`, permanent leak). Do not migrate this cache onto Query — re-implemen
   is empty or blank, the typed text goes back into the composer; otherwise the draft is untouched
   and the failed row's Copy recovers the text. A row the daemon already confirmed is not restored.
 
-- **Copy actions (sprint-177, `swe/features/timeline-copy-actions.md`).** `timeline/CopyButton.tsx`
-  holds `CopyButton` (text or `getText`, `label`, `ariaLabel`, `variant` bordered|ghost; writes
-  through `getHost().clipboard.writeText`; `Copied` for 1.5 s, `Copy failed` on error) and
-  `CodeFrame` (the header bar: language, `text` when none, then Copy; outside the scrolling `pre`
-  so it stays put). `markdown.tsx` overrides react-markdown's `pre` (not `code`), so fenced,
-  mermaid, SVG and still-streaming blocks share the frame and Copy takes what has arrived.
-  Tables: `TableBlock.tsx` is the `table` component, a bar with `Copy as Markdown` and `Copy as CSV`
-  built by `timeline/table-copy.ts` from the hast `node` react-markdown passes (alignment row kept,
-  `|` escaped; RFC 4180 CSV; formatting stripped). Rows: assistant rows copy their own Markdown,
-  user rows copy the prompt beside Fork, shown on hover and focus-within and always on a failed
-  user row. CSV cells are not neutralised against spreadsheet formulas.
+- **Copy actions (sprint-177, `swe/features/timeline-copy-actions.md`).** Every copy control is an
+  icon-only `IconButton` (the same chromeless 20 px button as the row's Fork action; no label, the
+  name is its tooltip and `aria-label`). `timeline/CopyButton.tsx` holds `useCopyState` (writes
+  through `getHost().clipboard.writeText`; holds `copied`/`failed` for 1.5 s, shown as a check in
+  the success colour or a cross in the danger colour, never a toast), `CopyButton` (text or
+  `getText`, `ariaLabel`, optional `hoverBase`) and `CodeFrame` (the header bar: language, `text`
+  when none, then the copy icon; outside the scrolling `pre` so it stays put). `markdown.tsx`
+  overrides react-markdown's `pre` (not `code`), so fenced, mermaid, SVG and still-streaming
+  blocks share the frame and copy what has arrived. Tables: `TableBlock.tsx` is the `table`
+  component with one dimmed icon above its right edge (full on hover, focus or an open menu) that
+  opens a small menu, `Copy as Markdown` / `Copy as CSV`, built by `timeline/table-copy.ts` from the
+  hast `node` react-markdown passes (alignment row kept, `|` escaped; RFC 4180 CSV; formatting
+  stripped). Rows: assistant rows copy their own Markdown, user rows copy the prompt beside Fork,
+  shown on hover and focus-within and always on a failed user row. CSV cells are not neutralised
+  against spreadsheet formulas.
 
 - **Model favourites (sprint-178, `swe/features/model-favourites.md`).** Per device, never sent to
   the daemon: `stores/model-favourites-store.ts` keeps an ordered `{provider, modelId}` list in

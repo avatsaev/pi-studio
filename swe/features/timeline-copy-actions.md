@@ -13,15 +13,17 @@ code blocks. Add explicit copy actions. Client-only.
 
 | Surface | Action | Copied content |
 |---|---|---|
-| Fenced code block (`CodeBlock` in `timeline/markdown.tsx`) | Header bar: language label + **Copy** | The block's source (`code`), no fences |
+| Fenced code block (`CodeFrame` in `timeline/CopyButton.tsx`) | Header bar: language label + copy icon | The block's source (`code`), no fences |
 | Mermaid / SVG blocks | Same header | The diagram source |
-| GFM table | Header actions **Copy as Markdown** / **Copy as CSV** | The table from the Markdown AST (not the DOM) |
-| Assistant row | Hover action **Copy** | That row's Markdown text |
-| User row | Hover action **Copy**, next to the existing Fork action (`UserRow.tsx`) | The prompt text |
+| GFM table | One copy icon above the table's right edge opening a menu: **Copy as Markdown** / **Copy as CSV** | The table from the Markdown AST (not the DOM) |
+| Assistant row | Hover copy icon | That row's Markdown text |
+| User row | Hover copy icon, next to the existing Fork action (`UserRow.tsx`) | The prompt text |
 
 All copies go through `host.clipboard.writeText` (`HostClipboard`, `host/types.ts`; the browser host's
 `browser-clipboard.ts` has the non-secure-context fallback).
-Feedback: the button shows a check and `Copied` for 1.5 s; failure shows `Copy failed` there (no toast).
+Design (owner, 2026-12-08, after the first build): every copy control is an icon-only `IconButton`, the same
+chromeless button as Fork, with no visible label (the tooltip and `aria-label` carry the name). Feedback: the icon turns
+into a check in the success colour for 1.5 s; failure shows a cross in the danger colour (no toast).
 
 Pure helpers (unit tested):
 
@@ -35,7 +37,7 @@ tableToCsv(tableNode): string          // RFC 4180 quoting; cell text with inlin
 - Code header is always visible (not hover-only) so it works on touch; it does not scroll with the code horizontally.
 - A block still streaming (plain-text form) shows the header but Copy copies what exists so far.
 - Row actions appear on hover and on keyboard focus within the row; reachable with Tab; `aria-label`s:
-  `Copy code`, `Copy table as Markdown`, `Copy table as CSV`, `Copy message`.
+  `Copy code`, `Copy table`, `Copy message`.
 - A "turn" copy is the last assistant row's Copy; no separate turn action.
 
 ## Error handling & edge cases
