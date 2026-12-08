@@ -33,7 +33,7 @@ import { readMermaidThemeVariables } from "./mermaid-theme.js";
 import styles from "./markdown.module.css";
 import { InlineImage } from "./InlineImage.js";
 import { FileLink } from "./FileLink.js";
-import { SvgBlock } from "./SvgBlock.js";
+import { StreamingSvgBlock, SvgBlock } from "./SvgBlock.js";
 import { splitStreamingMarkdown } from "./streaming-split.js";
 
 interface CodeBlockProps {
@@ -167,19 +167,30 @@ function CodeRenderer({ className, children, ...rest }: MarkdownCodeProps) {
   );
 }
 
+/** A code block as plain text: what a block still being written shows. */
+function renderPlainSource(code: string): ReactNode {
+  return (
+    <pre>
+      <code>{code}</code>
+    </pre>
+  );
+}
+
 /**
  * `lean` counterpart of `CodeRenderer` for the block a model is still writing: an unclosed fence
  * inside it would otherwise re-tokenize through Shiki (or re-render a half-written mermaid diagram)
  * on every token delta. Highlighting/diagramming happens once the block closes and moves into the
- * immutable half of the split.
+ * immutable half of the split. The exception is `language-svg`: `StreamingSvgBlock` draws what has
+ * arrived so far, at its own pace.
  */
 function PlainCodeRenderer({ className, children, ...rest }: MarkdownCodeProps) {
-  if (/language-(\w+)/.test(className ?? "")) {
-    return (
-      <pre>
-        <code>{String(children).replace(/\n$/, "")}</code>
-      </pre>
-    );
+  const match = /language-(\w+)/.exec(className ?? "");
+  if (match) {
+    const code = String(children).replace(/\n$/, "");
+    if (match[1] === "svg") {
+      return <StreamingSvgBlock code={code} renderSource={renderPlainSource} />;
+    }
+    return renderPlainSource(code);
   }
   return (
     <code className={styles.inlineCode} {...rest}>

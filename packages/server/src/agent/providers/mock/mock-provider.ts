@@ -115,6 +115,8 @@ const MOCK_COMPACT_TOKENS_AFTER = 14_000;
 const MOCK_EXT_DELAY_MS = 1000;
 /** Default spacing of `#tool slow`'s tool events. */
 const MOCK_TOOL_STEP_MS = 1500;
+/** Default spacing of `#stream svg`'s text deltas: about 300 characters a second. */
+const MOCK_STREAM_STEP_MS = 40;
 
 export interface MockSessionOptions {
   /** Delay before a started turn completes (ms). Small but non-zero so `interrupt` can win. */
@@ -128,6 +130,8 @@ export interface MockSessionOptions {
   extDelayMs?: number;
   /** Spacing of `#tool slow`'s tool events (ms). Defaults to 1.5 s. */
   toolStepMs?: number;
+  /** Spacing of `#stream svg`'s text deltas (ms). Defaults to 40 ms. */
+  streamStepMs?: number;
 }
 
 /** What `#ext early` leaves for the next session the same client creates. */
@@ -152,6 +156,7 @@ export class MockAgentSession implements AgentSession {
   private readonly compactDelayMs: number;
   private readonly extDelayMs: number;
   private readonly toolStepMs: number;
+  private readonly streamStepMs: number;
   /** Timers of `#ext idle`'s out-of-turn activity; `close()` cancels them. */
   private readonly extTimers = new Set<ReturnType<typeof setTimeout>>();
   private activeTurn: string | null = null;
@@ -190,6 +195,7 @@ export class MockAgentSession implements AgentSession {
     this.compactDelayMs = options.compactDelayMs ?? MOCK_COMPACT_DELAY_MS;
     this.extDelayMs = options.extDelayMs ?? MOCK_EXT_DELAY_MS;
     this.toolStepMs = options.toolStepMs ?? MOCK_TOOL_STEP_MS;
+    this.streamStepMs = options.streamStepMs ?? MOCK_STREAM_STEP_MS;
     // `#ext early`: this session was created after one, so it speaks before anything subscribes.
     if (clientState.earlyArmed) {
       clientState.earlyArmed = false;
@@ -501,27 +507,40 @@ export class MockAgentSession implements AgentSession {
 
   /** `#stream ...` prompt (sprint-083/task-002): after `turnDelayMs`, emit the event kinds the
    *  normal mock turn never produces (`reasoning`, `turn_failed`, `error`) through the same
-   *  `emit` path, ending on a terminal turn event. `help` emits the recipe list as assistant text. */
+   *  `emit` path, ending on a terminal turn event. `svg` emits one event per `streamStepMs` instead,
+   *  so its message grows the way a model writes one, and an interrupt stops the rest. `help` emits
+   *  the recipe list as assistant text. */
   private startStreamScriptTurn(recipe: StreamScriptRecipe): Promise<{ turnId: string }> {
     const turnId = randomUUID();
     this.activeTurn = turnId;
     this.emit({ kind: "turn_started", turnId });
 
-    setTimeout(() => {
+    const events: AgentStreamEvent[] =
+      recipe === "help"
+        ? [
+            {
+              kind: "assistant_message",
+              messageId: randomUUID(),
+              text: getStreamScriptHelpText(),
+              final: true,
+            },
+            { kind: "turn_completed", turnId },
+          ]
+        : streamScriptEvents(recipe, turnId, randomUUID());
+    const stepMs = recipe === "svg" ? this.streamStepMs : 0;
+    let next = 0;
+    const step = (): void => {
       if (this.activeTurn !== turnId) return;
-      if (recipe === "help") {
-        this.emit({
-          kind: "assistant_message",
-          messageId: randomUUID(),
-          text: getStreamScriptHelpText(),
-          final: true,
-        });
-        this.emit({ kind: "turn_completed", turnId });
-      } else {
-        for (const event of streamScriptEvents(recipe, turnId, randomUUID())) this.emit(event);
+      this.completionTimer = null;
+      const end = stepMs === 0 ? events.length : next + 1;
+      while (next < end) this.emit(events[next++]!);
+      if (next < events.length) {
+        this.completionTimer = setTimeout(step, stepMs);
+        return;
       }
       this.activeTurn = null;
-    }, this.turnDelayMs);
+    };
+    this.completionTimer = setTimeout(step, this.turnDelayMs);
 
     return Promise.resolve({ turnId });
   }

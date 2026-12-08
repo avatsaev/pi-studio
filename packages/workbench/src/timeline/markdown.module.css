@@ -125,6 +125,15 @@
 .svg {
   margin: 0.5em 0;
 }
+/* A block still being written (`StreamingSvgBlock`): the image fades in what is new inside itself,
+ * and the finished block takes the live one's place when the fence closes. The block fade above
+ * would blink the whole figure at that moment, and the caret would add a line under the image. */
+.streaming > pre:has(> .svg) {
+  animation: none;
+}
+.streaming > pre:has(> .svg)::after {
+  content: none;
+}
 .svgBar {
   display: flex;
   justify-content: flex-end;

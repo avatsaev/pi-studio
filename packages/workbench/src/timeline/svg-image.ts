@@ -6,7 +6,7 @@
  */
 
 /** Largest accepted SVG source, in UTF-8 bytes. */
-const MAX_SVG_BYTES = 256 * 1024;
+export const MAX_SVG_BYTES = 256 * 1024;
 
 const FOREGROUND_VAR = "--pi-color-foreground";
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -34,9 +34,15 @@ export const SVG_PALETTE: Readonly<Record<string, string>> = {
 /** Custom properties a caller must read into `colors` for `prepareSvgImage`. */
 export const SVG_THEME_VARS: readonly string[] = [...new Set(Object.values(SVG_PALETTE))];
 
-export type PreparedSvg =
-  | { ok: true; src: string; alt: string; width?: number; height?: number }
-  | { ok: false; error: "too_large" | "not_svg" };
+/** A themed SVG as an `<img>` takes it. */
+export interface SvgImage {
+  src: string;
+  alt: string;
+  width?: number;
+  height?: number;
+}
+
+export type PreparedSvg = ({ ok: true } & SvgImage) | { ok: false; error: "too_large" | "not_svg" };
 
 /** Reads `SVG_THEME_VARS` from the live computed style of the document root. */
 export function readSvgThemeColors(): Record<string, string> {
@@ -50,7 +56,8 @@ export function readSvgThemeColors(): Record<string, string> {
 const PRELUDE = /(?:\s+|<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE[^>]*(?:\[[\s\S]*?\])?\s*>)*/iy;
 const ROOT_TAG = /<svg\b[^>]*>/iy;
 
-function findRootTag(source: string): { index: number; tag: string } | undefined {
+/** The root `<svg …>` start tag, once the source holds all of it. */
+export function findRootTag(source: string): { index: number; tag: string } | undefined {
   PRELUDE.lastIndex = 0;
   PRELUDE.test(source);
   ROOT_TAG.lastIndex = PRELUDE.lastIndex;

@@ -2795,9 +2795,8 @@ Infinity`, permanent leak). Do not migrate this cache onto Query — re-implemen
   regardless of what any connection advertised; the flag only gates the agent instruction.
 
 - **SVG diagram rendering.** Sibling to mermaid in `CodeRenderer`: a `language-svg` fenced block
-  dispatches to `timeline/SvgBlock.tsx` (finalized blocks only — `PlainCodeRenderer` keeps showing
-  a streaming block as plain code). The agent's SVG never enters the DOM as markup: it renders as
-  `<img src="data:image/svg+xml,…">`, where the browser's static image mode blocks script and
+  dispatches to `timeline/SvgBlock.tsx`. The agent's SVG never enters the DOM as markup: it renders as
+  `<img src="data:image/svg+xml,…">`, where the browser's image mode blocks script and
   external loads. An image cannot inherit page CSS, so `timeline/svg-image.ts#prepareSvgImage`
   substitutes the documented palette (`var(--fg)`, `--muted`, `--accent`, `--c1`…`--c6`, any
   `--pi-color-*`, and `currentColor`) with the page's resolved colours
@@ -2811,6 +2810,23 @@ Infinity`, permanent leak). Do not migrate this cache onto Query — re-implemen
   `markdown.tsx`; this avoids an import cycle). **Capability gate:** `connection-store.ts`
   advertises `CLIENT_CAPS.svg_diagram_markdown` unconditionally; render dispatch does not depend
   on it — the flag gates only the daemon's agent instruction.
+  **Live while written** (`swe/features/svg-diagram-rendering.md` § Live rendering): `PlainCodeRenderer`
+  (the lean renderer of a streaming row's tail) is plain code for every language except `svg`, which goes
+  to `StreamingSvgBlock`. `timeline/svg-partial.ts#completePartialSvg(source, fadeFrom?)` is the pure
+  half: it cuts the source where its last whole construct ends (a half-written tag, quoted `>`, entity,
+  comment, CDATA section is left out), closes every open element and, given the previous frame's `end`,
+  marks the elements that are new with `data-pi-new` and injects one `<style>` that fades them in
+  (the image is replaced whole each frame, so page CSS cannot animate what is new inside it; CSS
+  animation runs in an SVG `<img>`, script still does not). `StreamingSvgBlock` takes a frame at most
+  every 300 ms (`SVG_FRAME_INTERVAL_MS`, longer than the 200 ms fade) and only when `end` moved, drops the
+  fade under `prefers-reduced-motion: reduce`, loads each frame in an off-screen `Image` and shows it only
+  once it decoded (a frame the browser refuses keeps the last good one), and shows plain code until the
+  root start tag has arrived. The finished `SvgBlock` also draws `completePartialSvg(code).svg ?? code`,
+  so a block cut short by a stopped or failed turn keeps its drawing. Two rules in `markdown.module.css`
+  switch off, for a `pre` that holds an SVG figure, the streaming block fade and the caret: the finished
+  block replaces the live one in place when the fence closes, and fading it in again would blink. Don't
+  render the live block's code beside the image: it makes the row tall and then collapses it. Check it with
+  the mock's `#stream svg` prompt.
 
 - **Grouped pickers are a two-layer mechanic, not a per-menu feature.** `ui/option-groups.ts`'s
   pure `groupOptions(options, { priorityGroup?, ungroupedLabel? })` sections any

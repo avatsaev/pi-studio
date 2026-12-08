@@ -15,12 +15,14 @@ import type { AgentStreamEvent } from "@av-pi-studio/protocol";
  *   #stream error       an `error` event, then `turn_failed`
  *   #stream long        a long history in one turn: 600 rounds of an assistant message of varying
  *                       length and a shell tool call (1200 timeline items), then `turn_completed`
+ *   #stream svg         an assistant message written in small deltas (prose, a ```svg block, prose),
+ *                       one delta per step, so a client's live rendering of the block can be watched
  *   #stream help        this list
  *
  * A bare `#stream` shows help.
  */
 
-export const STREAM_SCRIPT_RECIPES = ["reasoning", "fail", "error", "long", "help"] as const;
+export const STREAM_SCRIPT_RECIPES = ["reasoning", "fail", "error", "long", "svg", "help"] as const;
 
 export type StreamScriptRecipe = (typeof STREAM_SCRIPT_RECIPES)[number];
 
@@ -31,6 +33,7 @@ const HELP_TEXT = `#stream script recipes:
   #stream fail        turn_failed instead of turn_completed (agent status becomes error)
   #stream error       an error event, then turn_failed
   #stream long        600 rounds of an assistant message and a shell tool call (1200 items), then turn_completed
+  #stream svg         an assistant message with an svg block, written in small deltas, then turn_completed
   #stream help        this list`;
 
 export function getStreamScriptHelpText(): string {
@@ -76,6 +79,46 @@ function longHistoryRound(round: number, messageId: string): AgentStreamEvent[] 
   ];
 }
 
+/** What `#stream svg` writes: a mockup that uses the SVG palette, a marker, a comment and an entity. */
+export const SVG_STREAM_TEXT = `Here is the sign-in screen:
+
+\`\`\`svg
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" font-family="system-ui, sans-serif" font-size="14">
+  <title>Sign-in mockup</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M0 0L8 4L0 8z" fill="var(--muted)"/>
+    </marker>
+  </defs>
+  <!-- the card -->
+  <rect x="20" y="20" width="360" height="320" rx="10" fill="var(--surface)" stroke="var(--border)"/>
+  <text x="44" y="64" font-size="20" font-weight="600" fill="var(--fg)">Sign in</text>
+  <g>
+    <text x="44" y="104" fill="var(--muted)">Email</text>
+    <rect x="44" y="114" width="312" height="36" rx="6" fill="none" stroke="var(--muted)"/>
+    <text x="56" y="137" fill="var(--fg)">ada@example.com</text>
+  </g>
+  <g>
+    <text x="44" y="184" fill="var(--muted)">Password</text>
+    <rect x="44" y="194" width="312" height="36" rx="6" fill="none" stroke="var(--accent)" stroke-width="2"/>
+    <text x="56" y="217" fill="var(--fg)">correct horse battery</text>
+  </g>
+  <rect x="44" y="254" width="312" height="40" rx="6" fill="var(--accent)"/>
+  <text x="200" y="279" text-anchor="middle" font-weight="600" fill="var(--surface)">Continue</text>
+  <text x="200" y="322" text-anchor="middle" font-size="12" fill="var(--muted)">Terms &amp; privacy</text>
+  <line x1="470" y1="212" x2="366" y2="212" stroke="var(--muted)" marker-end="url(#arrow)"/>
+  <text x="478" y="208" fill="var(--warning)">Focused field</text>
+  <text x="478" y="226" font-size="12" fill="var(--muted)">accent border</text>
+  <circle cx="560" cy="80" r="28" fill="none" stroke="var(--c2)" stroke-width="2"/>
+  <path d="M546 80l10 10l18-20" fill="none" stroke="var(--success)" stroke-width="3" stroke-linecap="round"/>
+</svg>
+\`\`\`
+
+The password field is the focused one.`;
+
+/** One delta of `#stream svg`: 12 characters, about a model's two or three tokens. */
+const SVG_STREAM_DELTA = /[\s\S]{1,12}/g;
+
 /** The events a non-`help` recipe emits after `turn_started`, in emission order. Every recipe ends
  *  on a terminal turn event so `AgentSession.run` resolves. */
 export function streamScriptEvents(
@@ -103,6 +146,14 @@ export function streamScriptEvents(
         ...Array.from({ length: LONG_HISTORY_ROUNDS }, (_, round) =>
           longHistoryRound(round, messageId),
         ).flat(),
+        { kind: "turn_completed", turnId },
+      ];
+    case "svg":
+      return [
+        ...(SVG_STREAM_TEXT.match(SVG_STREAM_DELTA) ?? []).map(
+          (text): AgentStreamEvent => ({ kind: "assistant_message", messageId, text }),
+        ),
+        { kind: "assistant_message", messageId, final: true },
         { kind: "turn_completed", turnId },
       ];
   }

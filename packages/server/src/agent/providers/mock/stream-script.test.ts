@@ -5,6 +5,7 @@ import {
   parseStreamScript,
   STREAM_SCRIPT_RECIPES,
   streamScriptEvents,
+  SVG_STREAM_TEXT,
 } from "./stream-script.js";
 
 describe("parseStreamScript", () => {
@@ -35,7 +36,7 @@ describe("parseStreamScript", () => {
 
 describe("streamScriptEvents", () => {
   it("every recipe ends on a terminal turn event", () => {
-    for (const recipe of ["reasoning", "fail", "error", "long"] as const) {
+    for (const recipe of ["reasoning", "fail", "error", "long", "svg"] as const) {
       const events = streamScriptEvents(recipe, "t1", "m1");
       const last = events.at(-1);
       expect(last?.kind === "turn_completed" || last?.kind === "turn_failed").toBe(true);
@@ -59,6 +60,20 @@ describe("streamScriptEvents", () => {
     expect(streamScriptEvents("error", "t1", "m1").map((e) => e.kind)).toEqual([
       "error",
       "turn_failed",
+    ]);
+  });
+
+  it("svg writes its text in small deltas, then closes the message and the turn", () => {
+    const events = streamScriptEvents("svg", "t1", "m1");
+    const deltas = events.slice(0, -2);
+    expect(deltas.length).toBeGreaterThan(50);
+    expect(deltas.every((e) => e.kind === "assistant_message" && e.final === undefined)).toBe(true);
+    expect(deltas.map((e) => (e.kind === "assistant_message" ? e.text : "")).join("")).toBe(
+      SVG_STREAM_TEXT,
+    );
+    expect(events.slice(-2)).toEqual([
+      { kind: "assistant_message", messageId: "m1", final: true },
+      { kind: "turn_completed", turnId: "t1" },
     ]);
   });
 });
