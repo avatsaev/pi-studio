@@ -24,10 +24,7 @@ import { createStream as createRotatingStream } from "rotating-file-stream";
 export type RelayLogLevel = "trace" | "debug" | "info" | "warn" | "error" | "fatal" | "silent";
 
 /** The structural logger the relay passes around (pino-shaped, console-compatible subset). */
-export type RelayLogger = Pick<
-  PinoLogger,
-  "trace" | "debug" | "info" | "warn" | "error" | "fatal"
->;
+export type RelayLogger = Pick<PinoLogger, "trace" | "debug" | "info" | "warn" | "error" | "fatal">;
 
 export interface CreateRelayLoggerOptions {
   /** Defaults to `PI_STUDIO_RELAY_LOG_LEVEL`, then "info". */

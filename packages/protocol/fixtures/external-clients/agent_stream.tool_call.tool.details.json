@@ -1,0 +1,32 @@
+{
+  "type": "agent_stream",
+  "direction": "server_to_client",
+  "description": "agent_stream frame carrying a completed tool_call event for a tool that is not a Pi built-in (kind \"tool\") whose result carries structured details.",
+  "since": "0.0.143",
+  "stage": 1,
+  "requiresFeature": null,
+  "volatile": ["/message/agentId", "/message/seq", "/message/timestamp", "/message/event/callId"],
+  "frame": {
+    "type": "session",
+    "message": {
+      "type": "agent_stream",
+      "agentId": "00000000-0000-4000-8000-000000000001",
+      "seq": 6,
+      "timestamp": "2026-01-01T00:00:00.000Z",
+      "event": {
+        "kind": "tool_call",
+        "callId": "00000000-0000-4000-8000-000000000002",
+        "status": "completed",
+        "tool": {
+          "kind": "tool",
+          "name": "probe_lookup",
+          "output": "forecast for Paris",
+          "details": {
+            "city": "Paris",
+            "forecast": "sunny"
+          }
+        }
+      }
+    }
+  }
+}

@@ -4,7 +4,7 @@ import { stripAnsi } from "@av-pi-studio/protocol";
 import type { AgentStreamEvent, ToolCallDetail } from "@av-pi-studio/protocol";
 
 import { customMessageEvent, imagesOf, textOf } from "./message-content.js";
-import { pickImages, trimArguments } from "./tool-arguments.js";
+import { pickImages, trimJson } from "./tool-arguments.js";
 
 /**
  * Maps raw Pi RPC events → provider-neutral `AgentStreamEvent`s, and Pi tool calls →
@@ -86,14 +86,21 @@ export function mapToolCall(raw: unknown): ToolCallDetail {
     default: {
       const detail: Extract<ToolCallDetail, { kind: "tool" }> = { kind: "tool", name };
       if (rawInput !== undefined) {
-        const trimmed = trimArguments(rawInput);
+        const trimmed = trimJson(rawInput);
         detail.arguments = trimmed.value;
         if (trimmed.cuts) detail.argumentsCut = trimmed.cuts;
       }
       if (output) detail.output = output;
       // Images ride the result only (never an update's partial result).
       if (tool.result !== undefined) {
-        const { images, omitted } = pickImages(asRecord(tool.result).content);
+        const result = asRecord(tool.result);
+        const rawDetails: unknown = result.details;
+        if (rawDetails !== undefined && JSON.stringify(rawDetails) !== undefined) {
+          const trimmedDetails = trimJson(rawDetails);
+          detail.details = trimmedDetails.value;
+          if (trimmedDetails.cuts) detail.detailsCut = trimmedDetails.cuts;
+        }
+        const { images, omitted } = pickImages(result.content);
         if (images) detail.images = images;
         if (omitted) detail.imagesOmitted = omitted;
       }

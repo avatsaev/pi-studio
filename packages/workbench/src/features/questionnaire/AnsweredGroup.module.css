@@ -1,0 +1,144 @@
+/* AnsweredGroup — the finished ask_user_question call (swe/features/questionnaire-form.md § The
+   answered group, approved mockup). Same frame as a tool card; the answers sit between the header and
+   the "Arguments & raw output" toggle. Tokens only. */
+
+.group {
+  border-radius: var(--pi-radius-lg);
+  background: var(--pi-color-surface1);
+  border: var(--pi-border-width-1) solid var(--pi-color-border);
+  overflow: hidden;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: var(--pi-spacing-8);
+  padding: var(--pi-spacing-7) var(--pi-spacing-12);
+  font-size: var(--pi-font-size-2xs);
+  min-width: 0;
+}
+
+.toolName {
+  font-family: var(--pi-font-mono);
+  font-size: var(--pi-font-size-xs);
+  color: var(--pi-color-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.outcome {
+  margin-left: auto;
+  flex: none;
+  font-size: var(--pi-font-size-xs);
+  color: var(--pi-color-foregroundMuted);
+}
+
+.outcomeAnswered {
+  color: var(--pi-color-statusSuccess);
+}
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  padding: 0 var(--pi-spacing-12) var(--pi-spacing-8);
+  border-top: var(--pi-border-width-1) solid var(--pi-color-border);
+  container: answered / inline-size;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 8rem) minmax(0, 1fr) minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--pi-spacing-4) var(--pi-spacing-12);
+  padding: var(--pi-spacing-6) 0;
+}
+
+@container answered (max-width: 500px) {
+  .row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.rowHeader {
+  font-family: var(--pi-font-mono);
+  font-size: var(--pi-font-size-3xs);
+  color: var(--pi-color-foregroundMuted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rowQuestion {
+  font-size: var(--pi-font-size-xs);
+  color: var(--pi-color-foregroundMuted);
+  overflow-wrap: anywhere;
+}
+
+.rowAnswer {
+  font-size: var(--pi-font-size-xs);
+  color: var(--pi-color-foreground);
+  overflow-wrap: anywhere;
+}
+
+.noAnswer {
+  color: var(--pi-color-foregroundMuted);
+}
+
+.previewToggle {
+  margin-left: var(--pi-spacing-8);
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--pi-color-accentBright);
+  font-size: var(--pi-font-size-3xs);
+  cursor: pointer;
+}
+
+.previewToggle:hover {
+  text-decoration: underline;
+}
+
+.previewBody {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: var(--pi-spacing-8) var(--pi-spacing-10);
+  max-height: 13rem;
+  overflow: auto;
+  border: var(--pi-border-width-1) solid var(--pi-color-border);
+  border-radius: var(--pi-radius-md);
+  background: var(--pi-color-surface0);
+  font-family: var(--pi-font-mono);
+  font-size: var(--pi-font-size-code);
+  line-height: 1.5;
+  color: var(--pi-color-foreground);
+  white-space: pre;
+}
+
+.previewCut {
+  color: var(--pi-color-foregroundMuted);
+  font-style: italic;
+}
+
+.rawArea {
+  border-top: var(--pi-border-width-1) solid var(--pi-color-border);
+}
+
+.rawToggle {
+  display: flex;
+  align-items: center;
+  gap: var(--pi-spacing-6);
+  width: 100%;
+  padding: var(--pi-spacing-6) var(--pi-spacing-12);
+  border: none;
+  background: none;
+  color: var(--pi-color-foregroundMuted);
+  font-size: var(--pi-font-size-2xs);
+  text-align: left;
+  cursor: pointer;
+}
+
+.rawToggle:hover {
+  color: var(--pi-color-foreground);
+}

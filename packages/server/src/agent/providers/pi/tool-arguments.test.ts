@@ -1,33 +1,27 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  MAX_IMAGE_BYTES,
-  STRING_CAP,
-  TOTAL_CAP,
-  pickImages,
-  trimArguments,
-} from "./tool-arguments.js";
+import { MAX_IMAGE_BYTES, STRING_CAP, TOTAL_CAP, pickImages, trimJson } from "./tool-arguments.js";
 
 const bytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value));
 
 const repeatedRow = (tag: string): string[] => Array.from({ length: 60 }, () => tag.repeat(1000));
 
-describe("trimArguments", () => {
+describe("trimJson", () => {
   it("returns a value under both caps as it is, with no cuts", () => {
     const value = { city: "Paris", days: 3, tags: ["a", "b"], nested: { ok: true, none: null } };
-    const result = trimArguments(value);
+    const result = trimJson(value);
     expect(result.value).toBe(value);
     expect(result).not.toHaveProperty("cuts");
   });
 
   it("returns scalars and bare strings unchanged", () => {
-    expect(trimArguments("text")).toEqual({ value: "text" });
-    expect(trimArguments(7)).toEqual({ value: 7 });
-    expect(trimArguments(null)).toEqual({ value: null });
+    expect(trimJson("text")).toEqual({ value: "text" });
+    expect(trimJson(7)).toEqual({ value: 7 });
+    expect(trimJson(null)).toEqual({ value: null });
   });
 
   it("cuts a string over 8 KiB to 8 KiB and reports the bytes left out at its path", () => {
-    const result = trimArguments({ path: "a.txt", content: "x".repeat(100 * 1024) });
+    const result = trimJson({ path: "a.txt", content: "x".repeat(100 * 1024) });
     const value = result.value as { path: string; content: string };
     expect(value.path).toBe("a.txt");
     expect(Buffer.byteLength(value.content)).toBe(STRING_CAP);
@@ -38,7 +32,7 @@ describe("trimArguments", () => {
     // 'é' is two bytes: an odd cap lands inside one; '😀' is four bytes.
     for (const unit of ["é", "😀", "日"]) {
       const text = "a" + unit.repeat(STRING_CAP);
-      const result = trimArguments({ text });
+      const result = trimJson({ text });
       const kept = (result.value as { text: string }).text;
       expect(Buffer.byteLength(kept)).toBeLessThanOrEqual(STRING_CAP);
       expect(kept).not.toContain("\uFFFD");
@@ -51,7 +45,7 @@ describe("trimArguments", () => {
 
   it("cuts strings nested in arrays and objects, each reported once at its own path", () => {
     const long = "y".repeat(STRING_CAP + 10);
-    const result = trimArguments({ a: [long, "short"], b: { c: long } });
+    const result = trimJson({ a: [long, "short"], b: { c: long } });
     expect(result.cuts).toEqual([
       { path: "/a/0", omittedBytes: 10 },
       { path: "/b/c", omittedBytes: 10 },
@@ -60,13 +54,13 @@ describe("trimArguments", () => {
 
   it("escapes / and ~ in keys of the JSON Pointer", () => {
     const long = "y".repeat(STRING_CAP + 1);
-    const result = trimArguments({ "a/b": { "c~d": long } });
+    const result = trimJson({ "a/b": { "c~d": long } });
     expect(result.cuts).toEqual([{ path: "/a~1b/c~0d", omittedBytes: 1 }]);
   });
 
   it("drops items from the end of the longest array until the value fits", () => {
     const items = Array.from({ length: 200 }, (_, i) => `item-${i}-${"z".repeat(1000)}`);
-    const result = trimArguments({ items, small: [1, 2, 3] });
+    const result = trimJson({ items, small: [1, 2, 3] });
     const value = result.value as { items: string[]; small: number[] };
     expect(bytes(value)).toBeLessThanOrEqual(TOTAL_CAP);
     expect(value.small).toEqual([1, 2, 3]);
@@ -78,7 +72,7 @@ describe("trimArguments", () => {
   });
 
   it("picks the first array in document order when two are equally long", () => {
-    const result = trimArguments({ first: repeatedRow("a"), second: repeatedRow("b") });
+    const result = trimJson({ first: repeatedRow("a"), second: repeatedRow("b") });
     const value = result.value as { first: string[]; second: string[] };
     expect(value.second).toHaveLength(60);
     expect(value.first.length).toBeLessThan(60);
@@ -89,7 +83,7 @@ describe("trimArguments", () => {
     const huge = Array.from({ length: 4 }, () => "h".repeat(8000));
     const big = Array.from({ length: 6 }, () => "b".repeat(8000));
     // 24 KiB of `huge` is not enough to fit 80 KiB under the cap, so `big` loses items as well.
-    const result = trimArguments({ big, huge, third: huge.slice(), fourth: big.slice() });
+    const result = trimJson({ big, huge, third: huge.slice(), fourth: big.slice() });
     expect(bytes(result.value)).toBeLessThanOrEqual(TOTAL_CAP);
     expect(result.cuts?.length).toBeGreaterThan(0);
     for (const cut of result.cuts ?? []) expect(cut.omittedItems).toBeGreaterThan(0);
@@ -98,7 +92,7 @@ describe("trimArguments", () => {
   it("forgets a string cut that sat in an item dropped later", () => {
     const long = "q".repeat(STRING_CAP * 2);
     const rest = Array.from({ length: 12 }, (_, i) => `${i}${"w".repeat(7000)}`);
-    const result = trimArguments({ rows: [...rest, long] });
+    const result = trimJson({ rows: [...rest, long] });
     const value = result.value as { rows: string[] };
     expect(value.rows).not.toContain(long.slice(0, STRING_CAP));
     expect(result.cuts?.some((c) => c.path.startsWith("/rows/12"))).toBe(false);
@@ -108,7 +102,7 @@ describe("trimArguments", () => {
   it("drops object fields in document order as the last resort", () => {
     const fields: Record<string, string> = {};
     for (let i = 0; i < 2000; i++) fields[`field${i}`] = "v".repeat(100);
-    const result = trimArguments(fields);
+    const result = trimJson(fields);
     const value = result.value as Record<string, string>;
     const kept = Object.keys(value);
     expect(bytes(value)).toBeLessThanOrEqual(TOTAL_CAP);
@@ -117,7 +111,7 @@ describe("trimArguments", () => {
   });
 
   it("keeps the result a valid JSON value that survives a round trip", () => {
-    const result = trimArguments({
+    const result = trimJson({
       text: "t".repeat(STRING_CAP * 3),
       list: Array.from({ length: 5000 }, (_, i) => ({ i, pad: "p".repeat(50) })),
     });

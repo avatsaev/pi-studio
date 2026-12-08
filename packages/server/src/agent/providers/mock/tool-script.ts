@@ -134,6 +134,7 @@ export function toolScriptEvents(
           name: EXT_TOOL_NAME,
           output: EXT_TOOL_OUTPUT,
           images: [{ mimeType: "image/png", data: extToolImage }],
+          details: { city: "Paris", forecast: "sunny" },
         },
       },
     ];

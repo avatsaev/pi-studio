@@ -36,10 +36,16 @@ const titles: Record<string, string> = {
   "agent-2": "Refactor auth",
 };
 
-function ctx(activeAgentId: string | null): AnnouncementContext {
+function ctx(
+  activeAgentId: string | null,
+  questionnaire: Partial<Pick<AnnouncementContext, "skipRequestIds" | "questionnaireCounts">> = {},
+): AnnouncementContext {
   return {
     activeAgentId,
     sessionTitle: (agentId) => titles[agentId] ?? null,
+    skipRequestIds: new Set(),
+    questionnaireCounts: new Map(),
+    ...questionnaire,
   };
 }
 
@@ -244,5 +250,72 @@ describe("computeAnnouncements — no extension identity, never announces absenc
     });
     const [announcement] = computeAnnouncements(prev, next, ctx(null));
     expect(announcement?.text).toBe("Answered in skill: connectivity");
+  });
+});
+
+describe("computeAnnouncements — questionnaire dialogs", () => {
+  it("the first dialog of a form announces the question count and the session", () => {
+    const prev = state();
+    const next = state({ pending: { "req-1": pending({ method: "select" }) } });
+    expect(
+      computeAnnouncements(
+        prev,
+        next,
+        ctx("agent-1", { questionnaireCounts: new Map([["req-1", 3]]) }),
+      ),
+    ).toEqual([{ text: "3 questions waiting in skill: connectivity", politeness: "polite" }]);
+  });
+
+  it("names the session even when it is not the active one, and says '1 question' for one", () => {
+    const prev = state();
+    const next = state({ pending: { "req-1": pending({ agentId: "agent-2" }) } });
+    expect(
+      computeAnnouncements(
+        prev,
+        next,
+        ctx("agent-1", { questionnaireCounts: new Map([["req-1", 1]]) }),
+      ),
+    ).toEqual([{ text: "1 question waiting in Refactor auth", politeness: "polite" }]);
+  });
+
+  it("a skipped dialog announces nothing on arrival", () => {
+    const prev = state();
+    const next = state({ pending: { "req-1": pending() } });
+    expect(
+      computeAnnouncements(prev, next, ctx("agent-1", { skipRequestIds: new Set(["req-1"]) })),
+    ).toEqual([]);
+  });
+
+  it("a skipped dialog announces nothing on resolution; others still do", () => {
+    const prev = state({
+      pending: {
+        "req-1": pending({ method: "input" }),
+        "req-2": pending({ method: "input", requestId: "req-2" }),
+      },
+    });
+    const next = state({
+      resolved: {
+        "req-1": resolved({ method: "input" }),
+        "req-2": resolved({ method: "input", requestId: "req-2" }),
+      },
+    });
+    expect(
+      computeAnnouncements(prev, next, ctx("agent-1", { skipRequestIds: new Set(["req-1"]) })),
+    ).toEqual([{ text: "Answered in skill: connectivity", politeness: "polite" }]);
+  });
+
+  it("a skipped dialog does not announce even when it also has a question count", () => {
+    const prev = state();
+    const next = state({ pending: { "req-1": pending() } });
+    expect(
+      computeAnnouncements(
+        prev,
+        next,
+        ctx("agent-1", {
+          skipRequestIds: new Set(["req-1"]),
+          questionnaireCounts: new Map([["req-1", 3]]),
+        }),
+      ),
+    ).toEqual([]);
   });
 });

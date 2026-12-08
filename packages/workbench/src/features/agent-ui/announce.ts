@@ -41,6 +41,12 @@ export interface AnnouncementContext {
   /** Resolves a session's display name from its agent id; `null` when not locally known
    *  (defensive — mirrors `notifyEffect`'s own posture of never throwing on a miss). */
   sessionTitle: (agentId: string) => string | null;
+  /** Request ids that announce nothing, on arrival or resolution: the dialogs of a questionnaire form
+   *  while it is being submitted (`features/questionnaire/announce-context.ts`). */
+  skipRequestIds: ReadonlySet<string>;
+  /** Request id → question count, for the first dialog of a recognised questionnaire: it announces
+   *  "N questions waiting in <session>" instead of the dialog's own title. */
+  questionnaireCounts: ReadonlyMap<string, number>;
 }
 
 /** § 08's session locator falls back to "Chat" on an empty/unknown title, matching
@@ -93,6 +99,15 @@ export function computeAnnouncements(
   for (const entry of Object.values(next.pending)) {
     if (entry.receivedAt === undefined) continue;
     if (prev.pending[entry.requestId] !== undefined) continue;
+    if (ctx.skipRequestIds.has(entry.requestId)) continue;
+    const questionCount = ctx.questionnaireCounts.get(entry.requestId);
+    if (questionCount !== undefined) {
+      out.push({
+        text: `${questionCount} ${questionCount === 1 ? "question" : "questions"} waiting in ${locate(ctx.sessionTitle(entry.agentId))}`,
+        politeness: "polite",
+      });
+      continue;
+    }
     const priorCount = pendingCountForAgent(prev.pending, entry.agentId);
     if (priorCount === 0) {
       if (entry.agentId === ctx.activeAgentId) {
@@ -117,6 +132,7 @@ export function computeAnnouncements(
 
   for (const entry of Object.values(next.resolved)) {
     if (prev.resolved[entry.requestId] !== undefined) continue;
+    if (ctx.skipRequestIds.has(entry.requestId)) continue;
     out.push({
       text: `${resolutionCopy(entry)} in ${locate(ctx.sessionTitle(entry.agentId))}`,
       politeness: "polite",

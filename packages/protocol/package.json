@@ -1,6 +1,11 @@
 {
   "name": "@av-pi-studio/protocol",
   "version": "0.0.143",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/avatsaev/pi-studio.git",
+    "directory": "packages/protocol"
+  },
   "files": [
     "dist",
     "!dist/**/*.map",
@@ -23,10 +28,5 @@
   },
   "dependencies": {
     "zod": "^3.23.0"
-  },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/avatsaev/pi-studio.git",
-    "directory": "packages/protocol"
   }
 }

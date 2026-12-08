@@ -1259,12 +1259,56 @@ src/
                             agent-ui-store.ts feed them from the SDK's `statusSurfaces`/`widgetSurfaces`,
                             cached by content for stable references),
                             outcome-line.ts/option-layout.ts/prompt-text.ts/deadline.ts
-                            (pure presentation decisions the card renders, no DOM/React),
+                            (pure presentation decisions the card renders, no DOM/React; prompt-text.ts's
+                            `cardLabel` = the one-line label of resolved/collapsed-pending cards: the title's
+                            first non-blank line, else the method, full title in the `title` attribute),
                             notify-effect.ts (pure `notify` effect → toast copy/variant/duration +
                             `shouldToastNotify` (toast only when the chat is not visible) +
                             § 11 announcement copy, sprint-069/task-006/008), announce.ts (pure §
                             08 pending-question-transition → announcement decision, task-008 — see
                             AGENTS.md § Invariants "Announcements")
+    questionnaire/          The `ask_user_question` questionnaire form (sprint 172,
+                            `swe/features/questionnaire-form.md`). Pure half: rpiv-walker.ts =
+                            THE MIRROR of rpiv-ask-user-question 2.16.0's `rpc-fallback.ts`/`tool/types.ts`/
+                            `normalize-params.ts`/`response-envelope.ts` — re-check on a bump; drift fails
+                            closed: `parseQuestionnaire(tool)` (null unless the arguments are exactly the
+                            walker's; only preview strings may be cut), `expectedDialog`/`matchDialog`
+                            (method, title prefix, option lines + one sentinel line of any text),
+                            `responseFor` (option line verbatim; own text always via the sentinel then the
+                            follow-up input), `encodeMulti` (`"1,3; text"`, `"; text"` when none checked),
+                            `answersFromDetails(details, questions, detailsCut?)` (Q1; null → generic card).
+                            binding.ts = `bindQuestionnaires(rows, pending, resolved, released?)` →
+                            `{byCallId, owned}` (views `open`/`answered`/`declined`/`unrecognised`/`generic`;
+                            two running calls, out-of-order owned pending dialogs, timed dialogs and rows
+                            without a timestamp fail closed; `unrecognised`/`generic` and calls in
+                            `released` hand their dialogs back to the ask list; a dialog may be stamped up to
+                            `START_SKEW_MS` before its call's row, which the daemon stamps after an async hop).
+                            draft.ts = per-question draft (option | checked + own text), `isComplete`,
+                            `draftAnswer`. submit.ts = the Submit sequence: pure `nextSubmitAction`/
+                            `nextCursor` + `runSubmit(env, …)` over an injected env (10 s `DIALOG_WAIT_MS`);
+                            stops `stopped_asking`/`respond_failed`/`answered_elsewhere`. answer-view.ts =
+                            labels vs typed text of an answer. form-state.ts = `formStatus` (ready/waiting/
+                            reconnecting/busy/locked and its line; "another window" = the extension moved
+                            past what this window first saw while it was idle), preview-pane choice.
+                            form-keys.ts = Enter (Next / Submit, never on a button) and the Esc hint.
+                            announce-context.ts = `questionnaireAnnounceContext(prev, next, env)` for
+                            `computeAnnouncements`. ask-fixtures.ts = literal copies of rpiv's dialogs for
+                            the owner's three questions (tests only). Stateful half: draft-store.ts =
+                            zustand, page lifetime, per agent and `callId`: draft, active tab, `seenSent`
+                            and submit state (`idle`/`submitting`/`declining`/`sent`/`stopped`), dropped with
+                            the agent's session; `stopped` calls are the binding's `released` set.
+                            submit-runner.ts = `submitQuestionnaire` (drives `runSubmit` with `respondToUi`
+                            and the live dialogs; speaks "Answers sent" or the stop reason) and
+                            `declineQuestionnaire` (cancels the current dialog: rpiv declines the whole
+                            call). QuestionnaireCard.tsx (+ .module.css) = the form: tabs + Review, radio/
+                            checkbox rows, own-answer field, preview pane (under the options below 500px of
+                            card width), footer; renders only for an `open` view. AnsweredGroup.tsx
+                            (+ .module.css) = a finished recognised call (`answered`/`declined` view): "✓ N
+                            answered" / "Declined", one row per question (`AnswerLine`: labels bold, typed text
+                            italic quoted + "typed", "nothing selected", a daemon-cut text ends with "…"),
+                            "preview ▸" opening the chosen option's preview inline (`answer-view.ts`'s
+                            `chosenPreview`: the call's arguments first, else `details`' own `preview`), and
+                            "Arguments & raw output" = `ToolBodySections` (extracted from `ToolCard`)
     files/                  FilePanel, FileExplorer (tree view: lazy per-directory expansion
                             tracked in explorer-store + fetched via use-explorer-tree, rows
                             flattened by file-tree.ts and rendered through
@@ -2263,6 +2307,29 @@ string[]}`, no ids — best-effort text correlation) clears `queued` once the ro
   render, its cleanup cancelled the removal timer, and the invisible (`opacity: 0`) toast stayed
   mounted forever over the top-centre toolbar, swallowing clicks. `.toast.exiting` is also
   `pointer-events: none`, so a fading toast never intercepts input.
+- **Questionnaire form (sprint 172, `swe/features/questionnaire-form.md`).** `Timeline.tsx` runs
+  `bindQuestionnaires` over the rows and the agent's pending and resolved dialogs. A running, recognised
+  `ask_user_question` row renders `QuestionnaireCard` instead of `ToolCard`; the dialogs it owns are
+  filtered out of the ask layout before `mergeAskEntries`, so they are never ask cards and never count
+  toward the "past four" limit. The form takes initial focus when its first owned pending dialog is
+  `autoFocusRequestId`. **Nothing reaches the extension before Submit**: the draft, active tab and
+  submit state live in `features/questionnaire/draft-store.ts` (the virtualiser unmounts rows), a
+  reload loses them, and two windows hold two drafts. Submit answers rpiv's dialogs in order through
+  `respondToUi`; a stop (`stopped_asking`/`respond_failed`/`answered_elsewhere`) puts the call in
+  the store's `stopped` set, which `Timeline` passes as `released`, so the form shows the reason and the
+  dialogs left over render as ordinary ask cards. Another window's answers show as "Being answered in
+  another window" (the form locks; dialogs resolved before this window first saw the form show a "Sent"
+  chip instead). A finished call is `AnsweredGroup` (views `answered`/`declined`; `generic`, `unrecognised`
+  and unbound rows stay `ToolCard`): always open, the fold rule (`defaultExpanded` from `folds`) folds only
+  its "Arguments & raw output" part, and it keeps owning the call's dialogs so no ASK rows remain under it.
+  Enter goes Next (Submit on Review) except on a button or link; Esc arms Decline and a
+  second Esc declines (`pressEscape`), both asserted at the card with `stopPropagation`. Checked live against a
+  real Pi (`packages/server/docs/questionnaire-form-live-results.md`). Orphans: a call whose Pi process died
+  mid-questionnaire (daemon restart) hydrates as a `running` row that never finishes. `bindQuestionnaires`
+  takes it for an orphan when no dialog belongs to it and either the agent is idle (`running` false in
+  `Timeline.tsx`) or a row that is not a running tool call follows it: it is `generic` (an ordinary tool card
+  that keeps its spinner) and does not count as a running questionnaire, so the next call still gets its form.
+  Not seen live after the fix (unit tests only).
 - **Announcements (sprint-069/task-008, § 08/§ 11).** One shared off-screen live region for the
   whole app (the ui-library's `Announcer` primitive, mounted once in `shell/WorkspaceShell.tsx` next to
   `ToastViewport`) — never one per row/tab/header. Two always-mounted spans, `role="status"`
@@ -2287,6 +2354,12 @@ string[]}`, no ids — best-effort text correlation) clears `queued` once the ro
     already-pending question. A resolved entry always announces on first appearance in
     `next.resolved` — `agent-ui-state.ts`: "Resolved entries are never 'recovered'", so anything
     newly there happened live while this page was open.
+  - **Questionnaire forms change two announcements** (sprint 172). `AnnouncementContext` carries
+    `skipRequestIds` (the owned dialogs of a call this window is submitting: arrival and resolution
+    say nothing) and `questionnaireCounts` (request id → question count: the first owned dialog of a
+    recognised form says "N questions waiting in <session>" instead of its title). Both come from
+    `features/questionnaire/announce-context.ts`, which binds only the agents whose dialogs changed in
+    the commit. `submit-runner.ts` speaks "Answers sent" or the stop reason itself.
   - **`agent-ui-store.ts`'s `announceTransitions` is the impure caller**, a second consumer of the
     same `controller.subscribe` commit as `dispatchEffects` (that file's own header) — captures
     `uiState` before the commit, calls `computeAnnouncements` after, and `speak()`s each result

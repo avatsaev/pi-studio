@@ -46,6 +46,7 @@ import {
   toolPrimaryField,
   toolDiffStats,
   toolStripText,
+  type ToolBodySection,
 } from "../../../timeline/tool-mapping.js";
 import type { ToolRow } from "../../../timeline/row-model.js";
 import { liveTail } from "../../../timeline/live-tail.js";
@@ -99,6 +100,59 @@ function statusTrailing(row: ToolRow) {
       <Spinner size="xs" color="var(--pi-color-accentBright)" />
       running
     </span>
+  );
+}
+
+/** The labelled sections of a tool's expanded body (`toolBody`): shared by `ToolCard` and the
+ * questionnaire's answered group, whose "Arguments & raw output" is this same body. */
+export function ToolBodySections({
+  sections,
+  onOpenImage,
+}: {
+  sections: readonly ToolBodySection[];
+  onOpenImage: (src: string) => void;
+}) {
+  return (
+    <>
+      {sections.map((section, i) => (
+        <section key={i} className={styles.toolSection}>
+          <div className={styles.toolSectionLabel}>
+            <span>{section.label}</span>
+            {section.kind === "arguments" && <CopyArgumentsButton arguments={section.arguments} />}
+          </div>
+          {section.kind === "diff" ? (
+            <DiffView patch={section.patch} />
+          ) : section.kind === "code" ? (
+            <pre className={styles.toolCode}>{section.text}</pre>
+          ) : section.kind === "arguments" ? (
+            <ToolArguments arguments={section.arguments} cuts={section.cuts} />
+          ) : (
+            <div className={styles.toolImages}>
+              {section.images.map((img, j) => {
+                const src = `data:${img.mimeType ?? "image/png"};base64,${img.data ?? ""}`;
+                return (
+                  <img
+                    key={j}
+                    className={styles.toolImage}
+                    src={src}
+                    alt=""
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => onOpenImage(src)}
+                    onKeyDown={(ev) => {
+                      if (ev.key === "Enter" || ev.key === " ") onOpenImage(src);
+                    }}
+                  />
+                );
+              })}
+              {section.omitted > 0 && (
+                <span className={styles.toolImagesOmitted}>+{section.omitted} not shown</span>
+              )}
+            </div>
+          )}
+        </section>
+      ))}
+    </>
   );
 }
 
@@ -240,46 +294,7 @@ export function ToolCard({
         )}
         {expanded && hasBody && (
           <div ref={bodyRef} className={styles.toolBody} onScroll={handleBodyScroll}>
-            {body.map((section, i) => (
-              <section key={i} className={styles.toolSection}>
-                <div className={styles.toolSectionLabel}>
-                  <span>{section.label}</span>
-                  {section.kind === "arguments" && (
-                    <CopyArgumentsButton arguments={section.arguments} />
-                  )}
-                </div>
-                {section.kind === "diff" ? (
-                  <DiffView patch={section.patch} />
-                ) : section.kind === "code" ? (
-                  <pre className={styles.toolCode}>{section.text}</pre>
-                ) : section.kind === "arguments" ? (
-                  <ToolArguments arguments={section.arguments} cuts={section.cuts} />
-                ) : (
-                  <div className={styles.toolImages}>
-                    {section.images.map((img, j) => {
-                      const src = `data:${img.mimeType ?? "image/png"};base64,${img.data ?? ""}`;
-                      return (
-                        <img
-                          key={j}
-                          className={styles.toolImage}
-                          src={src}
-                          alt=""
-                          role="button"
-                          tabIndex={0}
-                          onClick={() => setOpenedImage(src)}
-                          onKeyDown={(ev) => {
-                            if (ev.key === "Enter" || ev.key === " ") setOpenedImage(src);
-                          }}
-                        />
-                      );
-                    })}
-                    {section.omitted > 0 && (
-                      <span className={styles.toolImagesOmitted}>+{section.omitted} not shown</span>
-                    )}
-                  </div>
-                )}
-              </section>
-            ))}
+            <ToolBodySections sections={body} onOpenImage={setOpenedImage} />
           </div>
         )}
       </div>

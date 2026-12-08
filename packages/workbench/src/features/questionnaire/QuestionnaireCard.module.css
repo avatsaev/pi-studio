@@ -1,0 +1,454 @@
+/* QuestionnaireCard — the ask_user_question form (swe/features/questionnaire-form.md § The form,
+   approved mockups). Rides the shared RowShell rail; the ASK badge, rail disc, recovered chip and hint
+   key chips are AskCard's own classes (`AskCard.module.css`), so the form reads as the same family of
+   card. Tokens only: sizes in rem through `--pi-font-size-*`, colours through `--pi-color-*`. */
+
+.card {
+  position: relative;
+  container: questionnaire / inline-size;
+  border-radius: var(--pi-radius-lg);
+  background: var(--pi-color-surface1);
+  border: var(--pi-border-width-1) solid var(--pi-color-border);
+  outline: none;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Amber only while the form can be answered; neutral while it waits, sends, or is locked. */
+.cardLit {
+  border-color: color-mix(in srgb, var(--pi-color-statusWarning) 55%, transparent);
+}
+
+.cardLit:focus-within {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--pi-color-statusWarning) 18%, transparent);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: var(--pi-spacing-8);
+  padding: var(--pi-spacing-8) var(--pi-spacing-12);
+  border-bottom: var(--pi-border-width-1) solid var(--pi-color-border);
+  min-width: 0;
+}
+
+.count {
+  font-size: var(--pi-font-size-xs);
+  color: var(--pi-color-foreground);
+  flex: none;
+}
+
+.toolName {
+  font-family: var(--pi-font-mono);
+  font-size: var(--pi-font-size-3xs);
+  color: var(--pi-color-foregroundMuted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.headerStatus {
+  margin-left: auto;
+  flex: none;
+  max-width: 50%;
+  font-size: var(--pi-font-size-3xs);
+  color: var(--pi-color-foregroundMuted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.headerStatusLit {
+  color: var(--pi-color-statusWarning);
+}
+
+/* ─── Tabs ─── */
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--pi-spacing-8);
+  padding: var(--pi-spacing-8) var(--pi-spacing-12) 0;
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--pi-spacing-5);
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--pi-spacing-3) var(--pi-spacing-10);
+  border: var(--pi-border-width-1) solid var(--pi-color-border);
+  border-radius: var(--pi-radius-full);
+  background: none;
+  color: var(--pi-color-foregroundMuted);
+  font-size: var(--pi-font-size-2xs);
+  cursor: pointer;
+}
+
+.tab:hover {
+  color: var(--pi-color-foreground);
+}
+
+.tabDone {
+  border-color: color-mix(in srgb, var(--pi-color-statusSuccess) 55%, transparent);
+  color: var(--pi-color-statusSuccess);
+}
+
+.tabActive,
+.tabDone.tabActive {
+  border-color: var(--pi-color-accent);
+  background: color-mix(in srgb, var(--pi-color-accent) 15%, transparent);
+  color: var(--pi-color-accentBright);
+  font-weight: 600;
+}
+
+.tabReview {
+  border-style: dashed;
+}
+
+.tabMark {
+  flex: none;
+}
+
+.tabLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tabAnswer {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 12rem;
+  font-weight: 400;
+  color: var(--pi-color-foregroundMuted);
+}
+
+/* ─── A question ─── */
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pi-spacing-8);
+  padding: var(--pi-spacing-12);
+  min-width: 0;
+}
+
+.questionText {
+  margin: 0;
+  font-size: var(--pi-font-size-sm);
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--pi-color-foreground);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.note {
+  margin: 0;
+  font-size: var(--pi-font-size-3xs);
+  color: var(--pi-color-foregroundMuted);
+}
+
+.question {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--pi-spacing-12);
+  align-items: start;
+}
+
+.questionWithPreview {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+/* Compact (`COMPACT_FORM_FACTOR_WIDTH`, the composer's per-container threshold): the preview goes under the options. */
+@container questionnaire (max-width: 500px) {
+  .questionWithPreview {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.options {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pi-spacing-6);
+  min-width: 0;
+}
+
+.option {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--pi-spacing-8);
+  padding: var(--pi-spacing-6) var(--pi-spacing-10);
+  border: var(--pi-border-width-1) solid var(--pi-color-border);
+  border-radius: var(--pi-radius-md);
+  background: none;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.option:hover:not(.optionDisabled) {
+  background: color-mix(in srgb, var(--pi-color-surface1) 90%, var(--pi-color-foreground) 10%);
+}
+
+.optionChecked {
+  border-color: var(--pi-color-accent);
+  background: color-mix(in srgb, var(--pi-color-accent) 10%, transparent);
+}
+
+.optionDisabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.optionInput {
+  flex: none;
+  margin: var(--pi-spacing-2) 0 0;
+  accent-color: var(--pi-color-accent);
+  cursor: inherit;
+}
+
+.optionText {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--pi-spacing-8);
+  min-width: 0;
+  font-size: var(--pi-font-size-xs);
+  line-height: 1.5;
+}
+
+.optionLabel {
+  color: var(--pi-color-foreground);
+  overflow-wrap: anywhere;
+}
+
+.optionLabelChecked {
+  font-weight: 600;
+}
+
+.optionDescription {
+  color: var(--pi-color-foregroundMuted);
+  overflow-wrap: anywhere;
+}
+
+.ownRow {
+  align-items: center;
+  border-style: dashed;
+  cursor: text;
+}
+
+.ownInput {
+  flex: 1;
+  min-width: 0;
+  padding: var(--pi-spacing-3) var(--pi-spacing-6);
+  border: none;
+  background: none;
+  font-size: var(--pi-font-size-xs);
+}
+
+.ownInput:focus {
+  outline: none;
+}
+
+/* ─── Preview pane ─── */
+
+.preview {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: var(--pi-border-width-1) solid var(--pi-color-border);
+  border-radius: var(--pi-radius-md);
+  background: var(--pi-color-surface0);
+}
+
+.previewHeader {
+  padding: var(--pi-spacing-6) var(--pi-spacing-10);
+  border-bottom: var(--pi-border-width-1) solid var(--pi-color-border);
+  font-size: var(--pi-font-size-3xs);
+  letter-spacing: 0.04em;
+  color: var(--pi-color-foregroundMuted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.previewBody {
+  margin: 0;
+  padding: var(--pi-spacing-8) var(--pi-spacing-10);
+  max-height: 13rem;
+  overflow: auto;
+  font-family: var(--pi-font-mono);
+  font-size: var(--pi-font-size-code);
+  line-height: 1.5;
+  color: var(--pi-color-foreground);
+  white-space: pre;
+}
+
+.previewCut {
+  color: var(--pi-color-foregroundMuted);
+  font-style: italic;
+}
+
+.previewEmpty {
+  margin: 0;
+  padding: var(--pi-spacing-8) var(--pi-spacing-10);
+  font-size: var(--pi-font-size-3xs);
+  color: var(--pi-color-foregroundMuted);
+}
+
+/* ─── Review ─── */
+
+.review {
+  display: flex;
+  flex-direction: column;
+}
+
+.reviewRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--pi-spacing-12);
+  padding: var(--pi-spacing-8) 0;
+  border-bottom: var(--pi-border-width-1) solid var(--pi-color-border);
+}
+
+.reviewRow:last-child {
+  border-bottom: none;
+}
+
+.reviewQuestion {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pi-spacing-2);
+  min-width: 0;
+}
+
+.reviewHeader {
+  font-family: var(--pi-font-mono);
+  font-size: var(--pi-font-size-3xs);
+  text-transform: uppercase;
+  color: var(--pi-color-foregroundMuted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reviewText {
+  font-size: var(--pi-font-size-xs);
+  color: var(--pi-color-foreground);
+  overflow-wrap: anywhere;
+}
+
+.reviewAnswer {
+  min-width: 0;
+  font-size: var(--pi-font-size-xs);
+  overflow-wrap: anywhere;
+}
+
+@container questionnaire (max-width: 500px) {
+  .reviewRow {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .reviewAnswer {
+    grid-column: 1;
+  }
+}
+
+.answer {
+  color: var(--pi-color-foreground);
+}
+
+.answerLabels {
+  font-weight: 600;
+}
+
+.answerTyped {
+  font-style: italic;
+}
+
+.answerTypedTag {
+  margin-left: var(--pi-spacing-6);
+  font-size: var(--pi-font-size-3xs);
+  color: var(--pi-color-foregroundMuted);
+}
+
+.answerNone {
+  color: var(--pi-color-foregroundMuted);
+}
+
+.answerMissing {
+  color: var(--pi-color-statusWarning);
+}
+
+.changeLink {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--pi-color-accentBright);
+  font-size: var(--pi-font-size-xs);
+  cursor: pointer;
+}
+
+.changeLink:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.changeLink:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+/* ─── Footer ─── */
+
+.footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--pi-spacing-8);
+  padding: var(--pi-spacing-8) var(--pi-spacing-12);
+  border-top: var(--pi-border-width-1) solid var(--pi-color-border);
+}
+
+.hint {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--pi-spacing-6);
+  font-size: var(--pi-font-size-3xs);
+  color: var(--pi-color-foregroundMuted);
+}
+
+.hintSegment {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--pi-spacing-6);
+}
+
+.hintWarning {
+  color: var(--pi-color-statusWarning);
+}
+
+.statusLine {
+  display: flex;
+  align-items: center;
+  gap: var(--pi-spacing-8);
+  margin: 0;
+  font-size: var(--pi-font-size-xs);
+  color: var(--pi-color-foregroundMuted);
+}
+
+/* Compact: the hint takes its own row under the buttons instead of squeezing between them. */
+@container questionnaire (max-width: 500px) {
+  .hint {
+    order: 3;
+    flex-basis: 100%;
+  }
+}

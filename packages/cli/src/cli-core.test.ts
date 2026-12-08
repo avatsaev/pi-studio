@@ -139,7 +139,12 @@ function fakeContext(options: FakeOptions = {}): {
 describe("parseHost", () => {
   it("defaults to the local daemon when no host is given", () => {
     expect(parseHost()).toEqual({ host: "127.0.0.1", port: 6767, explicit: false, secure: false });
-    expect(parseHost("")).toEqual({ host: "127.0.0.1", port: 6767, explicit: false, secure: false });
+    expect(parseHost("")).toEqual({
+      host: "127.0.0.1",
+      port: 6767,
+      explicit: false,
+      secure: false,
+    });
   });
 
   it("parses host:port", () => {
@@ -193,9 +198,7 @@ describe("parseHost", () => {
     expect(hostToUrl(parseHost("http://h:1234"))).toBe("ws://h:1234");
     expect(hostToUrl(parseHost("https://h:1234"))).toBe("wss://h:1234");
     // https with no explicit port implies the TLS default (443).
-    expect(hostToUrl(parseHost("https://secure.example.com"))).toBe(
-      "wss://secure.example.com:443",
-    );
+    expect(hostToUrl(parseHost("https://secure.example.com"))).toBe("wss://secure.example.com:443");
   });
 });
 

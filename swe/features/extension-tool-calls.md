@@ -23,7 +23,7 @@ This feature adds a generic tool kind that carries the tool's name, its argument
 its images, and narrows the built-in kinds to the tools Pi itself ships (D5).
 
 **Out of scope:** an extension's `renderCall`/`renderResult` (TUI only, never run in RPC mode), its
-result `details` (opaque, no consumer), tool labels (Pi's events carry only the name).
+result `details` (now carried: features/questionnaire-form.md § Wire), tool labels (Pi's events carry only the name).
 
 ## Public contract
 

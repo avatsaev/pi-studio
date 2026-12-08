@@ -1,6 +1,11 @@
 {
   "name": "@av-pi-studio/client",
   "version": "0.0.143",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/avatsaev/pi-studio.git",
+    "directory": "packages/client"
+  },
   "files": [
     "dist",
     "!dist/**/*.map",
@@ -22,10 +27,5 @@
   "dependencies": {
     "@av-pi-studio/protocol": "^0.0.143",
     "@av-pi-studio/relay": "^0.0.143"
-  },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/avatsaev/pi-studio.git",
-    "directory": "packages/client"
   }
 }

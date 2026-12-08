@@ -197,8 +197,9 @@ Each sprint ends in a buildable, testable state. Tests run per-file with Vitest
 | 169 | `sprint-169-extension-activity` | protocol + server + workbench + cli: **Extension compatibility, part 1 — activity in the timeline.** `custom_message` and `stripAnsi`; the Pi adapter maps user and custom messages, reports every run and holds early events; `#ext` mock recipes; one recorder per attached session with echo matching; a turn Pi starts runs like a client's; custom rows in the workbench and CLI; live check against a real Pi. | 7 |
 | 170 | `sprint-170-extension-tool-calls` | protocol + server + workbench + cli + versions + desktop: **Extension compatibility, part 2 — tool calls.** Argument trimming and image picking; the `tool` kind with built-in names narrowed and `fetch`/`task` removed (breaking, fixtures `formatVersion` 4); the generic card (preview, labels, field list, images); version floor, live check, close. | 4 |
 | 171 | `sprint-171-extension-surfaces` | server + client + workbench: **Extension compatibility, part 3 — surfaces.** UI text cleaned of ANSI with `select` answers mapped back and early requests held; SDK selectors and placeable `notify`; notice rows; status chips and widget blocks; live check against a real Pi. | 5 |
+| 172 | `sprint-172-questionnaire-form` | protocol + server + workbench: **Questionnaire form for `ask_user_question`.** The tool result's `details` on the `tool` kind; `#ask` mock recipes mirroring rpiv's dialog walk; dialog titles on every ask card; the mirror, binding and submit logic in pure TypeScript; the form (tabs, Back, Review, one Submit); the answered group from `details`; live check against a real Pi. | 7 |
 
-Total: **165 sprints, 819 tasks** (recomputed from the table on 2026-12-08 when 168–171 were added, +4/+19; the previous figure, 161/814, had drifted from the table's 161/800; earlier bumps: by 165–167, +3/+17, 2026-12-07; by 164, +1/+5, 2026-12-06; by 159–163, +5/+24, 2026-11-30; by 157–158, +2/+9, 2026-11-25; by 151–156, +6/+30, 2026-11-25), recomputed from the table above when sprints 082–087 were added
+Total: **166 sprints, 826 tasks** (bumped by 172, +1/+7, 2026-12-08; recomputed from the table on 2026-12-08 when 168–171 were added, +4/+19; the previous figure, 161/814, had drifted from the table's 161/800; earlier bumps: by 165–167, +3/+17, 2026-12-07; by 164, +1/+5, 2026-12-06; by 159–163, +5/+24, 2026-11-30; by 157–158, +2/+9, 2026-11-25; by 151–156, +6/+30, 2026-11-25), recomputed from the table above when sprints 082–087 were added
 (2026-11-13), bumped by 088–090 (+3/+15, 2026-11-14), by 091–096 (+6/+30, 2026-11-14), by 097–098 (+2/+11, 2026-11-15), by 099–101 (+3/+15, 2026-11-15), by 102–106 (+5/+25, 2026-11-20), by 107–111 (+5/+26, 2026-11-20), by two CI tasks in 106 and 111 (+0/+2, 2026-11-20), by 112–117 (+6/+32, 2026-11-21), by the design task 112/t008 (+0/+1, 2026-11-22), by 118–123 (+6/+27, 2026-11-22), by dropping 123/t002–t003 (+0/−2, 2026-11-22), by adding 123/t005 (+0/+1, 2026-11-22), by 124–130 (+7/+27, 2026-11-22), by 131–134 (+4/+14, 2026-11-23), by 135–138 (+4/+19, 2026-11-23), by 139–145 (+7/+29, 2026-11-24) and by 146–150 (+5/+27, 2026-11-24), less 140/t002 (dropped: pi-background-tasks left the baseline, +0/−1, 2026-11-24; the table sums to 144/729). The previous hand-maintained figure (79/420) had drifted. Numbers 028, 031, 033 and
 034 were never used (no folder exists), and 048/049 exist on disk but have no rows (gap below).
 Recompute from the table rather than trusting a hand-maintained figure.
@@ -4224,6 +4225,28 @@ Sequential.
 
 t001 beside t002; then t003 beside t004; t005.
 
+> **Questionnaire form** (`features/questionnaire-form.md`, owner decisions Q1–Q7 and approved mockups,
+> 2026-12-08). rpiv-ask-user-question's RPC walk asks one dialog per question with no way back; the workbench
+> recognises it, shows one form, and answers the dialogs itself on Submit. The only wire change is additive
+> (`details`/`detailsCut` on the `tool` kind, no floor, Q6). The workbench mirror of rpiv's walker is the sixth
+> deliberate copy of an outside internal (root `AGENTS.md` § Pi dependency posture); drift fails closed to
+> today's cards. Live checks use a throwaway home and port and never touch the owner's daemon.
+
+### sprint-172-questionnaire-form
+> **What it ships.** A batch of questions from `ask_user_question` is one form you can move back and forth in and review before sending; once answered, the call reads as questions and answers. Every dialog card shows its question.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Protocol and daemon: the tool result's `details` on the `tool` kind | feature | none | § Wire, § Daemon, Q1 |
+| task-002 | Mock provider: `#ask` recipes mirroring rpiv's dialog walk | test | task-001 | § Mock provider |
+| task-003 | Workbench: dialog titles on ask cards | feature | none | § Dialog titles on cards |
+| task-004 | Workbench: the mirror, binding and submit logic (pure) | feature | task-001 | § The mirror, § Recognition and binding, § Submit, Q4 |
+| task-005 | Workbench: the questionnaire form | feature | task-002, task-004 | § The form, § Submit, § Announcements, Q2, Q3, Q5 |
+| task-006 | Workbench: the answered group | feature | task-005 | § The answered group, Q1, Q6 |
+| task-007 | Live check against a real Pi; documents; spec close | test | task-006 | § Acceptance, § TODO(verify) |
+
+t001 beside t003; then t002 beside t004; t005; t006; t007.
+
 ## Coverage check
 
 Every feature and architecture scope is covered by at least one task, with **two deliberate
@@ -4417,6 +4440,7 @@ and is planned by sprints 107–111; see its row at the end of the table.
 | features/extension-activity-timeline.md (survey and probe `notes/extension-compat-survey.md`, D1–D4, D8) | s169/t001-007 (wire and `stripAnsi`; Pi adapter; `#ext` recipes; session recorder; provider-started turns; custom rows in workbench and CLI; live check and close). **Built and live-checked 2026-12-08** |
 | features/extension-tool-calls.md (D5, D6 as amended) | s170/t001-004 (trimming and images; `tool` kind and name mapping, fixtures `formatVersion` 4; generic card; floor, live check, close). **Built and live-checked 2026-12-08** |
 | features/extension-surfaces.md (D7, D8) | s171/t001-005 (adapter hygiene and early requests; SDK selectors and mock recipes; notice rows; status chips and widgets; live check and close). **Built and live-checked 2026-12-08.** Not turned into tasks, by decision: `setTitle`, `ctx.ui.custom()`, factory widgets, header/footer, abort of a dialog by the extension (needs Pi) |
+| features/questionnaire-form.md (Q1–Q7, mockups approved 2026-12-08) | s172/t001-007 (`details` on the `tool` kind; `#ask` recipes; titles on ask cards; mirror, binding and submit logic; the form; the answered group; live check and close). **Built and live-checked 2026-12-08.** Not turned into tasks, by decision: notes, rpiv's `rpiv:ask-user:answer` event, drafts kept across a reload or shared between windows |
 
 ## Open questions — TODO(verify)
 Carried from the scope; resolve against the live source while implementing the owning task.
@@ -4698,3 +4722,9 @@ Carried from the scope; resolve against the live source while implementing the o
 - [ ] Extension compatibility, findings for the owner (2026-12-08): the command-started run of P6 is two turns with a
       1–2 ms `idle` between them (Pi acknowledges the command before it starts the run); a steered extension command
       leaves an optimistic user row for a command that did not run. macOS and Windows not run.
+- [x] Questionnaire form (`features/questionnaire-form.md` § TODO(verify)): answered by the live check of 2026-12-08
+      (`packages/server/docs/questionnaire-form-live-results.md`) — `result.details` reaches the client for an
+      extension tool; the tool row precedes its first dialog; Pi runs two calls of one message in parallel.
+- [ ] Questionnaire form, not seen live (2026-12-08): a collapsed pending card's title; the 10 s stop, a failed
+      respond and the disconnected state; the "Sending answers" progress line; Enter and Space keys; reload during
+      Submit; localised rpiv; the orphan-call fix (call left `running` by a dead Pi process; unit tests only).

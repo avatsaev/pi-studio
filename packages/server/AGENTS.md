@@ -416,7 +416,7 @@ src/
         message-content.ts        textOf / imagesOf / customMessageEvent — the content-block helpers
                                    the mapper and `session-hydration.ts` share (`stripAnsi`, no
                                    empty `text`).
-        tool-arguments.ts         trimArguments (80 KiB total / 8 KiB per string, `ArgumentsCut`
+        tool-arguments.ts         trimJson (80 KiB total / 8 KiB per string, `ArgumentsCut`
                                    records) and pickImages (≤ 4 images, ≤ 512 KiB each, the rest
                                    counted in `imagesOmitted`) for the generic `tool` kind.
         tool-output-coalescer.ts  createToolOutputCoalescer (sprint-058) — per-callId partial
@@ -474,6 +474,13 @@ src/
                                    idle / early / help.
         ext-script.test.ts
         ext-recipes.test.ts       The `#ext` turns and idle timers through `MockAgentSession`.
+        ask-script.ts             Pure `#ask` recipe parser, the question sets and a copy of rpiv-ask-user-question
+                                   2.16.0's RPC walk (`runAskWalk`, `buildAskEnvelope`), `replayAskWalk` (scripted
+                                   replies → the dialogs raised, result, envelope) and `askStartEvent`/`askEndEvent`
+                                   (sprint 172): default / one / cut / big / two / help.
+        ask-script.test.ts
+        ask-recipes.test.ts       The `#ask` turns (dialogs awaited in order, `#ask two` interleaving, interrupt)
+                                   through `MockAgentSession`.
         tool-script.ts            Pure `#tool` recipe parser + `toolScriptEvents` builders
                                    (sprint-058, dev daemon): shell / empty / ext / help.
         tool-script.test.ts
@@ -2053,8 +2060,8 @@ Everything a Pi extension does between or inside turns reaches the timeline thro
 - **Tool calls.** `mapToolCall` (`providers/pi/event-mapper.ts`) maps the built-ins by exact,
   case-sensitive name (`bash`/`powershell` → `shell`, `read`, `edit`, `write`, `grep`/`find` →
   `search`); any other tool becomes `{kind:"tool", name, arguments?, argumentsCut?, output?, images?,
-  imagesOmitted?}` through `tool-arguments.ts` (caps above; `output` through `stripAnsi`; images only
-  on the result row). The `fetch` and `task` kinds no longer exist.
+  imagesOmitted?, details?, detailsCut?}` through `tool-arguments.ts` (caps above; `output` through `stripAnsi`; images only
+  on the result row; the result's JSON-serialisable `details` goes through `trimJson`, result rows only). The `fetch` and `task` kinds no longer exist.
 - **Extension UI text** (`PiAgentSession.forwardUiRequest`): every string of an
   `extension_ui_request`, except the envelope (`type`, `id`, `method`), goes through `stripAnsi` at
   any depth before `translateUiRequest`. A `select` with a styled option keeps the original string per
@@ -2068,8 +2075,24 @@ Everything a Pi extension does between or inside turns reaches the timeline thro
   next created, resumed or imported session of the client emit the custom message from its constructor
   (held-events path). `close()` and `crash()` clear the timers. `#tool ext` and the `#ui` surface
   recipes are listed under the mock files above.
+- **Mock `#ask` recipes** (sprint 172, `providers/mock/ask-script.ts`, pure parser; `mock-provider.ts`
+  `startAskScriptTurn`/`runAskScript`/`askDialogUi`): `#ask` plays `ask_user_question` as
+  rpiv-ask-user-question 2.16.0 does in RPC mode: a running `tool` call with the arguments (trimmed with
+  `trimJson`, `argumentsCut` when cut), then one `select`/`input` dialog per question through the mock's
+  scripted-dialog path, each awaited before the next (titles, numbered option lines, the "Type something."
+  sentinel with its follow-up `input`, multi-select as an `input` taking `1,3; text`; a blank follow-up
+  returns to the options), then the completed call with rpiv's envelope text as `output` and the
+  `QuestionnaireResult` as `details` (trimmed, `detailsCut` when cut). A dismissed dialog ends it with
+  `User declined to answer questions` and `details: {answers, cancelled: true}`. Recipes: `#ask` (the
+  owner's three questions: `Multi 4 opts`, `Preview code`, `Custom text`), `#ask one` (one question, empty
+  header), `#ask cut` (previews over 8 KiB: `argumentsCut` on preview paths only), `#ask big` (arguments
+  over 64 KiB: `{path: "/questions", omittedItems: 1}`, so recognition must fail closed), `#ask two` (two
+  calls running at once), `#ask help`; bare or unknown answers the default or the help text. The walk is
+  the one copy inside the mock (header comment names the rpiv files it mirrors); `replayAskWalk` lets a
+  test pin the dialog sequence for a set of replies. An interrupt ends the walk without raising more.
 - **Tests:** `session-recorder.test.ts` (stub session), `providers/pi/{extension-messages,tool-mapping,
-  tool-arguments,extension-ui-hygiene}.test.ts`, `providers/mock/{ext-script,ext-recipes}.test.ts` and
+  tool-arguments,extension-ui-hygiene}.test.ts`, `providers/mock/{ext-script,ext-recipes,ask-script,
+  ask-recipes}.test.ts` and
   the dev-daemon `daemon/extension-activity-e2e.test.ts`; the `custom_message` and generic-`tool`
   external fixtures are produced by `test-support/external-fixtures-scenario.ts` (`#tool ext`,
   `#ext custom`).

@@ -119,14 +119,16 @@ its own 200 ms coalescer.
 | `edit`   | `path?`, `diff?`, `output?`      |
 | `write`  | `path?`, `output?`               |
 | `search` | `query?`, `output?`              |
-| `tool`   | `name`, `arguments?` (a JSON value), `argumentsCut?`, `output?`, `images?`, `imagesOmitted?` |
+| `tool`   | `name`, `arguments?` (a JSON value), `argumentsCut?`, `output?`, `images?`, `imagesOmitted?`, `details?`, `detailsCut?` |
 
 The first five are Pi's own tools only (`bash`/`powershell` → `shell`, `read`, `edit`, `write`, `grep`/`find` →
 `search`, matched by exact name). Every other tool, extension tools included, is `tool`: `arguments` is the call's
 arguments trimmed to a valid JSON value of at most 64 KiB (strings cut at 8 KiB, then the longest arrays shortened,
 then fields dropped); `argumentsCut` lists each cut as a JSON Pointer `path` with `omittedBytes`, `omittedItems` or
 `omittedFields`; `images` are at most 4 images of at most 1 MiB each from the result, with `imagesOmitted` counting the
-rest. `fetch` and `task` were removed (fixtures `formatVersion` 4).
+rest; `details` is the finished call's result `details` (structured, JSON-serialisable only), trimmed by the same
+rules as `arguments`, with `detailsCut` listing the cuts as JSON Pointers into it. Only the end event (and a reloaded
+history row) carries them, never a start or partial event. `fetch` and `task` were removed (fixtures `formatVersion` 4).
 
 `output` is only populated on the *end* event of a tool call (`tool_execution_end`) — the *start*
 event has no result yet.

@@ -1,6 +1,11 @@
 {
   "name": "@av-pi-studio/relay",
   "version": "0.0.143",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/avatsaev/pi-studio.git",
+    "directory": "packages/relay"
+  },
   "bin": {
     "pi-studio-relay": "dist/relay-main.js"
   },
@@ -35,10 +40,5 @@
   },
   "devDependencies": {
     "@types/ws": "^8.18.1"
-  },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/avatsaev/pi-studio.git",
-    "directory": "packages/relay"
   }
 }
