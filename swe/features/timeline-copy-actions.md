@@ -1,0 +1,64 @@
+# Feature — Copy actions on code blocks, tables and messages
+
+> Part of: [../MAIN-SCOPE.md](../MAIN-SCOPE.md)
+> Dependencies: [timeline-rendering.md](timeline-rendering.md)
+> Status: specified 2026-12-08 (owner decisions). Not built.
+
+## Purpose
+
+Copying out of the transcript means selecting text by hand, which loses Markdown and breaks on long
+code blocks. Add explicit copy actions. Client-only.
+
+## Public contract
+
+| Surface | Action | Copied content |
+|---|---|---|
+| Fenced code block (`CodeBlock` in `timeline/markdown.tsx`) | Header bar: language label + **Copy** | The block's source (`code`), no fences |
+| Mermaid / SVG blocks | Same header | The diagram source |
+| GFM table | Header actions **Copy as Markdown** / **Copy as CSV** | The table from the Markdown AST (not the DOM) |
+| Assistant row | Hover action **Copy** | That row's Markdown text |
+| User row | Hover action **Copy**, next to the existing Fork action (`UserRow.tsx`) | The prompt text |
+
+All copies go through one host clipboard helper (`host` capability or `navigator.clipboard.writeText`).
+Feedback: the button shows a check and `Copied` for 1.5 s; failure shows `Copy failed` there (no toast).
+
+Pure helpers (unit tested):
+
+```
+tableToMarkdown(tableNode): string     // GFM pipe table, escaped pipes, alignment row kept
+tableToCsv(tableNode): string          // RFC 4180 quoting; cell text with inline formatting stripped
+```
+
+## Behavior
+
+- Code header is always visible (not hover-only) so it works on touch; it does not scroll with the code horizontally.
+- A block still streaming (plain-text form) shows the header but Copy copies what exists so far.
+- Row actions appear on hover and on keyboard focus within the row; reachable with Tab; `aria-label`s:
+  `Copy code`, `Copy table as Markdown`, `Copy table as CSV`, `Copy message`.
+- A "turn" copy is the last assistant row's Copy; no separate turn action.
+
+## Error handling & edge cases
+
+| Condition | Expected behavior |
+|---|---|
+| Clipboard API refused (insecure context, permission) | `Copy failed` on the button |
+| Code block without language | Label `text` |
+| Table cell with `|` or newline | Escaped in Markdown; quoted in CSV |
+| Table inside a list or blockquote | Same actions |
+| Very large code block | Copy whole source; no truncation |
+| Assistant row with tool calls between texts | Each text row copies only itself |
+
+## Acceptance criteria
+
+- [ ] Copy on a fenced TypeScript block puts exactly the source on the clipboard.
+- [ ] A table with alignment and an escaped pipe round-trips through Copy as Markdown; Copy as CSV opens correctly in a spreadsheet.
+- [ ] Assistant and user rows copy their own Markdown; the user row shows Copy beside Fork.
+- [ ] All actions work by keyboard and show the `Copied` state.
+- [ ] Works in the browser build and the desktop webview.
+- [ ] Unit tests for `tableToMarkdown` / `tableToCsv`.
+
+## TODO(verify)
+
+- Whether `WorkbenchHost` already exposes a clipboard write the desktop host implements, or the
+  webview's `navigator.clipboard` suffices.
+- How the table AST node is reachable from react-markdown's `table` component (the `node` prop).
