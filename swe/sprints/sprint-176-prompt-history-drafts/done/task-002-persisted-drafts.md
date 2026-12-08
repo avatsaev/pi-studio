@@ -1,7 +1,7 @@
 # Task 002 — Drafts persisted in `host.storage`
 
 - **Sprint:** sprints/sprint-176-prompt-history-drafts
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/workbench
 - **Priority:** P1

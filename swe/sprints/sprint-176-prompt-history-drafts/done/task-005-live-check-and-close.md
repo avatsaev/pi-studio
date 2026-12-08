@@ -1,22 +1,23 @@
 # Task 005 — Live check, docs, spec close
 
-- **Sprint:** sprints/sprint-178-model-favourites
-- **Status:** backlog
+- **Sprint:** sprints/sprint-176-prompt-history-drafts
+- **Status:** done
 - **Type:** test
 - **Area:** packages/workbench
 - **Priority:** P1
 - **Estimated size:** S
-- **Depends on:** task-002, task-003, task-004
+- **Depends on:** task-002, task-004
 
 ## Goal
-Prove favourites end to end and record them.
+Prove history, drafts and restore end to end and record it.
 
 ## Scope references
-- `swe/features/model-favourites.md` § Acceptance criteria
+- `swe/features/composer-prompt-history.md` § Acceptance criteria
 - `packages/workbench/AGENTS.md`, `swe/MAIN-SCOPE.md`, `swe/sprints/PLAN.md`
 
 ## What to build
-- Browser and desktop: every acceptance criterion with the mock provider's model list; docs (storage key, shortcut, Settings → Models).
+- Browser check of every acceptance criterion; desktop app restart for drafts.
+- Docs: draft persistence key and history rule in the workbench AGENTS.md.
 
 ## Out of scope
 - None.

@@ -1,7 +1,7 @@
 # Task 004 — Copy on assistant and user rows
 
 - **Sprint:** sprints/sprint-177-copy-actions
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/workbench
 - **Priority:** P1

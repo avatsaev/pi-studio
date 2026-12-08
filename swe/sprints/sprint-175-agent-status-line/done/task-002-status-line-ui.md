@@ -1,7 +1,7 @@
 # Task 002 — Status line component above the composer; compaction moves in; sweep removed
 
 - **Sprint:** sprints/sprint-175-agent-status-line
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/workbench
 - **Priority:** P1

@@ -1,7 +1,7 @@
 # Task 001 — Pure `tableToMarkdown` / `tableToCsv`
 
 - **Sprint:** sprints/sprint-177-copy-actions
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/workbench
 - **Priority:** P1

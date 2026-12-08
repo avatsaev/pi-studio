@@ -1,7 +1,7 @@
 # Task 004 — Live check, docs, spec close
 
 - **Sprint:** sprints/sprint-175-agent-status-line
-- **Status:** backlog
+- **Status:** done
 - **Type:** test
 - **Area:** packages/workbench
 - **Priority:** P1

@@ -325,10 +325,10 @@ provider overrides (`agents.providers`), and `app.baseUrl`. Per-project `pi-stud
 | [features/web-ui-agent-deep-link.md](features/web-ui-agent-deep-link.md) | feature (UI) | shipped (sprint-082) — Web UI `#agent=<agentId>` URL-fragment deep link: selects that agent's chat after connect + restore, coexists with `#offer=`, unknown-agent notice |
 | [features/daemon-status-rpc.md](features/daemon-status-rpc.md)           | feature      | **Shipped (sprint-084/085).** `daemonObservability` flag: `daemon_status_*` (version, uptime, cpu/mem, event-loop lag, agents by status, connected clients) + 5 s subscribe push |
 | [features/daemon-log-streaming.md](features/daemon-log-streaming.md)     | feature      | **Shipped (sprint-085).** `daemon_logs_subscribe/_unsubscribe` + `daemon_log_lines`: pino tap, in-memory tail ≤ 1000, minLevel filter, 200 lines/s cap with dropped counter |
-| [features/agent-status-line.md](features/agent-status-line.md)           | feature (UI) | Specified 2026-12-08. One status line above the composer: current activity, elapsed time, double-Esc stop, waiting-for-answer; absorbs compaction status, replaces the turn sweep |
-| [features/composer-prompt-history.md](features/composer-prompt-history.md) | feature (UI) | Specified 2026-12-08. ↑/↓ recall from loaded user rows, drafts persisted in `host.storage`, failed send/steer puts the text back |
-| [features/timeline-copy-actions.md](features/timeline-copy-actions.md)   | feature (UI) | Specified 2026-12-08. Copy on code blocks, tables (Markdown/CSV), assistant and user rows |
-| [features/model-favourites.md](features/model-favourites.md)             | feature (UI) | Specified 2026-12-08. Star models in the menu (listed first), Settings → Models to reorder/remove, Alt+] / Alt+[ cycle; per device |
+| [features/agent-status-line.md](features/agent-status-line.md)           | feature (UI) | Built 2026-12-08. One status line above the composer: current activity, elapsed time, double-Esc stop, waiting-for-answer; absorbs compaction status, replaces the turn sweep |
+| [features/composer-prompt-history.md](features/composer-prompt-history.md) | feature (UI) | Built 2026-12-08. ↑/↓ recall from loaded user rows, drafts persisted in `host.storage`, failed send/steer puts the text back |
+| [features/timeline-copy-actions.md](features/timeline-copy-actions.md)   | feature (UI) | Built 2026-12-08. Copy on code blocks, tables (Markdown/CSV), assistant and user rows |
+| [features/model-favourites.md](features/model-favourites.md)             | feature (UI) | Built 2026-12-08. Star models in the menu (listed first), Settings → Models to reorder/remove, Alt+] / Alt+[ cycle; per device |
 
 ### Architecture
 
@@ -495,9 +495,8 @@ provider overrides (`agents.providers`), and `app.baseUrl`. Per-project `pi-stud
 - [ ] Custom message rows (specified 2026-12-08): Pi's RPC `message_end` for a custom message carrying
       `details` on the wire (the 1.8.0 source sets it), and the 50-member bound of an open stack — see
       [features/custom-message-rows.md § TODO(verify)](features/custom-message-rows.md).
-- [ ] Composer and timeline features (specified 2026-12-08): the status line's effect on
-      `tab-attention.ts`, the steer refusal path and desktop storage timing for drafts, a host clipboard
-      write, the table AST in react-markdown, a drag-reorder primitive and the chat-panel key scope — see
+- [ ] Composer and timeline features (built 2026-12-08, browser-checked on Chromium): the desktop webview, Firefox and
+      macOS Option, reduced motion and a narrow pane, a spreadsheet paste, drag and drop and the `F` key were not run — see
       [features/agent-status-line.md](features/agent-status-line.md),
       [features/composer-prompt-history.md](features/composer-prompt-history.md),
       [features/timeline-copy-actions.md](features/timeline-copy-actions.md) and

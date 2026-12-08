@@ -1,7 +1,7 @@
 # Task 003 — ArrowUp/ArrowDown recall in the composer
 
 - **Sprint:** sprints/sprint-176-prompt-history-drafts
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/workbench
 - **Priority:** P1

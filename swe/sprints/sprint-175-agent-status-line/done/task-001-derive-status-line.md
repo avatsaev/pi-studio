@@ -1,7 +1,7 @@
 # Task 001 — Pure `deriveStatusLine` and phrase table
 
 - **Sprint:** sprints/sprint-175-agent-status-line
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/workbench
 - **Priority:** P1

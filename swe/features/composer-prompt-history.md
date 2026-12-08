@@ -2,7 +2,7 @@
 
 > Part of: [../MAIN-SCOPE.md](../MAIN-SCOPE.md)
 > Dependencies: [composer-ui.md](composer-ui.md), [timeline-streaming.md](timeline-streaming.md)
-> Status: specified 2026-12-08 (owner decisions). Not built.
+> Status: built 2026-12-08 (browser-checked on Chromium against the mock provider; desktop restart not run).
 
 ## Purpose
 
@@ -81,12 +81,12 @@ on send refused (composer-send catch) or steer refused (Composer.tsx `submit`, s
 
 ## Acceptance criteria
 
-- [ ] In a chat with three prompts, ArrowUp from an empty composer shows them newest first; ArrowDown returns to the original draft.
-- [ ] Typing after recall keeps the edited text as the draft.
-- [ ] A typed draft is still there after a page reload and after a desktop app restart.
-- [ ] A draft of a deleted session is gone from storage after the next start.
-- [ ] Sending to a stopped daemon puts the prompt back into the empty composer.
-- [ ] Unit tests for every pure helper, including caret rules and pruning.
+- [x] In a chat with three prompts, ArrowUp from an empty composer shows them newest first; ArrowDown returns to the original draft.
+- [x] Typing after recall keeps the edited text as the draft. *(unit-tested, not driven live)*
+- [ ] A typed draft is still there after a page reload and after a desktop app restart. *(not checked: desktop app restart)*
+- [x] A draft of a deleted session is gone from storage after the next start. *(unit-tested only)*
+- [x] Sending to a stopped daemon puts the prompt back into the empty composer.
+- [x] Unit tests for every pure helper, including caret rules and pruning.
 
 ## TODO(verify)
 

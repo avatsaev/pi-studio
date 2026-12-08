@@ -1,7 +1,7 @@
 # Task 003 — Double-Esc stops a turn or compaction
 
 - **Sprint:** sprints/sprint-175-agent-status-line
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/workbench
 - **Priority:** P1

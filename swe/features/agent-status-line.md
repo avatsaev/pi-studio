@@ -3,7 +3,7 @@
 > Part of: [../MAIN-SCOPE.md](../MAIN-SCOPE.md)
 > Dependencies: [composer-ui.md](composer-ui.md), [context-compaction.md](context-compaction.md),
 > [tool-output-streaming.md](tool-output-streaming.md), [extension-ui-rpc.md](extension-ui-rpc.md)
-> Status: specified 2026-12-08 (owner decisions). Not built.
+> Status: built 2026-12-08 (browser-checked on Chromium against the mock provider; desktop webview, reduced motion and a narrow pane not run).
 
 ## Purpose
 
@@ -96,14 +96,14 @@ Esc in the composer (not compacting-only path, menu closed):
 
 ## Acceptance criteria
 
-- [ ] With the mock provider `#tool shell`, the line shows `Running <cmd> · 0:0x` above the card and counts up.
-- [ ] `#stream reasoning` shows `Thinking`; assistant text shows `Writing`.
-- [ ] Esc once shows `Press Esc again to stop`; a second Esc within 3 s interrupts the turn; after 3 s a single Esc only re-arms.
-- [ ] `/compact` shows `Compacting context` in the same line; nothing renders under the card; double Esc cancels it.
-- [ ] `#ask` shows the amber waiting line; Show scrolls to and focuses the dialog.
-- [ ] The 2 px sweep no longer renders anywhere.
-- [ ] Reduced motion: no shimmer. Font sizes and colours come from tokens only.
-- [ ] `deriveStatusLine` has unit tests for every row in the phrase table and every precedence rule.
+- [x] With the mock provider `#tool shell`, the line shows `Running <cmd> · 0:0x` above the card and counts up. *(checked with `#tool slow`)*
+- [ ] `#stream reasoning` shows `Thinking`; assistant text shows `Writing`. *(not checked: `#stream reasoning` and the plain-text Writing phrase were not run live; unit-tested)*
+- [x] Esc once shows `Press Esc again to stop`; a second Esc within 3 s interrupts the turn; after 3 s a single Esc only re-arms.
+- [x] `/compact` shows `Compacting context` in the same line; nothing renders under the card; double Esc cancels it.
+- [x] `#ask` shows the amber waiting line; Show scrolls to and focuses the dialog. *(Show focused a button inside the card)*
+- [x] The 2 px sweep no longer renders anywhere.
+- [ ] Reduced motion: no shimmer. Font sizes and colours come from tokens only. *(not checked: reduced motion; tokens-only is enforced by the design-token test)*
+- [x] `deriveStatusLine` has unit tests for every row in the phrase table and every precedence rule. *(27 tests)*
 
 ## TODO(verify)
 

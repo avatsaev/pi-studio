@@ -4545,10 +4545,10 @@ and is planned by sprints 107–111; see its row at the end of the table.
 | features/questionnaire-form.md (Q1–Q7, mockups approved 2026-12-08) | s172/t001-007 (`details` on the `tool` kind; `#ask` recipes; titles on ask cards; mirror, binding and submit logic; the form; the answered group; live check and close). **Built and live-checked 2026-12-08.** Not turned into tasks, by decision: notes, rpiv's `rpiv:ask-user:answer` event, drafts kept across a reload or shared between windows |
 | features/svg-diagram-rendering.md (S1–S4, 2026-12-08) | s173/t001-004 (capability and instruction; theme substitution; `SvgBlock`; live check and close). **Built 2026-12-08 (browser-checked in headless WebKit; Chromium and desktop webview not run).** Not turned into tasks, by decision: `![](x.svg)` file images (inline-image rendering, unchanged), editing or exporting, animation, CLI rendering |
 | features/custom-message-rows.md (C1–C9, mockup 2026-12-08) | s174/t001-007 (`details` on the wire; recipes and fixture; markup and summary; stacks and fold kind; the row; the stack; live check and close). **Built 2026-12-08 (browser-checked; real `pi-patty-bg-tasks` run not done).** Not turned into tasks, by decision: renderers for named extensions, a styling convention for extensions, summaries built from `details`, `registerMessageRenderer` |
-| features/agent-status-line.md (owner decisions 2026-12-08) | s175/t001-004 (pure derivation; component and sweep removal; double Esc; live check and close). Not turned into tasks, by decision: provider retry state, a "Worked for …" line |
-| features/composer-prompt-history.md (owner decisions 2026-12-08) | s176/t001-005 (helpers; persisted drafts; recall; failed-send restore; live check and close). Not turned into tasks, by decision: images, a stored history list, a toast Restore action |
-| features/timeline-copy-actions.md (owner decisions 2026-12-08) | s177/t001-005 (serializers; copy button and code header; table actions; row copy; live check and close) |
-| features/model-favourites.md (mockups A + C, per device, 2026-12-08) | s178/t001-005 (store; menu star; Settings → Models; cycle shortcut; live check and close). Not turned into tasks, by decision: favourites synced through the daemon, the toolbar chips of mockup B |
+| features/agent-status-line.md (owner decisions 2026-12-08) | s175/t001-004 (pure derivation; component and sweep removal; double Esc; live check and close). **Built 2026-12-08 (browser-checked on Chromium against the mock provider; desktop webview, reduced motion and a narrow pane not run).** Not turned into tasks, by decision: provider retry state, a "Worked for …" line |
+| features/composer-prompt-history.md (owner decisions 2026-12-08) | s176/t001-005 (helpers; persisted drafts; recall; failed-send restore; live check and close). **Built 2026-12-08 (browser-checked; desktop restart not run).** Not turned into tasks, by decision: images, a stored history list, a toast Restore action |
+| features/timeline-copy-actions.md (owner decisions 2026-12-08) | s177/t001-005 (serializers; copy button and code header; table actions; row copy; live check and close). **Built 2026-12-08 (browser-checked; desktop webview, non-secure origin and a spreadsheet paste not run).** |
+| features/model-favourites.md (mockups A + C, per device, 2026-12-08) | s178/t001-005 (store; menu star; Settings → Models; cycle shortcut; live check and close). **Built 2026-12-08 (browser-checked on Chromium with a patched mock catalogue; Firefox, desktop webview, macOS Option, drag and the `F` key not run).** Not turned into tasks, by decision: favourites synced through the daemon, the toolbar chips of mockup B |
 
 ## Open questions — TODO(verify)
 Carried from the scope; resolve against the live source while implementing the owning task.
@@ -4841,5 +4841,9 @@ Carried from the scope; resolve against the live source while implementing the o
       call site renders inside `ThemeBoundary` (s173/t003, t004).
 - [ ] Custom message rows (`features/custom-message-rows.md` § TODO(verify)): Pi's RPC `message_end` for a custom
       message carries `details`; whether 50 rendered members per open stack scroll smoothly (s174/t007).
-- [ ] Copy actions (`features/timeline-copy-actions.md` § TODO(verify)): the `table` component's `node` prop is the
-      hast element the serializers take (s177/t001).
+- [x] Copy actions (`features/timeline-copy-actions.md` § TODO(verify)): the `table` component's `node` prop is the
+      hast element the serializers take — confirmed (s177/t001), and the clipboard output was checked live.
+- [ ] Composer and timeline features (s175–178, built 2026-12-08), not run: the desktop webview for all four, Firefox and macOS Option for
+      Alt+] / Alt+[, reduced motion and a narrow pane for the status line, a spreadsheet paste of Copy as CSV, drag and
+      drop in Settings → Models and the `F` key in the model menu. Finding: a catalogue row without `provider` cannot be
+      cycled to (the stock mock provider omits it; a real Pi sets it).

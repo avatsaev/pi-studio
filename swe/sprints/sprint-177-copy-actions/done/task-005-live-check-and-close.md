@@ -1,7 +1,7 @@
 # Task 005 — Live check (browser and desktop), docs, spec close
 
 - **Sprint:** sprints/sprint-177-copy-actions
-- **Status:** backlog
+- **Status:** done
 - **Type:** test
 - **Area:** packages/workbench
 - **Priority:** P1

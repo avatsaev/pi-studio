@@ -1,7 +1,7 @@
 # Task 004 — Alt+] / Alt+[ cycle favourites
 
 - **Sprint:** sprints/sprint-178-model-favourites
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/workbench
 - **Priority:** P1

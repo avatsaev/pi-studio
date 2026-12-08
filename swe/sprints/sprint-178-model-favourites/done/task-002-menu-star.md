@@ -1,7 +1,7 @@
 # Task 002 — Star toggle and Favourites section in ModelMenu
 
 - **Sprint:** sprints/sprint-178-model-favourites
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/workbench
 - **Priority:** P1

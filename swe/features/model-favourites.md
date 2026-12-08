@@ -2,7 +2,7 @@
 
 > Part of: [../MAIN-SCOPE.md](../MAIN-SCOPE.md)
 > Dependencies: [composer-ui.md](composer-ui.md), [agent-sessions.md](agent-sessions.md)
-> Status: specified 2026-12-08 (owner decisions: mockups A + C, per device). Not built.
+> Status: built 2026-12-08 (browser-checked on Chromium against a mock daemon patched to offer four models from three providers; Firefox, the desktop webview, macOS Option, drag and the `F` key not run).
 
 ## Purpose
 
@@ -63,12 +63,12 @@ Alt+] / Alt+[ (global keymap; ignored while focus is in a terminal; acts on the 
 
 ## Acceptance criteria
 
-- [ ] Starring a model in the menu moves it into a Favourites section at the top, and it stays there after reload.
-- [ ] Settings → Models lists favourites in order; drag and keyboard reorder change the order Alt+] follows; × removes.
-- [ ] Alt+] / Alt+[ cycle forward and backward, wrapping, in Chrome, Firefox and the desktop webview, and on macOS with Option.
-- [ ] The shortcut does not insert a character into the composer.
-- [ ] Unavailable favourites are skipped and shown dimmed in Settings.
-- [ ] Unit tests for every pure helper.
+- [x] Starring a model in the menu moves it into a Favourites section at the top, and it stays there after reload.
+- [ ] Settings → Models lists favourites in order; drag and keyboard reorder change the order Alt+] follows; × removes. *(not checked: drag and drop and Alt+↑/↓; Up/Down buttons, ×, Add were checked)*
+- [ ] Alt+] / Alt+[ cycle forward and backward, wrapping, in Chrome, Firefox and the desktop webview, and on macOS with Option. *(Chromium: cycled forward, backward and wrapping; Firefox, the desktop webview and macOS Option not run)*
+- [x] The shortcut does not insert a character into the composer.
+- [ ] Unavailable favourites are skipped and shown dimmed in Settings. *(not checked: skipping is unit-tested; the dimmed row was seen)*
+- [x] Unit tests for every pure helper.
 
 ## TODO(verify)
 

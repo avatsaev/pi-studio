@@ -1,7 +1,7 @@
 # Task 001 — Favourites store and pure helpers
 
 - **Sprint:** sprints/sprint-178-model-favourites
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/workbench
 - **Priority:** P1

@@ -1,7 +1,7 @@
 # Task 002 — Shared copy button; code block header
 
 - **Sprint:** sprints/sprint-177-copy-actions
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/workbench
 - **Priority:** P1

@@ -1,7 +1,7 @@
 # Task 001 — Pure prompt-history helpers
 
 - **Sprint:** sprints/sprint-176-prompt-history-drafts
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/workbench
 - **Priority:** P1

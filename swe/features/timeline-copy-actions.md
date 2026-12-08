@@ -2,7 +2,7 @@
 
 > Part of: [../MAIN-SCOPE.md](../MAIN-SCOPE.md)
 > Dependencies: [timeline-rendering.md](timeline-rendering.md)
-> Status: specified 2026-12-08 (owner decisions). Not built.
+> Status: built 2026-12-08 (browser-checked on Chromium against the mock provider; desktop webview, a non-secure LAN origin and a spreadsheet paste not run).
 
 ## Purpose
 
@@ -51,12 +51,12 @@ tableToCsv(tableNode): string          // RFC 4180 quoting; cell text with inlin
 
 ## Acceptance criteria
 
-- [ ] Copy on a fenced TypeScript block puts exactly the source on the clipboard.
-- [ ] A table with alignment and an escaped pipe round-trips through Copy as Markdown; Copy as CSV opens correctly in a spreadsheet.
-- [ ] Assistant and user rows copy their own Markdown; the user row shows Copy beside Fork.
-- [ ] All actions work by keyboard and show the `Copied` state.
-- [ ] Works in the browser build and the desktop webview.
-- [ ] Unit tests for `tableToMarkdown` / `tableToCsv`.
+- [x] Copy on a fenced TypeScript block puts exactly the source on the clipboard.
+- [x] A table with alignment and an escaped pipe round-trips through Copy as Markdown; Copy as CSV opens correctly in a spreadsheet. *(Markdown and CSV text verified; spreadsheet paste not run)*
+- [x] Assistant and user rows copy their own Markdown; the user row shows Copy beside Fork.
+- [ ] All actions work by keyboard and show the `Copied` state. *(not checked: keyboard reach and hover reveal (headless Chromium has no hover); the Copied state was seen)*
+- [ ] Works in the browser build and the desktop webview. *(not checked: desktop webview)*
+- [x] Unit tests for `tableToMarkdown` / `tableToCsv`. *(19 tests)*
 
 ## TODO(verify)
 

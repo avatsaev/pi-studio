@@ -1,7 +1,7 @@
 # Task 004 — Failed send or steer puts the text back
 
 - **Sprint:** sprints/sprint-176-prompt-history-drafts
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/workbench
 - **Priority:** P1
