@@ -1,21 +1,19 @@
 name: Desktop release
 
-# Builds the desktop client's installers (`desktop/`) on Linux, macOS and Windows, publishes them with
-# the files the app updates itself from, and offers the new build to the installed apps only after it
-# has proved on all three systems that it can be updated to and can update itself.
+# Builds the desktop client's installers (`desktop/`) on Linux, macOS (one universal build) and
+# Windows, and publishes them with the files the app updates itself from.
 #
-#   Desktop CI passed on a push to main   builds, then PUBLISHES a GitHub Release holding the
-#   (workflow_run)                        installers (public at once: nobody reviews it first), then
-#                                         checks the update on three systems, then promotes it
-#   a manual run (workflow_dispatch)      builds only; the installers are artifacts of the run
-#   a pull request changing this file,    builds TEST builds and runs the update check on the three
-#   the update scripts or their action    systems against a local HTTP server; publishes and
-#                                         promotes nothing
+#   a push to main changing what the app   runs the gate (desktop-ci.yml, called) and the bundles side
+#   is built from (the paths of            by side, then PUBLISHES a GitHub Release holding the
+#   desktop-ci.yml, plus this workflow)    installers (public at once: nobody reviews it first) and
+#                                          offers it to the installed apps
+#   a manual run (workflow_dispatch)       builds only; the installers are artifacts of the run
+#   a pull request changing this file,     builds TEST builds and runs the update check on the three
+#   the update scripts or their action     systems against a local HTTP server; publishes nothing
 #
-# Releases are automatic, like release.yml's npm release: every push to main that Desktop CI gates
-# (a change to desktop/ or to a package the app builds from) and that passes it becomes a release.
-# A failed Desktop CI run releases nothing. The commit released is the one Desktop CI checked, not
-# whatever main points at by then.
+# Releases are automatic, like release.yml's npm release: every push to main that changes the app and
+# whose gate passes becomes a release. A failed gate releases nothing (the bundles it ran beside are
+# thrown away). The commit released is the commit pushed.
 #
 # The version: the patch after the highest `desktop-v*` tag, unless `[workspace.package] version` in
 # desktop/Cargo.toml is higher, which is then used as is (that is how a minor or major release is
@@ -26,35 +24,43 @@ name: Desktop release
 #
 # The jobs of a release (spec `swe/features/desktop-self-update.md` § The release workflow):
 #
+#   gate          desktop-ci.yml, called; runs beside `version` and `bundle-release`
 #   version       the version, as above
 #   bundle-release  per system: the installers and, with the overlay `createUpdaterArtifacts`, the
 #                 update files, each signed with the updater key (`TAURI_SIGNING_PRIVATE_KEY`, a secret
 #                 of the environment `desktop-release`, which only `main` may deploy to: only this
 #                 job names it). Each update file is signed a second time for the self check
-#   release       publishes `desktop-v<N>`: installers, update files, signatures, `latest.json` (the
-#                 manifest naming N) and `self-check.json` (N offered its own files, one patch higher)
-#   update-check  per system (Linux: AppImage and .deb; macOS; Windows), fail-fast off: installs the
-#                 build before (P, whatever `desktop-updates/latest.json` names; absent: none),
-#                 updates it to N through N's `latest.json`, then proves N can update itself through
-#                 `self-check.json` (scripts/platform-checks/update-check.mjs)
-#   promote       only when every update-check passed: puts N's `latest.json` into the release
-#                 `desktop-updates` (created the first time, never the repository's latest release),
-#                 the manifest installed apps read. A failed check leaves the installers published and
-#                 not offered; re-run the failed jobs and then this one runs
+#   release       only when the gate and every bundle passed: publishes `desktop-v<N>` (installers,
+#                 update files, signatures, `latest.json` naming N, `self-check.json`), then puts N's
+#                 `latest.json` into the release `desktop-updates` (created the first time, never the
+#                 repository's latest release), the manifest installed apps read
 #
-# A pull request's run has no key and no environment: `bundle` builds two TEST builds per system
-# (U5: a throwaway key generated in the job, the overlay `src-tauri/tauri.update-test.conf.json`, plain
-# HTTP allowed), P = 0.0.1 and N = the next version, and `update-check` runs on them against
-# `scripts/release/serve-directory.mjs`.
+# A release run does not run the update check (dropped to shorten releases): a pull request that
+# changes the update path runs it, with test builds. A pull request's run has no key and no
+# environment: `bundle` builds two TEST builds per system (U5: a throwaway key generated in the job,
+# the overlay `src-tauri/tauri.update-test.conf.json`, plain HTTP allowed), P = 0.0.1 and N = the next
+# version, and `update-check` runs on them against `scripts/release/serve-directory.mjs`.
 #
 # The installers are not signed with a real identity: macOS gets an ad-hoc signature and Windows
 # none, so both systems warn before opening them. The desktop client has its own version and is not
 # part of release.yml.
 on:
-  workflow_run:
-    workflows: ["Desktop CI"]
-    types: [completed]
+  # The paths of desktop-ci.yml's pull_request trigger (keep the lists the same), plus this workflow
+  # and its action.
+  push:
     branches: [main]
+    paths:
+      - "desktop/**"
+      - "packages/workbench/**"
+      - "packages/ui-library/**"
+      - "packages/client/**"
+      - "packages/relay/**"
+      - "packages/protocol/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/desktop-ci.yml"
+      - ".github/workflows/desktop-release.yml"
+      - ".github/actions/desktop-build-tools/**"
   workflow_dispatch:
   pull_request:
     paths:
@@ -71,7 +77,7 @@ permissions:
 # (a newer one waits; GitHub keeps only the newest waiting run, which releases everything up to it).
 # The manifest `desktop-updates/latest.json` moves in release order for the same reason.
 concurrency:
-  group: desktop-release-${{ github.event_name == 'workflow_run' && 'main' || github.ref }}
+  group: desktop-release-${{ github.event_name == 'push' && 'main' || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -85,12 +91,14 @@ defaults:
     shell: bash
 
 jobs:
+  # The desktop gate (desktop-ci.yml) of the commit pushed, beside the bundles; `release` needs it.
+  gate:
+    name: Gate
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/desktop-ci.yml
+
   version:
     name: Version
-    # A release only from a Desktop CI run that passed on a push (never a pull request's run).
-    if: >-
-      github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -102,7 +110,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
@@ -117,7 +125,7 @@ jobs:
       - name: Next version
         id: version
         env:
-          RELEASE: ${{ github.event_name == 'workflow_run' }}
+          RELEASE: ${{ github.event_name == 'push' }}
         run: |
           floor=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' desktop/Cargo.toml)
           next=$(git tag -l | node "$APP/scripts/release/next-version.mjs" --floor "$floor")
@@ -293,7 +301,7 @@ jobs:
   bundle-release:
     name: Bundle for release (${{ matrix.name }})
     needs: version
-    if: github.event_name == 'workflow_run' && needs.version.outputs.publish == 'true'
+    if: github.event_name == 'push' && needs.version.outputs.publish == 'true'
     environment: desktop-release
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
@@ -371,9 +379,11 @@ jobs:
           path: ${{ runner.temp }}/staging
           if-no-files-found: error
 
+  # Publishes the release and offers it to the installed apps, only when the gate and every bundle
+  # passed (a bare `if` is wrapped in `success()`, which checks every needed job).
   release:
     name: Release
-    needs: [version, bundle-release]
+    needs: [gate, version, bundle-release]
     if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -423,8 +433,8 @@ jobs:
           (`npm install -g @av-pi-studio/cli`). Windows has no local daemon: connect to a remote one.
 
           Installed apps update themselves from the release `desktop-updates`, which names this build
-          only after it passed an update check on all three systems. The `.sig` files, `latest.json`
-          and `self-check.json` belong to that.
+          as soon as it is published. The `.sig` files, `latest.json` and `self-check.json` belong to
+          that.
           EOF
           mapfile -t files < <(find bundles -type f ! -name '*.selfcheck.sig' | sort)
           gh release create "desktop-v$VERSION" "${files[@]}" \
@@ -432,18 +442,37 @@ jobs:
             --target "$SHA" \
             --title "Pi Studio Desktop $VERSION" \
             --notes-file notes.md
+      # Offers N to the installed apps: puts its `latest.json` into the release `desktop-updates`.
+      - name: Replace the manifest of desktop-updates
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+          SHA: ${{ needs.version.outputs.sha }}
+        run: |
+          set -euo pipefail
+          mkdir promote verify
+          gh release download "desktop-v$VERSION" --repo "$REPO" --pattern latest.json --dir promote
+          # The release exists after the first promotion. `--latest=false`: it is never the
+          # repository's latest release, and its tag does not match `desktop-v*`.
+          if ! out=$(gh release view desktop-updates --repo "$REPO" 2>&1); then
+            grep -qi 'not found' <<< "$out" || { echo "::error::gh release view failed: $out"; exit 1; }
+            gh release create desktop-updates --repo "$REPO" --target "$SHA" --latest=false \
+              --title "Pi Studio Desktop updates" \
+              --notes "Not a release of the app: it holds \`latest.json\`, the manifest the installed desktop apps read to find a newer build. Do not edit or delete it."
+          fi
+          gh release upload desktop-updates promote/latest.json --repo "$REPO" --clobber
+          gh release download desktop-updates --repo "$REPO" --pattern latest.json --dir verify
+          offered=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).version' verify/latest.json)
+          [ "$offered" = "$VERSION" ] || { echo "::error::desktop-updates/latest.json names $offered, expected $VERSION"; exit 1; }
+          echo "desktop-updates/latest.json now names $VERSION"
 
-  # The check of D8: per system, and per installer kind the system runs. In a release run it reads
-  # the files from the release just published and P from the manifest apps are offered now; in a pull
-  # request's run it reads the test builds and serves them from this machine.
+  # The check of D8, on a pull request's run only: per system, and per installer kind the system runs,
+  # on the test builds, served from this machine. A release run does not run it.
   update-check:
     name: Update check (${{ matrix.name }})
-    needs: [version, bundle, release]
-    # Not when a needed job failed or was cancelled: `release` ran (a release run) or `bundle` passed
-    # on a pull request. `always`-style, because the other of the two is skipped.
-    if: >-
-      ${{ !cancelled() && (needs.release.result == 'success' ||
-      (github.event_name == 'pull_request' && needs.bundle.result == 'success')) }}
+    needs: [version, bundle]
+    if: github.event_name == 'pull_request'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -494,94 +523,34 @@ jobs:
           systemctl is-active dbus polkit || true
           pkexec --version
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: github.event_name == 'pull_request'
         with:
           name: pi-studio-desktop-test-${{ matrix.bundle }}
           path: update-files
-      # P: the build the manifest offers now; none when there is no manifest yet (the first release
-      # of the updater) or its release has no manifest of its own (a build without the updater).
-      - name: Fetch the installers
-        if: github.event_name != 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          N: ${{ needs.version.outputs.version }}
-          GLOBS: ${{ matrix.globs }}
-        run: |
-          set -euo pipefail
-          native() { if command -v cygpath > /dev/null; then cygpath -m "$1"; else printf '%s\n' "$1"; fi; }
-          files="$(native "$GITHUB_WORKSPACE")/update-files"
-          mkdir -p "$files/n" "$files/p" "$RUNNER_TEMP/manifest"
-          set -f
-          patterns=()
-          for glob in $GLOBS; do patterns+=(--pattern "$glob"); done
-          set +f
-          gh release download "desktop-v$N" --repo "$REPO" --dir "$files/n" "${patterns[@]}"
-
-          # holds_manifest TAG: whether the release exists and has a `latest.json` asset. A release that
-          # does not exist is "no"; any other failure of `gh` ends the step (called outside `$(...)`, so
-          # that the `exit` does).
-          holds_manifest() {
-            local out
-            if out=$(gh release view "$1" --repo "$REPO" --json assets --jq '.assets[].name' 2>&1); then
-              grep -qx latest.json <<< "$out"
-            elif grep -qi 'not found' <<< "$out"; then
-              return 1
-            else
-              echo "::error::gh release view $1 failed: $out"
-              exit 1
-            fi
-          }
-          p=""
-          if holds_manifest desktop-updates; then
-            gh release download desktop-updates --repo "$REPO" --pattern latest.json --dir "$RUNNER_TEMP/manifest" --clobber
-            p=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).version' "$RUNNER_TEMP/manifest/latest.json")
-          fi
-          if [ -z "$p" ]; then
-            echo "::notice::desktop-updates holds no manifest: self check only"
-          elif ! [[ "$p" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [ "$p" = "$N" ] || [ "$(printf '%s\n%s\n' "$p" "$N" | sort -V | head -n 1)" != "$p" ]; then
-            echo "::notice::the offered build is '$p', not older than $N: self check only"
-            p=""
-          elif ! holds_manifest "desktop-v$p"; then
-            echo "::notice::release desktop-v$p has no manifest of its own (a build without the updater): self check only"
-            p=""
-          fi
-          if [ -n "$p" ]; then
-            gh release download "desktop-v$p" --repo "$REPO" --dir "$files/p" "${patterns[@]}"
-          fi
-          echo "P: ${p:-none}, N: $N"
-          ls -l "$files/p" "$files/n"
       - name: Update check
         # A hang (seen once on macOS: all checks passed, the step then never ended and the job's 45
         # minutes ran out) must fail in minutes, with the diagnostics below and the artifact.
         timeout-minutes: 10
         working-directory: ${{ env.APP }}
         env:
-          REPO: ${{ github.repository }}
           N: ${{ needs.version.outputs.version }}
           KINDS: ${{ matrix.kinds }}
           GLOBS: ${{ matrix.globs }}
           REQUIRE: ${{ matrix.require }}
-          TEST_RUN: ${{ github.event_name == 'pull_request' }}
         run: |
           set -o pipefail
           native() { if command -v cygpath > /dev/null; then cygpath -m "$1"; else printf '%s\n' "$1"; fi; }
           files="$(native "$GITHUB_WORKSPACE")/update-files"
           out="$(native "$GITHUB_WORKSPACE")/update-check-out"
           mkdir -p "$out"
-          if [ "$TEST_RUN" = true ]; then
-            # The test builds' files, served over plain HTTP from this machine under the names GitHub
-            # gives them; the manifests are made as the release job makes them.
-            base=http://127.0.0.1:8791
-            node scripts/release/update-manifest.mjs --dir "$files/n" --version "$N" --base-url "$base" --release-url "$base/release" --require "$REQUIRE" || exit 1
-            node scripts/release/update-manifest.mjs --dir "$files/n" --version "$N" --base-url "$base" --release-url "$base/release" --require "$REQUIRE" --self-check || exit 1
-            node scripts/release/serve-directory.mjs "$files/n" 8791 > "$out/server.log" 2>&1 &
-            server=$!
-            trap 'kill "$server" 2> /dev/null' EXIT
-            for _ in $(seq 20); do curl -fs -o /dev/null "$base/latest.json" && break; sleep 0.5; done
-          else
-            base="https://github.com/$REPO/releases/download/desktop-v$N"
-          fi
+          # The test builds' files, served over plain HTTP from this machine under the names GitHub
+          # gives them; the manifests are made as the release job makes them.
+          base=http://127.0.0.1:8791
+          node scripts/release/update-manifest.mjs --dir "$files/n" --version "$N" --base-url "$base" --release-url "$base/release" --require "$REQUIRE" || exit 1
+          node scripts/release/update-manifest.mjs --dir "$files/n" --version "$N" --base-url "$base" --release-url "$base/release" --require "$REQUIRE" --self-check || exit 1
+          node scripts/release/serve-directory.mjs "$files/n" 8791 > "$out/server.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2> /dev/null' EXIT
+          for _ in $(seq 20); do curl -fs -o /dev/null "$base/latest.json" && break; sleep 0.5; done
 
           wrap=()
           if [ "$RUNNER_OS" = Linux ]; then wrap=(dbus-run-session -- xvfb-run -a); fi
@@ -655,42 +624,3 @@ jobs:
           path: update-check-out
           retention-days: 7
           if-no-files-found: ignore
-
-  # Offers N to the installed apps. Only a release run gets here, and only when every update-check
-  # job passed. The `if` must name `update-check` itself: a bare `if` is wrapped in `success()`, which
-  # also looks at every ANCESTOR job, and `bundle` (skipped in a release run) is one, so the job was
-  # skipped in the first two publishing runs and no build was ever offered.
-  promote:
-    name: Promote
-    needs: [version, update-check]
-    if: >-
-      ${{ !cancelled() && needs.version.outputs.publish == 'true' &&
-      needs.update-check.result == 'success' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    steps:
-      - name: Replace the manifest of desktop-updates
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          VERSION: ${{ needs.version.outputs.version }}
-          SHA: ${{ needs.version.outputs.sha }}
-        run: |
-          set -euo pipefail
-          mkdir promote verify
-          gh release download "desktop-v$VERSION" --repo "$REPO" --pattern latest.json --dir promote
-          # The release exists after the first promotion. `--latest=false`: it is never the
-          # repository's latest release, and its tag does not match `desktop-v*`.
-          if ! out=$(gh release view desktop-updates --repo "$REPO" 2>&1); then
-            grep -qi 'not found' <<< "$out" || { echo "::error::gh release view failed: $out"; exit 1; }
-            gh release create desktop-updates --repo "$REPO" --target "$SHA" --latest=false \
-              --title "Pi Studio Desktop updates" \
-              --notes "Not a release of the app: it holds \`latest.json\`, the manifest the installed desktop apps read to find a newer build. It names a build only after the build passed the update check on Linux, macOS and Windows. Do not edit or delete it."
-          fi
-          gh release upload desktop-updates promote/latest.json --repo "$REPO" --clobber
-          gh release download desktop-updates --repo "$REPO" --pattern latest.json --dir verify
-          offered=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).version' verify/latest.json)
-          [ "$offered" = "$VERSION" ] || { echo "::error::desktop-updates/latest.json names $offered, expected $VERSION"; exit 1; }
-          echo "desktop-updates/latest.json now names $VERSION"

@@ -4,9 +4,10 @@ name: Daemon binaries
 # targets, each on its own system, smoke-tests it there, and — only when called with `publish: true`
 # and only when all four passed — publishes `daemon-v<version>` and updates `daemon-updates/latest.json`.
 #
-# Called by release.yml after the npm/Docker release (`publish: true`, the commit that was released).
-# On a pull request that changes what the binary is made of it builds and smoke-tests only: nothing
-# is published. npm and Docker never wait for these jobs and never fail because of them.
+# Called by release.yml after the npm/Docker release (`publish: true`, the commit that was released):
+# all four targets. On a pull request that changes what the binary is made of it builds and
+# smoke-tests linux-x64 only (the cheap target; the release run covers the other three) and publishes
+# nothing. npm and Docker never wait for these jobs and never fail because of them.
 on:
   workflow_call:
     inputs:
@@ -40,17 +41,10 @@ jobs:
     name: build (${{ matrix.target }})
     strategy:
       fail-fast: false
+      # A pull request builds linux-x64 only; a release (`workflow_call`) builds all four. Intel macOS
+      # runs on `macos-15-intel` (`macos-13` is retired).
       matrix:
-        include:
-          - target: linux-x64
-            runner: ubuntu-24.04
-          - target: linux-arm64
-            runner: ubuntu-24.04-arm
-          - target: darwin-arm64
-            runner: macos-15
-          # Intel macOS. `macos-13` is retired; `macos-15-intel` is the Intel image that replaces it.
-          - target: darwin-x64
-            runner: macos-15-intel
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"target":"linux-x64","runner":"ubuntu-24.04"}]' || '[{"target":"linux-x64","runner":"ubuntu-24.04"},{"target":"linux-arm64","runner":"ubuntu-24.04-arm"},{"target":"darwin-arm64","runner":"macos-15"},{"target":"darwin-x64","runner":"macos-15-intel"}]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:

@@ -63,8 +63,8 @@ offer in a pill at the connection bar's far right, and installs it after one cli
 `--update-manifest <url>` for a launch; the state in `boot.update` and `ui.inspect.update`). AppImage and macOS
 swap the file through the plug-in; `.deb` and `.rpm` through `pkexec dpkg -i` / `pkexec rpm -U`; Windows runs
 the installer at the restart. Every update file is signed with the key of the GitHub environment
-`desktop-release`; each release's `update-check` job proves the update on Linux, macOS and Windows before
-`promote` moves `latest.json`. Checked live on Linux (AppImage and `.deb`, 2026-11-23, `docs/platform-checks.md`
+`desktop-release`; the `release` job of `desktop-release.yml` publishes a build and moves `latest.json` at once (the
+`update-check` job runs in pull requests that change the update path only). Checked live on Linux (AppImage and `.deb`, 2026-11-23, `docs/platform-checks.md`
 § Self-update rows) and in a pull request's run on all three systems with test builds; not seen live: a FUSE
 AppImage, `.rpm`, `.msi`, a graphical polkit Cancel, and the first publishing run (after the merge). Both
 users install 0.3.0 by hand once: earlier builds cannot update themselves.

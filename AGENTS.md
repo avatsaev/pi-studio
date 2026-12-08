@@ -68,7 +68,7 @@ desktop/            Pi Studio Desktop: a Cargo workspace (Tauri app, crates, xta
                     checks of milestones 1 and 2 have run, and milestones 3 and 4 are not checked there (desktop/docs/platform-checks.md). The app's
                     `minDaemonVersion` is 0.0.143, the release that carries the generic `tool` tool-call kind and the `custom_message` event (0.0.141 added agent stream subscriptions: a daemon sends `agent_stream` only to subscribers). Milestone 5, the
                     app's own self-update (the Tauri updater plug-in; update files signed with the key of the GitHub
-                    environment `desktop-release`; the release's `update-check` job and `promote` in desktop-release.yml),
+                    environment `desktop-release`; the `release` job of desktop-release.yml publishes and offers a build; the `update-check` job runs in pull requests only),
                     is built and was checked live on Linux and in a pull request's run on all three systems; the first
                     publishing run follows the merge. Milestone 6, the daemon as one compiled binary the app installs
                     locally and over SSH, and the optional command-line tool install from the daemon's Settings, is built.
@@ -268,7 +268,9 @@ cd docker && docker compose up --build   # see docker/README.md
 `npm run release` (`scripts/release.sh`) chains all three steps below end-to-end: publish npm
 packages, build+push Docker images tagged to match, then pin+deploy production on that exact tag.
 Pure orchestration — no logic beyond what the three scripts already do; each remains independently
-runnable (and this is what `release.sh` calls under the hood).
+runnable (and this is what `release.sh` calls under the hood). **CI (`release.yml`) currently runs step 1
+only** (`--skip-docker --skip-deploy`): users run the desktop app against local or SSH daemons, so the
+Docker images and the Dokploy deploy of relay/web-client are run by hand (steps 2 and 3 below) when needed.
 
 **The npm/daemon version is computed on the release runner, never committed back** — the same rule as the
 desktop's, with npm as the source instead of tags. The version committed in `packages/*/package.json` (one
@@ -288,28 +290,30 @@ failed run is retried by pushing again (the next run skips the half-published nu
 tags for npm versions; locally, `release.sh` publishes the committed version and refuses one npm has.
 
 **The desktop client is released separately, and also automatically.** It has its own version line
-and is in none of the three steps below. `.github/workflows/desktop-release.yml` runs after every
-Desktop CI run that passes on a push to `main` (so after any merge that changes `desktop/` or a
-package the app builds from: workbench, ui-library, client, relay, protocol, the root manifest or
-lock): it builds the installers on Linux (deb, rpm, AppImage), macOS (one universal dmg) and
-Windows (msi, nsis) from the commit Desktop CI checked and **publishes** a GitHub Release holding
-them, which creates the tag `desktop-v<version>` (public at once, fixed notes, no draft). The
+and is in none of the three steps below. `.github/workflows/desktop-release.yml` runs on every push
+to `main` that changes `desktop/` or a package the app builds from (workbench, ui-library, client,
+relay, protocol, the root manifest or lock; the same paths as Desktop CI's pull-request trigger, plus
+the release workflow and its action). It calls Desktop CI (`workflow_call`) as its `gate` job and, beside
+it, builds the installers on Linux (deb, rpm, AppImage), macOS (one universal dmg) and Windows (msi,
+nsis) with a Rust dependency cache per system (saved from `main`); only when the gate and every bundle
+passed does it **publish** a GitHub Release holding them, which creates the tag `desktop-v<version>`
+(public at once, fixed notes, no draft). Desktop CI itself no longer runs on a push to `main`. The
 version is the patch after the highest `desktop-v*` tag, unless `[workspace.package] version` in
 `desktop/Cargo.toml` is higher (raise it in a pull request for a minor or major release); it is
 written into the runners' copy only, nothing is committed back. The release also holds the app's
 signed update files (the key is the secret `TAURI_SIGNING_PRIVATE_KEY` of the environment
-`desktop-release`, `main` only) and the manifests `latest.json` / `self-check.json`; the build is
-offered to installed apps (the release `desktop-updates` and its `latest.json`) only after the job
-`update-check` proved on Linux, macOS and Windows that it can be updated to and can update itself.
+`desktop-release`, `main` only) and the manifests `latest.json` / `self-check.json`; the same `release`
+job then offers the build to installed apps (the release `desktop-updates` and its `latest.json`). A
+release run no longer runs the update check (dropped to shorten releases).
 A manual run builds the installers as workflow artifacts only; a pull request that changes the
 workflow, its action or the update scripts builds test builds and runs the update check against a
 local server, and publishes nothing. The installers are not signed with a real identity. Runbook
 (including the updater key): `desktop/docs/development.md` § Releasing.
 
 **The daemon binary is released by the `binaries` job** of `release.yml` (it calls
-`.github/workflows/daemon-binaries.yml` with `publish: true` on the commit that was released; npm, Docker and
-the deploy never wait for it). The workflow builds and smoke-tests `pi-studio` on four systems
-(linux-x64 and linux-arm64 on Ubuntu 24.04, darwin-arm64 on macos-15, darwin-x64 on macos-15-intel); when all four pass it
+`.github/workflows/daemon-binaries.yml` with `publish: true` on the commit that was released; npm never waits
+for it). The workflow builds and smoke-tests `pi-studio` on four systems
+(linux-x64 and linux-arm64 on Ubuntu 24.04, darwin-arm64 on macos-15, darwin-x64 on macos-15-intel; a pull request builds linux-x64 only); when all four pass it
 publishes the GitHub release `daemon-v<version>` (the four `pi-studio-<version>-<target>.tar.gz` and `SHA256SUMS`;
 never marked "latest", which stays the desktop's) and uploads `latest.json` to the release `daemon-updates`
 (`scripts/release/daemon-manifest.mjs`). `latest.json` is what daemons (`PI_STUDIO_DAEMON_UPDATE_URL`) and the desktop

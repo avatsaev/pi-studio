@@ -49,11 +49,12 @@ directory: run `cargo xtask web` (or `npm run build`) first, and again after fro
 ## Releasing
 
 Installers are built and released by `.github/workflows/desktop-release.yml` (at the repository root),
-not on a developer's machine, and the release is automatic: every push to `main` that Desktop CI
-gates (a change to `desktop/` or to a package the app builds from) and that passes Desktop CI is
-released. A failed Desktop CI run releases nothing.
+not on a developer's machine, and the release is automatic: every push to `main` that changes `desktop/`
+or a package the app builds from is released when its gate passes. The workflow calls Desktop CI
+(`workflow_call`) as its `gate` job beside the bundle jobs; `release` needs both, so a failed gate
+releases nothing. Desktop CI does not run on a push to `main` by itself.
 
-- **What is built:** the commit Desktop CI checked, on three runners: `.deb`, `.rpm` and `.AppImage`
+- **What is built:** the commit pushed, on three runners: `.deb`, `.rpm` and `.AppImage`
   (x64), one universal `.dmg`, and `.msi` plus an NSIS `.exe` (x64). The job `bundle-release` also
   makes the app's **update files** (the AppImage, `.deb`, `.rpm`, `.msi` and NSIS `.exe` themselves,
   and `Pi Studio.app.tar.gz` from the universal `.app`), each with a `.sig` made by the updater key
@@ -62,18 +63,14 @@ released. A failed Desktop CI run releases nothing.
   warnings and the CLI the local daemon needs), holds the installers, the update files, their `.sig`s,
   `latest.json` (the manifest naming this version) and `self-check.json`, and creates the tag
   `desktop-v<version>` on that commit. If a bundle job fails, no release is created.
-- **Offering the build:** the release does not reach installed apps yet. The job `update-check` runs per
-  system (Linux: the AppImage, then the `.deb`; macOS: the `.dmg`; Windows: the NSIS setup; fail-fast
-  off) and, for each, installs the build the offered manifest names now (P: `desktop-updates/latest.json`;
-  none the first time, then only the self check runs), launches it at this release's `latest.json`
-  (`--update-manifest`), has it update itself to the new build through the control socket, and then
-  proves the new build can update itself through `self-check.json`
-  (`scripts/platform-checks/update-check.mjs`; § Platform checks). When all of them passed, the job
-  `promote` puts this release's `latest.json` into the release **`desktop-updates`** (created with
-  `--latest=false` the first time: never the repository's latest release; its tag does not match
-  `desktop-v*`), the manifest the app's endpoint names. A failed check leaves the installers
-  published and not offered; the next release's check starts from the build offered before. The
-  checks' summaries are in the run's job summary, their logs in the artifacts `update-check-<system>`.
+- **Rust cache:** the bundle jobs restore the compiled dependencies of the release build from a cache per
+  system (`step-security/rust-cache`, shared key `desktop-bundle-<OS>`, saved from `main` only); our own
+  crates are always rebuilt.
+- **Offering the build:** after creating the release, the same `release` job puts its `latest.json` into
+  the release **`desktop-updates`** (created with `--latest=false` the first time: never the repository's
+  latest release; its tag does not match `desktop-v*`), the manifest the app's endpoint names. A release
+  run does not run the update check (dropped to shorten releases); a pull request that changes the update
+  path still runs it on test builds (below).
 - **The version:** the desktop client has its own version line; it does not follow the npm
   packages'. Each release is the patch after the highest `desktop-v*` tag, unless
   `[workspace.package] version` in `Cargo.toml` is higher, which is then used as is. For a minor or
@@ -92,8 +89,8 @@ released. A failed Desktop CI run releases nothing.
   format, the same target) with a throwaway key pair generated in the job, the overlay
   `src-tauri/tauri.update-test.conf.json` and its public key (P = 0.0.1 and N = the version the release
   would have), and `update-check` runs the whole check against `scripts/release/serve-directory.mjs`
-  on `127.0.0.1:8791`, with manifests made by the same script as the release's. `release` and `promote`
-  are skipped and no job of such a run names the environment or the secret. The automatic trigger
+  on `127.0.0.1:8791`, with manifests made by the same script as the release's. `release` is
+  skipped and no job of such a run names the environment or the secret. The automatic trigger
   itself only runs from the file on `main`.
 - **The release scripts** (`apps/pistudiodesktop/scripts/release/`; tests `node --test
   scripts/release/*-test.mjs`, also run by the job `version`): `next-version.mjs` (the version rule; reads
@@ -131,13 +128,9 @@ environment variable whose name looks like a secret).
 branch policy "selected branches": `main`; then
 `gh secret set TAURI_SIGNING_PRIVATE_KEY --env desktop-release < ~/.config/pi-studio-release/updater.key`.
 
-**Re-running a failed check.** A failed `update-check` job leaves the installers published and the
-offered manifest unchanged, and fails the run. Read the job summary (which step, which state the app
-was in) and the artifact `update-check-<system>` (the app's logs). If the cause was not the build (a
-runner, the network), open the run and choose "Re-run failed jobs": the failed `update-check` jobs run
-again against the same release and the same offered build, and `promote` runs when they pass. If the
-build is bad, merge the fix: the next release is built, checked from the build offered before, and
-promoted; nothing is withdrawn.
+**A bad build.** It is offered as soon as it is published; merge the fix and the next release replaces it.
+Nothing is withdrawn. A pull request that changes the update path runs `update-check` on test builds
+(the job summary and the artifact `update-check-<system>` hold the results).
 
 **The key is lost** (both copies): installed apps can never update again. Make a new pair
 (`npx tauri signer generate -w <file>` in `apps/pistudiodesktop`, empty password), put its public key

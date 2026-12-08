@@ -24,6 +24,13 @@ runs:
       with:
         toolchain: stable
         targets: ${{ inputs.rust-targets }}
+    # The release build's compiled dependencies, one cache per system, shared by the release and
+    # pull-request bundle jobs. Only main saves it; pull requests restore main's.
+    - uses: step-security/rust-cache@8871c8ba063416da7c32246932ea6ae08700453e # v2.9.2
+      with:
+        workspaces: desktop
+        shared-key: desktop-bundle-${{ runner.os }}
+        save-if: ${{ github.ref == 'refs/heads/main' }}
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
         node-version: 24

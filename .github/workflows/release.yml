@@ -1,9 +1,9 @@
 name: Release
 
-# Runs the exact same pipeline as `npm run release` locally: publish the npm packages, build +
-# push Docker images tagged to match, then pin + deploy relay/web-client to production on Dokploy.
-# See scripts/release.sh (and AGENTS.md's "Release & production deployment" section) for what each
-# step actually does — this workflow adds no new logic, it just runs those scripts on a runner.
+# Publishes the npm packages (step 1 of `npm run release`). Docker images and the Dokploy deploy
+# (steps 2 and 3) are switched off for now: users run the desktop app (local or SSH daemons), not
+# the hosted relay/web-client. Run them by hand when needed: `npm run docker:publish -- --tag <v>`,
+# then `npm run docker:deploy -- --tag <v>`. See scripts/release.sh.
 #
 # Triggers ONLY on a push (including a merged PR, which GitHub delivers as a push) to `main`. Every
 # such push is a new release, like the desktop app's (desktop-release.yml): the version is computed
@@ -39,9 +39,6 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       commit: ${{ github.sha }}
-    env:
-      # Not secret — already documented in this repo's AGENTS.md / docker/README.md.
-      DOKPLOY_URL: https://infra.molagent.ai
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -71,31 +68,12 @@ jobs:
           node scripts/set-version.mjs next
           echo "version=$(node -p "require('./packages/protocol/package.json').version")" >> "$GITHUB_OUTPUT"
 
-      - name: Docker Hub login
-        run: echo "${DOCKERHUB_TOKEN}" | docker login -u "${DOCKERHUB_USERNAME}" --password-stdin
-        env:
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Release (npm publish only; Docker and deploy are off)
+        run: npm run release -- --skip-docker --skip-deploy
 
-      - name: Release (npm publish -> docker publish -> dokploy deploy)
-        run: npm run release
-        env:
-          DOKPLOY_TOKEN: ${{ secrets.DOKPLOY_TOKEN }}
-
-      # Retry against the propagation window: Dokploy reports "deployed successfully" once the
-      # new container is healthy, but the reverse proxy in front of it can take a few seconds to
-      # start routing to it — a single immediate curl can catch a stale/404 response even though
-      # the deploy itself succeeded (observed 2026-07-29, run #30467116815).
-      - name: Verify production
-        run: |
-          curl -sf https://relay.molagent.ai/health && echo
-          curl -sf --retry 5 --retry-all-errors --retry-delay 3 -o /dev/null \
-            -w "app.molagent.ai: HTTP %{http_code}\n" https://app.molagent.ai/
-
-  # The single-binary daemon (swe/features/single-binary-daemon.md). A separate job so that npm,
-  # Docker and the deploy never wait for it or fail because of it; it builds the commit the release
-  # job pushed. Explicit condition: it runs when that commit exists, even if a later step of the
-  # release job (the production check) failed.
+  # The single-binary daemon (swe/features/single-binary-daemon.md). A separate job so that the npm
+  # release never waits for it or fails because of it; it builds the commit the release job pushed.
+  # Explicit condition: it runs when that commit exists, even if the npm publish failed.
   binaries:
     needs: release
     if: ${{ !cancelled() && needs.release.outputs.commit != '' }}

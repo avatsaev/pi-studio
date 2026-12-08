@@ -1,22 +1,13 @@
 name: Desktop CI
 
 # The gate of the desktop client (`desktop/`, a Cargo workspace plus one npm workspace of this
-# repository). It runs when that directory changes, when the root npm manifest or lock file does
-# (the frontend's dependencies are installed from there), or when one of the packages the frontend
-# builds from source does (the workbench and what it imports).
+# repository). On a pull request it runs when that directory changes, when the root npm manifest or
+# lock file does (the frontend's dependencies are installed from there), or when one of the packages
+# the frontend builds from source does (the workbench and what it imports). A push to main does not
+# trigger it here: desktop-release.yml calls it (`workflow_call`) as its `gate` job, beside the
+# bundles, and publishes only when it passed. Keep the two path lists the same.
 on:
-  push:
-    branches: [main]
-    paths:
-      - "desktop/**"
-      - "packages/workbench/**"
-      - "packages/ui-library/**"
-      - "packages/client/**"
-      - "packages/relay/**"
-      - "packages/protocol/**"
-      - "package.json"
-      - "package-lock.json"
-      - ".github/workflows/desktop-ci.yml"
+  workflow_call:
   pull_request:
     paths:
       - "desktop/**"
@@ -32,7 +23,7 @@ on:
 permissions:
   contents: read
 
-# A newer push to a pull request cancels its older run; every push to main runs to the end.
+# A newer push to a pull request cancels its older run; a release's call always runs to the end.
 concurrency:
   group: desktop-ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}

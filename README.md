@@ -54,8 +54,7 @@ What the app does that a browser tab cannot:
 - **It moves large files.** Uploads and saves go between the disk and the daemon without passing through the
   page: up to three at once, each with a percentage and a Cancel button, and one that loses its connection
   continues by itself.
-- **It updates itself.** It checks at launch and once a day ("Check for Updates…" is in the menu), and a
-  build is offered only after it passed an update check on all three systems.
+- **It updates itself.** It checks at launch and once a day ("Check for Updates…" is in the menu).
 - **It can put `pi-studio` on your `PATH`** (`~/.local/bin/pi-studio`, from the settings on the Daemons
   screen; macOS and Linux).
 

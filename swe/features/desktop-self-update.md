@@ -213,6 +213,11 @@ macOS Tauri restarts with `open -n <bundle> --args …` while the old process st
 
 ### The release workflow
 
+> **Changed 2026-12-08 (release time):** a publishing run no longer runs `update-check`; the `release` job
+> publishes N and replaces `desktop-updates/latest.json` itself (there is no `promote` job), and the gate
+> (Desktop CI, called) runs beside the bundle jobs. `update-check` runs only in pull-request runs on test
+> builds, as described below. The rest of this section is the original design.
+
 ```
 version  -> as today
 bundle   -> as today, per system; in a publishing run (environment desktop-release, U1) with the
