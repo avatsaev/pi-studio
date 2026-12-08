@@ -144,8 +144,8 @@ container; real agent turn, `pi install`, a failing extension) was checked live;
 | Format | oxfmt (`npm run fmt`) |
 | Schema validation | Zod 3 |
 | WS library | `ws` (server), native `WebSocket` / injected transport (client) |
-| Agent runtime | `@earendil-works/pi-coding-agent` (bundles `pi --mode rpc`, the `pi` provider spawns it) — ranged `^1.4.0`, see § Pi dependency posture |
-| Agent Skills CLI | `skills` (vercel-labs, **exact-pinned** in `packages/server`; spawned, never imported — `resolveSkillsCli()` reads its own `bin`). 1.7.x needs Node ≥ 22.20, which is why the repo floor is 22.20 (Pi 1.4.0 alone needs 22.19). `remove` is spawned **without `-a`**; `add` needs the source **before** `-s` |
+| Agent runtime | `@earendil-works/pi-coding-agent` (bundles `pi --mode rpc`, the `pi` provider spawns it) — ranged `^1.8.0`, see § Pi dependency posture |
+| Agent Skills CLI | `skills` (vercel-labs, **exact-pinned** in `packages/server`; spawned, never imported — `resolveSkillsCli()` reads its own `bin`). 1.7.x needs Node ≥ 22.20, which is why the repo floor is 22.20 (Pi 1.8.0 alone needs 22.19). `remove` is spawned **without `-a`**; `add` needs the source **before** `-s` |
 | PTY | `node-pty` |
 | Terminal emulation | `@xterm/headless` |
 | Logging | `pino` + `pino-pretty` + `rotating-file-stream` |
@@ -160,7 +160,7 @@ container; real agent turn, `pi install`, a failing extension) was checked live;
 
 ## Pi dependency posture
 
-`@earendil-works/pi-coding-agent` is ranged **`^1.4.0`** in `packages/server` and `packages/cli`
+`@earendil-works/pi-coding-agent` is ranged **`^1.8.0`** in `packages/server` and `packages/cli`
 (kept identical — the CLI resolves the same bundled binary the daemon spawns).
 
 Pi is 1.x, so ordinary semver applies: the caret accepts Pi's minor and patch releases and stops at
@@ -175,12 +175,15 @@ an explicit `npm update @earendil-works/pi-coding-agent` (or `npm install
 The daemon relies on RPC surface added during the 0.86–1.1 line, so `agents.providers.pi.command`
 overrides must point at a Pi **≥ 1.1.0** too: `runSlashPrompt` reads the `prompt` ack's
 `data.disposition` (Pi ≥ 0.99.0) to tell an inline extension command from a started run, and the
-event mapper reads `agent_settled.aborted` (Pi ≥ 1.1.0). The `^1.4.0` floor is not an RPC
-requirement — it matches the tested version and guarantees 1.4.0's compaction fixes
-(`/compact <instructions>` honoured across split turns, summaries no longer capped by a fixed
-output limit). Pi ships no `npm-shrinkwrap.json` (since 1.0.1), but since 1.3.0 it pins its own
-`@earendil-works/*` dependencies to exact versions, so a global `npm install -g @av-pi-studio/cli`
-gets a coherent Pi dependency set; the repo lockfile pins them too.
+event mapper reads `agent_settled.aborted` (Pi ≥ 1.1.0). The `^1.8.0` floor is not an RPC
+requirement — it matches the tested version, so a global `npm install -g @av-pi-studio/cli` (which
+ignores the repo lockfile) cannot resolve an older Pi than the one tested. It includes 1.4.0's
+compaction fixes (`/compact <instructions>` honoured across split turns, summaries no longer capped
+by a fixed output limit) and 1.5–1.8's RPC fixes (linear-time line reading for large frames,
+shutdown cleanup that a SIGTERM no longer cuts off, so an OAuth refresh in flight is saved). Pi
+ships no `npm-shrinkwrap.json` (since 1.0.1), but since 1.3.0 it pins its own `@earendil-works/*`
+dependencies to exact versions, so a global install gets a coherent Pi dependency set; the repo
+lockfile pins them too.
 
 Two consequences for anyone touching the Pi integration:
 
@@ -195,18 +198,19 @@ Two consequences for anyone touching the Pi integration:
   `getSupportedThinkingLevels` + its 7-level ladder), `extensions/pi-source.ts`'s
   `splitGitRef` (mirrors Pi's `splitRef`), `runtime/pi-overrides.ts` (sprint-139; the single binary
   replaces `SettingsManager.getNpmCommand` and filters `DefaultPackageManager.resolve()`'s package
-  list in-process — checked at 1.4.0 inside a compiled binary by
+  list in-process — checked at 1.8.0 inside a compiled binary by
   `packages/server/scripts/pi-overrides-proof/run.sh`), `resources/toggle-patterns.ts` (mirrors the
   skill enable/disable pattern derivation of `ResourceList` in
   `dist/modes/interactive/components/config-selector.js`, so a Settings → Skills toggle writes
-  exactly what `pi config` writes; differential-tested at 1.4.0 against Pi's own component), and
+  exactly what `pi config` writes; differential-tested at 1.4.0 against Pi's own component; at 1.8.0
+  the component's diff touches only display paths and its internal selection key), and
   `providers/pi/todos.ts` (sprint-079; mirrors **`@juicesharp/rpiv-todo`**'s `isTaskDetails`/
   `replayFromBranch`, its `todo` tool name and `rpiv-todo-state` entry type — verified at rpiv-todo
   2.15.0 on Pi 1.4.0 — so it is re-checked on an **rpiv-todo** bump too: the curated pack source is
   unpinned, so it can drift without a repo change, and drift fails closed to an unchanged or empty
   list; it also depends on Pi's `entry_appended`/`tool_execution_end` frame shapes).
-  The first two were re-verified at 1.4.0: `splitRef` and pi-ai's
-  `getSupportedThinkingLevels` (+ `EXTENDED_THINKING_LEVELS`) are byte-identical to 0.85.1, where
+  The first two were re-verified at 1.8.0: `splitRef` and pi-ai's
+  `getSupportedThinkingLevels` (+ `EXTENDED_THINKING_LEVELS`) are unchanged since 0.85.1, where
   `deriveThinkingLevels` was differential-tested against Pi's own `get_available_thinking_levels`
   across all 199 models Pi reported — zero mismatches. `resources/pi-sdk.ts` is the single
   importer of the Pi SDK symbols `SettingsManager`, `DefaultPackageManager` and
@@ -220,7 +224,7 @@ and `rpc-types.d.ts` (RPC command/event surface), `dist/index.d.ts` (the `Sessio
 Also diff `dist/core/agent-session.d.ts`: 0.85.0 dropped `auto_retry_end` from the declared
 session-event union while the bundle still emits it, so treat that file's event union as
 advisory — `event-mapper.ts` switches on a loose `string`, and its `auto_retry_end` case is
-still live (still emitted as of 1.4.0). A `.d.ts` deletion there is not proof an event stopped
+still live (still emitted as of 1.8.0). A `.d.ts` deletion there is not proof an event stopped
 being emitted; grep `dist/bundle/chunks/` before removing a mapper case. As of 1.1.0 Pi also
 streams `message_start`/`message_end` for `role: "system"` messages and persists them as `message`
 session entries (mid-conversation prompt/tool changes), alongside new `context_edit`/`usage` entry

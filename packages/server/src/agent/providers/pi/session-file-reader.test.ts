@@ -245,14 +245,15 @@ describe("SessionFileReader over real session files", () => {
     await reader.close();
   });
 
-  it("answers [] for a missing or damaged file, and rejects a todo read of them", async () => {
+  it("answers [] for a missing or damaged file, an empty todo list for a missing one, and rejects a todo read of a damaged one", async () => {
     const damaged = join(tmp(), "damaged.jsonl");
     writeFileSync(damaged, "{ not json\n\u0000\u0000");
     const reader = inline();
 
     expect(await reader.readRows("/no/such/file.jsonl")).toEqual([]);
     expect(await reader.readRows(damaged)).toEqual([]);
-    await expect(reader.readTodos("/no/such/file.jsonl")).rejects.toThrow();
+    expect((await reader.readTodos("/no/such/file.jsonl")).tasks).toEqual([]);
+    await expect(reader.readTodos(damaged)).rejects.toThrow();
     await reader.close();
   });
 });

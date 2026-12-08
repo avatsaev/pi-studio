@@ -80,7 +80,8 @@ interface Waiter {
  *  - Requests for the same kind and file that arrive while one is in flight share its result.
  *  - A worker that dies rejects what it had in flight; the next request starts a new one.
  *
- * `readRows` resolves `[]` for a missing or damaged file; `readTodos` rejects for an unreadable one.
+ * `readRows` resolves `[]` for a missing or damaged file; `readTodos` resolves an empty list for a
+ * missing file and rejects for a damaged or unreadable one.
  */
 export class SessionFileReader {
   private readonly spawn: () => SessionFileWorker;

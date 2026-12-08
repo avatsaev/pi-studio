@@ -193,9 +193,11 @@ export function hydrateTimelineFromSessionFile(sessionFile: string): TimelineRow
 /**
  * Re-derive the agent's todo list from Pi's own on-disk JSONL session file, without spawning a
  * process (task-004 — the process-less counterpart of the live `onTodos` fan-out). Unlike
- * `hydrateTimelineFromSessionFile`, an unreadable/corrupt file THROWS rather than returning an
+ * `hydrateTimelineFromSessionFile`, a damaged or unreadable file THROWS rather than returning an
  * empty result: the caller (the agent-todos service) logs the failure with the agent id
- * (spec: warn + empty), which a silently empty list here would prevent.
+ * (spec: warn + empty), which a silently empty list here would prevent. A missing file (an agent
+ * whose Pi has not written it yet, or a stale handle) is an empty list: Pi ≥ 1.8.0's
+ * `SessionManager.open` reads it as an empty session.
  */
 export function readTodosFromSessionFile(sessionFile: string): AgentTodoList {
   const entries = SessionManager.open(sessionFile).getBranch();

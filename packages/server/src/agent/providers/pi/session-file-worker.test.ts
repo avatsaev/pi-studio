@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -76,8 +76,10 @@ describe.skipIf(!existsSync(DIST_READER))("the built session file worker", () =>
     expect(reader.hasWorker).toBe(true);
 
     // A read that throws in the thread rejects with its message and does not end the worker.
-    await expect(reader.readTodos("/no/such/file.jsonl")).rejects.toThrow();
-    expect(await reader.readRows("/no/such/file.jsonl")).toEqual([]);
+    const damaged = join(mkdtempSync(join(tmpdir(), "session-file-worker-")), "damaged.jsonl");
+    writeFileSync(damaged, "{ not json\n");
+    await expect(reader.readTodos(damaged)).rejects.toThrow();
+    expect(await reader.readRows(damaged)).toEqual([]);
     expect(reader.hasWorker).toBe(true);
 
     await reader.close();

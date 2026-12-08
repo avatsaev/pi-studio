@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -252,8 +252,10 @@ describe("PiAgentSession.readTodos", () => {
     expect((await session.readTodos!()).tasks.map((t) => t.subject)).toEqual(["Solo"]);
   });
 
-  it("rejects on an unreadable session file", async () => {
-    const { client } = clientWithFake("/no/such/directory/missing.jsonl");
+  it("rejects on a damaged session file", async () => {
+    const damaged = join(mkdtempSync(join(tmpdir(), "pi-todos-wiring-")), "damaged.jsonl");
+    writeFileSync(damaged, "{ not json\n");
+    const { client } = clientWithFake(damaged);
     const session = await client.createSession({ provider: "pi", cwd: "/work" });
     await expect(session.readTodos!()).rejects.toThrow();
   });
