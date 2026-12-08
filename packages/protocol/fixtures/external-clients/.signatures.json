@@ -1,5 +1,5 @@
 {
-  "formatVersion": 3,
+  "formatVersion": 4,
   "files": {
     "agent_archived.json": {
       "/message/agentId": "string",
@@ -61,6 +61,16 @@
       "/message/type": "string",
       "/type": "string"
     },
+    "agent_stream.custom_message.json": {
+      "/message/agentId": "string",
+      "/message/event/customType": "string",
+      "/message/event/kind": "string",
+      "/message/event/text": "string",
+      "/message/seq": "number",
+      "/message/timestamp": "string",
+      "/message/type": "string",
+      "/type": "string"
+    },
     "agent_stream.error.json": {
       "/message/agentId": "string",
       "/message/event/kind": "string",
@@ -100,6 +110,21 @@
       "/message/event/tool/command": "string",
       "/message/event/tool/kind": "string",
       "/message/event/tool/output": "string",
+      "/message/timestamp": "string",
+      "/message/type": "string",
+      "/type": "string"
+    },
+    "agent_stream.tool_call.tool.json": {
+      "/message/agentId": "string",
+      "/message/event/callId": "string",
+      "/message/event/kind": "string",
+      "/message/event/status": "string",
+      "/message/event/tool/arguments/city": "string",
+      "/message/event/tool/arguments/days": "number",
+      "/message/event/tool/kind": "string",
+      "/message/event/tool/name": "string",
+      "/message/event/tool/output": "string",
+      "/message/seq": "number",
       "/message/timestamp": "string",
       "/message/type": "string",
       "/type": "string"

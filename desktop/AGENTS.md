@@ -48,8 +48,8 @@ first upload into a fresh daemon (64 MiB allowed). The page's path held a 5 GiB 
 Known gaps: a layout change in the last ~250 ms before the window closes is lost; a file dragged from the OS
 file manager was not tried (the page's drop was dispatched as an event); a `kill -9`ed daemon leaves its
 `.pistudio-upload-<hex>.part` until it starts again, and the explorer lists it meanwhile. The app's `minDaemonVersion`
-(`cli_answers::MIN_CLI_VERSION`, also the oldest daemon the supervisor accepts, locally and over SSH) is 0.0.141: the release
-that carries agent stream subscriptions (the window's SDK subscribes to the agent it shows; an older daemon would send it nothing). `main` published 0.0.140 from older code
+(`cli_answers::MIN_CLI_VERSION`, also the oldest daemon the supervisor accepts, locally and over SSH) is 0.0.143: the release
+that carries the generic `tool` tool-call kind and the `custom_message` stream event (the window's schema no longer knows the removed `fetch` and `task` kinds, so an older daemon's tool calls would fail to parse; 0.0.141 added agent stream subscriptions). `main` had published 0.0.142 from older code
 while the branch was open, so the number is the one the branch's merge publishes.
 Milestone 4 (the relay in Rust and SSH entries) is built: a relay entry's socket is Rust's (`relay`, protocol 2; the
 pairing link never reaches the page), and an SSH entry (`ssh`: `~/.ssh/config`, jump hosts, agent, key files, a stored
@@ -99,7 +99,7 @@ A daemon that refuses to start says why: `daemon start` and `restart` print `{"u
 `error` (`unprotected_bind` and `config_unreadable` become `FailReason`s; any other code, or none, stays `not_healthy`; a `status` that is down is `stopped`
 whatever it says). `config_unreadable` carries the path of `<PI_STUDIO_HOME>/config.json` in the state's `output`, which the Daemons screen shows under the
 sentence; `unprotected_bind` carries nothing. The SSH row does the same with the host's folder.
-A running daemon older than 0.0.141 (`GET /api/health`, `src-tauri/src/daemon_health.rs`, since `daemon status` has no version) is
+A running daemon older than 0.0.143 (`GET /api/health`, `src-tauri/src/daemon_health.rs`, since `daemon status` has no version) is
 `outdated`; a running npm daemon is found through the binary's `daemon status`. Windows stays `unsupported`; the headless CLI has
 no installer and runs the binary in place (`failed(spawn_failed)` when there is none). Tested with fake services (`shell/src/supervisor/tests.rs`)
 and a loopback download (`daemon_install.rs`); run live in the real webview on Linux (`docs/platform-checks.md` § Milestone 6, local side).

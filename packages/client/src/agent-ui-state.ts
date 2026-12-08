@@ -124,7 +124,14 @@ export type AgentUiAction =
 
 export type AgentUiEffect =
   | { type: "replace_composer_text"; agentId: string; text: string }
-  | { type: "notify"; agentId: string; message: string; level: string };
+  | {
+      type: "notify";
+      agentId: string;
+      message: string;
+      level: string;
+      /** The request's own `createdAt` (epoch ms or ISO string), so a client can place it in a transcript. */
+      createdAt: number | string;
+    };
 
 /**
  * Unambiguous composite key: `agentId` is a UUID, so `\u0000` (no UUID contains it) is a safe
@@ -227,7 +234,9 @@ function buildTransientEffects(event: AgentUiRequest): AgentUiEffect[] {
       const message = typeof event.payload.message === "string" ? event.payload.message : "";
       // Forwarded verbatim — never collapsed onto today's ToastVariant, which has no "warning".
       const level = typeof event.payload.level === "string" ? event.payload.level : "info";
-      return [{ type: "notify", agentId: event.agentId, message, level }];
+      return [
+        { type: "notify", agentId: event.agentId, message, level, createdAt: event.createdAt },
+      ];
     }
     default:
       // Unrecognised fire-and-forget method: zero effects IS the "unknown method" signal — the
@@ -414,6 +423,61 @@ export function surfacesForAgent(state: AgentUiState, agentId: string): AgentUiS
   return Object.values(state.surfaces)
     .filter((entry) => entry.agentId === agentId)
     .toSorted((a, b) => compareByTimeThenId(a.updatedAt, a.surfaceKey, b.updatedAt, b.surfaceKey));
+}
+
+/** One `setStatus` entry: the extension's own key (what the TUI footer sorts by) and its text. */
+export interface AgentStatusSurface {
+  surfaceKey: string;
+  statusKey: string;
+  text: string;
+}
+
+/** One `setWidget` entry holding lines (component factories never reach a host). */
+export interface AgentWidgetSurface {
+  surfaceKey: string;
+  widgetKey: string;
+  lines: string[];
+  placement: AgentWidgetPlacement;
+}
+
+export type AgentWidgetPlacement = "aboveEditor" | "belowEditor";
+
+function compareKeys(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** Every retained `setStatus` entry for one agent, sorted by the extension's status key, as Pi's TUI
+ *  footer sorts them. Reads `method`/`payload` the way `buildTransientEffects` does. */
+export function statusSurfaces(state: AgentUiState, agentId: string): AgentStatusSurface[] {
+  const out: AgentStatusSurface[] = [];
+  for (const entry of Object.values(state.surfaces)) {
+    if (entry.agentId !== agentId || entry.method !== "setStatus") continue;
+    const { statusKey, statusText } = entry.payload;
+    if (typeof statusKey !== "string" || typeof statusText !== "string") continue;
+    out.push({ surfaceKey: entry.surfaceKey, statusKey, text: statusText });
+  }
+  return out.toSorted((a, b) => compareKeys(a.statusKey, b.statusKey));
+}
+
+/** Every retained line widget for one agent in one placement, sorted by the extension's widget key.
+ *  A missing or unknown placement is `aboveEditor`. */
+export function widgetSurfaces(
+  state: AgentUiState,
+  agentId: string,
+  placement: AgentWidgetPlacement,
+): AgentWidgetSurface[] {
+  const out: AgentWidgetSurface[] = [];
+  for (const entry of Object.values(state.surfaces)) {
+    if (entry.agentId !== agentId || entry.method !== "setWidget") continue;
+    const { widgetKey, widgetLines, widgetPlacement } = entry.payload;
+    if (typeof widgetKey !== "string" || !Array.isArray(widgetLines)) continue;
+    const where: AgentWidgetPlacement =
+      widgetPlacement === "belowEditor" ? "belowEditor" : "aboveEditor";
+    if (where !== placement) continue;
+    const lines = widgetLines.filter((line): line is string => typeof line === "string");
+    out.push({ surfaceKey: entry.surfaceKey, widgetKey, lines, placement: where });
+  }
+  return out.toSorted((a, b) => compareKeys(a.widgetKey, b.widgetKey));
 }
 
 /** Every resolved dialog for one agent, oldest first (`createdAt`, `requestId` tie-break) — the same

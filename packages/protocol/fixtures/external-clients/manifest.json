@@ -1,5 +1,5 @@
 {
-  "formatVersion": 3,
+  "formatVersion": 4,
   "messages": [
     {
       "file": "agent_archived.json",
@@ -44,6 +44,11 @@
       "direction": "server_to_client"
     },
     {
+      "file": "agent_stream.custom_message.json",
+      "type": "agent_stream",
+      "direction": "server_to_client"
+    },
+    {
       "file": "agent_stream.error.json",
       "type": "agent_stream",
       "direction": "server_to_client"
@@ -60,6 +65,11 @@
     },
     {
       "file": "agent_stream.tool_call.partial.json",
+      "type": "agent_stream",
+      "direction": "server_to_client"
+    },
+    {
+      "file": "agent_stream.tool_call.tool.json",
       "type": "agent_stream",
       "direction": "server_to_client"
     },

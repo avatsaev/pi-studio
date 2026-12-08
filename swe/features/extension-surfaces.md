@@ -1,6 +1,6 @@
 # Feature — Extension surfaces: status, widgets, notifications
 
-> **Status: specified, not built.**
+> **Status: built (sprint 171), live-checked against a real Pi on 2026-12-08** (`packages/server/docs/extension-activity-live-results.md`).
 > Part of: [../MAIN-SCOPE.md](../MAIN-SCOPE.md)
 > Dependencies: [extension-ui-rpc.md](extension-ui-rpc.md) (the `agent_ui_*` family and its retained
 > surfaces), [extension-ui-client-sdk.md](extension-ui-client-sdk.md) (reducer, controller, effects),

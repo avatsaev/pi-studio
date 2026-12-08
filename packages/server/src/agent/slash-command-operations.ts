@@ -2,8 +2,8 @@ import type { Session } from "../ws/session.js";
 import type { HandlerRegistry } from "../ws/router.js";
 import type { Logger } from "../logging/logger.js";
 import type { AgentManager } from "./agent-manager.js";
-import type { AgentStreamSubscriptions } from "./agent-stream-subscriptions.js";
-import { appendStreamEvent, ensureSession, timelineFor } from "./agent-service.js";
+import type { AgentService } from "./agent-service.js";
+import { ensureSession } from "./agent-service.js";
 import type {
   AgentClient,
   AgentCompactResult,
@@ -32,9 +32,9 @@ import type { TimelineRow } from "./timeline-store.js";
 export interface SlashCommandOpsDeps {
   manager: AgentManager;
   resolveClient: (provider: string) => AgentClient;
+  /** Records a compaction's events (`recorded`, `failOpenCompaction`). */
+  service: AgentService;
   broadcast: (sessions: Iterable<Session>, message: unknown) => void;
-  /** Who receives each agent's `agent_stream` frames. */
-  streams: AgentStreamSubscriptions;
   logger?: Logger;
   /**
    * Called after a fork rebinds the agent's native session and the timeline is reset (the same
@@ -151,9 +151,9 @@ export class SlashCommandOperationsService {
    * record after a daemon restart) is resumed first — compacting an old, oversized session before
    * continuing it is a primary use.
    *
-   * Compaction runs outside any turn, so a turn's subscription is not there to record its
-   * `compaction` events: this handler holds its own subscription window for the duration of the
-   * call and forwards only `compaction` events through the shared `appendStreamEvent` path.
+   * Compaction runs outside any turn: the session recorder records its `compaction` events like
+   * any other, and this handler waits for them before it answers. A compaction call that throws
+   * after its `started` row, with no terminal row, gets a `failed` one.
    */
   async handleCompact(
     msg: Record<string, unknown>,
@@ -177,39 +177,15 @@ export class SlashCommandOperationsService {
     const customInstructions =
       typeof msg.customInstructions === "string" ? msg.customInstructions : undefined;
 
-    const timeline = await timelineFor(this.deps, agentId);
-
-    let openId: string | undefined;
-    let terminalSeen = false;
-    const unsubscribe = session.subscribe((event) => {
-      if (event.kind !== "compaction") return;
-      if (event.phase === "started") openId = event.compactionId;
-      else terminalSeen = true;
-      appendStreamEvent(agentId, timeline, event, this.deps.streams);
-    });
     let payload: AgentCompactResult;
     try {
       payload = await session.compact(customInstructions);
     } catch (err) {
-      // A started row must never be left without its terminal row (process crash, transport
-      // failure). Pi's own failures emit `failed` before throwing, so `terminalSeen` is set then.
-      if (openId !== undefined && !terminalSeen) {
-        appendStreamEvent(
-          agentId,
-          timeline,
-          {
-            kind: "compaction",
-            compactionId: openId,
-            phase: "failed",
-            error: err instanceof Error ? err.message : String(err),
-          },
-          this.deps.streams,
-        );
-      }
+      // Pi's own failures emit `failed` before throwing, so only a crash or a transport failure leaves a row open.
+      await this.deps.service.failOpenCompaction(agentId, err);
       throw err;
-    } finally {
-      unsubscribe();
     }
+    await this.deps.service.recorded(agentId);
     this.broadcastAgentUpdate(getSessions, agentId, { compacted: true });
     return { type: "agent_compact_response", payload };
   }

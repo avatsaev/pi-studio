@@ -16,7 +16,7 @@ import type {
 } from "./provider-contract.js";
 import type { AgentTimelineStore } from "./timeline-store.js";
 import { composeSystemPrompt } from "./compose-system-prompt.js";
-import { createStreamDeltaBatcher } from "./stream-delta-batcher.js";
+import { SessionRecorder, isTurnEnd } from "./session-recorder.js";
 import type { AgentTitleGenerator } from "./structured-generation-runtime.js";
 
 /**
@@ -137,15 +137,6 @@ function failureText(error: unknown): string {
   return text.slice(0, TURN_ERROR_MAX_CHARS);
 }
 
-/** A provider event that ends a turn. */
-function isTurnEnd(event: AgentStreamEvent): boolean {
-  return (
-    event.kind === "turn_completed" ||
-    event.kind === "turn_failed" ||
-    event.kind === "turn_canceled"
-  );
-}
-
 /** The agent was archived or deleted: a turn still in flight has nothing left to settle. */
 function agentIsClosed(manager: AgentManager, agentId: string): boolean {
   const managed = manager.get(agentId);
@@ -155,8 +146,8 @@ function agentIsClosed(manager: AgentManager, agentId: string): boolean {
 /**
  * Record `event` on `timeline` (`agentId`'s store, from `timelineFor`) and send it as an
  * `agent_stream` frame, carrying the daemon-owned seq/timestamp, to the sessions subscribed to the
- * agent (`streams`). The one append-and-send path for stream events: a turn's subscription, the
- * steer row and any operation that subscribes outside a turn (today: compaction) all use it. Taking
+ * agent (`streams`). The one append-and-send path for stream events: the session recorder, the
+ * steer row and the rows the service writes itself all use it. Taking
  * the store rather than looking it up means no caller can append to an unseeded one. With no
  * subscriber the event is recorded and nothing is serialised.
  *
@@ -373,12 +364,62 @@ export class AgentService {
   private readonly now: () => string;
   /** The claim of every prompt between its acceptance and its settle, by agent id. */
   private readonly turns = new Map<string, TurnClaim>();
+  /** Records every event of every attached session: the one path from a session to the timeline. */
+  private readonly recorder: SessionRecorder;
+  /** Who a run Pi starts on its own announces its status to; set by `registerHandlers`. */
+  private getSessions: () => Iterable<Session> = () => [];
 
   constructor(private readonly deps: AgentServiceDeps) {
     this.now = deps.now ?? (() => new Date().toISOString());
+    this.recorder = new SessionRecorder({
+      manager: deps.manager,
+      timelineFor: (agentId) => timelineFor(deps, agentId),
+      append: (agentId, timeline, event) =>
+        appendStreamEvent(agentId, timeline, event, deps.streams),
+      announce: (message) => this.broadcastAll(this.getSessions(), message),
+      logger: deps.logger,
+    });
+    // Every session the manager attaches is recorded for its whole life, whichever path spawned it.
+    deps.manager.observeSessions({
+      attached: (agentId, session) => this.attach(agentId, session),
+      detached: (agentId, session) => this.detach(agentId, session),
+    });
+    // Sessions attached before this service existed are recorded from now on.
+    for (const { record, session } of deps.manager.listAll()) {
+      if (session) this.attach(record.id, session);
+    }
+  }
+
+  /**
+   * Record everything `session` emits, whenever it emits it, from the events it held before this
+   * call on (`SessionRecorder`). Called by the manager for every session it attaches.
+   */
+  attach(agentId: string, session: AgentSession): void {
+    this.recorder.attach(agentId, session);
+  }
+
+  /** `session` is gone (replaced, closed, archived, deleted): stop recording it and settle what it left open. */
+  detach(agentId: string, session: AgentSession): void {
+    this.recorder.detach(agentId, session);
+  }
+
+  /** The daemon recorded a steer or follow-up itself: Pi echoes it when it delivers it. */
+  expectEcho(agentId: string, text: string, messageId?: string): void {
+    this.recorder.expectEcho(agentId, text, messageId);
+  }
+
+  /** Resolves once every event `agentId`'s session emitted so far is recorded and sent. */
+  recorded(agentId: string): Promise<void> {
+    return this.recorder.drained(agentId);
+  }
+
+  /** A compaction call failed: closes the compaction row it left open, if any, as `failed`. */
+  failOpenCompaction(agentId: string, error: unknown): Promise<void> {
+    return this.recorder.failOpenCompaction(agentId, error);
   }
 
   registerHandlers(registry: HandlerRegistry, getActiveSessions: () => Iterable<Session>): void {
+    this.getSessions = getActiveSessions;
     registry.register("create_agent_request", (ctx) =>
       this.handleCreate(ctx.message, getActiveSessions, ctx.afterReply, ctx.session),
     );
@@ -397,9 +438,12 @@ export class AgentService {
     return this.turns.get(agentId)?.settled ?? Promise.resolve();
   }
 
-  /** Whether a prompt is in flight for `agentId`: its turn claim is held, from acceptance to settle. */
+  /**
+   * Whether a turn is in flight for `agentId`: a prompt's claim is held, from acceptance to settle, or
+   * a run Pi started on its own is open. Either way an interrupt is Pi's to handle.
+   */
   hasTurn(agentId: string): boolean {
-    return this.turns.has(agentId);
+    return this.turns.has(agentId) || this.recorder.hasProviderTurn(agentId);
   }
 
   /**
@@ -679,7 +723,7 @@ export class AgentService {
   /**
    * The first frames of an accepted turn, in this order: the agent is `running`, then the user's
    * message, which is also the turn's first row. The row is keyed by `clientMessageId`, else a new
-   * id; a provider that echoes it back does not add a second one (`executeTurn`'s subscription).
+   * id; a provider that echoes it back does not add a second one (`SessionRecorder`'s echo matching).
    * It is recorded before the provider session is spawned or resumed, so whatever goes wrong after
    * it (`startSession`, `executeTurn`) has a message to answer.
    */
@@ -734,35 +778,16 @@ export class AgentService {
 
   /**
    * Run the accepted turn on `session` and settle it: the events the provider emits are recorded
-   * and broadcast as they come, then the status is settled to `idle` or `error` with one
-   * `agent_update`, whether or not the turn left a `turn_*` row (a slash command an extension
-   * handles inline leaves none). A `run` that rejects is the turn's failure, recorded and logged
-   * like any other: there is no caller left to throw it to.
+   * and broadcast as they come (`SessionRecorder`), then the status is settled to `idle` or `error`
+   * with one `agent_update`, whether or not the turn left a `turn_*` row (a slash command an
+   * extension handles inline leaves none). A `run` that rejects is the turn's failure, recorded and
+   * logged like any other: there is no caller left to throw it to.
    */
   private async executeTurn(turn: AcceptedTurn, session: AgentSession): Promise<void> {
-    const { agentId, prompt, getSessions, opts, timeline } = turn;
+    const { agentId, prompt, opts, timeline } = turn;
     // Fire-and-forget: runs concurrently with the turn below, never delays it. See
     // `maybeGenerateTitle` for the write-once/decline-retry contract.
-    this.maybeGenerateTitle(agentId, session, prompt, getSessions);
-
-    let providerEndedTurn = false;
-    // Streamed text is joined for 40 ms before it is recorded and sent; the batch is flushed when
-    // the run settles, before the turn's own rows and its status.
-    const batcher = createStreamDeltaBatcher({
-      deliver: (event) => appendStreamEvent(agentId, timeline, event, this.deps.streams),
-    });
-    const unsubscribe = session.subscribe((event: AgentStreamEvent) => {
-      // The canonical user_message is already recorded (`beginTurn`): the provider's own copy
-      // of it is not a second row.
-      if (
-        event.kind === "user_message" &&
-        (event.messageId === undefined || event.messageId === turn.userMessageId)
-      ) {
-        return;
-      }
-      if (isTurnEnd(event)) providerEndedTurn = true;
-      batcher.accept(event);
-    });
+    this.maybeGenerateTitle(agentId, session, prompt, turn.getSessions);
 
     // A turn MUST always leave the agent in a recoverable state, on every exit path. `session.run`
     // can reject outright rather than ending with a terminal event: a Pi ack rejected at preflight
@@ -774,15 +799,19 @@ export class AgentService {
     // (unless the provider already ended the turn), after which the status is settled.
     let runError: unknown;
     let runRejected = false;
+    const endRun = this.recorder.beginClientRun(agentId, session, {
+      prompt,
+      messageId: turn.userMessageId,
+      timeline,
+    });
     try {
       await session.run(prompt, opts);
     } catch (err) {
       runError = err;
       runRejected = true;
-    } finally {
-      unsubscribe();
-      batcher.flush();
     }
+    // Everything the session emitted is recorded before the turn's own rows and its status.
+    const providerEndedTurn = await endRun();
 
     // The agent was archived or deleted while the turn ran (the close ended it): nothing is left to
     // settle, and the rejection `run()` may carry is the close's own doing, not a failure.

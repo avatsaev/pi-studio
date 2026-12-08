@@ -66,7 +66,7 @@ desktop/            Pi Studio Desktop: a Cargo workspace (Tauri app, crates, xta
                     no CLI to install) or a remote SSH host's (the app sends the same binary over the SSH session). Milestones 1 to 4 are built; milestones 1 to 3 were checked on Linux
                     (milestone 3 on 2026-11-22); on macOS and Windows only the automated
                     checks of milestones 1 and 2 have run, and milestones 3 and 4 are not checked there (desktop/docs/platform-checks.md). The app's
-                    `minDaemonVersion` is 0.0.141, the release that carries agent stream subscriptions (a daemon sends `agent_stream` only to subscribers). Milestone 5, the
+                    `minDaemonVersion` is 0.0.143, the release that carries the generic `tool` tool-call kind and the `custom_message` event (0.0.141 added agent stream subscriptions: a daemon sends `agent_stream` only to subscribers). Milestone 5, the
                     app's own self-update (the Tauri updater plug-in; update files signed with the key of the GitHub
                     environment `desktop-release`; the release's `update-check` job and `promote` in desktop-release.yml),
                     is built and was checked live on Linux and in a pull request's run on all three systems; the first
@@ -597,9 +597,12 @@ All communication uses a **single WebSocket connection** per client.
   announcement region) so a pending dialog raised anywhere is no longer invisible outside its own
   transcript, and § 11's two fire-and-forget effects (`notify` toasts via a new app-wide toast
   host, and `set_editor_text` composer replacement) (`packages/workbench/AGENTS.md`'s "Toast
-  host", "Both transient effects are now wired", and "Announcements" invariants). **Still
-  unrendered**: the retained surfaces (`setStatus`/`setWidget`/`setTitle`, § 09/§ 10) — a later
-  sprint's scope (070 became the thinking-level selector), not yet wired to anything.
+  host", "Both transient effects are now wired", and "Announcements" invariants). **Sprint-171
+  rendered the retained surfaces** (`swe/features/extension-surfaces.md`): `setStatus` as status-bar chips, string
+  `setWidget` as blocks above/below the composer, and `notify` as live-only notice rows in the transcript (a toast
+  only when that chat is not on screen); the daemon strips ANSI from every UI payload string (and maps a styled
+  `select` answer back to the extension's own string) and holds requests made before it subscribes. `setTitle`,
+  `ctx.ui.custom()` and widget factories stay unrendered by decision.
 - **`agent_set_thinking` / `agent_thinking_levels`** (sprint-070, `swe/features/
   thinking-level-selector.md`) is the thinking-level RPC pair: real `messages.ts` schemas,
   registered by `slash-command-operations.ts` in both bootstraps, advertised via the
@@ -807,6 +810,15 @@ All communication uses a **single WebSocket connection** per client.
   15 s connect limit surfaces as `RelayConnectError` reasons. The old per-frame JSON encryption envelope, the session
   bridge and the Cloudflare adapter are gone; a 0.0.120 daemon is parked and shown as `daemon_outdated`. Package detail:
   `packages/relay/AGENTS.md`.
+- **Extension activity in the timeline (sprints 169–170, `swe/features/extension-activity-timeline.md`,
+  `extension-tool-calls.md`).** Pi extensions add to a conversation without a client asking: `pi.sendMessage` becomes a
+  `custom_message` row (`display: true` only; `details` never goes on the wire), `pi.sendUserMessage` a plain
+  `user_message` row, and a run Pi starts on its own is a turn like a client's: the agent is `running` (so a prompt is
+  refused with `busy`, Interrupt works, the idle sweep skips it), with `turn_started`…`turn_completed` and one
+  `agent_update idle`. One `SessionRecorder` per attached session (`AgentManager.observeSessions`) holds the daemon's
+  single subscription to a session and writes every event; a client prompt's echo is matched (`expectedEchoes`) so it
+  is recorded once. An unmatched event from Pi is the extension's. `stripAnsi` lives in `@av-pi-studio/protocol`.
+  Live results: `packages/server/docs/extension-activity-live-results.md`.
 - **Ephemeral `agent_stream` events (sprint-058, `swe/features/tool-output-streaming.md`).** Two
   `AgentStreamEvent`s are live-only: a `tool_call` with `partial: true` (in-flight tool output
   snapshot) and `queue_update`. They are broadcast with a daemon-owned `timestamp` and **no `seq`**
@@ -833,6 +845,9 @@ All communication uses a **single WebSocket connection** per client.
   RPCs/broadcast (`*_terminal_request`/`_response`, `terminals_update`), `since` 0.0.118 (sprint-096);
   sprint-097 reshaped the download fixtures (`formatVersion` 2, `since` 0.0.119; see the sprint-097
   bullet above) and added the range, rejected and cancel fixtures.
+  Sprint 170 (`formatVersion` 4, `since` 0.0.143) removed the `fetch` and `task` tool-call kinds (a tool that is not
+  a Pi built-in is `{kind:"tool", name, arguments?, argumentsCut?, output?, images?, imagesOmitted?}`) and added
+  `agent_stream.tool_call.tool.json` and `agent_stream.custom_message.json`.
   Sprint 166 (`formatVersion` 3, `since` 0.0.141) removed `hello.agentStreams.json`, added the six stream
   subscribe/unsubscribe fixtures (`agent_stream_subscribe_request`, `_response` with its `.unchanged` and
   `.refused` variants, `agent_stream_unsubscribe_request`/`_response`) and gave

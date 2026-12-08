@@ -17,6 +17,16 @@ import {
 } from "./slash-command-operations.js";
 import type { TimelineRow } from "./timeline-store.js";
 
+/** The service that records a compaction's events for the ops under test. */
+function recorderFor(manager: AgentManager, client: AgentClient): AgentService {
+  return new AgentService({
+    manager,
+    resolveClient: () => client,
+    broadcast: () => {},
+    streams: noStreams(),
+  });
+}
+
 const NOW = "2026-07-22T12:00:00.000Z";
 
 function makeSetup(): {
@@ -48,8 +58,8 @@ function makeSetup(): {
   const ops = new SlashCommandOperationsService({
     manager,
     resolveClient: () => client,
+    service,
     broadcast: (_, m) => broadcasts.push(m),
-    streams: watchAllStreams((m) => broadcasts.push(m)),
   });
   return { manager, service, ops, broadcasts, saved };
 }
@@ -156,8 +166,8 @@ describe("delegation to optional AgentSession methods", () => {
       const ops = new SlashCommandOperationsService({
         manager: setup.manager,
         resolveClient: () => client,
+        service: recorderFor(setup.manager, client),
         broadcast: () => {},
-        streams: noStreams(),
       });
       return { ...setup, ops };
     }
@@ -762,8 +772,8 @@ describe("agent_fork_request — post-fork resync (sprint-071/task-003)", () => 
     const ops = new SlashCommandOperationsService({
       manager,
       resolveClient: () => client,
+      service: recorderFor(manager, client),
       broadcast: (_, m) => broadcasts.push(m),
-      streams: watchAllStreams((m) => broadcasts.push(m)),
     });
     return { manager, ops, broadcasts };
   }
@@ -936,26 +946,27 @@ describe("agent_fork_request — post-fork resync (sprint-071/task-003)", () => 
     const order: string[] = [];
     const { manager } = makeResyncSetup();
     const agentId = "fork-ordering";
+    const orderedClient = {
+      provider: "pi",
+      capabilities: {},
+      createSession: () => {
+        throw new Error("not used");
+      },
+      resumeSession: () => {
+        throw new Error("not used");
+      },
+      listModels: () => Promise.resolve([]),
+      isAvailable: () => true,
+      hydrateTimeline: () => {
+        order.push("hydrate");
+        return rows;
+      },
+    } as unknown as AgentClient;
     const orderedOps = new SlashCommandOperationsService({
       manager,
-      resolveClient: () => ({
-        provider: "pi",
-        capabilities: {},
-        createSession: () => {
-          throw new Error("not used");
-        },
-        resumeSession: () => {
-          throw new Error("not used");
-        },
-        listModels: () => Promise.resolve([]),
-        isAvailable: () => true,
-        hydrateTimeline: () => {
-          order.push("hydrate");
-          return rows;
-        },
-      }),
+      resolveClient: () => orderedClient,
+      service: recorderFor(manager, orderedClient),
       broadcast: (_, m) => order.push(`broadcast:${(m as { type: string }).type}`),
-      streams: watchAllStreams((m) => order.push(`broadcast:${(m as { type: string }).type}`)),
     });
     await seedAgent(manager, agentId, forkingSession(rows));
 
@@ -1007,8 +1018,8 @@ describe("agent_fork_request — agent todos reconcile (sprint-079/task-007)", (
     const ops = new SlashCommandOperationsService({
       manager,
       resolveClient: () => client,
+      service: recorderFor(manager, client),
       broadcast: (_, m) => broadcasts.push(m),
-      streams: watchAllStreams((m) => broadcasts.push(m)),
       onTimelineReset: (agentId) => todos.reconcile(agentId),
     });
     await manager.add({

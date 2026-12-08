@@ -120,6 +120,22 @@ export interface SystemRow {
 }
 
 /**
+ * An extension's `custom_message` (`pi.sendMessage` with `display`), rendered under its
+ * `[customType]` label like Pi's TUI default. Not folded: it stays open like a message row.
+ */
+export interface CustomRow {
+  kind: "custom";
+  id: string;
+  /** The extension's own message type, verbatim. */
+  customType: string;
+  /** Markdown, ANSI already removed by the daemon. Empty when the message had no text. */
+  text: string;
+  images?: Array<{ mimeType?: string; data?: string }>;
+  /** Same contract as `UserRow.timestamp`. */
+  timestamp?: string;
+}
+
+/**
  * One context compaction (manual or automatic), upserted in place by `compactionId` as the
  * daemon's `compaction` stream events arrive (`started` → `completed`/`failed`/`canceled`). Every
  * field except `compactionId`/`phase` is optional because a hydrated history carries only the
@@ -149,6 +165,7 @@ export type TimelineRow =
   | ToolRow
   | ErrorRow
   | SystemRow
+  | CustomRow
   | CompactionRow;
 
 export interface TimelineState {
@@ -186,10 +203,8 @@ export function toolDetailText(tool: ToolCallDetail): string {
       return tool.path ?? "";
     case "search":
       return tool.query ?? "";
-    case "fetch":
-      return tool.url ?? "";
-    case "task":
-      return tool.description ?? "";
+    case "tool":
+      return tool.name;
     default:
       return "";
   }

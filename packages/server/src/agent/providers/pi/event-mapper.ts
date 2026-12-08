@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 
+import { stripAnsi } from "@av-pi-studio/protocol";
 import type { AgentStreamEvent, ToolCallDetail } from "@av-pi-studio/protocol";
+
+import { customMessageEvent, imagesOf, textOf } from "./message-content.js";
+import { pickImages, trimArguments } from "./tool-arguments.js";
 
 /**
  * Maps raw Pi RPC events → provider-neutral `AgentStreamEvent`s, and Pi tool calls →
@@ -19,50 +23,51 @@ function str(value: unknown): string | undefined {
 const COMPACTION_REASONS = ["manual", "threshold", "overflow"] as const;
 
 /**
- * Join a tool payload's content text blocks into one string. Pi reports a tool's text under two
- * keys depending on the event: `result.content` on `tool_execution_end`, and
- * `partialResult.content` on `tool_execution_update` (update events carry no `result`; Pi
- * `docs/json.md` § tool events). One reader for both — `result` wins when present.
+ * A tool payload's `content`. Pi reports a tool's content under two keys depending on the event:
+ * `result.content` on `tool_execution_end`, and `partialResult.content` on `tool_execution_update`
+ * (update events carry no `result`; Pi `docs/json.md` § tool events). One reader for both — `result`
+ * wins when present.
  */
+function contentOf(tool: Record<string, unknown>): unknown {
+  return asRecord(tool.result).content ?? asRecord(tool.partialResult).content;
+}
+
+/** The content's text blocks joined, ANSI escape sequences removed; `undefined` when there is none. */
 function outputOf(tool: Record<string, unknown>): string | undefined {
-  const content = asRecord(tool.result).content ?? asRecord(tool.partialResult).content;
+  const content = contentOf(tool);
   if (!Array.isArray(content)) return undefined;
-  const text = content
-    .filter((block): block is { type: string; text?: string } => asRecord(block).type === "text")
-    .map((block) => block.text ?? "")
-    .join("");
+  const text = stripAnsi(textOf(content));
   return text || undefined;
 }
 
 /**
  * Map a Pi tool-call payload to a normalized `ToolCallDetail`. Accepts a
  * `tool_execution_start`-shaped record (`toolName` + `args`), a `tool_execution_update`-shaped one
- * (`toolName` + `args` + `partialResult`) or a `tool_execution_end`-shaped one (`toolName` +
- * `result`, no `args`). For `edit`, the human-readable unified `patch` is only present on the
- * *end* event under `result.details.patch`, so it is pulled from there when args carry no diff.
- * `output` (tool stdout/result text) follows the event: absent on `start` events (no `result` or
- * `partialResult` yet, so `outputOf` yields `undefined` — correct), the output *so far* on
- * `update` events (`partialResult`), and the final output on `end` events (`result`).
+ * (`toolName` + `args` + `partialResult`), a `tool_execution_end`-shaped one (`toolName` +
+ * `result`, no `args`) and the hydrated forms of the same. Only Pi's own tool names map to a
+ * built-in kind, matched exactly and case-sensitively (features/extension-tool-calls.md § Name
+ * mapping); every other name is a `tool` carrying its arguments (trimmed to stay valid JSON) and,
+ * from the end of the call on, the images of its result. For `edit`, the human-readable unified
+ * `patch` is only present on the *end* event under `result.details.patch`, so it is pulled from
+ * there when args carry no diff. `output` (tool stdout/result text) follows the event: absent on
+ * `start` events (no `result` or `partialResult` yet, so `outputOf` yields `undefined` — correct),
+ * the output *so far* on `update` events (`partialResult`), and the final output on `end` events
+ * (`result`).
  */
 export function mapToolCall(raw: unknown): ToolCallDetail {
   const tool = asRecord(raw);
-  const name = (str(tool.name) ?? str(tool.tool) ?? str(tool.toolName) ?? "").toLowerCase();
-  const input = asRecord(tool.input ?? tool.arguments ?? tool.args);
+  const name = str(tool.name) ?? str(tool.tool) ?? str(tool.toolName) ?? "";
+  const rawInput = tool.input ?? tool.arguments ?? tool.args;
+  const input = asRecord(rawInput);
   const resultDetails = asRecord(asRecord(tool.result).details);
   const output = outputOf(tool);
   switch (name) {
-    case "shell":
     case "bash":
-    case "exec":
-    case "run":
-      return { kind: "shell", command: str(input.command) ?? str(input.cmd), output };
+    case "powershell":
+      return { kind: "shell", command: str(input.command), output };
     case "read":
-    case "read_file":
-    case "cat":
-      return { kind: "read", path: str(input.path) ?? str(input.file), output };
+      return { kind: "read", path: str(input.path), output };
     case "edit":
-    case "apply_patch":
-    case "patch":
       return {
         kind: "edit",
         path: str(input.path),
@@ -74,24 +79,26 @@ export function mapToolCall(raw: unknown): ToolCallDetail {
         output,
       };
     case "write":
-    case "write_file":
-    case "create":
-      return { kind: "write", path: str(input.path) ?? str(input.file), output };
-    case "search":
+      return { kind: "write", path: str(input.path), output };
     case "grep":
-    case "glob":
-      return { kind: "search", query: str(input.query) ?? str(input.pattern), output };
-    case "fetch":
-    case "web_fetch":
-    case "http":
-      return { kind: "fetch", url: str(input.url), output };
-    case "task":
-    case "agent":
-    case "subagent":
-      return { kind: "task", description: str(input.description) ?? str(input.prompt), output };
-    default:
-      // Unknown provider tool → surface as a task with the raw name as description.
-      return { kind: "task", description: name || undefined, output };
+    case "find":
+      return { kind: "search", query: str(input.pattern), output };
+    default: {
+      const detail: Extract<ToolCallDetail, { kind: "tool" }> = { kind: "tool", name };
+      if (rawInput !== undefined) {
+        const trimmed = trimArguments(rawInput);
+        detail.arguments = trimmed.value;
+        if (trimmed.cuts) detail.argumentsCut = trimmed.cuts;
+      }
+      if (output) detail.output = output;
+      // Images ride the result only (never an update's partial result).
+      if (tool.result !== undefined) {
+        const { images, omitted } = pickImages(asRecord(tool.result).content);
+        if (images) detail.images = images;
+        if (omitted) detail.imagesOmitted = omitted;
+      }
+      return detail;
+    }
   }
 }
 
@@ -239,6 +246,28 @@ export function createPiEventMapper(): PiEventMapper {
             status: event.isError ? "error" : "completed",
           };
 
+        // ── Messages Pi adds to the conversation ──
+        // `message_end` carries the complete message; `message_start` the same one, so it maps to
+        // nothing. An assistant message streams through `message_update` and a tool result through
+        // `tool_execution_end`, so only the other two roles come out here: a user message (the
+        // client's own prompt or steer, which the recorder matches to what it already recorded, or one
+        // an extension injected) and a custom message (an extension's `pi.sendMessage`), which a
+        // client sees only when the extension asked for it to be displayed.
+        case "message_end": {
+          const message = asRecord(event.message);
+          if (message.role === "user") {
+            return {
+              kind: "user_message",
+              text: textOf(message.content),
+              images: imagesOf(message.content),
+            };
+          }
+          if (message.role === "custom" && message.display === true) {
+            return customMessageEvent(str(message.customType) ?? "", message.content);
+          }
+          return null;
+        }
+
         // ── Steering / follow-up queue ──
         case "queue_update": {
           const steering = Array.isArray(event.steering)
@@ -322,7 +351,6 @@ export function createPiEventMapper(): PiEventMapper {
         case "turn_start":
         case "turn_end":
         case "message_start":
-        case "message_end":
         case "auto_retry_start":
         case "auto_retry_end":
           return null;

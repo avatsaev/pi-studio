@@ -4413,10 +4413,10 @@ and is planned by sprints 107–111; see its row at the end of the table.
 | features/desktop-onboarding.md § Addition 2026-12-06 (grill round 6, D28–D34) | s164/t001-005 (flow and summary rows; runner, cleanup and sidebar filter; app name; step screen; live check and documents). **Built 2026-12-06.** Not turned into tasks, by decision: `/molagent:init` in the onboarding (D31), an Appearance switch for the app name (D34) |
 | architecture/workbench-host-adapter.md § `onboarding` (2026-11-30) | s161/t001 (types), s161/t005 (desktop host), s163/t004 (folded into the main contract); `setAppName` s164/t003 |
 | features/daemon-performance.md (performance audit and owner choices O1–O4, 2026-12-07) | Part A: s165/t001-003 (child-process check with the pack probe; idle clock, config and sweep; live check and documents). Part B: s166/t001-008 (wire; timeline id; subscriptions on the daemon; delta batching; SDK; CLI; fixtures, desktop transfer handshake and floor; live check). Part C: s167/t001-006 (session-file worker; `hasHistory` and idle eviction; window model; lazy restore and tab load; older pages on scroll; floor, measured live check, close). **Built 2026-12-07.** Not turned into tasks, by decision: native ciphers for the relay channel, a cheaper `page()`, the terminal's headless grid (measured, not bottlenecks); a daemon-owned timeline file (not adopted 2026-11-25) |
-| features/timeline-row-folding.md (owner decisions 2026-12-08: rule A; thinking option 1 with option 3's tint) | s168/t001-003 (fold rule; tool cards; thinking row, documents, browser check). **Planned 2026-12-08** |
-| features/extension-activity-timeline.md (survey and probe `notes/extension-compat-survey.md`, D1–D4, D8) | s169/t001-007 (wire and `stripAnsi`; Pi adapter; `#ext` recipes; session recorder; provider-started turns; custom rows in workbench and CLI; live check and close). **Planned 2026-12-08** |
-| features/extension-tool-calls.md (D5, D6 as amended) | s170/t001-004 (trimming and images; `tool` kind and name mapping, fixtures `formatVersion` 4; generic card; floor, live check, close). **Planned 2026-12-08** |
-| features/extension-surfaces.md (D7, D8) | s171/t001-005 (adapter hygiene and early requests; SDK selectors and mock recipes; notice rows; status chips and widgets; live check and close). **Planned 2026-12-08.** Not turned into tasks, by decision: `setTitle`, `ctx.ui.custom()`, factory widgets, header/footer, abort of a dialog by the extension (needs Pi) |
+| features/timeline-row-folding.md (owner decisions 2026-12-08: rule A; thinking option 1 with option 3's tint) | s168/t001-003 (fold rule; tool cards; thinking row, documents, browser check). **Built and live-checked 2026-12-08** |
+| features/extension-activity-timeline.md (survey and probe `notes/extension-compat-survey.md`, D1–D4, D8) | s169/t001-007 (wire and `stripAnsi`; Pi adapter; `#ext` recipes; session recorder; provider-started turns; custom rows in workbench and CLI; live check and close). **Built and live-checked 2026-12-08** |
+| features/extension-tool-calls.md (D5, D6 as amended) | s170/t001-004 (trimming and images; `tool` kind and name mapping, fixtures `formatVersion` 4; generic card; floor, live check, close). **Built and live-checked 2026-12-08** |
+| features/extension-surfaces.md (D7, D8) | s171/t001-005 (adapter hygiene and early requests; SDK selectors and mock recipes; notice rows; status chips and widgets; live check and close). **Built and live-checked 2026-12-08.** Not turned into tasks, by decision: `setTitle`, `ctx.ui.custom()`, factory widgets, header/footer, abort of a dialog by the extension (needs Pi) |
 
 ## Open questions — TODO(verify)
 Carried from the scope; resolve against the live source while implementing the owning task.
@@ -4692,6 +4692,9 @@ Carried from the scope; resolve against the live source while implementing the o
       a closed agent's open tab logs two `warn` lines about every 12 s (`agent_session_stats_request`,
       `agent_thinking_levels_request`, "has no live session"); a gap under 40 ms between two text frames in 2 of 10
       live runs, not attributed.
-- [ ] Extension activity (`features/extension-activity-timeline.md` § TODO(verify)): whether Pi echoes a steer of an
-      extension command (Pi's `_queueUserInput` refuses extension commands, so likely nothing reaches the echo list)
-      — s169/t007 checks it live.
+- [x] Extension activity (`features/extension-activity-timeline.md` § TODO(verify)): a steer of an extension command is
+      accepted, shows the optimistic user row and never runs (no echo) — checked live 2026-12-08
+      (`packages/server/docs/extension-activity-live-results.md`, finding 2).
+- [ ] Extension compatibility, findings for the owner (2026-12-08): the command-started run of P6 is two turns with a
+      1–2 ms `idle` between them (Pi acknowledges the command before it starts the run); a steered extension command
+      leaves an optimistic user row for a command that did not run. macOS and Windows not run.

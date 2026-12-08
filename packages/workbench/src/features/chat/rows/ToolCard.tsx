@@ -1,12 +1,13 @@
 /**
  * Tool call card (design spec § 04, sprint-059/task-004) — a kind badge + full primary field +
- * status in the header, on the shared `RowShell` rail. Expanded while the call is not
- * successfully completed (running, error, canceled) so streaming output is visible, and collapsed
- * once it completes; clicking the header overrides that default for the card's lifetime and the
- * body follows the newest output while it streams. The expanded body is an ordered list of
- * sections: input detail (`edit` diffs render through the shared `<DiffView>`; shell
- * command/path/query/url/task description render in a
- * monospace block) followed by tool output (stdout, file content, etc.), when present. Cards with
+ * status in the header, on the shared `RowShell` rail. Open or folded by position, not by status
+ * alone (sprint-168): the timeline passes `defaultExpanded` from `timeline/row-folding.ts` (open
+ * while running, failed, canceled or the newest item, folded once something lands below), and
+ * clicking the header overrides it for the card's lifetime; the body follows the newest output
+ * while it streams. The expanded body is an ordered list of
+ * labelled sections (`COMMAND`/`PATH`/`DIFF`/`QUERY`, or `ARGUMENTS` as a field list for an
+ * extension `tool`; then `OUTPUT`; then `IMAGES` thumbnails). `edit` diffs render through the shared
+ * `<DiffView>`; the rest in a monospace block. Cards with
  * no expandable sections (`toolBody` → `[]`) show only the header. The virtualized timeline
  * re-measures on expand via `measureElement`, so height changes need no special handling here.
  *
@@ -32,26 +33,30 @@ import {
 } from "react";
 import { ArrowUpRight, ChevronRight } from "lucide-react";
 import { clsx } from "clsx";
-import { Icon, Spinner } from "@av-pi-studio/ui-library";
+import { Dialog, Icon, Spinner } from "@av-pi-studio/ui-library";
 import { DiffView, parseDiff } from "../../files/DiffView.js";
 import { openFileTab } from "../../files/open-file-tab.js";
 import { resolveFileOpenTarget } from "../../../timeline/file-open-target.js";
 import {
   toolIcon,
+  toolArgumentPreview,
   toolBadge,
   toolBody,
   toolFilePath,
   toolPrimaryField,
   toolDiffStats,
-  toolOutputLineCount,
+  toolStripText,
 } from "../../../timeline/tool-mapping.js";
 import type { ToolRow } from "../../../timeline/row-model.js";
 import { liveTail } from "../../../timeline/live-tail.js";
 import { RowShell } from "./RowShell.js";
+import { CopyArgumentsButton, ToolArguments } from "./ToolArguments.js";
 import styles from "./rows.module.css";
 
 export interface ToolCardProps {
   row: ToolRow;
+  /** The timeline's applied fold default for this row (`timeline/row-folding.ts`). */
+  defaultExpanded: boolean;
   assetBase?: string | null;
   owningPaneId?: string | null;
   workspaceCwd?: string | null;
@@ -99,19 +104,22 @@ function statusTrailing(row: ToolRow) {
 
 export function ToolCard({
   row,
+  defaultExpanded,
   assetBase = null,
   owningPaneId = null,
   workspaceCwd = null,
   connector,
 }: ToolCardProps) {
   const [userExpanded, setUserExpanded] = useState<boolean | null>(null);
-  const expanded = userExpanded ?? row.status !== "completed";
+  const expanded = userExpanded ?? defaultExpanded;
   const bodyRef = useRef<HTMLDivElement>(null);
   const pinnedToEnd = useRef(true);
   const badge = toolBadge(row.tool);
   const body = toolBody(row.tool);
   const hasBody = body.length > 0;
-  const outputLines = toolOutputLineCount(row.tool.output);
+  const strip = toolStripText(row.tool);
+  const argumentPreview = toolArgumentPreview(row.tool);
+  const [openedImage, setOpenedImage] = useState<string | null>(null);
   const filePath =
     row.tool.kind === "edit" || row.tool.kind === "write" ? toolFilePath(row.tool) : null;
   const diffStats = row.tool.kind === "edit" ? toolDiffStats(row.tool.diff) : null;
@@ -190,6 +198,7 @@ export function ToolCard({
           </span>
           <span className={styles.toolPath} title={toolPrimaryField(row.tool)}>
             {toolPrimaryField(row.tool)}
+            {argumentPreview && <span className={styles.toolArgPreview}>{argumentPreview}</span>}
           </span>
           <span className={styles.toolTrailing}>
             {diffStats && (diffStats.added > 0 || diffStats.removed > 0) && (
@@ -217,9 +226,7 @@ export function ToolCard({
             {liveTail(row.tool.output)}
           </pre>
         )}
-        {outputLines > 0 && (
-          <div className={styles.toolOutputStrip}>output · {outputLines} lines</div>
-        )}
+        {strip && <div className={styles.toolOutputStrip}>{strip}</div>}
         {preview && (
           <div className={styles.toolDiffPreview}>
             <div
@@ -237,18 +244,61 @@ export function ToolCard({
         )}
         {expanded && hasBody && (
           <div ref={bodyRef} className={styles.toolBody} onScroll={handleBodyScroll}>
-            {body.map((section, i) =>
-              section.kind === "diff" ? (
-                <DiffView key={i} patch={section.patch} />
-              ) : (
-                <pre key={i} className={styles.toolCode}>
-                  {section.text}
-                </pre>
-              ),
-            )}
+            {body.map((section, i) => (
+              <section key={i} className={styles.toolSection}>
+                <div className={styles.toolSectionLabel}>
+                  <span>{section.label}</span>
+                  {section.kind === "arguments" && (
+                    <CopyArgumentsButton arguments={section.arguments} />
+                  )}
+                </div>
+                {section.kind === "diff" ? (
+                  <DiffView patch={section.patch} />
+                ) : section.kind === "code" ? (
+                  <pre className={styles.toolCode}>{section.text}</pre>
+                ) : section.kind === "arguments" ? (
+                  <ToolArguments arguments={section.arguments} cuts={section.cuts} />
+                ) : (
+                  <div className={styles.toolImages}>
+                    {section.images.map((img, j) => {
+                      const src = `data:${img.mimeType ?? "image/png"};base64,${img.data ?? ""}`;
+                      return (
+                        <img
+                          key={j}
+                          className={styles.toolImage}
+                          src={src}
+                          alt=""
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => setOpenedImage(src)}
+                          onKeyDown={(ev) => {
+                            if (ev.key === "Enter" || ev.key === " ") setOpenedImage(src);
+                          }}
+                        />
+                      );
+                    })}
+                    {section.omitted > 0 && (
+                      <span className={styles.toolImagesOmitted}>+{section.omitted} not shown</span>
+                    )}
+                  </div>
+                )}
+              </section>
+            ))}
           </div>
         )}
       </div>
+      <Dialog
+        open={openedImage !== null}
+        onOpenChange={(open) => {
+          if (!open) setOpenedImage(null);
+        }}
+        title="Image"
+        width="auto"
+        bare
+        className={styles.imageDialog}
+      >
+        {openedImage && <img className={styles.imageDialogPreview} src={openedImage} alt="" />}
+      </Dialog>
     </RowShell>
   );
 }

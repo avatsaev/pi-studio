@@ -1,20 +1,12 @@
 /**
  * tool.kind → display label + icon. Scoped to the protocol's `ToolCallDetail` union
- * (shell/read/edit/write/search/fetch/task) — POC_TO_APP_PLAN_UI.md §3 `timeline/tool-mapping.ts`.
+ * (shell/read/edit/write/search/tool) — POC_TO_APP_PLAN_UI.md §3 `timeline/tool-mapping.ts`.
  */
 
-import type { ToolCallDetail } from "@av-pi-studio/protocol";
-import {
-  Terminal,
-  Eye,
-  Pencil,
-  FilePlus,
-  Search,
-  Globe,
-  ListTree,
-  type LucideIcon,
-} from "lucide-react";
+import type { ArgumentsCut, ImageAttachment, ToolCallDetail } from "@av-pi-studio/protocol";
+import { Terminal, Eye, Pencil, FilePlus, Search, Wrench, type LucideIcon } from "lucide-react";
 import { toolDetailText } from "./row-model.js";
+import { argumentPreview, argumentsLayout } from "./tool-arguments.js";
 
 const ICON_BY_KIND: Record<ToolCallDetail["kind"], LucideIcon> = {
   shell: Terminal,
@@ -22,12 +14,11 @@ const ICON_BY_KIND: Record<ToolCallDetail["kind"], LucideIcon> = {
   edit: Pencil,
   write: FilePlus,
   search: Search,
-  fetch: Globe,
-  task: ListTree,
+  tool: Wrench,
 };
 
 export function toolIcon(tool: ToolCallDetail): LucideIcon {
-  return ICON_BY_KIND[tool.kind] ?? Terminal;
+  return ICON_BY_KIND[tool.kind] ?? ICON_BY_KIND.tool;
 }
 
 /** Human label for a tool card header, e.g. "shell", "edit". */
@@ -58,26 +49,65 @@ export function toolMutatesFiles(tool: ToolCallDetail): boolean {
 }
 
 /**
- * Expandable detail body for a tool card, as an ordered list of sections. `diff` renders as a
- * `<DiffView>`; `code` renders in a monospace block. Order: input detail (command/path/query/…)
- * first, then tool output (stdout, file content, etc.) if present. Empty array = header-only card
- * with nothing worth expanding.
+ * Expandable detail body for a tool card, as an ordered list of labelled sections: the input
+ * (`COMMAND`/`PATH`/`DIFF`/`QUERY` for built-in kinds, `ARGUMENTS` for `tool`), then `OUTPUT`, then
+ * `IMAGES`. `diff` renders as a `<DiffView>`, `code` in a monospace block, `arguments` as the field
+ * list. Empty array = header-only card with nothing worth expanding.
  */
-export type ToolBodySection = { kind: "diff"; patch: string } | { kind: "code"; text: string };
+export type ToolBodySection =
+  | { kind: "diff"; label: string; patch: string }
+  | { kind: "code"; label: string; text: string }
+  | {
+      kind: "arguments";
+      label: string;
+      arguments: unknown;
+      cuts: readonly ArgumentsCut[] | undefined;
+    }
+  | { kind: "images"; label: string; images: readonly ImageAttachment[]; omitted: number };
+
+const INPUT_LABEL: Record<Exclude<ToolCallDetail["kind"], "tool">, string> = {
+  shell: "COMMAND",
+  read: "PATH",
+  write: "PATH",
+  edit: "PATH",
+  search: "QUERY",
+};
 
 export function toolBody(tool: ToolCallDetail): ToolBodySection[] {
   const sections: ToolBodySection[] = [];
-  if (tool.kind === "edit" && tool.diff) sections.push({ kind: "diff", patch: tool.diff });
-  else {
+  if (tool.kind === "tool") {
+    if (argumentsLayout(tool.arguments, tool.argumentsCut)) {
+      sections.push({
+        kind: "arguments",
+        label: "ARGUMENTS",
+        arguments: tool.arguments,
+        cuts: tool.argumentsCut,
+      });
+    }
+  } else if (tool.kind === "edit" && tool.diff) {
+    sections.push({ kind: "diff", label: "DIFF", patch: tool.diff });
+  } else {
     const text = toolDetailText(tool);
-    if (text) sections.push({ kind: "code", text });
+    if (text) sections.push({ kind: "code", label: INPUT_LABEL[tool.kind], text });
   }
-  if (tool.output) sections.push({ kind: "code", text: tool.output });
+  if (tool.output) sections.push({ kind: "code", label: "OUTPUT", text: tool.output });
+  if (tool.kind === "tool") {
+    const images = tool.images ?? [];
+    const omitted = tool.imagesOmitted ?? 0;
+    if (images.length > 0 || omitted > 0) {
+      sections.push({ kind: "images", label: "IMAGES", images, omitted });
+    }
+  }
   return sections;
 }
 
-/** Concise inline label shown in the collapsed header (basename for paths, first line for commands). */
+/** Concise inline label shown in the collapsed header (basename for paths, first line for commands;
+ * a `tool`'s name followed by its argument preview). */
 export function toolInlineDetail(tool: ToolCallDetail): string {
+  if (tool.kind === "tool") {
+    const preview = argumentPreview(tool.arguments);
+    return preview ? `${tool.name}  ${preview}` : tool.name;
+  }
   const text = toolDetailText(tool);
   if (!text) return "";
   switch (tool.kind) {
@@ -96,6 +126,11 @@ export function toolInlineDetail(tool: ToolCallDetail): string {
   }
 }
 
+/** Muted argument preview shown after a `tool` card's name; empty for every other kind. */
+export function toolArgumentPreview(tool: ToolCallDetail): string {
+  return tool.kind === "tool" ? argumentPreview(tool.arguments) : "";
+}
+
 /** Badge label + single tint token for a tool card header (design spec § 04's one-token recipe —
  * text, background and border all derive from this one token via CSS `color-mix`, never split
  * across token families). Keep this table and `ICON_BY_KIND` as separate exports keyed by the
@@ -104,7 +139,7 @@ export type ToolBadge = { label: string; token: string };
 
 // `statusSuccess`, never `success` — `success` aliases the accent color on dark theme variants
 // (`theme/colors.ts` `buildDarkColors`), which would make the WRITE badge indistinguishable from
-// READ/SHELL's tint. `statusInfo`, never `accent`/`accentBright`, for shell/read/search/fetch: the
+// READ/SHELL's tint. `statusInfo`, never `accent`/`accentBright`, for shell/read/search: the
 // brand accent varies too much across variants to double as always-legible badge text — `accent`
 // itself (`#2e5cb8` on the default dark theme) is too dark for good contrast against the card's
 // dark surface (user feedback), and `accentBright` (`#a2b4d7`) fixed the contrast but read as too
@@ -117,13 +152,12 @@ const BADGE_BY_KIND: Record<ToolCallDetail["kind"], ToolBadge> = {
   write: { label: "WRITE", token: "statusSuccess" },
   edit: { label: "EDIT", token: "statusWarning" },
   search: { label: "SEARCH", token: "statusInfo" },
-  fetch: { label: "FETCH", token: "statusInfo" },
-  task: { label: "TASK", token: "foregroundMuted" },
+  tool: { label: "TOOL", token: "foregroundMuted" },
 };
 
-/** Badge for a tool card header. Unrecognized/future kinds fall back to `task`'s treatment. */
+/** Badge for a tool card header. Unrecognized/future kinds fall back to `tool`'s treatment. */
 export function toolBadge(tool: ToolCallDetail): ToolBadge {
-  return BADGE_BY_KIND[tool.kind] ?? BADGE_BY_KIND.task;
+  return BADGE_BY_KIND[tool.kind] ?? BADGE_BY_KIND.tool;
 }
 
 /** Added/removed line counts from a unified diff, ignoring the `+++`/`---` file-header lines.
@@ -156,3 +190,21 @@ export function toolOutputLineCount(output: string | undefined): number {
  * `toolDetailText` directly.
  */
 export { toolDetailText as toolPrimaryField };
+
+/** Number of images a call carries, for the strip. */
+export function toolImageCount(tool: ToolCallDetail): number {
+  return tool.kind === "tool" ? (tool.images?.length ?? 0) : 0;
+}
+
+/**
+ * Collapsed strip text: `output · N lines`, plus ` · N image(s)` when the call carries images; the
+ * image part alone when there is no output; `null` when there is neither.
+ */
+export function toolStripText(tool: ToolCallDetail): string | null {
+  const lines = toolOutputLineCount(tool.output);
+  const images = toolImageCount(tool);
+  const parts: string[] = [];
+  if (lines > 0) parts.push(`output · ${lines} lines`);
+  if (images > 0) parts.push(`${images} ${images === 1 ? "image" : "images"}`);
+  return parts.length > 0 ? parts.join(" · ") : null;
+}

@@ -1,6 +1,6 @@
 # Feature — Extension tool calls
 
-> **Status: specified, not built.**
+> **Status: built (sprint 170), live-checked against a real Pi on 2026-12-08** (`packages/server/docs/extension-activity-live-results.md`).
 > Part of: [../MAIN-SCOPE.md](../MAIN-SCOPE.md)
 > Dependencies: [tool-output-streaming.md](tool-output-streaming.md) (partial output, coalescer),
 > [timeline-rendering.md](timeline-rendering.md) (tool card), [timeline-streaming.md](timeline-streaming.md)

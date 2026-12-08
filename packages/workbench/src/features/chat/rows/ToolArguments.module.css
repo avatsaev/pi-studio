@@ -1,0 +1,100 @@
+/* ToolArguments — the field list of an extension tool call. Tokens only. */
+
+.root {
+  padding: var(--pi-spacing-6) var(--pi-spacing-12);
+  font-size: var(--pi-font-size-xs);
+  color: var(--pi-color-foreground);
+}
+
+.list,
+.nestedList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pi-spacing-4);
+  min-width: 0;
+}
+
+.nestedList {
+  padding-left: var(--pi-spacing-12);
+  border-left: var(--pi-border-width-1) solid var(--pi-color-border);
+}
+
+.field {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--pi-spacing-12);
+}
+
+.name {
+  font-family: var(--pi-font-mono);
+  color: var(--pi-color-foregroundMuted);
+}
+
+.valueLine {
+  display: flex;
+  align-items: baseline;
+  gap: var(--pi-spacing-8);
+  min-width: 0;
+}
+
+.text {
+  min-width: 0;
+  font-family: var(--pi-font-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scalar {
+  font-family: var(--pi-font-mono);
+}
+
+.muted {
+  font-family: var(--pi-font-mono);
+  color: var(--pi-color-foregroundMuted);
+}
+
+.blockWrap,
+.groupWrap {
+  min-width: 0;
+}
+
+.block {
+  margin: 0;
+  padding: var(--pi-spacing-4) var(--pi-spacing-8);
+  border-radius: var(--pi-radius-base);
+  background: var(--pi-color-surface0);
+  font-family: var(--pi-font-mono);
+  font-size: var(--pi-font-size-xs);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.more,
+.copy {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--pi-spacing-4);
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: pointer;
+  color: var(--pi-color-foregroundMuted);
+  font: inherit;
+  font-size: var(--pi-font-size-3xs);
+  white-space: nowrap;
+}
+
+.more:hover,
+.copy:hover {
+  color: var(--pi-color-foreground);
+}
+
+.note {
+  display: block;
+  flex-shrink: 0;
+  font-size: var(--pi-font-size-3xs);
+  color: var(--pi-color-statusWarning);
+}

@@ -10,6 +10,7 @@ import type { Tab, ChatTabData } from "../../stores/tab-store.js";
 import { Panel } from "@av-pi-studio/ui-library";
 import { Timeline } from "./Timeline.js";
 import { Composer } from "./Composer.js";
+import { ExtensionWidgets } from "./ExtensionWidgets.js";
 import { TodoPanel } from "./todos/TodoPanel.js";
 import { TurnProgressBar } from "./TurnProgressBar.js";
 import styles from "./ChatPanel.module.css";
@@ -40,11 +41,13 @@ export function ChatPanel({ tab, owningPaneId }: ChatPanelProps) {
       <TurnProgressBar running={session.status === "running"} />
       <Timeline session={session} owningPaneId={owningPaneId} workspaceCwd={tab.workspaceCwd} />
       <TodoPanel agentId={session.agentId} />
+      <ExtensionWidgets agentId={session.agentId} placement="aboveEditor" />
       <Composer
         sessionId={session.id}
         workspaceCwd={tab.workspaceCwd}
         owningPaneId={owningPaneId}
       />
+      <ExtensionWidgets agentId={session.agentId} placement="belowEditor" />
     </Panel>
   );
 }

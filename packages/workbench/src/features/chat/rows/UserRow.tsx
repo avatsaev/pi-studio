@@ -22,12 +22,12 @@
  * states set by the reducer — this component only reflects them.
  */
 
-import { useState } from "react";
 import { Clock, GitFork, User } from "lucide-react";
 import { clsx } from "clsx";
-import { Dialog, Icon, IconButton } from "@av-pi-studio/ui-library";
+import { Icon, IconButton } from "@av-pi-studio/ui-library";
 import { formatMetaTime } from "../../../timeline/format-meta-time.js";
 import type { UserRow as UserRowModel } from "../../../timeline/row-model.js";
+import { AttachedImages } from "./AttachedImages.js";
 import { RowShell } from "./RowShell.js";
 import shellStyles from "./RowShell.module.css";
 import styles from "./rows.module.css";
@@ -52,7 +52,6 @@ export interface UserRowProps {
 }
 
 export function UserRow({ row, connector, onFork }: UserRowProps) {
-  const [openedSrc, setOpenedSrc] = useState<string | null>(null);
   const time = formatMetaTime(row.timestamp);
 
   return (
@@ -93,39 +92,7 @@ export function UserRow({ row, connector, onFork }: UserRowProps) {
       <span className={clsx(styles.userBubble, row.failed && styles.userBubbleFailed)}>
         {row.text}
       </span>
-      {row.images && row.images.length > 0 && (
-        <div className={styles.userImages}>
-          {row.images.map((img, i) => {
-            const src = `data:${img.mimeType ?? "image/png"};base64,${img.data ?? ""}`;
-            return (
-              <img
-                key={i}
-                className={styles.userImage}
-                src={src}
-                alt=""
-                role="button"
-                tabIndex={0}
-                onClick={() => setOpenedSrc(src)}
-                onKeyDown={(ev) => {
-                  if (ev.key === "Enter" || ev.key === " ") setOpenedSrc(src);
-                }}
-              />
-            );
-          })}
-        </div>
-      )}
-      <Dialog
-        open={openedSrc !== null}
-        onOpenChange={(open) => {
-          if (!open) setOpenedSrc(null);
-        }}
-        title="Image"
-        width="auto"
-        bare
-        className={styles.imageDialog}
-      >
-        {openedSrc && <img className={styles.imageDialogPreview} src={openedSrc} alt="" />}
-      </Dialog>
+      <AttachedImages images={row.images} />
     </RowShell>
   );
 }

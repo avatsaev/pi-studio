@@ -180,6 +180,90 @@ describe("parseUiScript", () => {
   });
 });
 
+describe("retained surface recipes", () => {
+  it("#ui status sets a keyed status chip with the default or the given text", () => {
+    expect(parseUiScript("#ui status")).toEqual([
+      {
+        method: "setStatus",
+        payload: { statusKey: "mock", statusText: "Build passing" },
+        expectsResponse: false,
+        await: true,
+        surfaceKey: "status:mock",
+      },
+    ]);
+    expect(parseUiScript("#ui status  deploy: 3 of 9  ")![0]!.payload).toEqual({
+      statusKey: "mock",
+      statusText: "deploy: 3 of 9",
+    });
+  });
+
+  it("#ui status:clear removes it: the key alone, flagged removed", () => {
+    const [step, ...rest] = parseUiScript("#ui status:clear")!;
+    expect(rest).toEqual([]);
+    expect(step).toMatchObject({
+      method: "setStatus",
+      payload: { statusKey: "mock" },
+      surfaceKey: "status:mock",
+      removed: true,
+      expectsResponse: false,
+    });
+    expect(step!.payload).not.toHaveProperty("statusText");
+  });
+
+  it("rejects text after status:clear and an unrecognised status variant", () => {
+    expect(parseUiScript("#ui status:clear now")).toBeNull();
+    expect(parseUiScript("#ui status:bogus")).toBeNull();
+  });
+
+  it("#ui widget and #ui widget:below are 3-line widgets in their placements, under different keys", () => {
+    const above = parseUiScript("#ui widget")![0]!;
+    const below = parseUiScript("#ui widget:below")![0]!;
+    expect(above).toMatchObject({
+      method: "setWidget",
+      surfaceKey: "widget:mock-widget",
+      expectsResponse: false,
+      payload: { widgetKey: "mock-widget", widgetPlacement: "aboveEditor" },
+    });
+    expect(below).toMatchObject({
+      surfaceKey: "widget:mock-widget-below",
+      payload: { widgetKey: "mock-widget-below", widgetPlacement: "belowEditor" },
+    });
+    expect(above.payload.widgetLines).toEqual(["widget line 1", "widget line 2", "widget line 3"]);
+    expect(below.payload.widgetLines).toHaveLength(3);
+  });
+
+  it("#ui widget:long replaces the above-editor widget with 40 lines", () => {
+    const step = parseUiScript("#ui widget:long")![0]!;
+    expect(step.surfaceKey).toBe("widget:mock-widget");
+    expect(step.payload.widgetLines).toHaveLength(40);
+    expect(step.payload.widgetPlacement).toBe("aboveEditor");
+  });
+
+  it("#ui widget:clear removes both widgets", () => {
+    const steps = parseUiScript("#ui widget:clear")!;
+    expect(steps.map((s) => s.surfaceKey)).toEqual([
+      "widget:mock-widget",
+      "widget:mock-widget-below",
+    ]);
+    for (const step of steps) {
+      expect(step).toMatchObject({ method: "setWidget", removed: true, expectsResponse: false });
+      expect(step.payload).not.toHaveProperty("widgetLines");
+    }
+  });
+
+  it("rejects an unrecognised widget variant and a timeout on a widget", () => {
+    expect(parseUiScript("#ui widget:bogus")).toBeNull();
+    expect(parseUiScript("#ui widget timeout=5")).toBeNull();
+  });
+
+  it("#ui notify:long is a transient info notify with a 20-line report", () => {
+    const step = parseUiScript("#ui notify:long")![0]!;
+    expect(step).toMatchObject({ method: "notify", expectsResponse: false });
+    expect(step.payload).not.toHaveProperty("level");
+    expect((step.payload.message as string).split("\n")).toHaveLength(20);
+  });
+});
+
 describe("getUiScriptHelpText", () => {
   it("lists every documented recipe", () => {
     const text = getUiScriptHelpText();
@@ -195,6 +279,13 @@ describe("getUiScriptHelpText", () => {
       "#ui input:multiline",
       "#ui notify",
       "#ui set_editor_text",
+      "#ui status",
+      "#ui status:clear",
+      "#ui widget",
+      "#ui widget:below",
+      "#ui widget:long",
+      "#ui widget:clear",
+      "#ui notify:long",
       "#ui multi",
       "#ui help",
     ]) {

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import { stripAnsi } from "@av-pi-studio/protocol";
 import type {
   AgentCapabilityFlags,
   AgentSessionConfig,
@@ -7,6 +8,7 @@ import type {
 } from "@av-pi-studio/protocol";
 
 import { piCommand } from "../../../runtime/self.js";
+import { HeldEvents } from "../../held-events.js";
 import type {
   AgentClient,
   AgentCommandDefinition,
@@ -174,13 +176,48 @@ function translateUiRequest(rec: Record<string, unknown>): ProviderUiRequest {
   };
 }
 
+/** `value` with every string in it, at any depth, run through `stripAnsi`; anything else is kept as it is. */
+function stripAnsiDeep(value: unknown): unknown {
+  if (typeof value === "string") return stripAnsi(value);
+  if (Array.isArray(value)) return value.map(stripAnsiDeep);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, field]) => [key, stripAnsiDeep(field)]),
+    );
+  }
+  return value;
+}
+
+/**
+ * The `select` options of `raw` that changed when cleaned, by their cleaned text: what a client
+ * answers with, mapped back to the string the extension offered (features/extension-surfaces.md §
+ * Behavior & algorithms). The first of two options that clean to the same text wins. `undefined`
+ * when nothing changed.
+ */
+function styledSelectOptions(raw: Record<string, unknown>): Map<string, string> | undefined {
+  if (raw.method !== "select" || !Array.isArray(raw.options)) return undefined;
+  const originals = new Map<string, string>();
+  for (const option of raw.options) {
+    if (typeof option !== "string") continue;
+    const cleaned = stripAnsi(option);
+    if (cleaned !== option && !originals.has(cleaned)) originals.set(cleaned, option);
+  }
+  return originals.size > 0 ? originals : undefined;
+}
+
 class PiAgentSession implements AgentSession {
   readonly provider: string;
   readonly id = randomUUID();
   readonly capabilities = PI_CAPABILITIES;
 
   private readonly subscribers = new Set<(event: AgentStreamEvent) => void>();
+  /** Events emitted before the first subscriber (`HeldEvents`): extensions' `session_start` handlers run before the daemon attaches. */
+  private readonly heldEvents: HeldEvents<AgentStreamEvent>;
   private readonly uiSubscribers = new Set<(req: ProviderUiRequest) => void>();
+  /** UI requests emitted before the first `onUiRequest` subscriber, held as the events are (`session_start` handlers' `setStatus` and `notify`). */
+  private readonly heldUiRequests: HeldEvents<ProviderUiRequest>;
+  /** Per Pi request id: a `select`'s styled options by cleaned text (`styledSelectOptions`), until it is answered or the session closes. */
+  private readonly selectOriginals = new Map<string, Map<string, string>>();
   private readonly todoSubscribers = new Set<(list: AgentTodoList) => void>();
   private readonly eventMapper = createPiEventMapper();
   /** Owns ephemeral `partial: true` tool output: throttled, tail-capped, kept out of the live-delivery path's replay. */
@@ -192,8 +229,10 @@ class PiAgentSession implements AgentSession {
   private thinkingLevel?: string;
   /** Why the Pi process is gone, once the transport reported it (see `handleProcessExit`). */
   private processFailure?: string;
-  /** True from `run()` until it settles: only then does a dead process end a turn. */
+  /** True from `run()` until it settles: only then does a dead process end a turn this daemon started. */
   private turnRunning = false;
+  /** True from Pi's `agent_start` to its `agent_settled`: a run is active, whoever started it. */
+  private runActive = false;
   /** Set by `close()`: the exit that follows is requested, so it reports nothing. */
   private closed = false;
   private readonly exitListeners = new Set<(reason: string) => void>();
@@ -208,8 +247,19 @@ class PiAgentSession implements AgentSession {
       sessionFile?: string;
       childProcessCheck: (pid: number | undefined) => Promise<boolean>;
       sessionFiles: SessionFileReader;
+      logger?: PiClientDeps["logger"];
     },
   ) {
+    this.heldEvents = new HeldEvents(() =>
+      opts.logger?.warn(
+        "pi session: more than 256 events before the first subscriber; dropped the oldest",
+      ),
+    );
+    this.heldUiRequests = new HeldEvents(() =>
+      opts.logger?.warn(
+        "pi session: more than 256 UI requests before the first subscriber; dropped the oldest",
+      ),
+    );
     this.childProcessCheck = opts.childProcessCheck;
     this.sessionFiles = opts.sessionFiles;
     this.provider = opts.provider;
@@ -225,8 +275,7 @@ class PiAgentSession implements AgentSession {
       if (rec?.type === "extension_ui_request") {
         // Forward to the daemon's UI channel — write no response here; the daemon answers, or
         // nobody does (features/extension-ui-rpc.md § Behavior & algorithms).
-        const req = translateUiRequest(rec);
-        for (const cb of this.uiSubscribers) cb(req);
+        this.forwardUiRequest(rec);
         return;
       }
       // Agent todos (features/agent-todos.md § Pi adapter: live updates) — runs IN ADDITION to
@@ -240,9 +289,28 @@ class PiAgentSession implements AgentSession {
         const list = toAgentTodos(details);
         for (const cb of this.todoSubscribers) cb(list);
       }
+      if (rec?.type === "agent_start") this.runActive = true;
+      else if (rec?.type === "agent_settled") this.runActive = false;
       const event = this.eventMapper.map(raw);
       if (event) this.emit(event);
     });
+  }
+
+  /**
+   * Clean an `extension_ui_request` and hand it to the UI channel, or hold it until the first
+   * subscriber. Text an extension styled (`theme.fg()` emits ANSI escape sequences in RPC mode too)
+   * is cleaned at any depth; the envelope (`type`, `id`, `method`) is left as Pi sent it. A `select`
+   * whose options changed remembers the originals, so the answer reaches the extension as its own
+   * string (`respondToUi`).
+   */
+  private forwardUiRequest(raw: Record<string, unknown>): void {
+    const { type, id, method, ...body } = raw;
+    const cleaned = { type, id, method, ...(stripAnsiDeep(body) as Record<string, unknown>) };
+    const originals = styledSelectOptions(raw);
+    if (originals && typeof id === "string") this.selectOriginals.set(id, originals);
+    const req = translateUiRequest(cleaned);
+    if (this.heldUiRequests.hold(req)) return;
+    for (const cb of this.uiSubscribers) cb(req);
   }
 
   private emit(event: AgentStreamEvent): void {
@@ -255,6 +323,7 @@ class PiAgentSession implements AgentSession {
   }
 
   private fanOut(event: AgentStreamEvent): void {
+    if (this.heldEvents.hold(event)) return;
     for (const cb of this.subscribers) cb(event);
   }
 
@@ -300,6 +369,7 @@ class PiAgentSession implements AgentSession {
 
   subscribe(cb: (event: AgentStreamEvent) => void): Unsubscribe {
     this.subscribers.add(cb);
+    for (const event of this.heldEvents.takeAll()) cb(event);
     return () => this.subscribers.delete(cb);
   }
 
@@ -314,14 +384,15 @@ class PiAgentSession implements AgentSession {
 
   /**
    * The transport says the process is gone and `close()` did not ask for it (killed by a signal,
-   * crashed, or exited on its own). Only the first report counts. A turn waiting for a terminal
-   * event that will never come ends as `turn_failed` with the reason; between turns nothing is
+   * crashed, or exited on its own). Only the first report counts. A run waiting for a terminal
+   * event that will never come ends as `turn_failed` with the reason, whether a client's `run()`
+   * started it or Pi did on its own (an extension's `sendUserMessage`); between runs nothing is
    * emitted, because no turn is there to fail. Then the owners learn the session is dead.
    */
   private handleProcessExit(reason: string): void {
     if (this.closed || this.processFailure !== undefined) return;
     this.processFailure = reason;
-    if (this.turnRunning) this.emit({ kind: "turn_failed", error: reason });
+    if (this.turnRunning || this.runActive) this.emit({ kind: "turn_failed", error: reason });
     const listeners = [...this.exitListeners];
     this.exitListeners.clear();
     for (const cb of listeners) cb(reason);
@@ -443,13 +514,24 @@ class PiAgentSession implements AgentSession {
 
   onUiRequest(cb: (req: ProviderUiRequest) => void): Unsubscribe {
     this.uiSubscribers.add(cb);
+    for (const req of this.heldUiRequests.takeAll()) cb(req);
     return () => this.uiSubscribers.delete(cb);
   }
 
-  /** Body spread first, `id` stamped last — a response containing an `id`/`type` key cannot
+  /** A styled `select` answer is mapped back to the option string the extension offered; then the
+   *  body is spread first and `id` stamped last — a response containing an `id`/`type` key cannot
    *  redirect which dialog it resolves (features/extension-ui-rpc.md § Public contract). */
   respondToUi(providerRequestId: string, response: ProviderUiResponse): void {
-    this.transport.notify("extension_ui_response", { ...response, id: providerRequestId });
+    const original =
+      typeof response.value === "string"
+        ? this.selectOriginals.get(providerRequestId)?.get(response.value)
+        : undefined;
+    this.selectOriginals.delete(providerRequestId);
+    this.transport.notify("extension_ui_response", {
+      ...response,
+      ...(original !== undefined ? { value: original } : {}),
+      id: providerRequestId,
+    });
   }
 
   onTodos(cb: (list: AgentTodoList) => void): Unsubscribe {
@@ -673,6 +755,7 @@ class PiAgentSession implements AgentSession {
     if (this.turnRunning) this.emit({ kind: "turn_canceled" });
     this.partialOutput.cancelAll();
     this.subscribers.clear();
+    this.selectOriginals.clear();
     return this.transport.close();
   }
 }
@@ -736,6 +819,7 @@ export class PiAgentClient implements AgentClient {
       config,
       childProcessCheck: this.childProcessCheck,
       sessionFiles: this.sessionFiles,
+      logger: this.deps.logger,
     });
     // Learn the JSONL file Pi picked for this fresh process (so `describePersistence()` can hand
     // back a `nativeHandle` a restarted daemon can later rehydrate the timeline from) and its
@@ -778,6 +862,7 @@ export class PiAgentClient implements AgentClient {
       sessionFile,
       childProcessCheck: this.childProcessCheck,
       sessionFiles: this.sessionFiles,
+      logger: this.deps.logger,
     });
     try {
       if (sessionFile) await session.switchSession(sessionFile);

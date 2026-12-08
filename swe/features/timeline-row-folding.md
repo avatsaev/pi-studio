@@ -1,6 +1,6 @@
 # Feature (UI) — Timeline row folding: tool calls and thinking
 
-> **Status: specified, not built.**
+> **Status: built (sprint 168), live-checked against a real Pi on 2026-12-08** (`packages/server/docs/extension-activity-live-results.md`).
 > Part of: [../MAIN-SCOPE.md](../MAIN-SCOPE.md)
 > Dependencies: [timeline-rendering.md](timeline-rendering.md) (row catalogue, tool card),
 > [tool-output-streaming.md](tool-output-streaming.md) (live output in the card).

@@ -146,13 +146,13 @@ class FakeTransport implements PiRpcTransport {
       this.fire({
         type: "tool_execution_start",
         toolCallId: "c1",
-        toolName: "shell",
+        toolName: "bash",
         args: { command: "ls" },
       });
       this.fire({
         type: "tool_execution_end",
         toolCallId: "c1",
-        toolName: "shell",
+        toolName: "bash",
         args: { command: "ls" },
         isError: false,
       });
@@ -298,13 +298,13 @@ describe("event mapper", () => {
       kind: "shell",
       command: "ls",
     });
-    expect(mapToolCall({ name: "read_file", input: { path: "/x" } })).toEqual({
+    expect(mapToolCall({ name: "read", input: { path: "/x" } })).toEqual({
       kind: "read",
       path: "/x",
     });
     expect(mapToolCall({ name: "totally_unknown" })).toEqual({
-      kind: "task",
-      description: "totally_unknown",
+      kind: "tool",
+      name: "totally_unknown",
     });
   });
 

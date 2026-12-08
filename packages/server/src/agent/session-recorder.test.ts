@@ -1,0 +1,376 @@
+import { randomUUID } from "node:crypto";
+
+import type { AgentStreamEvent } from "@av-pi-studio/protocol";
+import { describe, expect, it, vi } from "vitest";
+
+import type { AgentRecord } from "../persistence/entity-schemas.js";
+import { agentCalls } from "../test-support/answer-then-run.js";
+import { noStreams } from "../test-support/stream-sink.js";
+import { AgentManager } from "./agent-manager.js";
+import { AgentService } from "./agent-service.js";
+import { MOCK_CAPABILITIES } from "./providers/mock/mock-provider.js";
+import type { AgentClient, AgentSession, Unsubscribe } from "./provider-contract.js";
+import { SessionOperationsService } from "./session-operations.js";
+
+/**
+ * The session recorder with a stub session that echoes user messages the way Pi does
+ * (features/extension-activity-timeline.md § Echo matching, § A turn Pi starts on its own): the
+ * client's own prompt and steers show once, an extension's injected message shows once, and a run
+ * Pi starts while a client turn is still settling is recorded at once and claimed after.
+ */
+
+const NOW = "2026-12-08T12:00:00.000Z";
+
+/** A session scripted by the test: `run()` calls `script`, which may emit and wait. */
+class StubSession implements AgentSession {
+  readonly provider = "mock";
+  readonly id = randomUUID();
+  readonly capabilities = MOCK_CAPABILITIES;
+  readonly subscribers = new Set<(event: AgentStreamEvent) => void>();
+  script: (prompt: string, emit: (event: AgentStreamEvent) => void) => Promise<void> = () =>
+    Promise.resolve();
+  readonly steered: string[] = [];
+
+  subscribe(cb: (event: AgentStreamEvent) => void): Unsubscribe {
+    this.subscribers.add(cb);
+    return () => this.subscribers.delete(cb);
+  }
+  startTurn(): Promise<{ turnId: string }> {
+    return Promise.resolve({ turnId: "t1" });
+  }
+  run(prompt: string): Promise<void> {
+    return this.script(prompt, (event) => this.emit(event));
+  }
+  steer(message: string): Promise<void> {
+    this.steered.push(message);
+    return Promise.resolve();
+  }
+  interrupt(): Promise<void> {
+    return Promise.resolve();
+  }
+  close(): Promise<void> {
+    return Promise.resolve();
+  }
+  getRuntimeInfo() {
+    return { provider: "mock" };
+  }
+  describePersistence() {
+    return null;
+  }
+  emit(event: AgentStreamEvent): void {
+    for (const cb of this.subscribers) cb(event);
+  }
+}
+
+async function setup() {
+  const rec: AgentRecord = {
+    id: randomUUID(),
+    provider: "mock",
+    cwd: "/work",
+    createdAt: NOW,
+    updatedAt: NOW,
+    labels: {},
+    lastStatus: "idle",
+  };
+  /** While set, persisting a record waits: a turn's settle is held with its claim. */
+  let saveGate: PromiseWithResolvers<void> | undefined;
+  let saveWaiting = false;
+  const manager = new AgentManager({
+    home: "/unused",
+    saveAgent: () => {
+      if (!saveGate) return Promise.resolve();
+      saveWaiting = true;
+      return saveGate.promise;
+    },
+    loadAllAgents: () => Promise.resolve([rec]),
+    deleteAgent: () => Promise.resolve(true),
+    now: () => NOW,
+  });
+  await manager.recover();
+  const session = new StubSession();
+  manager.attachSession(rec.id, session);
+  const frames: Record<string, unknown>[] = [];
+  const client = {
+    resumeSession: () => Promise.reject(new Error("no resume")),
+  } as unknown as AgentClient;
+  const service = new AgentService({
+    manager,
+    resolveClient: () => client,
+    broadcast: (_, message) => frames.push(message as Record<string, unknown>),
+    streams: noStreams(),
+    now: () => NOW,
+  });
+  const ops = new SessionOperationsService({
+    manager,
+    resolveClient: () => client,
+    service,
+    broadcast: () => {},
+    streams: noStreams(),
+    now: () => NOW,
+  });
+  const rows = (): AgentStreamEvent[] =>
+    (manager.timelines.get(rec.id)?.allRows() ?? []).map((row) => row.event);
+  const userTexts = (): (string | undefined)[] =>
+    rows().flatMap((e) => (e.kind === "user_message" ? [e.text] : []));
+  const statuses = (): unknown[] =>
+    frames.filter((f) => f.type === "agent_update" && f.status !== undefined).map((f) => f.status);
+  return {
+    agentId: rec.id,
+    manager,
+    session,
+    service,
+    ops,
+    calls: agentCalls(service),
+    rows,
+    userTexts,
+    statuses,
+    holdSaves: () => {
+      saveGate = Promise.withResolvers<void>();
+      return saveGate;
+    },
+    /** True once a persist is waiting on the gate. */
+    savesWaiting: () => saveWaiting,
+    releaseSaves: () => {
+      saveGate?.resolve();
+      saveGate = undefined;
+      saveWaiting = false;
+    },
+  };
+}
+
+const user = (text: string): AgentStreamEvent => ({ kind: "user_message", text });
+
+describe("echo matching", () => {
+  it("shows the client's own prompt once when Pi echoes it", async () => {
+    const { agentId, session, calls, userTexts } = await setup();
+    session.script = (prompt, emit) => {
+      emit({ kind: "turn_started" });
+      emit(user(prompt));
+      emit({ kind: "assistant_message", text: "ok", final: true });
+      emit({ kind: "turn_completed" });
+      return Promise.resolve();
+    };
+    await calls.sendSettled({ agentId, prompt: "hello" });
+    expect(userTexts()).toEqual(["hello"]);
+  });
+
+  it("shows each steer once when Pi echoes it as it delivers it", async () => {
+    const { agentId, session, service, calls, ops, userTexts } = await setup();
+    const gate = Promise.withResolvers<void>();
+    session.script = async (prompt, emit) => {
+      emit({ kind: "turn_started" });
+      emit(user(prompt));
+      await gate.promise;
+      emit(user("steer one"));
+      emit(user("steer two"));
+      emit({ kind: "turn_completed" });
+    };
+    await calls.send({ agentId, prompt: "go" });
+    await ops.handleSteer({ agentId, message: "steer one" }, "steer");
+    await ops.handleSteer({ agentId, message: "steer two" }, "steer");
+    gate.resolve();
+    await service.turnSettled(agentId);
+
+    expect(userTexts()).toEqual(["go", "steer one", "steer two"]);
+  });
+
+  it("shows a /command prompt once although Pi echoes the expanded text", async () => {
+    const { agentId, session, calls, userTexts } = await setup();
+    session.script = (_prompt, emit) => {
+      emit({ kind: "turn_started" });
+      emit(user("Use the x skill to do the thing: the skill's whole body"));
+      emit({ kind: "turn_completed" });
+      return Promise.resolve();
+    };
+    await calls.sendSettled({ agentId, prompt: "/skill:x do the thing" });
+    expect(userTexts()).toEqual(["/skill:x do the thing"]);
+  });
+
+  it("shows a message an extension injected as a row of its own, once, with the prompt's row intact", async () => {
+    const { agentId, session, calls, rows, userTexts } = await setup();
+    session.script = (prompt, emit) => {
+      emit({ kind: "turn_started" });
+      emit(user(prompt));
+      emit(user("injected follow-up"));
+      emit({ kind: "turn_completed" });
+      return Promise.resolve();
+    };
+    await calls.sendSettled({ agentId, prompt: "go" });
+
+    expect(userTexts()).toEqual(["go", "injected follow-up"]);
+    const injected = rows().filter((e) => e.kind === "user_message")[1];
+    expect(injected?.kind === "user_message" && injected.messageId).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it("does not let a steer Pi never delivered swallow a later injected message of the same text", async () => {
+    const { agentId, session, service, calls, ops, userTexts } = await setup();
+    session.script = async (prompt, emit) => {
+      emit({ kind: "turn_started" });
+      emit(user(prompt));
+      emit({ kind: "turn_canceled" }); // aborted: the steer was never delivered
+    };
+    await calls.send({ agentId, prompt: "first" });
+    await ops.handleSteer({ agentId, message: "same words" }, "steer");
+    await service.turnSettled(agentId);
+
+    session.script = (prompt, emit) => {
+      emit({ kind: "turn_started" });
+      emit(user(prompt));
+      emit(user("same words"));
+      emit({ kind: "turn_completed" });
+      return Promise.resolve();
+    };
+    await calls.sendSettled({ agentId, prompt: "second" });
+
+    expect(userTexts()).toEqual(["first", "same words", "second", "same words"]);
+  });
+
+  it("does not let an inline-handled /command swallow the echo of the run it starts", async () => {
+    const { agentId, session, calls, userTexts } = await setup();
+    // The extension command is answered `handled`: no turn, no echo for the command itself.
+    await calls.sendSettled({ agentId, prompt: "/probe-run" });
+
+    session.emit({ kind: "turn_started" });
+    session.emit(user("prompt sent by a command handler"));
+    session.emit({ kind: "turn_completed" });
+    await vi.waitFor(() => expect(userTexts()).toContain("prompt sent by a command handler"));
+    expect(userTexts()).toEqual(["/probe-run", "prompt sent by a command handler"]);
+  });
+});
+
+describe("a run Pi starts while a client turn is still settling (P6)", () => {
+  it("records its rows at once, claims the agent after the client turn's release, and settles it", async () => {
+    const {
+      agentId,
+      manager,
+      session,
+      service,
+      calls,
+      rows,
+      statuses,
+      holdSaves,
+      savesWaiting,
+      releaseSaves,
+    } = await setup();
+    // The command is `handled`: its turn ends at once, and the persisted status that settles it
+    // waits, so the turn's claim is still held when Pi starts the run.
+    session.script = () => {
+      holdSaves();
+      return Promise.resolve();
+    };
+    await calls.send({ agentId, prompt: "/probe-run" });
+    // The turn's settle is waiting to persist: its run is over and its claim is still held.
+    await vi.waitFor(() => expect(savesWaiting()).toBe(true));
+
+    session.emit({ kind: "turn_started" });
+    session.emit(user("prompt sent by a command handler"));
+    session.emit({ kind: "assistant_message", text: "done", final: true });
+    session.emit({ kind: "turn_completed" });
+
+    // Recorded now, whilst the claim is still the client turn's.
+    await vi.waitFor(() => expect(rows().map((e) => e.kind)).toContain("turn_completed"));
+    expect(manager.isClaimed(agentId)).toBe(true);
+    expect(statuses()).toEqual(["running"]);
+
+    releaseSaves();
+    await service.turnSettled(agentId);
+    await vi.waitFor(() => expect(statuses()).toEqual(["running", "idle", "running", "idle"]));
+    await vi.waitFor(() => expect(manager.isClaimed(agentId)).toBe(false));
+  });
+});
+
+describe("a run Pi starts on its own", () => {
+  it("makes the agent running under a claim until its terminal event, with one agent_update each way", async () => {
+    const { agentId, manager, session, service, rows, statuses } = await setup();
+
+    session.emit({ kind: "turn_started" });
+    await vi.waitFor(() => expect(manager.isClaimed(agentId)).toBe(true));
+    expect(service.hasTurn(agentId)).toBe(true);
+    expect(manager.get(agentId)?.record.lastStatus).toBe("running");
+    session.emit(user("extension prompt"));
+    session.emit({ kind: "turn_completed" });
+
+    await vi.waitFor(() => expect(manager.isClaimed(agentId)).toBe(false));
+    expect(statuses()).toEqual(["running", "idle"]);
+    expect(rows().map((e) => e.kind)).toEqual(["turn_started", "user_message", "turn_completed"]);
+    expect(service.hasTurn(agentId)).toBe(false);
+  });
+
+  it("settles to error when the run fails", async () => {
+    const { agentId, manager, session, statuses } = await setup();
+    session.emit({ kind: "turn_started" });
+    session.emit({ kind: "turn_failed", error: "boom" });
+    await vi.waitFor(() => expect(statuses()).toEqual(["running", "error"]));
+    await vi.waitFor(() => expect(manager.isClaimed(agentId)).toBe(false));
+  });
+
+  it("refuses a send as busy while it runs", async () => {
+    const { agentId, manager, session, calls } = await setup();
+    session.emit({ kind: "turn_started" });
+    await vi.waitFor(() => expect(manager.isClaimed(agentId)).toBe(true));
+    await expect(calls.send({ agentId, prompt: "x" })).rejects.toThrow("busy");
+  });
+
+  it("records a custom message sent while idle without touching the status or the claim", async () => {
+    const { agentId, manager, session, rows, statuses } = await setup();
+    session.emit({ kind: "custom_message", customType: "note", text: "hi" });
+
+    await vi.waitFor(() => expect(rows()).toHaveLength(1));
+    expect(statuses()).toEqual([]);
+    expect(manager.isClaimed(agentId)).toBe(false);
+    expect(manager.get(agentId)?.record.lastStatus).toBe("idle");
+  });
+
+  it("releases the claim and sends no agent_update when the agent is archived during the run", async () => {
+    const { agentId, manager, session, statuses } = await setup();
+    session.emit({ kind: "turn_started" });
+    await vi.waitFor(() => expect(manager.isClaimed(agentId)).toBe(true));
+    const before = statuses().length;
+
+    await manager.archiveAgent(agentId);
+
+    await vi.waitFor(() => expect(manager.isClaimed(agentId)).toBe(false));
+    expect(statuses().slice(before)).toEqual([]);
+  });
+
+  it("records, in order, events the session emitted before the first subscriber", async () => {
+    const { agentId, manager, rows, userTexts } = await setup();
+    const early = new StubSession();
+    // A session that held an event for its first subscriber hands it over inside `subscribe`.
+    const held = [user("held one"), user("held two")];
+    early.subscribe = (cb) => {
+      for (const event of held) cb(event);
+      early.subscribers.add(cb);
+      return () => early.subscribers.delete(cb);
+    };
+    manager.attachSession(agentId, early);
+
+    await vi.waitFor(() => expect(rows()).toHaveLength(2));
+    expect(userTexts()).toEqual(["held one", "held two"]);
+  });
+});
+
+describe("compaction through the recorder", () => {
+  it("closes a started row with a failed one when compact throws", async () => {
+    const { agentId, session, service, rows } = await setup();
+    session.emit({ kind: "compaction", compactionId: "c1", phase: "started" });
+    await service.recorded(agentId);
+
+    await service.failOpenCompaction(agentId, new Error("process crashed"));
+
+    expect(rows().map((e) => (e.kind === "compaction" ? e.phase : e.kind))).toEqual([
+      "started",
+      "failed",
+    ]);
+  });
+
+  it("adds nothing when the compaction already ended", async () => {
+    const { agentId, session, service, rows } = await setup();
+    session.emit({ kind: "compaction", compactionId: "c1", phase: "started" });
+    session.emit({ kind: "compaction", compactionId: "c1", phase: "failed", error: "x" });
+    await service.recorded(agentId);
+
+    await service.failOpenCompaction(agentId, new Error("again"));
+    expect(rows()).toHaveLength(2);
+  });
+});

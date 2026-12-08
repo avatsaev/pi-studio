@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentUiPendingEntry, AgentUiResolvedEntry } from "@av-pi-studio/client";
 import type { TimelineRow } from "../../timeline/row-model.js";
 import type { AskEntry, AskLayoutItem } from "./ask-list.js";
-import { placeAsksInRows } from "./ask-placement.js";
+import { mergeTimedLists, placeTimedItems, type TimedItem } from "./ask-placement.js";
 
 function row(id: string, timestamp?: string): TimelineRow {
   return { kind: "system", id, text: id, ...(timestamp !== undefined ? { timestamp } : {}) };
@@ -32,19 +32,32 @@ function resolvedCard(requestId: string, createdAt: number | string): AskLayoutI
   return { kind: "card", item: { kind: "resolved", entry } satisfies AskEntry, collapsed: false };
 }
 
-/** Flattens a placement into comparable tokens: `r:<id>` for rows, `a:<requestId>`, `more:<n>`. */
-function place(rows: readonly TimelineRow[], layout: readonly AskLayoutItem[]): string[] {
-  return placeAsksInRows(
-    rows,
-    layout,
-    (r) => `r:${r.id}`,
-    (item) => (item.kind === "more" ? `more:${item.count}` : `a:${item.item.entry.requestId}`),
-  );
+function timedAsk(layoutItem: AskLayoutItem): TimedItem<string> {
+  if (layoutItem.kind === "more") return { kind: "glued", value: `more:${layoutItem.count}` };
+  return {
+    kind: "timed",
+    at: layoutItem.item.entry.createdAt,
+    value: `a:${layoutItem.item.entry.requestId}`,
+  };
+}
+
+function notice(id: string, at: number | string | undefined): TimedItem<string> {
+  return { kind: "timed", at, value: `n:${id}` };
+}
+
+/** Flattens a placement into comparable tokens: `r:<id>` for rows, `a:<requestId>`, `more:<n>`,
+ *  `n:<id>` for notices. */
+function place(
+  rows: readonly TimelineRow[],
+  layout: readonly AskLayoutItem[],
+  notices: readonly TimedItem<string>[] = [],
+): string[] {
+  return placeTimedItems(rows, mergeTimedLists(layout.map(timedAsk), notices), (r) => `r:${r.id}`);
 }
 
 const T = (n: number) => new Date(n).toISOString();
 
-describe("placeAsksInRows — the row-order invariant", () => {
+describe("placeTimedItems — the row-order invariant", () => {
   it("never permutes rows, whatever the card timestamps are", () => {
     const rows = [row("r1", T(500)), row("r2", T(100)), row("r3"), row("r4", T(300))];
     const layout = [pendingCard("q1", 50), resolvedCard("q2", 400), pendingCard("q3", 10_000)];
@@ -67,7 +80,7 @@ describe("placeAsksInRows — the row-order invariant", () => {
   });
 });
 
-describe("placeAsksInRows — chronological placement", () => {
+describe("placeTimedItems — chronological placement", () => {
   it("places a resolved card before rows that postdate it (the real-pi bug)", () => {
     // tool row starts, dialog is raised during the call, assistant replies after it resolves.
     const rows = [row("tool", T(1000)), row("assistant", T(3000))];
@@ -102,7 +115,7 @@ describe("placeAsksInRows — chronological placement", () => {
   });
 });
 
-describe("placeAsksInRows — ties and non-monotonic clocks", () => {
+describe("placeTimedItems — ties and non-monotonic clocks", () => {
   it("puts the row first on an exact timestamp tie, deterministically", () => {
     const rows = [row("r1", T(1000)), row("r2", T(2000))];
     const result = place(rows, [resolvedCard("q", 1000)]);
@@ -129,7 +142,7 @@ describe("placeAsksInRows — ties and non-monotonic clocks", () => {
   });
 });
 
-describe("placeAsksInRows — missing timestamps degrade to append", () => {
+describe("placeTimedItems — missing timestamps degrade to append", () => {
   it("appends every card when no row carries a timestamp", () => {
     const rows = [row("r1"), row("r2"), row("r3")];
     const layout = [resolvedCard("q1", 100), resolvedCard("q2", 200)];
@@ -148,7 +161,7 @@ describe("placeAsksInRows — missing timestamps degrade to append", () => {
   });
 });
 
-describe("placeAsksInRows — the § 06 more marker", () => {
+describe("placeTimedItems — the § 06 more marker", () => {
   it("keeps the marker immediately in front of the card it precedes", () => {
     const rows = [row("r1", T(100)), row("r2", T(9000))];
     const layout: AskLayoutItem[] = [
@@ -166,5 +179,64 @@ describe("placeAsksInRows — the § 06 more marker", () => {
 
     // The marker emits first (it has no time of its own), then the card resolves the position.
     expect(place(rows, layout)).toEqual(["more:1", "a:q1", "r:r1"]);
+  });
+});
+
+describe("placeTimedItems — notices among rows and asks", () => {
+  it("places a notice by its time among the rows without moving them", () => {
+    const rows = [row("r1", T(100)), row("r2", T(500)), row("r3", T(900))];
+    expect(place(rows, [], [notice("n1", 300), notice("n2", 950)])).toEqual([
+      "r:r1",
+      "n:n1",
+      "r:r2",
+      "r:r3",
+      "n:n2",
+    ]);
+  });
+
+  it("interleaves notices and asks by time, asks first on a tie", () => {
+    const rows = [row("r1", T(100)), row("r2", T(900))];
+    const layout = [resolvedCard("q1", 300), resolvedCard("q2", 600)];
+    const notices = [notice("n1", 300), notice("n2", 450), notice("n3", 700)];
+    expect(place(rows, layout, notices)).toEqual([
+      "r:r1",
+      "a:q1",
+      "n:n1",
+      "n:n2",
+      "a:q2",
+      "n:n3",
+      "r:r2",
+    ]);
+  });
+
+  it("keeps the more marker in front of its card when notices interleave", () => {
+    const rows = [row("r1", T(100))];
+    const layout: AskLayoutItem[] = [{ kind: "more", count: 2 }, pendingCard("q1", 400)];
+    expect(place(rows, layout, [notice("n1", 200), notice("n2", 500)])).toEqual([
+      "r:r1",
+      "n:n1",
+      "more:2",
+      "a:q1",
+      "n:n2",
+    ]);
+  });
+
+  it("appends a notice whose time is unusable, after every timed item", () => {
+    const rows = [row("r1", T(100)), row("r2", T(200))];
+    const layout = [pendingCard("q1", 150)];
+    expect(place(rows, layout, [notice("bad", "not-a-date"), notice("none", undefined)])).toEqual([
+      "r:r1",
+      "a:q1",
+      "r:r2",
+      "n:bad",
+      "n:none",
+    ]);
+  });
+
+  it("never permutes rows, whatever the notice times are", () => {
+    const rows = [row("r1", T(500)), row("r2", T(100)), row("r3"), row("r4", T(300))];
+    const result = place(rows, [], [notice("n1", 50), notice("n2", 400), notice("n3", 10_000)]);
+    expect(result.filter((t) => t.startsWith("r:"))).toEqual(["r:r1", "r:r2", "r:r3", "r:r4"]);
+    expect(result.filter((t) => t.startsWith("n:"))).toEqual(["n:n1", "n:n2", "n:n3"]);
   });
 });

@@ -25,6 +25,13 @@
  *   #ui notify:warning         a transient warning-level `notify`
  *   #ui notify:error           a transient error-level `notify`
  *   #ui set_editor_text        a transient `set_editor_text` — replaces the composer draft
+ *   #ui status [text]          a retained status chip (default text "Build passing"); the text is the rest of the prompt
+ *   #ui status:clear           removes that status
+ *   #ui widget                 a retained widget above the editor, 3 lines
+ *   #ui widget:below           a retained widget below the editor, 3 lines
+ *   #ui widget:long            the above-editor widget again, 40 lines
+ *   #ui widget:clear           removes both widgets
+ *   #ui notify:long            a transient info-level `notify` with a 20-line report
  *   #ui <method> timeout=<s>   adds a deadline in seconds (rejected for `editor` — see Notes)
  *
  * Notes: `editor` has no `timeout` field on Pi's real wire (the visual spec's § 00 wire table lists
@@ -45,6 +52,10 @@ export interface UiScriptStep {
    *  Unrelated to `expectsResponse: false` (a transient like `notify`) — those never produce an
    *  answer to await regardless of this field; see `mock-provider.ts`'s `raiseScriptedDialog`. */
   await: boolean;
+  /** A retained surface's key (`status:<key>`, `widget:<key>`): the request replaces that surface. */
+  surfaceKey?: string;
+  /** With `surfaceKey`: the surface is removed (Pi clears a status or widget by omitting its text or lines). */
+  removed?: boolean;
 }
 
 const SELECT_ALLOW_BLOCK: Record<string, unknown> = {
@@ -129,6 +140,23 @@ const SET_EDITOR_TEXT: Record<string, unknown> = {
   text: "retry the dns lookups with a 2s backoff",
 };
 
+// Retained surfaces. Field names are Pi's (`rpc.md` § Extension UI Protocol): a status is
+// `statusKey` + `statusText`, a widget `widgetKey` + `widgetLines` + `widgetPlacement`; a clear
+// sends the key alone.
+const STATUS_KEY = "mock";
+const STATUS_DEFAULT_TEXT = "Build passing";
+const WIDGET_KEY = "mock-widget";
+const WIDGET_BELOW_KEY = "mock-widget-below";
+
+/** `count` numbered lines for a widget or a report, each under `label`. */
+function numberedLines(label: string, count: number): string[] {
+  return Array.from({ length: count }, (_, i) => `${label} ${i + 1}`);
+}
+
+const NOTIFY_LONG: Record<string, unknown> = {
+  message: ["Sync report", ...numberedLines("  file synced:", 19)].join("\n"),
+};
+
 const HELP_TEXT = `#ui script recipes:
   #ui select                one dialog, two short options (Allow / Block)
   #ui confirm                title + message
@@ -143,6 +171,13 @@ const HELP_TEXT = `#ui script recipes:
   #ui notify:warning         a transient warning-level notify
   #ui notify:error           a transient error-level notify
   #ui set_editor_text        a transient set_editor_text — replaces the composer draft
+  #ui status [text]          a retained status chip (default "Build passing")
+  #ui status:clear           removes that status
+  #ui widget                 a retained widget above the editor, 3 lines
+  #ui widget:below           a retained widget below the editor, 3 lines
+  #ui widget:long            the above-editor widget again, 40 lines
+  #ui widget:clear           removes both widgets
+  #ui notify:long            a transient info-level notify with a 20-line report
   #ui <method> timeout=<s>   adds a deadline in seconds (rejected for editor)
   #ui multi <n>              raises n dialogs at once, none awaited individually
   #ui help                   this list`;
@@ -171,6 +206,35 @@ function buildTransientStep(method: string, payload: Record<string, unknown>): U
   return { method, payload, expectsResponse: false, await: true };
 }
 
+/** A retained-surface step (`setStatus`, `setWidget`): fire-and-forget, keyed by `surfaceKey`; `removed` clears it. */
+function buildSurfaceStep(
+  method: "setStatus" | "setWidget",
+  surfaceKey: string,
+  payload: Record<string, unknown>,
+  removed = false,
+): UiScriptStep {
+  return {
+    method,
+    payload,
+    expectsResponse: false,
+    await: true,
+    surfaceKey,
+    ...(removed ? { removed: true } : {}),
+  };
+}
+
+function widgetStep(
+  key: string,
+  placement: "aboveEditor" | "belowEditor",
+  lines: string[],
+): UiScriptStep {
+  return buildSurfaceStep("setWidget", `widget:${key}`, {
+    widgetKey: key,
+    widgetLines: lines,
+    widgetPlacement: placement,
+  });
+}
+
 /** Parses a `#ui ...` prompt into the dialog(s) it describes. Returns `null` when `prompt` is not a
  *  recognised script — the overwhelmingly common case, kept a cheap prefix check. */
 export function parseUiScript(prompt: string): UiScriptStep[] | null {
@@ -191,6 +255,24 @@ export function parseUiScript(prompt: string): UiScriptStep[] | null {
       expectsResponse: true,
       await: false,
     }));
+  }
+
+  // A status text is free text: the rest of the prompt, not a recipe's flags.
+  const statusMatch = /^status(:clear)?(?:\s+([\s\S]+))?$/.exec(rest);
+  if (statusMatch) {
+    const [, clear, text] = statusMatch;
+    if (clear) {
+      if (text !== undefined) return null;
+      return [
+        buildSurfaceStep("setStatus", `status:${STATUS_KEY}`, { statusKey: STATUS_KEY }, true),
+      ];
+    }
+    return [
+      buildSurfaceStep("setStatus", `status:${STATUS_KEY}`, {
+        statusKey: STATUS_KEY,
+        statusText: text ?? STATUS_DEFAULT_TEXT,
+      }),
+    ];
   }
 
   const tokens = rest.split(/\s+/);
@@ -237,8 +319,27 @@ export function parseUiScript(prompt: string): UiScriptStep[] | null {
       let payload = NOTIFY_INFO;
       if (variant === "warning") payload = NOTIFY_WARNING;
       else if (variant === "error") payload = NOTIFY_ERROR;
+      else if (variant === "long") payload = NOTIFY_LONG;
       else if (variant !== undefined) return null;
       return [buildTransientStep("notify", payload)];
+    }
+
+    case "widget": {
+      if (timeoutMs !== undefined) return null;
+      switch (variant) {
+        case undefined:
+          return [widgetStep(WIDGET_KEY, "aboveEditor", numberedLines("widget line", 3))];
+        case "below":
+          return [widgetStep(WIDGET_BELOW_KEY, "belowEditor", numberedLines("widget line", 3))];
+        case "long":
+          return [widgetStep(WIDGET_KEY, "aboveEditor", numberedLines("widget line", 40))];
+        case "clear":
+          return [WIDGET_KEY, WIDGET_BELOW_KEY].map((key) =>
+            buildSurfaceStep("setWidget", `widget:${key}`, { widgetKey: key }, true),
+          );
+        default:
+          return null;
+      }
     }
 
     case "set_editor_text":

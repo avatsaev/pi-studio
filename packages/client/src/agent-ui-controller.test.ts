@@ -655,11 +655,11 @@ describe("agent-ui-controller — subscribe", () => {
     const callsA: AgentUiEffect[][] = [];
     const unsubA = controller.subscribe((_s, effects) => callsA.push(effects));
 
-    fake.push(transientPush());
+    fake.push(transientPush({ createdAt: 1234 }));
     await flush();
     expect(callsA).toHaveLength(1);
     expect(callsA[0]).toEqual([
-      { type: "notify", agentId: "agent-1", message: "hi", level: "info" },
+      { type: "notify", agentId: "agent-1", message: "hi", level: "info", createdAt: 1234 },
     ]);
 
     const callsB: AgentUiEffect[][] = [];

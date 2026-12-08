@@ -99,6 +99,8 @@ describe("mock provider", () => {
   it("implements slash-command operations (sprint-037) deterministically", async () => {
     const client = new MockAgentClient({ compactDelayMs: 0 });
     const session = await client.createSession({ provider: "mock", cwd: "/tmp" });
+    // Subscribed first: events emitted before the first subscriber are held for it, not dropped.
+    const { events } = collect(session);
 
     expect(await session.getSessionStats?.()).toEqual({
       sessionId: session.id,
@@ -113,7 +115,7 @@ describe("mock provider", () => {
     });
 
     // The mock compaction is observable: a started → completed pair under one id.
-    const { events } = collect(session);
+    events.length = 0;
     await session.compact?.();
     const compactions = events.filter((e) => e.kind === "compaction");
     expect(compactions.map((e) => e.phase)).toEqual(["started", "completed"]);
@@ -342,6 +344,31 @@ describe("#ui script trigger (sprint-068, task-001)", () => {
     // an `expectsResponse: false` step), and nothing is echoed as assistant text for it.
     expect(events.some((e) => e.kind === "assistant_message")).toBe(false);
     expect(events.some((e) => e.kind === "turn_completed")).toBe(true);
+  });
+
+  it("#ui status and #ui widget raise retained-surface requests with their surface keys, then clear them", async () => {
+    const session = await makeMockSession();
+    const uiRequests: { method: string; surfaceKey?: string; removed?: boolean }[] = [];
+    session.onUiRequest((req) => uiRequests.push(req));
+
+    for (const prompt of [
+      "#ui status hi",
+      "#ui widget:below",
+      "#ui status:clear",
+      "#ui widget:clear",
+    ]) {
+      const completed = waitForEvent(session, (e) => e.kind === "turn_completed");
+      await session.startTurn(prompt);
+      await completed;
+    }
+
+    expect(uiRequests.map((r) => [r.method, r.surfaceKey, r.removed === true])).toEqual([
+      ["setStatus", "status:mock", false],
+      ["setWidget", "widget:mock-widget-below", false],
+      ["setStatus", "status:mock", true],
+      ["setWidget", "widget:mock-widget", true],
+      ["setWidget", "widget:mock-widget-below", true],
+    ]);
   });
 
   it("#ui notify:warning and #ui notify:error select the warning/error payloads", async () => {

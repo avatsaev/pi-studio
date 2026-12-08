@@ -4,6 +4,7 @@ import {
   notifyDurationMs,
   notifyToastCopy,
   notifyVariant,
+  shouldToastNotify,
 } from "./notify-effect.js";
 
 describe("notifyVariant", () => {
@@ -98,5 +99,15 @@ describe("notifyAnnouncement", () => {
     expect(
       notifyAnnouncement("Sync complete.", "bogus", "agent-1", "agent-1", "Refactor auth"),
     ).toEqual({ text: "Sync complete.", politeness: "polite" });
+  });
+});
+
+describe("shouldToastNotify", () => {
+  it("shows no toast while the agent's chat is visible: the notice row is the feedback", () => {
+    expect(shouldToastNotify(true)).toBe(false);
+  });
+
+  it("shows a toast when the agent's chat is not visible in any pane", () => {
+    expect(shouldToastNotify(false)).toBe(true);
   });
 });

@@ -362,6 +362,9 @@ src/
                            SessionEntry.model/modelProvider/thinkingLevel, poll-reconciled + live-updated by
                            agent_update; applyStatusSignal/applyStatusSignalByAgentId — the status
                            actions over lib/agent-status.ts, written only on a change),
+                           notice-store (+ test — extension `notify` calls kept per agent as transcript
+                           notices, newest 100, memory only, dropped with the agent's last session;
+                           `useNotices(agentId)`, sprint-171/task-003),
                            draft-store (per-session composer draft text lifted out
                            of Composer.tsx's own useState — sprint-069/task-007 — plus a one-shot
                            `pendingFeedback` queue Composer.tsx consumes to show the § 11
@@ -422,9 +425,17 @@ src/
                            `seqStart`/`seqEnd`/`hasOlder`/`loaded`, with `fromSnapshot`, `prependPage`,
                            `applyLive` — see § Invariants "Timeline window"), compaction.ts (+ test — pure
                            `isCompactionPending(rows)` and `compactionLabel(row)`, sprint-074/task-005),
+                           row-folding.ts (+ test — the fold rule for tool and thinking rows:
+                           `defaultOpen` and `applyFolds`, the pinned/unpinned application over the
+                           timeline's fold-state map, sprint-168; see § Invariants "Row folding"),
                            live-tail.ts (+ test — `LIVE_TAIL_LINES` = 12 and the pure `liveTail(output)`
                            the running-tool card renders, sprint-058),
-                           tool-mapping, markdown
+                           tool-mapping.ts (+ test — kind → icon/badge/labelled body sections `COMMAND`/`PATH`/
+                           `DIFF`/`QUERY`/`ARGUMENTS`/`OUTPUT`/`IMAGES`, header preview, strip text with image
+                           count; kinds are shell/read/edit/write/search/`tool`, an unknown kind falls back to
+                           `tool`'s treatment), tool-arguments.ts (+ test — pure layout model of an extension
+                           tool's arguments: value rules, depth limit two, `argumentsCut` JSON-Pointer notes,
+                           `argumentPreview`, `argumentsJson`), markdown
                            (react-markdown wrapper; `Markdown` for finalized text and
                            `StreamingMarkdown` for a row still being written; `img` node →
                            InlineImage, `a` node → FileLink), streaming-split
@@ -819,7 +830,7 @@ src/
                             paneRects/dividers/resizeAtDivider geometry, effectiveTree, and
                             parsePaneTree for untrusted persisted trees — no React, no store,
                             sprint-048) (+ test),
-                            StatusBar (+ status-bar-format.ts pure formatters, ContextMeter.tsx +
+                            StatusBar (extension status chips after the segments; + status-bar-format.ts pure formatters, ContextMeter.tsx +
                             context-meter.ts pure meter state — sprint-074/task-006) — bottom
                             powerline bar, see AGENTS.md § Invariants "Status bar"
     workspace-picker/       OpenWorkspaceDialog (directory browser)
@@ -1205,8 +1216,19 @@ src/
                             `relativeRefPath`/`formatRefToken`/`planInsertion`/`decideComposerDrop`
                             for dropping a Files-tree row onto the composer, sprint-081), use-bottom-anchor (the timeline's bottom-anchor
                             controller: gesture/scroll/resize listeners over
-                            timeline/bottom-anchor.ts's pure state machine), Attachments,
-                            rows/ (Assistant/User/System/Error/Reasoning/Compaction rows, ToolCard — UserRow's
+                            timeline/bottom-anchor.ts's pure state machine), Attachments, ExtensionWidgets.tsx
+                            (string `setWidget` blocks: `aboveEditor` between `TodoPanel` and `Composer`,
+                            `belowEditor` under it),
+                            rows/ (Assistant/User/System/Error/Compaction rows, ReasoningRow (a muted `Thinking · N lines · HH:MM`
+                            disclosure line over a `surface2`-tinted markdown body, folded by the
+                            row-folding rule; reasoning-header.ts (+ test) the pure header text),
+                            CustomMessageRow (an extension's `custom_message`: `[customType]` label,
+                            markdown, images), NoticeRow (an extension `notify`: level rail, line breaks
+                            kept, cut at 12 lines with "Show all"; notice-text.ts (+ test)),
+                            AttachedImages (thumbnails + full-size dialog shared by UserRow and
+                            CustomMessageRow), ToolCard (labelled sections; an
+                            extension `tool` shows ToolArguments.tsx's field list with "Copy as JSON" through
+                            `getHost().clipboard`, and clickable image thumbnails) — UserRow's
                             `onFork` prop renders the hover-revealed `FORK_ROW_TOOLTIP` IconButton
                             on `RowShell`'s meta line, sprint-072/task-002), fork-gate.ts (+ test —
                             `canOfferFork`, the pure session-level visibility predicate: capability
@@ -1228,11 +1250,18 @@ src/
                             every lifecycle state) + its module.css, keyboard.ts (pure: per-kind key
                             claim, hint content, the two-step Esc state machine), ask-list.ts (pure:
                             pending/resolved merge order, past-four collapse, recovered-marker
-                            detection), ask-placement.ts (pure: where cards sit among timeline rows
-                            — chronological insertion, never a sort; rows never reorder),
+                            detection), ask-placement.ts (pure: where timed items — dialog cards and notice
+                            rows — sit among timeline rows: `placeTimedItems` is chronological
+                            insertion, never a sort, rows never reorder; `mergeTimedLists`
+                            interleaves the ask and notice lists),
+                            surface-model.ts (pure: status chips — one line, 24 characters, at most 4 then `+N` —
+                            and the widget 10-line cut; `useAgentUiStatus`/`useAgentUiWidgets` in
+                            agent-ui-store.ts feed them from the SDK's `statusSurfaces`/`widgetSurfaces`,
+                            cached by content for stable references),
                             outcome-line.ts/option-layout.ts/prompt-text.ts/deadline.ts
                             (pure presentation decisions the card renders, no DOM/React),
                             notify-effect.ts (pure `notify` effect → toast copy/variant/duration +
+                            `shouldToastNotify` (toast only when the chat is not visible) +
                             § 11 announcement copy, sprint-069/task-006/008), announce.ts (pure §
                             08 pending-question-transition → announcement decision, task-008 — see
                             AGENTS.md § Invariants "Announcements")
@@ -1870,9 +1899,10 @@ client`'s `parsePairingUrl` and switches to `createRelayTransport` when the link
   tool runs. `reducer.ts`'s `onToolCall` upserts the row by `callId` exactly as before — while
   `running`, `mergeToolForStatus` replaces `output` with each non-empty snapshot — and `partial` is
   not copied onto the row, so an old reducer already renders streamed output in the expanded body.
-  `ToolCard.tsx` shows streamed output two ways. A card is expanded by default while its status is
-  not `completed` (running, error, canceled) and collapses when it completes; a header click sets
-  `userExpanded` and wins from then on. Expanded, the body (`styles.toolBody`, 420 px cap) holds the
+  `ToolCard.tsx` shows streamed output two ways. A card is expanded by default by position, not by
+  status alone: the timeline passes `defaultExpanded` from `timeline/row-folding.ts` (open while
+  running, failed, canceled or the newest item; folded once anything is rendered below it, see §
+  Invariants "Row folding"); a header click sets `userExpanded` and wins from then on. Expanded, the body (`styles.toolBody`, 420 px cap) holds the
   full output and follows the newest line unless the reader scrolled up. Collapsed (by the user)
   while `row.status === "running"` with non-empty `tool.output`, it renders the live tail instead
   (`styles.toolLiveTail`, height-capped) of `liveTail(output)` —
@@ -1886,6 +1916,26 @@ client`'s `parsePairingUrl` and switches to `createRelayTransport` when the link
   pinned; (3) **`"canceled"`** is a client-local `ToolCallStatus` member (`row-model.ts`) — never on
   the wire. Partials do not trigger `invalidateAfterToolCompletion` (it fires only on
   `status === "completed"`).
+- **Row folding (sprint-168, `swe/features/timeline-row-folding.md`).** Tool calls and thinking rows
+  open or fold by position, decided in one pure module, `timeline/row-folding.ts`. `defaultOpen`: a
+  tool is open when running, failed, canceled or the newest item; a thinking row when streaming or
+  the newest item. "Newest" is the composed list's last item in `Timeline.tsx` — any row kind
+  (custom rows included), a dialog card or a notice — so a turn that ends on a tool call leaves it
+  open. The timeline (not the rows) owns the fold-state map (`applyFolds`, applied during render
+  from the composed items and `useBottomAnchor().pinned`), so a virtualised row that unmounts and
+  mounts again comes back in its applied state; the rows take it as the required `defaultExpanded`
+  prop and a click (`userExpanded`) still wins while the row is mounted. **Nothing folds under the
+  reader's eyes:** while the view is not pinned a row that stops being newest keeps its state (a row
+  that newly opens still opens), and pinning again recomputes every value. Never move the rule into
+  the rows or key it on anything but status and position: a reload must show the same result as the
+  live view. `ReasoningRow` is the thinking treatment: a `role="button"` header (chevron, `Thinking`/
+  `Thinking…`, line count by `toolOutputLineCount`, time) over a muted, non-italic body on `surface2`;
+  empty text shows the header only.
+- **Custom messages and notices are timeline items, not tool calls.** A `custom_message` event is a
+  `custom` row (`reducer.ts`'s `onCustomMessage`; it closes the streaming prose before it, is never
+  folded). A `notify` effect is a notice in `stores/notice-store.ts`, composed into the list by
+  `Timeline.tsx` through `ask-placement.ts`'s `placeTimedItems` (asks and notices merged by
+  `mergeTimedLists`); it is client memory only and is not replayed after a reload.
 - **The ui-library's `theme/tokens.ts`'s `baseFontSize` is the ONE lever for the app's text size — no CSS module
   ever hardcodes a `font-size` literal, and there is no root-level percentage multiplier.** Every
   `font-size` in the app is `var(--pi-font-size-<rung>)` with no fallback value; `theme/
@@ -2105,15 +2155,17 @@ string[]}`, no ids — best-effort text correlation) clears `queued` once the ro
   - **Both transient effects are now wired (sprint-069/tasks 006-007); retained surfaces are
     not.** `dispatchEffects` (`agent-ui-store.ts`) routes every commit's effects from the
     controller's own `subscribe` callback — the one seam, called exactly once per action,
-    documented in that file's header. `"notify"` → a toast (`notify-effect.ts`'s pure level/copy/
-    duration decisions, task-006). `"replace_composer_text"` → the target SESSION's draft in
+    documented in that file's header. `"notify"` → a notice row (`stores/notice-store.ts`, placed
+    in the agent's transcript by `createdAt`) plus, only when no pane shows that agent's chat
+    (`isTabVisible`), a toast (`notify-effect.ts`'s pure level/copy/duration decisions, task-006;
+    sprint-171/task-003). `"replace_composer_text"` → the target SESSION's draft in
     `stores/draft-store.ts` (never whichever composer has focus — resolved from the effect's own
     `agentId`, task-007); `Composer.tsx` no longer owns its draft as local `useState` for exactly
     this reason — a `set_editor_text` effect must be able to write a session's draft even with no
-    composer for it currently mounted. `setStatus`/`setWidget`/`setTitle` (retained surfaces)
-    still have no consumer; no `useAgentUiSurfaces` hook is exposed yet — a later sprint wires
-    those (070 was taken by the thinking-level selector). Do not add a second, divergent
-    consumer of the SDK's surface state ahead of that
+    composer for it currently mounted. `setStatus` and string `setWidget` (retained surfaces) are consumed through
+    `useAgentUiStatus`/`useAgentUiWidgets` (sprint-171/task-004: status chips in the status bar, widget blocks
+    around the composer); `setTitle` still has no consumer. Do not add a second, divergent
+    consumer of the SDK's surface state beside those hooks
     design.
   - **No optimistic update, anywhere.** Submitting a response fires `respondToUi` and nothing
     else — a card stays pending until the daemon's `agent_ui_resolved` arrives. `submitting`/
@@ -2176,9 +2228,8 @@ string[]}`, no ids — best-effort text correlation) clears `queued` once the ro
     § 08 attention signals (sidebar row, collapsed workspace header, tab strip dot + pulse + a new
     minimal per-tab context menu — see the "Workspace tab strip" bullet below); tasks 005–007
     (toast host, `notify` routing, `set_editor_text` — see the bullet above) and task-008
-    (announcements — see the bullet below) have since landed too; only the
-    `setWidget`/`setStatus`/`setTitle` rendering remains open (a later sprint — 070 became the
-    thinking-level selector).
+    (announcements — see the bullet below) have since landed too; the
+    `setStatus`/`setWidget` rendering landed in sprint-171/task-004; only `setTitle` stays unrendered.
   - **§ 08's `role="group"` accessible name on the pending card is the SESSION's title, threaded
     down as a prop, not read from any store inside `AskCard.tsx` itself** (sprint-069/task-008).
     `Timeline.tsx` is the one place that already holds `session.title`; it flows through

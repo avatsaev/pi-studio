@@ -1,5 +1,6 @@
 /**
- * Pure `notify` effect → toast decision (sprint-069/task-006). Store-free, like
+ * Pure `notify` effect → toast decision (sprint-069/task-006, extended by sprint-171/task-003: the
+ * toast now shows only when the agent's chat is not visible, see `shouldToastNotify`). Store-free, like
  * `session-presentation.ts`/`tab-attention.ts`: `agent-ui-store.ts` sources the session lookup and
  * calls `useToastStore` with what this module decides.
  *
@@ -23,6 +24,16 @@ export function notifyVariant(level: string): ToastVariant {
     default:
       return "default";
   }
+}
+
+/**
+ * D7: a notification is a notice row in its agent's transcript; the toast is only for a chat that
+ * is not on screen (in no pane), where the row would go unseen.
+ *
+ * @param chatVisible Whether the effect's own session's chat tab is visible in some pane.
+ */
+export function shouldToastNotify(chatVisible: boolean): boolean {
+  return !chatVisible;
 }
 
 /** § 11 dwell: info 4s, warning 6s (longer, but still self-dismissing), error sticky (`null`). */

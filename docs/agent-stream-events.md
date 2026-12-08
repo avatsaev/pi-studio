@@ -43,6 +43,7 @@ set the server can emit today:
 | `kind`             | Fields                                          | Meaning                                                                 |
 | ------------------ | ------------------------------------------------ | ------------------------------------------------------------------------ |
 | `user_message`      | `messageId?`, `text?`, `images?`                  | Echo of a submitted user prompt                                          |
+| `custom_message`    | `customType`, `text?`, `images?`                  | A message an extension added to the conversation (`pi.sendMessage`, `display: true`); markdown `text` with ANSI removed. `display: false` messages and `details` are never sent |
 | `assistant_message` | `messageId?`, `text?`, `final?`                   | Streaming assistant text delta (several provider deltas when batched); `final: true` closes the block, may carry the batch's last text |
 | `reasoning`          | `text?`, `final?`                                | Streaming thinking delta (batched like text); `final: true` closes the block, may carry the batch's last text |
 | `tool_call`          | `callId?`, `tool: ToolCallDetail`, `status?`, `partial?` | Tool invocation start/progress/completion; `partial: true` = ephemeral in-flight output snapshot |
@@ -118,8 +119,14 @@ its own 200 ms coalescer.
 | `edit`   | `path?`, `diff?`, `output?`      |
 | `write`  | `path?`, `output?`               |
 | `search` | `query?`, `output?`              |
-| `fetch`  | `url?`, `output?`                |
-| `task`   | `description?`, `output?`        |
+| `tool`   | `name`, `arguments?` (a JSON value), `argumentsCut?`, `output?`, `images?`, `imagesOmitted?` |
+
+The first five are Pi's own tools only (`bash`/`powershell` → `shell`, `read`, `edit`, `write`, `grep`/`find` →
+`search`, matched by exact name). Every other tool, extension tools included, is `tool`: `arguments` is the call's
+arguments trimmed to a valid JSON value of at most 64 KiB (strings cut at 8 KiB, then the longest arrays shortened,
+then fields dropped); `argumentsCut` lists each cut as a JSON Pointer `path` with `omittedBytes`, `omittedItems` or
+`omittedFields`; `images` are at most 4 images of at most 1 MiB each from the result, with `imagesOmitted` counting the
+rest. `fetch` and `task` were removed (fixtures `formatVersion` 4).
 
 `output` is only populated on the *end* event of a tool call (`tool_execution_end`) — the *start*
 event has no result yet.
@@ -155,10 +162,10 @@ queued steering/follow-up message all loop into another run before the turn is a
 | `error`                                          | `error`                                                                                     |
 
 `mapToolCall()` in the same file maps a Pi tool payload's `toolName`/`args`/`result` to the
-normalized `ToolCallDetail` kind above (matching on `shell`/`bash`/`exec`/`run`,
-`read`/`read_file`/`cat`, `edit`/`apply_patch`/`patch`, `write`/`write_file`/`create`,
-`search`/`grep`/`glob`, `fetch`/`web_fetch`/`http`, `task`/`agent`/`subagent`); an unrecognized
-tool name falls back to `kind: "task"` with the raw name as `description`.
+normalized `ToolCallDetail` kind above: Pi's built-in names by exact, case-sensitive match, everything else to
+`kind: "tool"` with the name, the trimmed arguments (`providers/pi/tool-arguments.ts`) and the result's text and images.
+`message_start`/`message_end` of a Pi `custom` message with `display: true` map to `custom_message`; a user
+message Pi did not receive from a client (an extension's `sendUserMessage`) maps to a plain `user_message`.
 
 ### Ignored Pi events (no `AgentStreamEvent` produced)
 
@@ -236,13 +243,14 @@ The reducer above folds `AgentStreamEvent`s into `TimelineRow`s
 | `user`        | `UserRow`          | `user_message`                                                        |
 | `assistant`   | `AssistantRow`     | `assistant_message`                                                   |
 | `reasoning`   | `ReasoningRow`     | `reasoning`                                                            |
+| `custom`      | `CustomMessageRow` | `custom_message`                                                        |
 | `tool`        | `ToolCard`         | `tool_call`                                                            |
 | `error`       | `ErrorRow`         | `error`                                                                |
 | `system`      | `SystemRow`        | client-local synthetic row only — e.g. `onTurnCanceled` appends a `(canceled)` marker; never sent over the wire |
 
-`ToolCard` renders all 7 `ToolCallDetail` kinds via `toolDetailText()` (`row-model.ts`): `shell` →
-`command`, `read`/`write`/`edit` → `path`, `search` → `query`, `fetch` → `url`, `task` →
-`description`.
+`ToolCard` renders all 6 `ToolCallDetail` kinds via `toolDetailText()` (`row-model.ts`): `shell` →
+`command`, `read`/`write`/`edit` → `path`, `search` → `query`, `tool` → `name`; a `tool` card also shows an argument
+preview in its header and Arguments, Output and Images sections.
 
 ## Adding a new event kind
 

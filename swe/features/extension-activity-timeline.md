@@ -1,6 +1,6 @@
 # Feature — Extension activity in the timeline
 
-> **Status: specified, not built.**
+> **Status: built (sprint 169), live-checked against a real Pi on 2026-12-08** (`packages/server/docs/extension-activity-live-results.md`).
 > Part of: [../MAIN-SCOPE.md](../MAIN-SCOPE.md)
 > Dependencies: [timeline-streaming.md](timeline-streaming.md) (timeline store, projection, hydration),
 > [daemon-performance.md](daemon-performance.md) (stream subscriptions, idle sweep, delta batching),
@@ -291,5 +291,6 @@ daemon tests exercise every path with no Pi process:
 
 ## TODO(verify)
 
-- Whether Pi echoes a steer of an extension command (Pi's `_queueUserInput` refuses extension commands,
-  so likely none reaches the echo list): check with a live steer of `/probe-idle`.
+- ~~Whether Pi echoes a steer of an extension command.~~ Answered live (2026-12-08): the steer is accepted, the
+  daemon's optimistic user row `/probe-run` appears, Pi drops the command (it never runs) and no echo follows; the
+  stale expected-echo entry lives until the next matching message. See the live-results file, finding 2.
