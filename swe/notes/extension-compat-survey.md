@@ -98,7 +98,7 @@ Read from code, not seen live:
 | D1 | A turn Pi starts on its own behaves like a client's turn: the agent is `running`, a client's send is refused `busy`, the composer offers Steer, and the idle sweep leaves the process alone. |
 | D2 | A user message an extension injects is a plain user row. Pi's session file does not record who sent a user message, so a marker would not survive a reload. |
 | D3 | A custom message with `display: false` never goes on the wire. |
-| D4 | A custom message's `details` is not carried. |
+| D4 | ~~A custom message's `details` is not carried.~~ Reversed 2026-12-08 (sprint 174): `details`/`detailsCut` are carried, trimmed like a tool result's. |
 | D5 | Only Pi's real built-in tool names map to the built-in card kinds; every other tool gets the generic kind. |
 | D6 | A tool's arguments are capped at 64 KiB on the wire, with a truncation marker. Amended the same day: the daemon trims inside the value (strings at 8 KiB, then arrays, then fields) so it stays valid JSON, and reports each trim (`argumentsCut`); the client shows the arguments as a field list, not raw JSON. |
 | D7 | A `notify` shown in the transcript is live-only, kept by the client. A toast is shown only when that session is not on screen. |

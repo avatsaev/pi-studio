@@ -1,7 +1,7 @@
 # Task 003 — Workbench: `SvgBlock`, dispatch, source toggle, theme recolouring, capability advertised
 
 - **Sprint:** sprints/sprint-173-svg-diagrams
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/workbench (`src/timeline/`, `src/lib/connection/`)
 - **Priority:** P1

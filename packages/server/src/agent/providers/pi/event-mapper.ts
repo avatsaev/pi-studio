@@ -270,7 +270,11 @@ export function createPiEventMapper(): PiEventMapper {
             };
           }
           if (message.role === "custom" && message.display === true) {
-            return customMessageEvent(str(message.customType) ?? "", message.content);
+            return customMessageEvent(
+              str(message.customType) ?? "",
+              message.content,
+              message.details,
+            );
           }
           return null;
         }

@@ -1,7 +1,7 @@
 # Task 002 — Mock provider: `#ext` recipes; external fixture; e2e case
 
 - **Sprint:** sprints/sprint-174-custom-message-rows
-- **Status:** backlog
+- **Status:** done
 - **Type:** test
 - **Area:** packages/server (mock provider, e2e), packages/protocol fixtures
 - **Priority:** P1

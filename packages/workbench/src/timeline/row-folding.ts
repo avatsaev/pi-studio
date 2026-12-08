@@ -17,7 +17,7 @@
 import type { ToolCallStatus } from "./row-model.js";
 
 export interface FoldInput {
-  kind: "tool" | "reasoning";
+  kind: "tool" | "reasoning" | "custom";
   /** Tool rows. */
   status?: ToolCallStatus;
   /** Reasoning rows. */
@@ -29,6 +29,9 @@ export interface FoldInput {
 /** Whether the row is open unless the reader toggled it by hand. */
 export function defaultOpen(row: FoldInput): boolean {
   if (row.isNewest) return true;
+  // A markup custom row (swe/features/custom-message-rows.md, C3) has no status: it is open only
+  // while newest, so it never falls through to the tool-status rule below.
+  if (row.kind === "custom") return false;
   if (row.kind === "reasoning") return row.streaming === true;
   return row.status !== "completed";
 }

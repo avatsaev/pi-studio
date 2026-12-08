@@ -56,6 +56,7 @@ import {
   extEarlyMessage,
   extIdleMessage,
   extInjectedUserMessage,
+  extRecipeMessages,
   getExtScriptHelpText,
   parseExtScript,
   type ExtScriptRecipe,
@@ -436,6 +437,12 @@ export class MockAgentSession implements AgentSession {
           break;
         case "custom":
           this.emit(extCustomMessage());
+          break;
+        case "details":
+        case "details:big":
+        case "markup":
+        case "stack":
+          for (const message of extRecipeMessages(recipe)) this.emit(message);
           break;
         case "inject": {
           const injected = extInjectedUserMessage();

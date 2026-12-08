@@ -82,15 +82,40 @@ describe("message_end: custom messages", () => {
       customType: "probe-in-turn",
       text: "note raised **during** the turn",
       images: [{ mimeType: "image/png", data: "Zm9v" }],
+      details: { secret: 1 },
     });
   });
 
-  it("carries no details and, for a string content, its text", () => {
+  it("carries details, and for a string content its text", () => {
     const event = mapPiEvent(
       messageEnd({ role: "custom", customType: "t", display: true, content: "hi", details: {} }),
     );
-    expect(event).toEqual({ kind: "custom_message", customType: "t", text: "hi" });
-    expect(event).not.toHaveProperty("details");
+    expect(event).toEqual({ kind: "custom_message", customType: "t", text: "hi", details: {} });
+  });
+
+  it("omits details when absent or not JSON-serializable", () => {
+    for (const details of [undefined, () => 1]) {
+      const event = mapPiEvent(
+        messageEnd({ role: "custom", customType: "t", display: true, content: "hi", details }),
+      );
+      expect(event).not.toHaveProperty("details");
+      expect(event).not.toHaveProperty("detailsCut");
+    }
+  });
+
+  it("trims details over 64 KiB to valid JSON and lists the cuts", () => {
+    const event = mapPiEvent(
+      messageEnd({
+        role: "custom",
+        customType: "t",
+        display: true,
+        content: "hi",
+        details: { big: "x".repeat(200 * 1024), keep: 1 },
+      }),
+    ) as { details: { big: string; keep: number }; detailsCut?: { path: string }[] };
+    expect(JSON.stringify(event.details).length).toBeLessThanOrEqual(64 * 1024);
+    expect(event.details.keep).toBe(1);
+    expect(event.detailsCut?.map((c) => c.path)).toEqual(["/big"]);
   });
 
   it("maps nothing when display is false or absent (D3)", () => {

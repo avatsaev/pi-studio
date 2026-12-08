@@ -1,7 +1,7 @@
 # Task 004 — Live check (browser and desktop webview, hostile SVGs); documents; spec close
 
 - **Sprint:** sprints/sprint-173-svg-diagrams
-- **Status:** backlog
+- **Status:** done
 - **Type:** test
 - **Area:** workbench, desktop webview, docs, swe
 - **Priority:** P1

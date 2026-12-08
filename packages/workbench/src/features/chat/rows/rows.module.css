@@ -142,19 +142,331 @@
   font-size: inherit;
 }
 
-/* ─── Custom message (sprint-169/task-006 — `[customType]` caption above markdown) ─────────────── */
+/* ─── Custom message (swe/features/custom-message-rows.md — quiet line, titled card, code, Details) ─ */
 
 .customDisc {
   background: var(--pi-color-surface3);
 }
 
+/* One line: [chevron] label content … time. A foldable line is a button with no box and a tint on hover. */
+.customLine {
+  display: flex;
+  align-items: baseline;
+  gap: var(--pi-spacing-8);
+  min-width: 0;
+  margin-left: calc(-1 * var(--pi-spacing-6));
+  padding: var(--pi-spacing-2) var(--pi-spacing-6);
+  border-radius: var(--pi-radius-base);
+  font-size: var(--pi-font-size-sm);
+  line-height: 1.5;
+}
+
+.customLineFold {
+  align-items: center;
+  cursor: pointer;
+  /* A click target, not selectable copy (same as `.toolHeader`). */
+  user-select: none;
+}
+
+.customLineFold:hover {
+  background: var(--pi-color-surface2);
+}
+
+.customChevron {
+  flex-shrink: 0;
+  align-self: center;
+  color: var(--pi-color-foregroundMuted);
+  transition: transform 120ms ease;
+}
+
+.customChevronOpen {
+  transform: rotate(90deg);
+}
+
 .customLabel {
+  flex-shrink: 0;
+  font-size: var(--pi-font-size-2xs);
+  font-weight: var(--pi-font-weight-semibold);
+  color: var(--pi-color-foregroundMuted);
+  white-space: nowrap;
+}
+
+.customTime {
+  flex-shrink: 0;
+  margin-left: auto;
+  font-size: var(--pi-font-size-2xs);
+  color: var(--pi-color-foregroundMuted);
+  white-space: nowrap;
+}
+
+/* The folded text of a field set or code view: one ellipsised line. */
+.customHead {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.customHeadMono {
   font-family: var(--pi-font-mono);
+}
+
+.customHeadMuted {
+  color: var(--pi-color-foregroundMuted);
+}
+
+.customChips {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--pi-spacing-4);
+}
+
+/* A one-line prose message: inline markdown on the line, wrapping under the label when long. */
+.customInline {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.customInline > div {
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.customInline > div > p {
+  margin: 0;
 }
 
 .customBody {
   font-size: var(--pi-font-size-sm);
   line-height: 1.5;
+}
+
+/* The markdown root (`.prose`) sets its own size; the body takes the row's. */
+.customBody > div {
+  font-size: inherit;
+}
+
+/* The card of an open field set: title, property list, footer. */
+.customCard {
+  margin: var(--pi-spacing-4) 0 var(--pi-spacing-2);
+  padding: var(--pi-spacing-8) var(--pi-spacing-12) var(--pi-spacing-6);
+  border: var(--pi-border-width-1) solid var(--pi-color-border);
+  border-radius: var(--pi-radius-base);
+  background: var(--pi-color-surface1);
+  font-size: var(--pi-font-size-sm);
+  line-height: 1.5;
+}
+
+.customCardTitle {
+  margin-bottom: var(--pi-spacing-6);
+  color: var(--pi-color-foreground);
+  overflow-wrap: anywhere;
+}
+
+.customProps {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--pi-spacing-4) var(--pi-spacing-12);
+  margin: 0;
+}
+
+.customPropLabel {
+  color: var(--pi-color-foregroundMuted);
+  white-space: nowrap;
+}
+
+.customPropValue {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--pi-color-foreground);
+}
+
+.customMono {
+  font-family: var(--pi-font-mono);
+}
+
+.customMuted {
+  color: var(--pi-color-foregroundMuted);
+}
+
+.customPath {
+  max-width: 100%;
+  padding: 0;
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: var(--pi-color-accentBright);
+  font: inherit;
+  font-family: var(--pi-font-mono);
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.customPath:hover {
+  text-decoration: underline;
+}
+
+/* A nested value rendered by `ToolArguments`: it brings its own inset, which the card does not need. */
+.customArg > div {
+  padding: 0;
+}
+
+/* A code view: the highlighted text in a scrolling block (no markdown fence, so nothing in it ends it). */
+.customCode {
+  margin: var(--pi-spacing-4) 0 var(--pi-spacing-2);
+}
+
+.customCode pre {
+  max-height: 24rem;
+  margin: 0;
+  padding: var(--pi-spacing-6) var(--pi-spacing-10);
+  overflow: auto;
+  border-radius: var(--pi-radius-base);
+  font-size: var(--pi-font-size-xs);
+  line-height: 1.5;
+}
+
+.customCode code {
+  font-family: var(--pi-font-mono);
+}
+
+/* The footer under a card, a code block or a long prose body. */
+.customTail {
+  margin-top: var(--pi-spacing-2);
+}
+
+.customFooter {
+  display: flex;
+  align-items: center;
+  gap: var(--pi-spacing-12);
+  margin-top: var(--pi-spacing-8);
+  padding-top: var(--pi-spacing-6);
+  border-top: var(--pi-border-width-1) solid var(--pi-color-border);
+  font-size: var(--pi-font-size-2xs);
+}
+
+.customFootButton {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--pi-spacing-4);
+  padding: 0;
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: var(--pi-color-foregroundMuted);
+  font: inherit;
+}
+
+.customFootButton:hover,
+.customFootButton[aria-expanded="true"] {
+  color: var(--pi-color-foreground);
+}
+
+/* A footer link on a one-line message's line. */
+.customLineLink {
+  flex-shrink: 0;
+  font-size: var(--pi-font-size-2xs);
+}
+
+.customFootCopy {
+  margin-left: auto;
+}
+
+.customPanel {
+  margin-top: var(--pi-spacing-6);
+  min-width: 0;
+}
+
+.customRaw {
+  max-height: 24rem;
+  margin: 0;
+  padding: var(--pi-spacing-6) var(--pi-spacing-10);
+  overflow: auto;
+  border-radius: var(--pi-radius-base);
+  background: var(--pi-color-surface2);
+  font-family: var(--pi-font-mono);
+  font-size: var(--pi-font-size-xs);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ─── Custom message stack (swe/features/custom-message-rows.md § Stacks — one line, opens to a log) ─ */
+
+/* The shared prefix: muted, one ellipsised line; its markdown root takes the line's colour and size. */
+.stackHeader {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--pi-color-foregroundMuted);
+  overflow-wrap: anywhere;
+}
+
+.stackHeader > div {
+  font-size: inherit;
+  line-height: inherit;
+  color: inherit;
+}
+
+.stackHeader > div > p {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stackDash {
+  flex-shrink: 0;
+  color: var(--pi-color-foregroundMuted);
+}
+
+/* The open log: a surface block of one entry per member. */
+.stackLog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pi-spacing-2);
+  margin: var(--pi-spacing-4) 0 var(--pi-spacing-2);
+  padding: var(--pi-spacing-6) var(--pi-spacing-10);
+  border-radius: var(--pi-radius-base);
+  background: var(--pi-color-surface1);
+  font-size: var(--pi-font-size-sm);
+  line-height: 1.5;
+}
+
+.stackLogHeader {
+  padding-bottom: var(--pi-spacing-2);
+}
+
+.stackMore {
+  align-self: flex-start;
+  font-size: var(--pi-font-size-2xs);
+}
+
+.stackEntry {
+  display: flex;
+  align-items: baseline;
+  gap: var(--pi-spacing-8);
+  min-width: 0;
+}
+
+.stackEntryTime {
+  flex-shrink: 0;
+  font-family: var(--pi-font-mono);
+  font-size: var(--pi-font-size-2xs);
+  color: var(--pi-color-foregroundMuted);
+  white-space: nowrap;
+}
+
+.stackEntryBody {
+  flex: 1;
+  min-width: 0;
 }
 
 /* ─── Notice (sprint-171/task-003 — extension `notify`, a status-token rail on warning/error) ───── */

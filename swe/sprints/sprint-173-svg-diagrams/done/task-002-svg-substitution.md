@@ -1,7 +1,7 @@
 # Task 002 — Workbench: `prepareSvgImage` theme substitution (pure)
 
 - **Sprint:** sprints/sprint-173-svg-diagrams
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/workbench (`src/timeline/`)
 - **Priority:** P1

@@ -1,7 +1,7 @@
 # Task 001 — Protocol and daemon: `details` on `custom_message`
 
 - **Sprint:** sprints/sprint-174-custom-message-rows
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/protocol, packages/server (Pi adapter), docs
 - **Priority:** P1

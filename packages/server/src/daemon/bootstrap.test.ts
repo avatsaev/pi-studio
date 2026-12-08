@@ -45,6 +45,7 @@ import { FileWatchService } from "../files/file-watch-service.js";
 import { INLINE_IMAGE_INSTRUCTIONS } from "../agent/inline-image-instructions.js";
 import { FILE_LINK_INSTRUCTIONS } from "../agent/file-link-instructions.js";
 import { MERMAID_DIAGRAM_INSTRUCTIONS } from "../agent/mermaid-diagram-instructions.js";
+import { SVG_DIAGRAM_INSTRUCTIONS } from "../agent/svg-diagram-instructions.js";
 import { MAX_INLINE_FILE_READ_BYTES } from "../files/limits.js";
 import type { InstallSpawn } from "../extensions/sync-executor.js";
 import { persistedConfigSchema } from "../config/daemon-config.js";
@@ -625,6 +626,26 @@ describe("production daemon bootstrap", () => {
     const onDisk = await loadAllAgents(booted.home, silentLogger());
     const record = onDisk.find((a) => a.id === agentId);
     expect(record?.config?.systemPrompt).toBe(MERMAID_DIAGRAM_INSTRUCTIONS);
+
+    client.close();
+  }, 15000);
+
+  it("composes the SVG-diagram instruction into a persisted record's systemPrompt when the connecting client advertised svg_diagram_markdown — hello -> session -> handleCreate chain", async () => {
+    const booted = await boot();
+    handle = booted.handle;
+    const client = await connect(booted.port, { [CLIENT_CAPS.svg_diagram_markdown]: true });
+
+    const created = await client.rpc({
+      type: "create_agent_request",
+      config: { provider: "mock", cwd: booted.home },
+    });
+    expect(created.type).toBe("create_agent_response");
+    const agentId = (created.payload as { agentId?: string })?.agentId;
+    expect(agentId).toBeTruthy();
+
+    const onDisk = await loadAllAgents(booted.home, silentLogger());
+    const record = onDisk.find((a) => a.id === agentId);
+    expect(record?.config?.systemPrompt).toBe(SVG_DIAGRAM_INSTRUCTIONS);
 
     client.close();
   }, 15000);

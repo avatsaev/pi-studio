@@ -61,6 +61,20 @@
       "/message/type": "string",
       "/type": "string"
     },
+    "agent_stream.custom_message.details.json": {
+      "/message/agentId": "string",
+      "/message/event/customType": "string",
+      "/message/event/details/durationMs": "number",
+      "/message/event/details/exitCode": "number",
+      "/message/event/details/jobId": "string",
+      "/message/event/details/state": "string",
+      "/message/event/kind": "string",
+      "/message/event/text": "string",
+      "/message/seq": "number",
+      "/message/timestamp": "string",
+      "/message/type": "string",
+      "/type": "string"
+    },
     "agent_stream.custom_message.json": {
       "/message/agentId": "string",
       "/message/event/customType": "string",

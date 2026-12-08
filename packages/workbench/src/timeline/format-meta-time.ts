@@ -14,8 +14,21 @@ function pad(n: number): string {
 
 /** Format an ISO-8601 timestamp as `"Mon D, HH:MM"` in the viewer's local time zone. */
 export function formatMetaTime(timestamp: string | undefined): string | undefined {
+  return format(timestamp, false);
+}
+
+/**
+ * Format an ISO-8601 timestamp as `"Mon D, HH:MM:SS"` in the viewer's local time zone, for rows
+ * that tell apart items sharing a minute (a custom message stack's log).
+ */
+export function formatMetaTimeSeconds(timestamp: string | undefined): string | undefined {
+  return format(timestamp, true);
+}
+
+function format(timestamp: string | undefined, seconds: boolean): string | undefined {
   if (!timestamp) return undefined;
   const date = new Date(timestamp);
   if (Number.isNaN(date.getTime())) return undefined;
-  return `${MONTHS[date.getMonth()]} ${date.getDate()}, ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  const base = `${MONTHS[date.getMonth()]} ${date.getDate()}, ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  return seconds ? `${base}:${pad(date.getSeconds())}` : base;
 }

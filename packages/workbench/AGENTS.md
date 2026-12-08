@@ -1222,8 +1222,11 @@ src/
                             rows/ (Assistant/User/System/Error/Compaction rows, ReasoningRow (a muted `Thinking · N lines · HH:MM`
                             disclosure line over a `surface2`-tinted markdown body, folded by the
                             row-folding rule; reasoning-header.ts (+ test) the pure header text),
-                            CustomMessageRow (an extension's `custom_message`: `[customType]` label,
-                            markdown, images), NoticeRow (an extension `notify`: level rail, line breaks
+                            CustomMessageRow (an extension's `custom_message` as one quiet line: humanised
+                            label, content, time; markup text as a folded line or card, code view,
+                            Details / Raw text footer, images; `markupViewOf`, `open`/`onToggle`, `bare`),
+                            CustomStack (a run of same-type custom rows: one closed line with the shared
+                            text and a count, an open log, last 50 shown), NoticeRow (an extension `notify`: level rail, line breaks
                             kept, cut at 12 lines with "Show all"; notice-text.ts (+ test)),
                             AttachedImages (thumbnails + full-size dialog shared by UserRow and
                             CustomMessageRow), ToolCard (labelled sections; an
@@ -1977,7 +1980,13 @@ client`'s `parsePairingUrl` and switches to `createRelayTransport` when the link
   empty text shows the header only.
 - **Custom messages and notices are timeline items, not tool calls.** A `custom_message` event is a
   `custom` row (`reducer.ts`'s `onCustomMessage`; it closes the streaming prose before it, is never
-  folded). A `notify` effect is a notice in `stores/notice-store.ts`, composed into the list by
+  folded as prose). Sprint 174 (`swe/features/custom-message-rows.md`): `CustomRow` carries `details`/`detailsCut`;
+  `timeline/custom-markup.ts` (`markupView`: prose, `fields` from a JSON object or flat XML, or `code`),
+  `custom-summary.ts` (`classifyValue`, `statusTone`, `humanizeLabel`, `summarizeFields`: title, chips, path links,
+  ids last, by value shape only; the only word lists are the status words and acronyms) and `custom-stacks.ts`
+  (`stackCustomRows`, `sharedPrefix`, open state as a set of member ids, `STACK_PAGE` 50) are pure; markup rows fold by
+  the tool-call rule through the `custom` kind of `row-folding.ts`; `Timeline.tsx` owns the stack open-state set beside
+  `foldState`. No code compares a `customType` or a `details` field name. A `notify` effect is a notice in `stores/notice-store.ts`, composed into the list by
   `Timeline.tsx` through `ask-placement.ts`'s `placeTimedItems` (asks and notices merged by
   `mergeTimedLists`); it is client memory only and is not replayed after a reload.
 - **The ui-library's `theme/tokens.ts`'s `baseFontSize` is the ONE lever for the app's text size — no CSS module
@@ -2780,6 +2789,24 @@ Infinity`, permanent leak). Do not migrate this cache onto Query — re-implemen
   composition all three flags now share. Unlike the sibling features, client-side render dispatch
   is unconditional on this flag — a `language-mermaid` block always renders as a diagram
   regardless of what any connection advertised; the flag only gates the agent instruction.
+
+- **SVG diagram rendering.** Sibling to mermaid in `CodeRenderer`: a `language-svg` fenced block
+  dispatches to `timeline/SvgBlock.tsx` (finalized blocks only — `PlainCodeRenderer` keeps showing
+  a streaming block as plain code). The agent's SVG never enters the DOM as markup: it renders as
+  `<img src="data:image/svg+xml,…">`, where the browser's static image mode blocks script and
+  external loads. An image cannot inherit page CSS, so `timeline/svg-image.ts#prepareSvgImage`
+  substitutes the documented palette (`var(--fg)`, `--muted`, `--accent`, `--c1`…`--c6`, any
+  `--pi-color-*`, and `currentColor`) with the page's resolved colours
+  (`readSvgThemeColors()` off `document.documentElement`) before encoding. Unlike mermaid,
+  `SvgBlock` memoises on `[code, useResolvedTheme()]`, so a theme switch re-substitutes and
+  recolours without a remount (`ThemeBoundary` writes the CSS variables synchronously before the
+  re-render). Every `Markdown` surface renders under `WorkbenchProvider`'s `ThemeBoundary`, so the
+  hook cannot throw. A **Source** toggle (`aria-pressed`) swaps the image for the ordinary Shiki
+  `CodeBlock` with language `xml`; `too_large` / `not_svg` / the `<img>`'s `onError` show that code
+  block under a muted line. `CodeBlock` is passed in as `renderSource` (it is private to
+  `markdown.tsx`; this avoids an import cycle). **Capability gate:** `connection-store.ts`
+  advertises `CLIENT_CAPS.svg_diagram_markdown` unconditionally; render dispatch does not depend
+  on it — the flag gates only the daemon's agent instruction.
 
 - **Grouped pickers are a two-layer mechanic, not a per-menu feature.** `ui/option-groups.ts`'s
   pure `groupOptions(options, { priorityGroup?, ungroupedLabel? })` sections any

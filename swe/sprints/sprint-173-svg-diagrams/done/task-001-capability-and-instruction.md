@@ -1,7 +1,7 @@
 # Task 001 — Protocol and daemon: `svg_diagram_markdown` and its instruction
 
 - **Sprint:** sprints/sprint-173-svg-diagrams
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/protocol, packages/server
 - **Priority:** P1

@@ -43,7 +43,7 @@ set the server can emit today:
 | `kind`             | Fields                                          | Meaning                                                                 |
 | ------------------ | ------------------------------------------------ | ------------------------------------------------------------------------ |
 | `user_message`      | `messageId?`, `text?`, `images?`                  | Echo of a submitted user prompt                                          |
-| `custom_message`    | `customType`, `text?`, `images?`                  | A message an extension added to the conversation (`pi.sendMessage`, `display: true`); markdown `text` with ANSI removed. `display: false` messages and `details` are never sent |
+| `custom_message`    | `customType`, `text?`, `images?`, `details?`, `detailsCut?` | A message an extension added to the conversation (`pi.sendMessage`, `display: true`); markdown `text` with ANSI removed. `details` is the message's `details` as JSON, trimmed to 64 KiB like a tool result's (`detailsCut` lists the cuts), not ANSI-stripped, and absent when the message has none. `display: false` messages are never sent |
 | `assistant_message` | `messageId?`, `text?`, `final?`                   | Streaming assistant text delta (several provider deltas when batched); `final: true` closes the block, may carry the batch's last text |
 | `reasoning`          | `text?`, `final?`                                | Streaming thinking delta (batched like text); `final: true` closes the block, may carry the batch's last text |
 | `tool_call`          | `callId?`, `tool: ToolCallDetail`, `status?`, `partial?` | Tool invocation start/progress/completion; `partial: true` = ephemeral in-flight output snapshot |

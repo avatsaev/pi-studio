@@ -119,6 +119,47 @@
   color: var(--pi-color-destructive);
   font-size: var(--pi-font-size-xs);
 }
+/* SVG diagrams (`language-svg` fenced blocks, `SvgBlock`): an `<img>` on the row's own surface (no
+ * background of its own; the palette expects the surface to show through), scaled down to the chat
+ * column instead of scrolling. */
+.svg {
+  margin: 0.5em 0;
+}
+.svgBar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: var(--pi-spacing-4);
+}
+.svgToggle {
+  background: none;
+  border: 1px solid var(--pi-color-surface3);
+  border-radius: var(--pi-radius-base);
+  color: var(--pi-color-foregroundMuted);
+  cursor: pointer;
+  font-size: var(--pi-font-size-xs);
+  padding: var(--pi-spacing-2) var(--pi-spacing-8);
+}
+.svgToggle:hover {
+  color: var(--pi-color-foreground);
+}
+.svgToggle[aria-pressed="true"] {
+  background: var(--pi-color-surface0);
+  color: var(--pi-color-foreground);
+}
+.svgImage {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+.svgError {
+  margin: 0.5em 0;
+}
+.svgMessage {
+  margin: 0 0 0.25em;
+  color: var(--pi-color-foregroundMuted);
+  font-size: var(--pi-font-size-xs);
+}
 .prose table {
   border-collapse: collapse;
   margin: 0.5em 0;

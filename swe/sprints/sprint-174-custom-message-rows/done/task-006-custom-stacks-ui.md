@@ -1,7 +1,7 @@
 # Task 006 — Workbench: the stack item
 
 - **Sprint:** sprints/sprint-174-custom-message-rows
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/workbench (`features/chat/`)
 - **Priority:** P1

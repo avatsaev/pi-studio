@@ -1,7 +1,7 @@
 # Task 003 — Workbench: markup detection and field summary (pure)
 
 - **Sprint:** sprints/sprint-174-custom-message-rows
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/workbench (`src/timeline/`)
 - **Priority:** P1

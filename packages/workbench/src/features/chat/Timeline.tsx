@@ -35,8 +35,16 @@ import { useSessionStore } from "../../stores/session-store.js";
 import { useNotices, type Notice } from "../../stores/notice-store.js";
 import { useUiStore } from "../../stores/ui-store.js";
 import { AT_BOTTOM_THRESHOLD_PX, lastRowUserId } from "../../timeline/bottom-anchor.js";
+import {
+  closeStack,
+  customStackKey,
+  isStackOpen,
+  openStack,
+  stackCustomRows,
+  type CustomStackItem,
+} from "../../timeline/custom-stacks.js";
 import { applyFolds, type FoldInput } from "../../timeline/row-folding.js";
-import type { TimelineRow } from "../../timeline/row-model.js";
+import type { CustomRow, TimelineRow } from "../../timeline/row-model.js";
 import { AskCard, AskMoreRow } from "../agent-ui/AskCard.js";
 import {
   askEntryKey,
@@ -52,13 +60,14 @@ import { AnsweredGroup } from "../questionnaire/AnsweredGroup.js";
 import { QuestionnaireCard } from "../questionnaire/QuestionnaireCard.js";
 import { shouldShowProviderOnboardingNudge } from "./onboarding-nudge.js";
 import { AssistantRow } from "./rows/AssistantRow.js";
+import { CustomStack } from "./rows/CustomStack.js";
 import { ReasoningRow } from "./rows/ReasoningRow.js";
 import { ToolCard } from "./rows/ToolCard.js";
 import { UserRow } from "./rows/UserRow.js";
 import { ErrorRow } from "./rows/ErrorRow.js";
 import { SystemRow } from "./rows/SystemRow.js";
 import { CompactionRow } from "./rows/CompactionRow.js";
-import { CustomMessageRow } from "./rows/CustomMessageRow.js";
+import { CustomMessageRow, markupViewOf } from "./rows/CustomMessageRow.js";
 import { NoticeRow } from "./rows/NoticeRow.js";
 import { emptyTimelineView, type EmptyTimelineView } from "./timeline-empty.js";
 import { useBottomAnchor } from "./use-bottom-anchor.js";
@@ -91,33 +100,57 @@ type ComposedItem =
   | { kind: "row"; row: TimelineRow }
   | { kind: "ask"; item: AskEntry; collapsed: boolean }
   | { kind: "ask-more"; count: number }
-  | { kind: "notice"; notice: Notice };
+  | { kind: "notice"; notice: Notice }
+  | CustomStackItem;
 
 function composedItemKey(item: ComposedItem): string {
   if (item.kind === "ask") return `ask:${askEntryKey(item.item)}`;
   if (item.kind === "ask-more") return "ask-more";
   if (item.kind === "notice") return item.notice.id;
+  if (item.kind === "custom-stack") return customStackKey(item);
   return item.row.id;
 }
 
-/** The tool and thinking rows of the composed list as fold inputs (`timeline/row-folding.ts`).
- * `isNewest` is the composed list's last item: any row kind, dialog card or notice. */
+/** The tool, thinking and markup custom rows of the composed list as fold inputs (`timeline/row-folding.ts`).
+ * `isNewest` is the composed list's last item: any row kind, dialog card or notice; a stack member is
+ * newest only when the stack is that item and the member is its last. A custom row whose text is
+ * prose never folds. */
 function foldInputs(composed: readonly ComposedItem[]): (FoldInput & { id: string })[] {
   const inputs: (FoldInput & { id: string })[] = [];
   composed.forEach((item, index) => {
+    const isNewest = index === composed.length - 1;
+    if (item.kind === "custom-stack") {
+      item.members.forEach((member, i) => {
+        if (markupViewOf(member).kind === "prose") return;
+        inputs.push({
+          id: member.id,
+          kind: "custom",
+          isNewest: isNewest && i === item.members.length - 1,
+        });
+      });
+      return;
+    }
     if (item.kind !== "row") return;
     const { row } = item;
-    const isNewest = index === composed.length - 1;
     if (row.kind === "tool") {
       inputs.push({ id: row.id, kind: "tool", status: row.status, isNewest });
     } else if (row.kind === "reasoning") {
       inputs.push({ id: row.id, kind: "reasoning", streaming: row.streaming, isNewest });
+    } else if (row.kind === "custom" && markupViewOf(row).kind !== "prose") {
+      inputs.push({ id: row.id, kind: "custom", isNewest });
     }
   });
   return inputs;
 }
 
 const NO_FOLDS: ReadonlyMap<string, boolean> = new Map();
+const NO_STACKS_OPEN: ReadonlySet<string> = new Set();
+
+/** The timeline-owned open state of the custom message stacks, and how a click changes it. */
+interface StackWiring {
+  open: ReadonlySet<string>;
+  onToggle: (members: readonly CustomRow[], open: boolean) => void;
+}
 
 /** What a tool row needs to render as a questionnaire form (`features/questionnaire/`): the view of each
  * recognised `ask_user_question` call, and the focus rule the first owned dialog follows. */
@@ -210,6 +243,7 @@ function renderRow(
       return (
         <CustomMessageRow
           row={row}
+          open={folds.get(row.id) ?? false}
           assetBase={assetBase}
           owningPaneId={owningPaneId}
           workspaceCwd={workspaceCwd}
@@ -240,6 +274,7 @@ function renderComposedItem(
   fork: ForkRowWiring,
   folds: ReadonlyMap<string, boolean>,
   questionnaire: QuestionnaireWiring,
+  stacks: StackWiring,
 ) {
   if (item.kind === "ask")
     return (
@@ -254,6 +289,19 @@ function renderComposedItem(
   if (item.kind === "ask-more")
     return <AskMoreRow count={item.count} connector={!isLast} onExpand={onExpandMoreAsks} />;
   if (item.kind === "notice") return <NoticeRow notice={item.notice} connector={!isLast} />;
+  if (item.kind === "custom-stack")
+    return (
+      <CustomStack
+        members={item.members}
+        open={isStackOpen(stacks.open, item.members)}
+        onToggle={(open) => stacks.onToggle(item.members, open)}
+        folds={folds}
+        assetBase={assetBase}
+        owningPaneId={owningPaneId}
+        workspaceCwd={workspaceCwd}
+        connector={!isLast}
+      />
+    );
   return renderRow(
     item.row,
     isLast,
@@ -358,10 +406,12 @@ export function Timeline({ session, owningPaneId, workspaceCwd }: TimelineProps)
         value: { kind: "notice", notice },
       }),
     );
-    return placeTimedItems<ComposedItem>(rows, mergeTimedLists(asks, timedNotices), (row) => ({
-      kind: "row",
-      row,
-    }));
+    return stackCustomRows<ComposedItem>(
+      placeTimedItems<ComposedItem>(rows, mergeTimedLists(asks, timedNotices), (row) => ({
+        kind: "row",
+        row,
+      })),
+    );
   }, [rows, pendingAsks, resolvedAsks, questionnaires, expandedAsks, notices]);
 
   // Onboarding nudge (sprint-065/task-006): the empty-timeline slot doubles as the "you have no
@@ -429,6 +479,11 @@ export function Timeline({ session, owningPaneId, workspaceCwd }: TimelineProps)
   const foldRows = useMemo(() => foldInputs(composed), [composed]);
   const folds = applyFolds(foldState, foldRows, pinned);
   if (folds !== foldState) setFoldState(folds);
+  // Stack open state (`timeline/custom-stacks.ts`): member ids, owned here for the same reason. Nothing
+  // closes a stack but a click on it, so scrolling up and older pages never change it.
+  const [openStacks, setOpenStacks] = useState<ReadonlySet<string>>(NO_STACKS_OPEN);
+  const toggleStack = (members: readonly CustomRow[], open: boolean): void =>
+    setOpenStacks((current) => (open ? openStack(current, members) : closeStack(current, members)));
   // A trailing user row is the user's own brand-new message (`Composer`'s optimistic echo): always
   // pull back to it, even from a detached state.
   const trailingUserRowId = lastRowUserId(rows);
@@ -486,6 +541,7 @@ export function Timeline({ session, owningPaneId, workspaceCwd }: TimelineProps)
                       autoFocusRequestId,
                       sessionTitle: session.title,
                     },
+                    { open: openStacks, onToggle: toggleStack },
                   )}
                 </div>
               );

@@ -2381,6 +2381,14 @@ describe("custom_message and tool stream details", () => {
       }),
     ).toBe(true);
     expect(ok({ kind: "custom_message", text: "hi" })).toBe(false);
+    expect(
+      ok({
+        kind: "custom_message",
+        customType: "x",
+        details: { a: 1 },
+        detailsCut: [{ path: "/a", omittedBytes: 3 }],
+      }),
+    ).toBe(true);
   });
   it("accepts a generic tool detail and rejects the removed kinds", () => {
     const ok = toolDetailOk;

@@ -102,7 +102,9 @@ function mapEntry(entry: SessionEntry): AgentStreamEvent[] {
   // An extension's `pi.sendMessage`: shown only when it asked for that (`display`), at the entry's
   // own place in the branch, which is where the live row landed.
   if (entry.type === "custom_message") {
-    return entry.display ? [customMessageEvent(entry.customType, entry.content)] : [];
+    return entry.display
+      ? [customMessageEvent(entry.customType, entry.content, entry.details)]
+      : [];
   }
   // Pi persists neither `reason` nor `estimatedTokensAfter`, and writes nothing for a failed or
   // cancelled compaction — so a replayed one is always a lone `completed` row.

@@ -4,7 +4,7 @@
  * (`handleAgentStream`, POC_TO_APP_PLAN_UI.md §4.3) without the DOM.
  */
 
-import type { ToolCallDetail } from "@av-pi-studio/protocol";
+import type { ArgumentsCut, ToolCallDetail } from "@av-pi-studio/protocol";
 
 export type ToolCallStatus = "running" | "completed" | "error" | "canceled";
 
@@ -120,8 +120,9 @@ export interface SystemRow {
 }
 
 /**
- * An extension's `custom_message` (`pi.sendMessage` with `display`), rendered under its
- * `[customType]` label like Pi's TUI default. Not folded: it stays open like a message row.
+ * An extension's `custom_message` (`pi.sendMessage` with `display`): a quiet line under a humanised
+ * label of its `customType` (swe/features/custom-message-rows.md). Markup text (a field set or code)
+ * folds by the tool-call rule; prose never folds.
  */
 export interface CustomRow {
   kind: "custom";
@@ -131,6 +132,10 @@ export interface CustomRow {
   /** Markdown, ANSI already removed by the daemon. Empty when the message had no text. */
   text: string;
   images?: Array<{ mimeType?: string; data?: string }>;
+  /** The message's `details` as the extension sent it, trimmed by the daemon. Absent when it had none. */
+  details?: unknown;
+  /** What trimming removed from `details`. Absent when nothing was cut. */
+  detailsCut?: ArgumentsCut[];
   /** Same contract as `UserRow.timestamp`. */
   timestamp?: string;
 }

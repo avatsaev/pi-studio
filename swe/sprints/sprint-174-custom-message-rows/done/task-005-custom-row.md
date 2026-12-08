@@ -1,7 +1,7 @@
 # Task 005 — Workbench: the custom message row (line, card, code, Details)
 
 - **Sprint:** sprints/sprint-174-custom-message-rows
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/workbench (`timeline/`, `features/chat/`)
 - **Priority:** P1

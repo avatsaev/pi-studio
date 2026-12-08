@@ -12,7 +12,14 @@
  * the per-token-delta cost stays off the whole message (`streaming-split.ts`).
  */
 
-import { memo, useEffect, useMemo, useState, type ComponentPropsWithoutRef } from "react";
+import {
+  memo,
+  useEffect,
+  useMemo,
+  useState,
+  type ComponentPropsWithoutRef,
+  type ReactNode,
+} from "react";
 import ReactMarkdown from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
@@ -24,6 +31,7 @@ import { readMermaidThemeVariables } from "./mermaid-theme.js";
 import styles from "./markdown.module.css";
 import { InlineImage } from "./InlineImage.js";
 import { FileLink } from "./FileLink.js";
+import { SvgBlock } from "./SvgBlock.js";
 import { splitStreamingMarkdown } from "./streaming-split.js";
 
 interface CodeBlockProps {
@@ -124,6 +132,11 @@ function MermaidBlock({ code }: { code: string }) {
   );
 }
 
+/** The highlighted XML view `SvgBlock` shows for its Source toggle and its error states. */
+function renderXmlSource(code: string): ReactNode {
+  return <CodeBlock language="xml" code={code} />;
+}
+
 type MarkdownCodeProps = ComponentPropsWithoutRef<"code"> & { className?: string };
 
 function CodeRenderer({ className, children, ...rest }: MarkdownCodeProps) {
@@ -133,6 +146,7 @@ function CodeRenderer({ className, children, ...rest }: MarkdownCodeProps) {
   if (isBlock && match) {
     const language = match[1] ?? "plaintext";
     if (language === "mermaid") return <MermaidBlock code={code} />;
+    if (language === "svg") return <SvgBlock code={code} renderSource={renderXmlSource} />;
     return <CodeBlock language={language} code={code} />;
   }
   return (

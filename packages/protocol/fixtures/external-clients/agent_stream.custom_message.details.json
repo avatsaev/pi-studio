@@ -1,0 +1,29 @@
+{
+  "type": "agent_stream",
+  "direction": "server_to_client",
+  "description": "agent_stream frame carrying a custom_message event that carries the message's structured details (a JSON value, trimmed like tool details; detailsCut is present only when something was cut).",
+  "since": "0.0.147",
+  "stage": 1,
+  "requiresFeature": null,
+  "volatile": ["/message/agentId", "/message/seq", "/message/timestamp"],
+  "frame": {
+    "type": "session",
+    "message": {
+      "type": "agent_stream",
+      "agentId": "00000000-0000-4000-8000-000000000001",
+      "seq": 0,
+      "timestamp": "2026-01-01T00:00:00.000Z",
+      "event": {
+        "kind": "custom_message",
+        "customType": "probe-status",
+        "text": "<probe-status><job_id>j1a2b3</job_id><state>completed</state><log_file>/tmp/probe/j1.log</log_file><summary>Probe run finished &amp; cleaned up</summary></probe-status>",
+        "details": {
+          "jobId": "j1a2b3",
+          "state": "completed",
+          "exitCode": 0,
+          "durationMs": 1840
+        }
+      }
+    }
+  }
+}

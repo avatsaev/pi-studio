@@ -369,6 +369,8 @@ function onCustomMessage(
     customType: event.customType,
     text: event.text ?? "",
     ...(event.images !== undefined ? { images: event.images } : {}),
+    ...(event.details !== undefined ? { details: event.details } : {}),
+    ...(event.detailsCut !== undefined ? { detailsCut: event.detailsCut } : {}),
     timestamp,
   };
   return { ...finalized, rows: [...finalized.rows, row] };

@@ -205,3 +205,10 @@ Migration: treat an unknown `tool.kind` as the generic kind; read the tool's nam
 `details` (the tool result's structured `details` as a JSON value, trimmed like `arguments`) and `detailsCut`
 (`ArgumentsCut[]`, JSON Pointers into `details`). Both are absent on a start or partial event. New file only; no
 existing fixture changed, no migration.
+
+## Additive — 2026-12-08 (formatVersion stays 4)
+
+`agent_stream.custom_message.details.json` (pi-studio 0.0.147): a `custom_message` event gains `details` (the
+message's structured `details` as a JSON value, trimmed like tool `details`) and `detailsCut` (`ArgumentsCut[]`,
+JSON Pointers into `details`). Both are absent when the message has no `details` (or nothing was cut).
+`agent_stream.custom_message.json` is unchanged. New file only; no migration.

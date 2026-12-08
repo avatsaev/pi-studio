@@ -62,6 +62,7 @@ type Wire = {
   customType?: string;
   messageId?: string;
   phase?: string;
+  details?: unknown;
 };
 
 /** Every `agent_stream` event `c` received for `agentId`, in order. */
@@ -123,6 +124,22 @@ describe("#ext custom", () => {
     expect(live[2]).toMatchObject({ customType: "probe-note" });
     expect(live[2]?.text).toContain("**during**");
     expect(kinds(await fetchedEvents(c, agentId))).toEqual(kinds(live));
+  });
+});
+
+describe("#ext details", () => {
+  it("carries details on the live custom_message and on a refetch of the timeline", async () => {
+    const c = await boot();
+    const agentId = await newAgent(c);
+    await sendAndSettle(c, agentId, "#ext details");
+
+    const details = { jobId: "j1a2b3", state: "completed", exitCode: 0, durationMs: 1840 };
+    const live = streamEvents(c, agentId).find((e) => e.kind === "custom_message");
+    expect(live).toMatchObject({ customType: "probe-status", details });
+    expect(live).not.toHaveProperty("detailsCut");
+
+    const fetched = (await fetchedEvents(c, agentId)).find((e) => e.kind === "custom_message");
+    expect(fetched).toEqual(live);
   });
 });
 

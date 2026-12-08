@@ -121,3 +121,31 @@ describe("applyFolds — identity", () => {
     expect([...next.keys()]).toEqual(["b"]);
   });
 });
+
+function markup(id: string, isNewest = false): Row {
+  return { id, kind: "custom", isNewest };
+}
+
+describe("custom rows", () => {
+  it("is open while newest and folds otherwise, never through the tool-status rule", () => {
+    expect(defaultOpen({ kind: "custom", isNewest: true })).toBe(true);
+    // a custom input has no status, which the tool rule reads as "not completed" (open)
+    expect(defaultOpen({ kind: "custom", isNewest: false })).toBe(false);
+  });
+
+  it("folds when pinned and something appears below", () => {
+    const open = applyFolds(new Map(), [markup("a", true)], true);
+    expect(open.get("a")).toBe(true);
+    const folded = applyFolds(open, [markup("a"), thinking("t", false, true)], true);
+    expect(folded.get("a")).toBe(false);
+  });
+
+  it("keeps the open card while the view is not pinned and folds when pinned again", () => {
+    const open = applyFolds(new Map(), [markup("a", true)], true);
+    const rows = [markup("a"), markup("b", true)];
+    const scrolled = applyFolds(open, rows, false);
+    expect(scrolled.get("a")).toBe(true);
+    expect(scrolled.get("b")).toBe(true);
+    expect(applyFolds(scrolled, rows, true).get("a")).toBe(false);
+  });
+});

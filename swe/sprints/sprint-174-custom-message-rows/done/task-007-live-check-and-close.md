@@ -1,7 +1,7 @@
 # Task 007 — Live check against a real Pi; documents; spec close
 
 - **Sprint:** sprints/sprint-174-custom-message-rows
-- **Status:** backlog
+- **Status:** done
 - **Type:** test
 - **Area:** workbench, server docs, root docs, swe
 - **Priority:** P1

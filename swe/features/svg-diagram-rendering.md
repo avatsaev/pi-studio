@@ -1,6 +1,6 @@
 # SVG Diagram Rendering (Chat Timeline) — Scope
 
-> **Status: planned (sprint 173), owner decision 2026-12-08: `<img>` + theme substitution.**
+> **Status: built (sprint 173), owner decision 2026-12-08: `<img>` + theme substitution; checked in a headless WebKit browser, not yet in Chromium or the desktop webview** (`packages/server/docs/svg-diagrams-live-results.md`).
 > Part of: [MAIN-SCOPE.md](../MAIN-SCOPE.md)
 > Sibling of: [mermaid-diagram-rendering.md](mermaid-diagram-rendering.md) (same two halves, same
 > capability mechanism), [inline-image-rendering.md](inline-image-rendering.md).

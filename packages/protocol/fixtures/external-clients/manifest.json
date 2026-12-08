@@ -49,6 +49,11 @@
       "direction": "server_to_client"
     },
     {
+      "file": "agent_stream.custom_message.details.json",
+      "type": "agent_stream",
+      "direction": "server_to_client"
+    },
+    {
       "file": "agent_stream.error.json",
       "type": "agent_stream",
       "direction": "server_to_client"

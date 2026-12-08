@@ -1,6 +1,6 @@
 # Feature (UI) — Custom message rows: summaries, details, stacks
 
-> **Status: specified 2026-12-08 (owner decisions below, presentation revised the same day); planned as sprint 174 ([../sprints/PLAN.md](../sprints/PLAN.md)), not built.**
+> **Status: specified 2026-12-08 (owner decisions below, presentation revised the same day); **built (sprint 174), checked in a browser on 2026-12-08; not yet against a real Pi extension** (`packages/server/docs/custom-message-rows-live-results.md`).
 > Part of: [../MAIN-SCOPE.md](../MAIN-SCOPE.md)
 > Dependencies: [extension-activity-timeline.md](extension-activity-timeline.md) (the `custom_message` event,
 > its mapping, hydration and the workbench `custom` row), [extension-tool-calls.md](extension-tool-calls.md)
