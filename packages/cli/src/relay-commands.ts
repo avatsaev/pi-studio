@@ -86,7 +86,10 @@ export function registerRelayCommands(
   relay
     .command("start")
     .description("start a local relay server (WebSocket + NaCl box bridging)")
-    .option("--listen <host:port>", `interface:port to bind (default 0.0.0.0:${DEFAULT_RELAY_PORT})`)
+    .option(
+      "--listen <host:port>",
+      `interface:port to bind (default 0.0.0.0:${DEFAULT_RELAY_PORT})`,
+    )
     .action(async (cmdOpts: { listen?: string }) => {
       setExit(await runRelayStart(ctx, g(), cmdOpts.listen));
     });
@@ -103,7 +106,10 @@ export function registerRelayCommands(
   relay
     .command("status")
     .description("report relay health")
-    .option("--listen <host:port>", `interface:port to probe (default 0.0.0.0:${DEFAULT_RELAY_PORT})`)
+    .option(
+      "--listen <host:port>",
+      `interface:port to probe (default 0.0.0.0:${DEFAULT_RELAY_PORT})`,
+    )
     .action(async (cmdOpts: { listen?: string }) => {
       const { host, port } = parseRelayListen(cmdOpts.listen);
       const { up } = await relayStatus(runtimeOf(ctx), host, port);

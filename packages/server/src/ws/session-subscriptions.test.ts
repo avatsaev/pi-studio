@@ -117,7 +117,10 @@ describe("SessionSubscriptions", () => {
 
     subs.add(session, "checkout_status:/repo", vi.fn());
     subs.add(session, "file_watch:/repo/a.pdb", vi.fn());
-    expect(subs.keysOf(session).toSorted()).toEqual(["checkout_status:/repo", "file_watch:/repo/a.pdb"]);
+    expect(subs.keysOf(session).toSorted()).toEqual([
+      "checkout_status:/repo",
+      "file_watch:/repo/a.pdb",
+    ]);
 
     subs.remove(session, "checkout_status:/repo");
     expect(subs.keysOf(session)).toEqual(["file_watch:/repo/a.pdb"]);

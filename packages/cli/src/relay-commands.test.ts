@@ -27,7 +27,10 @@ function fakeRuntime(overrides: Partial<RelayRuntime> = {}): RelayRuntime {
   };
 }
 
-function ctxWith(home: string, relay: RelayRuntime): { ctx: CliContext; out: string[]; err: string[] } {
+function ctxWith(
+  home: string,
+  relay: RelayRuntime,
+): { ctx: CliContext; out: string[]; err: string[] } {
   const out: string[] = [];
   const err: string[] = [];
   const ctx: CliContext = {
@@ -46,7 +49,10 @@ function tmpHome(): string {
 const noSleep = () => Promise.resolve();
 
 /** Build a program with just the `relay` group registered, and drive it programmatically. */
-function buildRelayProgram(ctx: CliContext): { program: Command; exitCode: { value: number | undefined } } {
+function buildRelayProgram(ctx: CliContext): {
+  program: Command;
+  exitCode: { value: number | undefined };
+} {
   const program = new Command();
   program
     .exitOverride()
@@ -74,7 +80,10 @@ describe("parseRelayListen", () => {
     expect(parseRelayListen("192.168.1.39:7000")).toEqual({ host: "192.168.1.39", port: 7000 });
   });
   it("defaults the port when only a host is given", () => {
-    expect(parseRelayListen("192.168.1.39")).toEqual({ host: "192.168.1.39", port: DEFAULT_RELAY_PORT });
+    expect(parseRelayListen("192.168.1.39")).toEqual({
+      host: "192.168.1.39",
+      port: DEFAULT_RELAY_PORT,
+    });
   });
   it("defaults the host when the value starts with a bare port", () => {
     expect(parseRelayListen(":7500")).toEqual({ host: "0.0.0.0", port: 7500 });
@@ -210,7 +219,9 @@ describe("relay start command", () => {
     const home = tmpHome();
     const runtime = fakeRuntime({ probe: async () => false, start: async () => 4242 });
     const { ctx, err } = ctxWith(home, runtime);
-    const code = await runRelayStart(ctx, { home }, "127.0.0.1:7000", { sleep: () => Promise.resolve() });
+    const code = await runRelayStart(ctx, { home }, "127.0.0.1:7000", {
+      sleep: () => Promise.resolve(),
+    });
     expect(err.some((l) => l.includes("did not become healthy"))).toBe(true);
     expect(code).toBe(1);
   });
