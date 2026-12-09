@@ -1013,6 +1013,27 @@ describe("provider auth (sprint-055)", () => {
         requestId: "r1",
         payload: { ok: true },
       },
+      provider_custom_save_request: {
+        type: "provider_custom_save_request",
+        requestId: "r1",
+        name: "Lab",
+        baseUrl: "https://x/v1",
+      },
+      provider_custom_save_response: {
+        type: "provider_custom_save_response",
+        requestId: "r1",
+        payload: { ok: true, provider: "lab", models: ["m1"] },
+      },
+      provider_custom_remove_request: {
+        type: "provider_custom_remove_request",
+        requestId: "r1",
+        provider: "lab",
+      },
+      provider_custom_remove_response: {
+        type: "provider_custom_remove_response",
+        requestId: "r1",
+        payload: { ok: true },
+      },
     };
     for (const [type, message] of Object.entries(cases)) {
       const result = sessionMessageSchema.safeParse(message);

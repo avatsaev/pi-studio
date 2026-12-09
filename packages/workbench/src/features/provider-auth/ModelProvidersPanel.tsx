@@ -1,7 +1,8 @@
 /**
  * ModelProvidersPanel — the Settings dialog's Model Providers category (sprint-065/task-003).
  * Lists `listProviderAuth()` results with an auth-state badge and per-row `Log in`/`Re-login`/
- * `Log out` actions. The actual login flow (the SDK call, the prompt/QR/status rendering) is
+ * `Log out` actions; a custom OpenAI-compatible provider (`customEndpoint`) has `Edit`/`Remove`
+ * instead, and `Add custom provider` swaps the list for `CustomProviderForm`. The actual login flow (the SDK call, the prompt/QR/status rendering) is
  * task-004/005's job — this panel's `Log in` action only hands the chosen provider + auth method
  * off through `provider-auth-store.ts`'s `requestLogin`.
  *
@@ -19,6 +20,7 @@ import { useConnectionStore } from "../../lib/connection/connection-store.js";
 import { rpcKeys } from "../../lib/connection/rpc-keys.js";
 import { providerAuthBadge, providerAuthLoginChoices } from "./provider-auth-presentation.js";
 import { useProviderAuthUiStore } from "./provider-auth-store.js";
+import { CustomProviderForm } from "./CustomProviderForm.js";
 import styles from "./ModelProvidersPanel.module.css";
 
 export function ModelProvidersPanel() {
@@ -29,6 +31,10 @@ export function ModelProvidersPanel() {
 
   const [loggingOutId, setLoggingOutId] = useState<string | null>(null);
   const [rowNotes, setRowNotes] = useState<Record<string, string>>({});
+  /** The custom-provider form: `{}` adds one, `{ provider }` edits one. Null shows the list. */
+  const [form, setForm] = useState<{ provider?: ProviderAuthInfo } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [removingId, setRemovingId] = useState<string | null>(null);
 
   const { data: providers, isLoading, isError, error } = useProviderAuthList();
 
@@ -57,6 +63,34 @@ export function ModelProvidersPanel() {
     }
   }
 
+  async function refreshAfterProviderChange() {
+    await queryClient.invalidateQueries({ queryKey: rpcKeys.providerAuthList() });
+    void queryClient.invalidateQueries({ queryKey: rpcKeys.providerModelsAll() });
+  }
+
+  async function handleRemoveCustom(provider: ProviderAuthInfo) {
+    if (!client) return;
+    const confirmed = await getHost().dialogs.confirm(
+      `Remove ${provider.name}? Its endpoint entry and saved API key are deleted from the daemon host. Running agents that use it keep their current model list.`,
+    );
+    if (!confirmed) return;
+    setNotice(null);
+    setRemovingId(provider.id);
+    try {
+      const result = await client.removeCustomProvider(provider.id);
+      if (!result.ok) {
+        setNotice(
+          `Could not remove ${provider.name}: ${result.message ?? result.error ?? "failed"}`,
+        );
+      }
+      await refreshAfterProviderChange();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : `Could not remove ${provider.name}.`);
+    } finally {
+      setRemovingId(null);
+    }
+  }
+
   if (isLoading) {
     return (
       <EmptyState>
@@ -73,13 +107,32 @@ export function ModelProvidersPanel() {
     );
   }
 
-  if (!providers || providers.length === 0) {
-    return <EmptyState>No providers available.</EmptyState>;
+  if (form) {
+    return (
+      <CustomProviderForm
+        provider={form.provider}
+        onClose={() => setForm(null)}
+        onSaved={(providerName, models) => {
+          setForm(null);
+          setNotice(
+            `${providerName}: ${models.length} model${models.length === 1 ? "" : "s"} fetched from the endpoint.`,
+          );
+          void refreshAfterProviderChange();
+        }}
+      />
+    );
   }
 
   return (
     <div className={styles.list}>
-      {providers.map((provider) => {
+      <div className={styles.toolbar}>
+        <Button size="xs" variant="secondary" onClick={() => setForm({})}>
+          Add custom provider
+        </Button>
+      </div>
+      {notice && <div className={styles.notice}>{notice}</div>}
+      {(!providers || providers.length === 0) && <EmptyState>No providers available.</EmptyState>}
+      {(providers ?? []).map((provider) => {
         const badge = providerAuthBadge(provider);
         const choices = providerAuthLoginChoices(provider);
         const isPending = pendingLogin?.provider === provider.id;
@@ -96,7 +149,27 @@ export function ModelProvidersPanel() {
               <StatusBadge label={badge.label} variant={badge.variant} className={styles.tag} />
             </div>
             <div className={styles.rowActions}>
-              {isPending ? (
+              {provider.customEndpoint ? (
+                <>
+                  <Button
+                    size="xs"
+                    variant="secondary"
+                    disabled={removingId === provider.id}
+                    onClick={() => setForm({ provider })}
+                  >
+                    Edit
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    disabled={removingId === provider.id}
+                    loading={removingId === provider.id}
+                    onClick={() => void handleRemoveCustom(provider)}
+                  >
+                    Remove
+                  </Button>
+                </>
+              ) : isPending ? (
                 <span className={styles.pendingNote}>Logging in…</span>
               ) : (
                 <>
@@ -125,6 +198,12 @@ export function ModelProvidersPanel() {
                 </>
               )}
             </div>
+            {provider.customEndpoint && (
+              <div className={styles.note}>
+                {provider.customEndpoint.baseUrl} · {provider.customEndpoint.modelCount} model
+                {provider.customEndpoint.modelCount === 1 ? "" : "s"}
+              </div>
+            )}
             {note && <div className={styles.note}>{note}</div>}
           </div>
         );

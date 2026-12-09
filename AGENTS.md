@@ -580,7 +580,12 @@ All communication uses a **single WebSocket connection** per client.
   concrete browser client for this family — live-verified end to end including over the relay
   transport (task-007): a credential entered in the browser lands in the exact `auth.json` a
   daemon-spawned `pi --mode rpc` child reads, with no secret leaking into any log, frame beyond its
-  own `provider_auth_respond_request`, `localStorage`, or the DOM.
+  own `provider_auth_respond_request`, `localStorage`, or the DOM. **`provider_custom_save_request` /
+  `provider_custom_remove_request`** (same family, real schemas, production bootstrap only) add, edit
+  and remove a custom OpenAI-compatible provider (Settings → Model Providers → Add custom provider:
+  name, API base URL, optional API key): the daemon fetches `<baseUrl>/models`, writes the provider and
+  its models into Pi's `models.json` and the key into `auth.json`; `ProviderAuthInfo.customEndpoint`
+  marks those rows (`packages/server/AGENTS.md`'s "Provider auth" section). No feature flag.
 - **`daemon_status_*` / `daemon_logs_*` / `daemon_log_lines`** (sprint-084/085,
   `swe/features/daemon-status-rpc.md`, `swe/features/daemon-log-streaming.md`) are the read-only
   observability family, advertised together as `server_info.features.daemonObservability`

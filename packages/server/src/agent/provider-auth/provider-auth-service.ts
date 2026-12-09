@@ -5,6 +5,7 @@ import type { ProviderAuthInfo, ProviderAuthType } from "@av-pi-studio/protocol"
 import type { Logger } from "../../logging/logger.js";
 import type { SessionSubscriptions } from "../../ws/session-subscriptions.js";
 import type { Session } from "../../ws/session.js";
+import type { CustomProviderService } from "./custom-providers.js";
 import type {
   AuthEventLike,
   AuthInteractionLike,
@@ -80,6 +81,8 @@ export interface ProviderAuthServiceDeps {
    *  for why both live here instead of split across this service and the RPC layer. Omit only in
    *  tests that don't care about disconnect-cancellation or subscription bookkeeping. */
   subscriptions?: SessionSubscriptions;
+  /** Marks the rows that are custom OpenAI-compatible providers (`customEndpoint`). */
+  customProviders?: CustomProviderService;
 }
 
 const DEFAULT_FLOW_TTL_MS = 600_000;
@@ -91,6 +94,7 @@ export class ProviderAuthService {
   private readonly setTimer: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
   private readonly clearTimer: (handle: ReturnType<typeof setTimeout>) => void;
   private readonly subscriptions: SessionSubscriptions | undefined;
+  private readonly customProviders: CustomProviderService | undefined;
 
   private readonly flows = new Map<string, Flow>();
   private readonly flowIdBySession = new WeakMap<Session, string>();
@@ -105,6 +109,7 @@ export class ProviderAuthService {
     this.setTimer = deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms).unref());
     this.clearTimer = deps.clearTimer ?? ((handle) => clearTimeout(handle));
     this.subscriptions = deps.subscriptions;
+    this.customProviders = deps.customProviders;
   }
 
   /** `getProviders()` composed with a bounded per-provider `checkAuth()` (already bounded inside
@@ -134,7 +139,10 @@ export class ProviderAuthService {
         };
       }),
     );
-    return { ok: true, providers };
+    return {
+      ok: true,
+      providers: this.customProviders ? await this.customProviders.annotate(providers) : providers,
+    };
   }
 
   async login(

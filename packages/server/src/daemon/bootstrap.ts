@@ -55,6 +55,7 @@ import { SessionFileReader } from "../agent/providers/pi/session-file-reader.js"
 import type { AgentClient } from "../agent/provider-contract.js";
 import { resolvePiAuthPaths } from "../agent/pi-home.js";
 import { createAgentTitleGenerator } from "../agent/structured-generation-runtime.js";
+import { CustomProviderService } from "../agent/provider-auth/custom-providers.js";
 import { createPiAuthRuntime } from "../agent/provider-auth/pi-auth-runtime.js";
 import { ProviderAuthService } from "../agent/provider-auth/provider-auth-service.js";
 import { registerProviderAuthHandlers } from "../agent/provider-auth/provider-auth-rpc.js";
@@ -80,6 +81,7 @@ import { TerminalManager } from "../terminal/terminal-manager.js";
 import { registerTerminalHandlers, makeTerminalBinaryHandler } from "../terminal/terminal-rpc.js";
 
 import { isBinary } from "../runtime/self.js";
+import { effectivePiHomeKey } from "../extensions/extensions-state.js";
 import { ExtensionsService } from "../extensions/extensions-service.js";
 import { registerExtensionsHandlers } from "../extensions/extensions-rpc.js";
 import { updateInstalledExtensions, type InstallSpawn } from "../extensions/sync-executor.js";
@@ -725,13 +727,24 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
 
   // ── Provider auth: remote-driven Pi login flows (sprint-055) ─────────────────
   const providerAuthLogger = logger.child({ component: "provider-auth" });
-  const providerAuthRuntime = createPiAuthRuntime(resolvePiAuthPaths(config));
+  const authPaths = resolvePiAuthPaths(config);
+  const providerAuthRuntime = createPiAuthRuntime(authPaths);
+  const customProviders = new CustomProviderService({
+    runtime: providerAuthRuntime,
+    modelsPath: authPaths.modelsPath ?? join(effectivePiHomeKey(config), "models.json"),
+    logger: providerAuthLogger,
+  });
   const providerAuthService = new ProviderAuthService({
     runtime: providerAuthRuntime,
     logger: providerAuthLogger,
     subscriptions,
+    customProviders,
   });
-  registerProviderAuthHandlers(registry, { providerAuthService, logger: providerAuthLogger });
+  registerProviderAuthHandlers(registry, {
+    providerAuthService,
+    customProviders,
+    logger: providerAuthLogger,
+  });
 
   // Simple file diff RPC for the POC UI (returns unified diff for a single file). Untracked
   // (brand-new) files have no git-tracked "before" state, so a plain `git diff` against them is

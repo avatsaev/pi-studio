@@ -38,7 +38,9 @@ other machines. A CLI and a browser client talk to the same daemon.
    choose another machine or WSL2 instead (see [Connect to any daemon](#connect-to-any-daemon)). Help → Show
    the Welcome Tour replays the welcome.
 3. **Log in to a model provider.** Settings (the gear) → Model Providers. The credential is written on the
-   daemon's machine, where the agents read it.
+   daemon's machine, where the agents read it. For an OpenAI-compatible endpoint of your own (vLLM,
+   Ollama, LM Studio, a proxy), choose **Add custom provider**: enter a name, the API base URL and an
+   optional key, and the daemon fetches the endpoint's model list for you.
 4. **Open a workspace**, a project folder on the daemon's machine, and start a session.
 5. **Usage data.** The published app sends a few anonymous usage events (a random ID, system, version,
    language; country only, no IP address). Turn it off in Settings → Privacy or with `DO_NOT_TRACK=1`;

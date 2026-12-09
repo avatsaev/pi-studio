@@ -55,3 +55,14 @@
 .errorState {
   color: var(--pi-color-statusDanger);
 }
+
+.toolbar {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.notice {
+  font-size: var(--pi-font-size-xs);
+  color: var(--pi-color-foregroundMuted);
+  overflow-wrap: anywhere;
+}

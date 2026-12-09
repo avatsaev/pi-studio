@@ -130,6 +130,15 @@ export interface PiAuthRuntime {
   logout(providerId: string): Promise<{ stillConfigured: boolean }>;
   /** Resolved `auth.json` path, for status/log messages — never the credential itself. */
   authPathLabel(): string;
+  /** The provider ids Pi ships, before any `models.json` entry (a `models.json` entry under one of
+   *  them changes a built-in provider, it is never a custom one). */
+  builtinProviderIds(): Promise<ReadonlySet<string>>;
+  /** Reads `models.json` again and recomposes one provider (added, changed or removed). */
+  reloadProvider(providerId: string): Promise<void>;
+  /** Stores `apiKey` as the provider's credential in `auth.json` (Pi's own API-key login). */
+  storeApiKey(providerId: string, apiKey: string): Promise<void>;
+  /** The API key Pi would send for the provider now (stored, `models.json` or environment). */
+  resolveApiKey(providerId: string): Promise<string | undefined>;
 }
 
 /** Bound for {@link PiAuthRuntime.checkAuth}; overridable per-instance for tests (fake timers). */
@@ -151,16 +160,12 @@ export function createPiAuthRuntime(
 ): PiAuthRuntime {
   const checkAuthTimeoutMs = opts?.checkAuthTimeoutMs ?? DEFAULT_CHECK_AUTH_TIMEOUT_MS;
   let runtimePromise: Promise<ModelRuntime> | null = null;
+  let builtinIdsPromise: Promise<ReadonlySet<string>> | null = null;
 
-  // Deliberate `await import()`, not a static import — see the module-level doc comment.
   function getRuntime(): Promise<ModelRuntime> {
     if (!runtimePromise) {
       const promise = (async () => {
-        // Deliberate `await import()`, not a static import: deferring past module load lets a
-        // daemon whose Pi auth runtime cannot construct still boot and serve every other RPC (see
-        // the module-level doc comment) — the module specifier is fixed, but the *timing* is the
-        // point, not a runtime-selected path.
-        const { ModelRuntime: ModelRuntimeCtor } = await import("@earendil-works/pi-coding-agent");
+        const ModelRuntimeCtor = await loadModelRuntime();
         return ModelRuntimeCtor.create({
           authPath: paths.authPath,
           modelsPath: paths.modelsPath,
@@ -239,5 +244,56 @@ export function createPiAuthRuntime(
     authPathLabel() {
       return paths.authPath ?? "<default Pi auth path>";
     },
+
+    builtinProviderIds() {
+      if (!builtinIdsPromise) {
+        const promise = (async () => {
+          const ModelRuntimeCtor = await loadModelRuntime();
+          // No models.json: what is left is exactly what Pi ships.
+          const bare = await ModelRuntimeCtor.create({
+            authPath: paths.authPath,
+            modelsPath: null,
+            refreshOnCreate: false,
+          });
+          return new Set(bare.getProviders().map((p) => p.id));
+        })();
+        builtinIdsPromise = promise;
+        promise.catch(() => {
+          if (builtinIdsPromise === promise) builtinIdsPromise = null;
+        });
+      }
+      return builtinIdsPromise;
+    },
+
+    async reloadProvider(providerId) {
+      const runtime = await getRuntime();
+      await runtime.refresh({ providers: [providerId], allowNetwork: false });
+    },
+
+    async storeApiKey(providerId, apiKey) {
+      const runtime = await getRuntime();
+      // Pi's API-key login asks one secret prompt; answering it with the key stores the key.
+      await runtime.login(providerId, "api_key", {
+        prompt: async (prompt) => {
+          if (prompt.type === "secret" || prompt.type === "text") return apiKey;
+          throw new Error(`unexpected ${prompt.type} prompt in an API-key login`);
+        },
+        notify: () => {},
+      });
+    },
+
+    async resolveApiKey(providerId) {
+      const runtime = await getRuntime();
+      const result = await runtime.getAuth(providerId);
+      return result?.auth.apiKey;
+    },
   };
+}
+
+/** Deliberate `await import()`, not a static import: deferring past module load lets a daemon
+ *  whose Pi auth runtime cannot construct still boot and serve every other RPC (see the module-level
+ *  doc comment) — the module specifier is fixed, but the *timing* is the point. */
+async function loadModelRuntime(): Promise<typeof ModelRuntime> {
+  const { ModelRuntime: ModelRuntimeCtor } = await import("@earendil-works/pi-coding-agent");
+  return ModelRuntimeCtor;
 }

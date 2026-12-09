@@ -40,6 +40,8 @@ import type {
   PiPackagesSetEnabledResponse,
   ProviderAuthInfo,
   ProviderAuthType,
+  ProviderCustomRemoveResult,
+  ProviderCustomSaveResult,
   SessionMessage,
   SkillsInstallResponse,
   SkillsListResponse,
@@ -124,6 +126,12 @@ export const INSTALL_SKILLS_TIMEOUT_MS = 660 * 1000;
  * or other Pi package change in progress, so it gets the sync's 15 minutes.
  */
 export const PI_PACKAGE_CHANGE_TIMEOUT_MS = 15 * 60_000;
+
+/**
+ * RPC timeout for `provider_custom_save_request`. The daemon bounds its model-list fetch at 15 s
+ * and then writes two files; 45 s covers both with margin.
+ */
+export const CUSTOM_PROVIDER_SAVE_TIMEOUT_MS = 45_000;
 
 /**
  * RPC timeout for `extension_packs_set_request`. The response arrives only after the triggered sync
@@ -765,6 +773,32 @@ export class PiStudioClient {
       throw new ProviderAuthError(payload.error ?? "failed to log out", "logout");
     }
     return { stillConfigured: payload.stillConfigured };
+  }
+
+  /** Adds a custom OpenAI-compatible provider, or (with `provider`) edits one and fetches its
+   *  model list again — `provider_custom_save_request`. The daemon fetches `<baseUrl>/models`
+   *  with the key and writes the list into Pi's `models.json`. An empty `apiKey` keeps the stored
+   *  key of an edited provider. Resolves `{ok, provider?, models?, error?, message?}`; a refused
+   *  or failed save is a result, never thrown. */
+  async saveCustomProvider(input: {
+    provider?: string;
+    name: string;
+    baseUrl: string;
+    apiKey?: string;
+  }): Promise<ProviderCustomSaveResult> {
+    return this.daemon.request<ProviderCustomSaveResult>(
+      "provider_custom_save_request",
+      input,
+      CUSTOM_PROVIDER_SAVE_TIMEOUT_MS,
+    );
+  }
+
+  /** Removes a custom provider's `models.json` entry and stored key —
+   *  `provider_custom_remove_request`. */
+  async removeCustomProvider(provider: string): Promise<ProviderCustomRemoveResult> {
+    return this.daemon.request<ProviderCustomRemoveResult>("provider_custom_remove_request", {
+      provider,
+    });
   }
 
   /**

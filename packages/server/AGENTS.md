@@ -323,7 +323,11 @@ src/
                                    owns its SessionSubscriptions entry directly (see below);
                                    `close()` (shutdown step `login flows`) ends every flow.
       provider-auth-rpc.ts        registerProviderAuthHandlers — the five provider_auth_* RPCs
-                                   (bootstrap.ts only), pure pass-through onto the service.
+                                   plus provider_custom_save/remove (bootstrap.ts only), pure
+                                   pass-through onto the services.
+      custom-providers.ts         CustomProviderService — custom OpenAI-compatible providers:
+                                   fetches <baseUrl>/models, read-modify-writes Pi's models.json,
+                                   stores the key through Pi's own API-key login (see below).
     provider-registry.ts          ProviderRegistry — register/lookup AgentClient by provider id;
                                    re-exports pi-home.ts's resolvePiAgentDir for its existing
                                    import surface (provider-registry.test.ts's path-parity tests).
@@ -1789,9 +1793,38 @@ no code, only the same underlying `auth.json`/`models.json` files via `resolvePi
 - **`provider-auth-rpc.ts`**'s `registerProviderAuthHandlers` is a pure pass-through onto the
   service for exactly this reason — no `SessionSubscriptions` dep, no policy, only wire-input
   coercion (the router never validates a session message's shape before dispatch).
+- **Custom OpenAI-compatible providers (`custom-providers.ts`)** — Settings → Model Providers →
+  Add custom provider. `provider_custom_save_request {provider?, name, baseUrl, apiKey?}` fetches
+  `GET <baseUrl>/models` (bearer key; accepts `{data}`, `{models}` or a bare array; 15 s bound; the
+  context window is read from `context_length`/`context_window`/`max_model_len`) and writes
+  `providers.<id>` into `models.json` with `api: "openai-completions"`, so the user types no model
+  ids. The id is derived from the name (`providerIdFromName`) and never collides with a built-in
+  (`PiAuthRuntime.builtinProviderIds()`, a second `ModelRuntime` created with `modelsPath: null`) or an
+  existing entry. A provider is *custom* iff it is not built in, `api === "openai-completions"`, has a
+  `baseUrl` and a `models` array and no `oauth`; only those can be edited (`provider` set: refetches with
+  the stored key when none is typed, keeps a model's own definition, e.g. a hand-set `contextWindow`) or
+  removed (`provider_custom_remove_request`: `logout`, then the entry goes). **The key goes to
+  `auth.json` through Pi's own API-key login** (`runtime.login` answered with the key), never into
+  `models.json`; a provider created without a key gets `apiKey: "none"` in `models.json`, because Pi
+  offers a model only once its provider has a credential. Every other `models.json` entry and
+  top-level field survives; the file is parsed like Pi parses it (`stripJsonComments` mirrors
+  `dist/utils/json.js`, re-check on a Pi bump) and **written back as plain JSON, so comments are lost**;
+  an unreadable file is never rewritten (`models_json_unreadable`); the write is atomic (temp file +
+  rename, 0600). Saves and removals run one at a time. After a write `PiAuthRuntime.reloadProvider`
+  (`ModelRuntime.refresh({providers:[id], allowNetwork:false})`) makes the provider appear in the list
+  at once, no daemon restart; **an agent's running Pi process still has its old model list** (Pi reads
+  `models.json` at spawn), a new or resumed one sees it. `ProviderAuthService.listProviders` adds
+  `customEndpoint {baseUrl, modelCount}` to custom rows through `CustomProviderService.annotate`.
+  Domain failures are `{ok:false, error, message?}` (`invalid_name`, `invalid_base_url`,
+  `provider_exists`, `unknown_provider`, `models_json_unreadable`, `models_fetch_failed`, `no_models`,
+  `write_failed`, `key_not_saved`, `provider_auth_unavailable`); the daemon's own title-generation
+  `ModelRuntime` (`structured-generation-runtime.ts`) loads `models.json` once and does not see a new
+  provider until the daemon restarts (titles fall back to the deterministic one). Checked live against
+  the real `ModelRuntime` and a local endpoint: create (key in `auth.json`, not `models.json`),
+  list-without-restart, edit with the stored key, remove.
 - **Production bootstrap only**, like file-watch/checkout/extensions — `dev-bootstrap.ts`
   deliberately never registers this family; the dev daemon answers `unknown_message_type` for
-  every `provider_auth_*` type.
+  every `provider_auth_*` and `provider_custom_*` type.
 - **Secrets never appear in a log line or a wire event.** `notify`/`prompt` bridge events carry
   `promptKind`/`message`/`promptId`, never a value; log calls carry `flowId`/`provider`/`promptId`
   only. Confirmed live: a captured fake credential appeared in the written `auth.json` (by design)

@@ -237,6 +237,8 @@ const client = new PiStudioClient(daemonClient);
 | `listProviderAuth()`          | `Promise<ProviderAuthEntry[]>`   | `provider_auth_list_request` RPC                                                                                |
 | `loginProvider(p, t, cb, o)`  | `Promise<{ ok, error? }>`        | Drives one login flow (see below)                                                                               |
 | `logoutProvider(provider)`    | `Promise<{ stillConfigured }>`   | `provider_auth_logout_request` RPC                                                                              |
+| `saveCustomProvider(input)`   | `Promise<ProviderCustomSaveResult>` | `provider_custom_save_request` RPC (`CUSTOM_PROVIDER_SAVE_TIMEOUT_MS` 45 s): adds, or with `provider` edits, a custom OpenAI-compatible provider; the daemon fetches the endpoint's model list. A refused or failed save is the result (`{ ok:false, error, message? }`), never thrown |
+| `removeCustomProvider(p)`     | `Promise<ProviderCustomRemoveResult>` | `provider_custom_remove_request` RPC — removes the `models.json` entry and the stored key                      |
 | `hasProviderAuthCapability()` | `boolean`                        | Whether the daemon advertised `providerAuth`                                                                    |
 | `getViewerSettings()`         | `Promise<ViewerSettings>`        | `viewer_settings_get_request` RPC (sprint-073)                                                                  |
 | `setViewerSettings(patch)`    | `Promise<ViewerSettings>`        | `viewer_settings_set_request` RPC — resolves to the EFFECTIVE post-merge document, never an echo of `patch`     |

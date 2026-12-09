@@ -71,6 +71,13 @@ daemon's spawned agents read, so a credential is picked up on the next agent spa
 restart. `auth` is entirely local and never opens a connection to a daemon. See
 [CLI reference: Daemon & Auth](/cli-reference/daemon-and-auth) for the full command group.
 
+To use an OpenAI-compatible endpoint of your own (vLLM, Ollama, LM Studio, a proxy), open Settings →
+Model Providers → **Add custom provider** and enter a name, the API base URL (the one that serves
+`/chat/completions` and `/models`, usually ending in `/v1`) and an optional API key. The daemon fetches
+the endpoint's model list, so there are no model ids to type, and writes the provider into Pi's
+`models.json`; **Edit** fetches the list again. Agents that are already running keep their old model
+list; a new or resumed agent sees the new models.
+
 ## Start the daemon and open the UI
 
 ```bash

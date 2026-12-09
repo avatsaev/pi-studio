@@ -1279,6 +1279,12 @@ export const providerAuthInfoSchema = z
     configured: z.union([z.boolean(), z.literal("unknown")]),
     configuredType: providerAuthTypeSchema.optional(),
     configuredSource: z.string().optional(),
+    /** Present when the provider is a custom OpenAI-compatible endpoint in Pi's `models.json`
+     *  (`provider_custom_save_request` writes one): the row can be edited and removed. */
+    customEndpoint: z
+      .object({ baseUrl: z.string(), modelCount: z.number() })
+      .passthrough()
+      .optional(),
   })
   .passthrough();
 export type ProviderAuthInfo = z.infer<typeof providerAuthInfoSchema>;
@@ -1399,6 +1405,81 @@ export const providerAuthLogoutResponseSchema = z
   })
   .passthrough();
 export type ProviderAuthLogoutResponse = z.infer<typeof providerAuthLogoutResponseSchema>;
+
+// ---------------------------------------------------------------------------
+// Custom OpenAI-compatible providers. The daemon writes the provider into Pi's `models.json`
+// (`api: "openai-completions"`) with the model list it fetched from `<baseUrl>/models`, and stores
+// the API key as a Pi credential in `auth.json`. Saving an existing provider again fetches its
+// model list again. Domain failures are `{ ok: false, error, message? }`:
+// `invalid_name`, `invalid_base_url`, `provider_exists`, `unknown_provider` (not a custom provider),
+// `models_json_unreadable`, `models_fetch_failed`, `no_models`, `write_failed`, `key_not_saved`
+// (the provider was written but its key was not stored), `provider_auth_unavailable`.
+// ---------------------------------------------------------------------------
+
+export const providerCustomSaveRequestSchema = z
+  .object({
+    type: z.literal("provider_custom_save_request"),
+    requestId: z.string(),
+    /** The provider to edit; absent creates one, its id derived from `name`. */
+    provider: z.string().optional(),
+    name: z.string(),
+    baseUrl: z.string(),
+    /** Absent or empty: keep the stored key (edit) or use no key (create). */
+    apiKey: z.string().optional(),
+  })
+  .passthrough();
+export type ProviderCustomSaveRequest = z.infer<typeof providerCustomSaveRequestSchema>;
+
+export const providerCustomSaveResultSchema = z
+  .object({
+    ok: z.boolean(),
+    /** The saved provider's id. */
+    provider: z.string().optional(),
+    /** The model ids the endpoint listed, now in `models.json`. */
+    models: z.array(z.string()).optional(),
+    error: z.string().optional(),
+    /** Human-readable detail of `error` (an HTTP status, a parse failure); never the key. */
+    message: z.string().optional(),
+  })
+  .passthrough();
+export type ProviderCustomSaveResult = z.infer<typeof providerCustomSaveResultSchema>;
+
+export const providerCustomSaveResponseSchema = z
+  .object({
+    type: z.literal("provider_custom_save_response"),
+    requestId: z.string(),
+    payload: providerCustomSaveResultSchema,
+  })
+  .passthrough();
+export type ProviderCustomSaveResponse = z.infer<typeof providerCustomSaveResponseSchema>;
+
+export const providerCustomRemoveRequestSchema = z
+  .object({
+    type: z.literal("provider_custom_remove_request"),
+    requestId: z.string(),
+    provider: z.string(),
+  })
+  .passthrough();
+export type ProviderCustomRemoveRequest = z.infer<typeof providerCustomRemoveRequestSchema>;
+
+/** Removes the `models.json` entry and the stored key. */
+export const providerCustomRemoveResultSchema = z
+  .object({
+    ok: z.boolean(),
+    error: z.string().optional(),
+    message: z.string().optional(),
+  })
+  .passthrough();
+export type ProviderCustomRemoveResult = z.infer<typeof providerCustomRemoveResultSchema>;
+
+export const providerCustomRemoveResponseSchema = z
+  .object({
+    type: z.literal("provider_custom_remove_response"),
+    requestId: z.string(),
+    payload: providerCustomRemoveResultSchema,
+  })
+  .passthrough();
+export type ProviderCustomRemoveResponse = z.infer<typeof providerCustomRemoveResponseSchema>;
 
 // ===========================================================================
 // Viewer settings — additive, new in sprint-073
@@ -2571,6 +2652,10 @@ export const sessionMessageUnionSchema = z.discriminatedUnion("type", [
   providerAuthCancelResponseSchema,
   providerAuthLogoutRequestSchema,
   providerAuthLogoutResponseSchema,
+  providerCustomSaveRequestSchema,
+  providerCustomSaveResponseSchema,
+  providerCustomRemoveRequestSchema,
+  providerCustomRemoveResponseSchema,
   viewerSettingsGetRequestSchema,
   viewerSettingsGetResponseSchema,
   viewerSettingsSetRequestSchema,

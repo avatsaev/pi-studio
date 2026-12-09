@@ -907,7 +907,13 @@ src/
                             the daemon update dialog, via `daemonUpdateDialogOpen`)
     provider-auth/          ModelProvidersPanel (+ module.css — the Model Providers category: one
                             row per provider with an auth-state badge, subscription tag, and
-                            login/re-login/logout actions), LoginDialog (+ module.css — drives one
+                            login/re-login/logout actions; a custom OpenAI-compatible provider
+                            (`customEndpoint`) shows its URL and model count with Edit/Remove, and
+                            "Add custom provider" swaps the list for `CustomProviderForm` — an
+                            inline form, not a dialog, so it never stacks on Settings; saving makes
+                            the daemon fetch the endpoint's model list, there are no model ids to
+                            type; `custom-provider-form.ts` is its pure validation + error text),
+                            LoginDialog (+ module.css — drives one
                             login flow: every prompt kind, the status region, the OAuth
                             presentation (`auth_url` link + copy + QR, `device_code` with a
                             view-local countdown) rendered *concurrently* with a live
@@ -2909,7 +2915,7 @@ Infinity`, permanent leak). Do not migrate this cache onto Query — re-implemen
   the search field's right edge, and a failed refresh keeps the last good list (the error state
   replaces the list only when there is no `data` at all). That catches what focus/mount refetches
   don't — a `models.json` edit in pi-studio's own editor, or a provider login. A successful login
-  (`LoginDialog`) or logout (`ModelProvidersPanel`) additionally invalidates
+  (`LoginDialog`), logout, or a custom-provider save/remove (`ModelProvidersPanel`) additionally invalidates
   `rpcKeys.providerModelsAll()` alongside `providerAuthList()`, since credentials change which
   models every provider offers. When a provider reports no display name
   (`label === id`) the id span is dropped instead of rendering `id (id)`. It also passes

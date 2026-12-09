@@ -2,6 +2,7 @@ import type { ProviderAuthType } from "@av-pi-studio/protocol";
 
 import type { Logger } from "../../logging/logger.js";
 import type { HandlerRegistry } from "../../ws/router.js";
+import type { CustomProviderService } from "./custom-providers.js";
 import type { ProviderAuthService } from "./provider-auth-service.js";
 
 /**
@@ -27,6 +28,8 @@ import type { ProviderAuthService } from "./provider-auth-service.js";
 
 export interface ProviderAuthRpcDeps {
   providerAuthService: ProviderAuthService;
+  /** Adds `provider_custom_save_request` / `provider_custom_remove_request`. */
+  customProviders?: CustomProviderService;
   logger?: Logger;
 }
 
@@ -38,7 +41,7 @@ export function registerProviderAuthHandlers(
   registry: HandlerRegistry,
   deps: ProviderAuthRpcDeps,
 ): void {
-  const { providerAuthService, logger } = deps;
+  const { providerAuthService, customProviders, logger } = deps;
 
   registry.register("provider_auth_list_request", async () => {
     const payload = await providerAuthService.listProviders();
@@ -83,4 +86,23 @@ export function registerProviderAuthHandlers(
     const payload = await providerAuthService.logout(provider);
     return { type: "provider_auth_logout_response", payload };
   });
+
+  if (customProviders) {
+    registry.register("provider_custom_save_request", async (ctx) => {
+      const { provider, name, baseUrl, apiKey } = ctx.message;
+      const payload = await customProviders.save({
+        provider: typeof provider === "string" ? provider : undefined,
+        name: typeof name === "string" ? name : "",
+        baseUrl: typeof baseUrl === "string" ? baseUrl : "",
+        apiKey: typeof apiKey === "string" ? apiKey : undefined,
+      });
+      return { type: "provider_custom_save_response", payload };
+    });
+
+    registry.register("provider_custom_remove_request", async (ctx) => {
+      const provider = String(ctx.message.provider ?? "");
+      const payload = await customProviders.remove(provider);
+      return { type: "provider_custom_remove_response", payload };
+    });
+  }
 }
