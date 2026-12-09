@@ -153,6 +153,19 @@ export interface ProcessTransportOptions {
   killGraceMs?: number;
 }
 
+/** `spawn` reports a missing working folder exactly like a missing program (`ENOENT`); say which.
+ *  An agent whose folder was moved or deleted must not read as "Pi is not installed". */
+function spawnNotFoundError(command: string, cwd: string): Error {
+  if (!existsSync(cwd)) {
+    return new Error(
+      `the folder '${cwd}' does not exist (moved or deleted?): Pi cannot start in it`,
+    );
+  }
+  return new Error(
+    `failed to spawn '${command}': not found on PATH. Install the Pi CLI or use the mock provider.`,
+  );
+}
+
 /**
  * Default transport: spawn `pi --mode rpc` and frame JSON commands/events over stdio per the Pi RPC
  * protocol. Framing is strict JSONL: split on `\n` only, strip an optional trailing `\r`. (Node's
@@ -167,8 +180,9 @@ export function createProcessTransport(
   const longRequestTimeoutMs = options.longRequestTimeoutMs ?? PI_LONG_REQUEST_TIMEOUT_MS;
   const killGraceMs = options.killGraceMs ?? PI_KILL_GRACE_MS;
   const [command, ...rest] = spawnArgs.args;
+  const cwd = expandHome(spawnArgs.cwd);
   const child = spawn(command as string, rest, {
-    cwd: expandHome(spawnArgs.cwd),
+    cwd,
     env: { ...process.env, ...spawnArgs.env },
     stdio: ["pipe", "pipe", "pipe"],
   });
@@ -215,12 +229,8 @@ export function createProcessTransport(
 
   // CRITICAL: a missing binary emits an async 'error' event. Without this listener Node rethrows it
   // as an unhandled error and crashes the whole daemon. Convert it into a clean operation failure.
-  child.on("error", (err: Error) => {
-    const failureError = err.message.includes("ENOENT")
-      ? new Error(
-          `failed to spawn '${command as string}': not found on PATH. Install the Pi CLI or use the mock provider.`,
-        )
-      : err;
+  child.on("error", (err: NodeJS.ErrnoException) => {
+    const failureError = err.code === "ENOENT" ? spawnNotFoundError(command as string, cwd) : err;
     log?.error({ pid: child.pid, command, err: failureError.message }, "pi process spawn failed");
     failAll(failureError);
     exited = true;

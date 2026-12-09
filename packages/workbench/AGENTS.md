@@ -2913,8 +2913,10 @@ Infinity`, permanent leak). Do not migrate this cache onto Query — re-implemen
   the background** (`refetch({ cancelRefetch: false })` in an `open` effect — joins a fetch already
   in flight rather than restarting it): the cached rows stay on screen with a small spinner inside
   the search field's right edge, and a failed refresh keeps the last good list (the error state
-  replaces the list only when there is no `data` at all). That catches what focus/mount refetches
-  don't — a `models.json` edit in pi-studio's own editor, or a provider login. A successful login
+  replaces the list only when there is no `data` at all). That catches what the query's own
+  refetches don't — it is fresh for 5 minutes (`PROVIDER_MODELS_STALE_MS`), never refetches on focus
+  and never retries a failure, because every chat mounts it and the daemon pays a Pi process for a
+  list it has not cached — a `models.json` edit in pi-studio's own editor, or a provider login. A successful login
   (`LoginDialog`), logout, or a custom-provider save/remove (`ModelProvidersPanel`) additionally invalidates
   `rpcKeys.providerModelsAll()` alongside `providerAuthList()`, since credentials change which
   models every provider offers. When a provider reports no display name
@@ -3154,12 +3156,13 @@ var(--pi-spacing-128); max-width: 200px`, and only `.tabLabel` ellipsises. `.tab
   in BOTH tabs with no reload.
 - **Slash-command picker (`/` in the composer, web-client slash commands).** Discovers Pi's
   `agent_list_commands_request` (`packages/server/AGENTS.md` § "Command discovery") through
-  `use-agent-commands.ts`, cached IDENTICALLY to `use-provider-models.ts` — same `useQuery` shape,
-  no `staleTime`/`gcTime`/`retry` override, keyed by `["agents","commands",sessionId]` (session id,
-  not agent id, so a draft that materializes mid-open doesn't orphan its cache entry). This is
+  `use-agent-commands.ts`, keyed by `["agents","commands",sessionId]` (session id,
+  not agent id, so a draft that materializes mid-open doesn't orphan its cache entry), with no
+  `staleTime`/`gcTime`/`retry` override. This is
   deliberate, not an oversight: reopening the menu (including the auto-open on every `/` keystroke)
   renders the cached rows immediately with no spinner while a background refetch keeps the list
-  current, exactly like the model picker.
+  current (a live session answers it, so a refetch spawns nothing; the model picker's query, which
+  can cost a Pi process, has a 5-minute `staleTime` and no retry instead).
   - **`CommandMenu.tsx` reuses `ModelMenu.module.css`'s chrome, not `ModelMenu.tsx`'s code.**
     `ModelMenu` owns its `open`/`query` state privately and renders its own search `<input>`;
     neither fits a menu whose open state and filter query are driven entirely by the composer's

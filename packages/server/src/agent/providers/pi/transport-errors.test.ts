@@ -42,6 +42,19 @@ describe("createProcessTransport — spawn failure handling", () => {
     await transport.close();
   });
 
+  it("names a missing working folder instead of blaming PATH (same ENOENT from spawn)", async () => {
+    const missing = join(dirname(process.cwd()), "definitely-missing-folder-xyz-123");
+    const transport = createProcessTransport({
+      args: [process.execPath, "-e", ""],
+      cwd: missing,
+      env: {},
+    });
+    await expect(transport.request("get_state")).rejects.toThrow(
+      `the folder '${missing}' does not exist (moved or deleted?): Pi cannot start in it`,
+    );
+    await transport.close();
+  });
+
   it("folds captured stderr into the `error` stream event on a non-zero exit with commands in flight", async () => {
     const transport = createProcessTransport({
       args: [

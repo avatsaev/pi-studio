@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
 import type { PersistedConfig } from "../config/daemon-config.js";
@@ -72,4 +73,29 @@ export function resolvePiAuthPaths(config: PersistedConfig): PiAuthPaths {
     authPath: join(agentDir, "auth.json"),
     modelsPath: join(agentDir, "models.json"),
   };
+}
+
+/**
+ * The files a sessionless Pi answer (`get_available_models`, `get_state`) for `cwd` is read from:
+ * the agent dir's `auth.json`, `models.json` and `settings.json` (packages and their extensions
+ * included) and the project's `.pi/settings.json`. The agent dir is the one a spawned Pi uses:
+ * {@link resolvePiAgentDir}, else the daemon's own `PI_CODING_AGENT_DIR` (inherited by the child),
+ * else Pi's default `~/.pi/agent`. `ModelCatalogue` keeps an answer while these are unchanged.
+ */
+export function piModelInputFiles(
+  config: PersistedConfig,
+  cwd: string | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): string[] {
+  const inherited = env.PI_CODING_AGENT_DIR;
+  const agentDir =
+    resolvePiAgentDir(config) ??
+    (inherited ? resolve(expandHome(inherited)) : join(homedir(), ".pi", "agent"));
+  const projectDir = resolve(expandHome(cwd ?? "."));
+  return [
+    join(agentDir, "auth.json"),
+    join(agentDir, "models.json"),
+    join(agentDir, "settings.json"),
+    join(projectDir, ".pi", "settings.json"),
+  ];
 }
