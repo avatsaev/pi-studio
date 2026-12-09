@@ -962,6 +962,39 @@ describe("PiAgentClient", () => {
     expect(spawns[1]?.spawnArgs.args).toContain("--no-session");
   });
 
+  it("runs one sessionless Pi process at a time, across clients", async () => {
+    const replies: PromiseWithResolvers<unknown>[] = [];
+    let open = 0;
+    let maxOpen = 0;
+    const transportFactory = (): PiRpcTransport => {
+      open += 1;
+      maxOpen = Math.max(maxOpen, open);
+      const reply = Promise.withResolvers<unknown>();
+      replies.push(reply);
+      return {
+        request: () => reply.promise,
+        notify: () => {},
+        onEvent: () => () => {},
+        close: () => {
+          open -= 1;
+          return Promise.resolve();
+        },
+      };
+    };
+    const deps = { command: ["pi", "--mode", "rpc"], transportFactory, binaryResolver: () => true };
+    const models = new PiAgentClient(deps).listModels();
+    const defaults = new PiAgentClient(deps).resolveDefaultModel();
+
+    await vi.waitFor(() => expect(replies).toHaveLength(1));
+    replies[0]?.resolve({ models: [] });
+    await vi.waitFor(() => expect(replies).toHaveLength(2));
+    replies[1]?.resolve({ model: { id: "m" } });
+
+    expect(await models).toEqual([]);
+    expect((await defaults)?.model).toBe("m");
+    expect(maxOpen).toBe(1);
+  });
+
   it("interrupt aborts the active turn", async () => {
     const { client } = clientWithFake();
     const session = await client.createSession({ provider: "pi", cwd: "/work" });

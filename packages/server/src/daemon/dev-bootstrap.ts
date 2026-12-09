@@ -23,6 +23,7 @@ import { AgentTodosService } from "../agent/agent-todos/agent-todos-service.js";
 import { AgentManager, hasHistory } from "../agent/agent-manager.js";
 import { AgentService } from "../agent/agent-service.js";
 import { registerAgentStreamHandlers } from "../agent/agent-stream-rpc.js";
+import { ModelCatalogue, registerModelHandlers } from "../agent/model-catalogue.js";
 import { AgentStreamSubscriptions } from "../agent/agent-stream-subscriptions.js";
 import { deterministicFallback } from "../agent/structured-generation.js";
 import { SessionOperationsService } from "../agent/session-operations.js";
@@ -240,6 +241,11 @@ export function startDevDaemon(opts: DevBootstrapOptions): DevBootstrapHandle {
   slashCommandOps.registerHandlers(registry, getActiveSessions);
 
   registerTimelineHandler(registry, { manager, resolveClient, logger });
+  // The mock reads no files: one answer per (provider, cwd) for the daemon's lifetime.
+  registerModelHandlers(registry, {
+    manager,
+    catalogue: new ModelCatalogue({ resolveClient, inputFiles: () => [], logger }),
+  });
   registerAgentStreamHandlers(registry, { manager, resolveClient, streams: streamSubscriptions });
 
   registerAgentUiHandlers(registry, { service: agentUiService, logger });
@@ -388,33 +394,6 @@ export function startDevDaemon(opts: DevBootstrapOptions): DevBootstrapHandle {
     requestId: ctx.requestId ?? "",
     providers: providerRegistry.listMetadata(),
   }));
-
-  const defaultModelCache = new Map<
-    string,
-    { provider?: string; model?: string; thinkingLevel?: string } | null
-  >();
-  // ── Default-model discovery (deferred-draft preselect) ───────────────────
-  registry.register("resolve_default_model", async (ctx) => {
-    const provider = String(ctx.message.provider ?? "pi");
-    const cwd = ctx.message.cwd ? String(ctx.message.cwd) : undefined;
-    const cacheKey = `${provider}:${cwd ?? ""}`;
-    let resolved = defaultModelCache.get(cacheKey);
-    if (resolved === undefined) {
-      const client = resolveClient(provider);
-      resolved = client.resolveDefaultModel
-        ? await client.resolveDefaultModel(cwd ? { cwd } : undefined)
-        : null;
-      defaultModelCache.set(cacheKey, resolved);
-    }
-    return {
-      type: "resolve_default_model_response",
-      requestId: ctx.requestId ?? "",
-      provider,
-      model: resolved?.model,
-      modelProvider: resolved?.provider,
-      thinkingLevel: resolved?.thinkingLevel,
-    };
-  });
 
   // ── File explorer: real directory listing + file preview from disk ───────
   // (features/file-explorer-transfer.md). Lets the workspace Explorer + file

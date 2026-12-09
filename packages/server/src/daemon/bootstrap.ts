@@ -53,7 +53,8 @@ import { registerTimelineHandler } from "../agent/timeline-rpc.js";
 import { ProviderRegistry, resolveProviderClient } from "../agent/provider-registry.js";
 import { SessionFileReader } from "../agent/providers/pi/session-file-reader.js";
 import type { AgentClient } from "../agent/provider-contract.js";
-import { resolvePiAuthPaths } from "../agent/pi-home.js";
+import { resolvePiAuthPaths, piModelInputFiles } from "../agent/pi-home.js";
+import { ModelCatalogue, registerModelHandlers } from "../agent/model-catalogue.js";
 import { createAgentTitleGenerator } from "../agent/structured-generation-runtime.js";
 import { CustomProviderService } from "../agent/provider-auth/custom-providers.js";
 import { createPiAuthRuntime } from "../agent/provider-auth/pi-auth-runtime.js";
@@ -312,6 +313,12 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
   const sessionFiles = new SessionFileReader();
   const resolveClient = (provider: string): AgentClient =>
     resolveProviderClient(provider, config, { logger, sessionFiles });
+  // Model list and default model, answered once per input-file state (agent/model-catalogue.ts).
+  const modelCatalogue = new ModelCatalogue({
+    resolveClient,
+    inputFiles: (provider, cwd) => (provider === "pi" ? piModelInputFiles(config, cwd) : []),
+    logger,
+  });
 
   const relaySessions = new Set<Session>();
   const relayCapabilityStore = createInMemoryCapabilityStore();
@@ -334,6 +341,8 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
     configPath,
     piPackagesLock,
     onChanged: (reason) => {
+      // A sync or an update can change package code that no settings file shows.
+      modelCatalogue.invalidate();
       broadcast(getActiveSessions(), { type: "extension_packs_changed", reason });
       if (reason === "update") {
         broadcast(getActiveSessions(), { type: "skills_changed", reason: "external" });
@@ -454,6 +463,7 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
   slashCommandOps.registerHandlers(registry, getActiveSessions);
 
   registerTimelineHandler(registry, { manager, resolveClient, logger });
+  registerModelHandlers(registry, { manager, catalogue: modelCatalogue });
   registerAgentStreamHandlers(registry, { manager, resolveClient, streams: streamSubscriptions });
 
   registerAgentUiHandlers(registry, { service: agentUiService, logger });
@@ -579,34 +589,6 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
     requestId: ctx.requestId ?? "",
     providers: providerRegistry.listMetadata(),
   }));
-
-  const defaultModelCache = new Map<
-    string,
-    { provider?: string; model?: string; thinkingLevel?: string } | null
-  >();
-  // ── Default-model discovery (deferred-draft preselect: new chats show the model they'll
-  // actually run on before anything is spawned) ──────────────────────────────
-  registry.register("resolve_default_model", async (ctx) => {
-    const provider = String(ctx.message.provider ?? "pi");
-    const cwd = ctx.message.cwd ? String(ctx.message.cwd) : undefined;
-    const cacheKey = `${provider}:${cwd ?? ""}`;
-    let resolved = defaultModelCache.get(cacheKey);
-    if (resolved === undefined) {
-      const client = resolveClient(provider);
-      resolved = client.resolveDefaultModel
-        ? await client.resolveDefaultModel(cwd ? { cwd } : undefined)
-        : null;
-      defaultModelCache.set(cacheKey, resolved);
-    }
-    return {
-      type: "resolve_default_model_response",
-      requestId: ctx.requestId ?? "",
-      provider,
-      model: resolved?.model,
-      modelProvider: resolved?.provider,
-      thinkingLevel: resolved?.thinkingLevel,
-    };
-  });
 
   // ── Projects / workspaces (real disk registry) ────────────────────────────────
   const workspaceRegistry = new WorkspaceRegistryService(home, logger);

@@ -8,6 +8,7 @@ import type {
 } from "@av-pi-studio/protocol";
 
 import { piCommand } from "../../../runtime/self.js";
+import { createLimiter } from "../../../util/concurrency.js";
 import { HeldEvents } from "../../held-events.js";
 import type {
   AgentClient,
@@ -54,6 +55,11 @@ import { createToolOutputCoalescer } from "./tool-output-coalescer.js";
 
 /** The arguments that start Pi's RPC mode, after the command `piCommand` builds. */
 const PI_RPC_ARGS = ["--mode", "rpc"] as const;
+
+/** At most one sessionless Pi process (model list, default model) at a time in this daemon: each
+ *  is a cold start of Pi and every configured package, and several at once starve a small or
+ *  slow host until all of them time out (incident 2026-12-09). The rest wait their turn. */
+const sessionlessPi = createLimiter(1);
 
 export const PI_CAPABILITIES: AgentCapabilityFlags = {
   supportsStreaming: true,
@@ -918,6 +924,8 @@ export class PiAgentClient implements AgentClient {
     };
   }
 
+  /** One sessionless request in a fresh process, which is closed afterwards; one at a time
+   *  (`sessionlessPi`). */
   private async topLevel(
     command: string,
     cwd?: string,
@@ -926,17 +934,19 @@ export class PiAgentClient implements AgentClient {
     if (!this.isAvailable()) throw this.unavailableError();
     const args = [...this.command];
     if (opts?.noSession) args.push("--no-session");
-    const transport = this.factory({
-      args,
-      cwd: cwd ?? ".",
-      env: this.buildEnv(),
-      logger: this.deps.logger,
+    return sessionlessPi(async () => {
+      const transport = this.factory({
+        args,
+        cwd: cwd ?? ".",
+        env: this.buildEnv(),
+        logger: this.deps.logger,
+      });
+      try {
+        return await transport.request(command);
+      } finally {
+        await transport.close();
+      }
     });
-    try {
-      return await transport.request(command);
-    } finally {
-      await transport.close();
-    }
   }
 
   /** Resume one native session (the JSONL file is the `nativeHandle`); a fetch rebuilds its history from that file. */

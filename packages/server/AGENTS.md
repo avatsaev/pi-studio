@@ -311,10 +311,17 @@ src/
                                    `~`-expands and resolves both non-default branches to an
                                    absolute path (against the daemon's own cwd) so every consumer
                                    derives the same directory for a `~`-prefixed or relative
-                                   daemon.piHome/env override. Deliberately dependency-light (only
-                                   node:path + files/resolve-path.ts) — extracted out of
+                                   daemon.piHome/env override. piModelInputFiles(config, cwd) lists
+                                   the files a sessionless Pi answer is read from (agent dir's
+                                   auth/models/settings.json + `<cwd>/.pi/settings.json`; agent dir
+                                   falls back to the daemon's PI_CODING_AGENT_DIR, then ~/.pi/agent)
+                                   for ModelCatalogue. Deliberately dependency-light (only
+                                   node:os/node:path + files/resolve-path.ts) — extracted out of
                                    provider-registry.ts specifically so a pure-planning consumer
                                    never pulls in the real PiAgentClient/MockAgentClient runtime.
+    model-catalogue.ts            ModelCatalogue + registerModelHandlers (both bootstraps) —
+                                   `list_provider_models` and `resolve_default_model`; see
+                                   "Model discovery" below.
     provider-auth/                Remote-driven Pi login flows over the WS (sprint-055) — see
                                    "Provider auth" below.
       pi-auth-runtime.ts          createPiAuthRuntime(paths) — lazy seam onto Pi's real
@@ -336,8 +343,7 @@ src/
                                    commands with a real Pi RPC equivalent (/session, /compact,
                                    /new, /resume, /fork, /clone, /name, /export, /model, /copy),
                                    command discovery (agent_list_commands_request, sprint-040),
-                                   the model picker's `list_provider_models` (next to the
-                                   `agent_set_model_request` it feeds), and the thinking-level
+                                   `agent_set_model_request`, and the thinking-level
                                    pair (agent_set_thinking / agent_thinking_levels,
                                    sprint-070/task-002). `handleFork`
                                    (sprint-071/task-003) resyncs the in-memory timeline and
@@ -429,7 +435,9 @@ src/
                                    (65536); injected clock/timers for tests.
         rpc-transport.ts          Spawn + JSONL RPC transport (stdin/stdout): per-request timeouts,
                                    `close()` SIGTERM→SIGKILL, UTF-8 decoding across chunks;
-                                   `pid` of the spawned process.
+                                   `pid` of the spawned process. A spawn `ENOENT` names the
+                                   working folder when it is missing (`the folder '<cwd>' does
+                                   not exist …`), else reports the command as not on PATH.
         child-processes.ts        createChildProcessCheck — `pgrep -P <pid>` behind
                                    `AgentSession.hasChildProcesses` (injectable runner).
         session-hydration.ts      hydrateTimelineFromSessionFile — rebuild a timeline by reading
@@ -1327,21 +1335,35 @@ reconnect after a 1013 close and after the daemon's own cut-off).
 **`ProviderRegistry`** — resolves a provider id string to an `AgentClient`.
 Two built-in providers: `pi` and `mock`.
 
-**`list_provider_models`** (sprint-043; `slash-command-operations.ts`'s `handleListProviderModels`,
-so both bootstraps get it through `SlashCommandOperationsService`) — resolves the requested
-`provider` (default `"pi"`) via `resolveClient` and returns
+**Model discovery** (`model-catalogue.ts`, wired in both bootstraps by `registerModelHandlers`;
+incident 2026-12-09: one tab sent 9 `list_provider_models` per connect and each spawned a Pi
+process, 39 starting at once on a 4-core NFS login node). A sessionless answer costs a whole Pi
+process, so the daemon never turns requests into processes one for one:
+
+- `ModelCatalogue` keeps one answer per `(provider, cwd)` for the model list and, separately, the
+  default model. An answer stays while its input files are unchanged (`inputFiles`: `stat`
+  inode/mtime/size per file, no watcher, so it holds on NFS; Pi: `pi-home.ts`'s
+  `piModelInputFiles`; mock: none) and until `invalidate()` (production: every
+  `extension_packs_changed`, since an update can change package code no settings file shows).
+  Login, logout, custom providers and package installs write `auth.json`/`models.json`/
+  `settings.json`, so they need no explicit hook.
+- Requests that arrive while a lookup runs wait for it (one lookup per key).
+- A failed lookup is not retried for `CATALOGUE_RETRY_MIN_MS` (30 s), doubling up to
+  `CATALOGUE_RETRY_MAX_MS` (5 min), unless the input files change or `invalidate()` runs; meanwhile
+  the last good answer is served, or the stored error when there is none (one `warn` per failure).
+- `PiAgentClient.topLevel` (both lookups) runs at most one sessionless Pi process at a time in the
+  daemon (`sessionlessPi`, module-level `createLimiter(1)`), the rest queue.
+
+**`list_provider_models`** (sprint-043) returns
 `{ type: "list_provider_models_response", requestId, provider, models: AgentModelDefinition[] }`
-from `AgentClient.listModels(opts?: { cwd?: string; session?: AgentSession })` — no agent session
-is spawned. **An optional `agentId` scopes the list to that agent**: when the agent has a live
-session belonging to `provider`, it is passed as `session` and the Pi client answers from that
-process's own `get_available_models` instead of a fresh top-level one. Pi loads `models.json` once
+— no agent session is spawned. **An optional `agentId` scopes the list to that agent**: when the
+agent has a live session belonging to `provider`, it is passed as `session` and the Pi client
+answers from that process's own `get_available_models`, uncached. Pi loads `models.json` once
 per process and never reloads it (verified against 1.1.0: a live process's list and `set_model`
 both ignore a later edit), so a fresh discovery can offer a model the running agent's `set_model`
 rejects with `Model not found` — the picker showed it, the pick failed, and the UI silently fell
-back. No `agentId`, an unknown one, no live process (it will spawn fresh, reading the current file),
-or another provider's session all fall back to the fresh discovery. `session` goes through
-`listModels` rather than being read directly so `provider-registry.ts`'s `applyModelOverrides`
-wrapper (custom-profile `models`/`additionalModels`) still applies; `AgentSession.listModels?()` is
+back. No `agentId`, an unknown one, no live process, or another provider's session all go to the
+catalogue. `AgentSession.listModels?()` is
 the per-process primitive (Pi: `get_available_models` on the session transport; mock: absent).
 Since sprint-070/task-001 each entry additionally carries `reasoning?: boolean` and
 `thinkingLevels?: string[]` (Pi adapter derives them from the raw `Model` object; the mock marks
@@ -1359,16 +1381,16 @@ real shipped bug: every `agent_set_model_request` calling `setProviderModel("pi"
 with `"Model not found: pi/<modelId>"` since Pi has no model registered under a provider literally
 named "pi" — the client must pass each model's own `provider`, never this RPC's `provider` param.
 
-**`resolve_default_model`** (both `bootstrap.ts` and `dev-bootstrap.ts`) — resolves the model a
+**`resolve_default_model`** (`registerModelHandlers`, both bootstraps) — resolves the model a
 brand-new session with no override would run on: settings' configured default, else the
 provider's built-in default (docs/settings.md `defaultModel`/`defaultProvider`). Calls
 `AgentClient.resolveDefaultModel(opts?: { cwd?: string })` (optional capability; `providers/pi/
 agent.ts` implements it by spawning a *transient* `pi --mode rpc --no-session` process purely to
 ask `get_state`, then closing it — `--no-session` guarantees no scratch JSONL file is left behind,
 the exact risk flagged for spawning a session-anchored process just to read metadata) and returns
-`{ type: "resolve_default_model_response", requestId, provider, model?, modelProvider? }`. Results
-are cached per `(provider, cwd)` for the daemon process's lifetime — the default rarely changes, so
-this fires once, not on every "New chat". Backs the web-client's "preselect the default model on a
+`{ type: "resolve_default_model_response", requestId, provider, model?, modelProvider? }`. Answered
+by `ModelCatalogue.defaultModel` (see "Model discovery"), so a changed `defaultModel` in
+`settings.json` is picked up on the next request. Backs the web-client's "preselect the default model on a
 new chat" (`stores/materialize.ts` `resolveDefaultModel`): purely a display seed, never itself
 persisted until a draft materializes (`ensureMaterialized`), at which point it's pinned into
 `config.model`/`config.modelProvider` exactly like an explicit pick — see "Deferred draft
