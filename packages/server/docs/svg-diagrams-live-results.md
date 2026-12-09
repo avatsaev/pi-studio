@@ -3,7 +3,8 @@
 Method: dev daemon (mock provider) on 127.0.0.1:6790 and the web client's Vite dev server (port 5173, proxied to
 the dev daemon; the owner's daemon on 6767 untouched), driven in omp's headless WebKit browser. The mock echoes the
 prompt, so a ` ```svg ` block in a prompt comes back as the assistant's markdown. A local HTTP server on
-127.0.0.1:9911 logged every request. Screenshots: `docs/screenshots/svg-diagrams/`.
+127.0.0.1:9911 logged every request. Screenshots: `docs/screenshots/svg-diagrams/` (this folder and the two
+others named below were removed from the repository on 2026-12-09; they are in git history).
 
 | Check | Result |
 |---|---|

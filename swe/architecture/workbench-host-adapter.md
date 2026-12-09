@@ -9,7 +9,6 @@
 > `ReconnectionManager`), [../features/connection-resilience.md](../features/connection-resilience.md)
 > (worker timers, resume triggers), [../features/file-explorer-transfer.md](../features/file-explorer-transfer.md),
 > [../features/web-ui-agent-deep-link.md](../features/web-ui-agent-deep-link.md)
-> Consumer brief: [../../docs/desktop-client-handoff.md](../../docs/desktop-client-handoff.md)
 
 ## Purpose
 

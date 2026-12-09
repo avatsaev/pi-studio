@@ -1,8 +1,6 @@
 {
   "$schema": "./node_modules/oxfmt/configuration_schema.json",
   "ignorePatterns": [
-    "docs/UI design/**",
-    "docs/UI design v2/**",
     "swe/**",
     "desktop/**",
     "**/dist/**",

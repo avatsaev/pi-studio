@@ -1,6 +1,6 @@
 # MCP Server — Clean Room Scope
 
-> **Status: retired (2026-11-25).** `agent/mcp-server.ts` was never reachable and is dropped; see [daemon-audit-handoff.md](../../docs/daemon-audit-handoff.md) § Decisions → Approved drops.
+> **Status: retired (2026-11-25).** `agent/mcp-server.ts` was never reachable and is dropped, an approved drop of the daemon audit.
 
 > Part of: [MAIN-SCOPE.md](../MAIN-SCOPE.md)
 > Related scopes: [agent-sessions.md](agent-sessions.md), [tool-permissions.md](tool-permissions.md) (retired),

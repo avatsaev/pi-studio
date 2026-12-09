@@ -1,7 +1,7 @@
 /**
  * ViewersPanel — the Settings dialog's Viewers category (sprint-073/task-006, extended by
  * sprint-078 with the PDF Viewer). Lists the fixed, hardcoded set of switchable viewers — a small
- * constant table, not a registry: phase 4 of the decoupling plan (docs/MOLVIEWER_DECOUPLING.md)
+ * constant table, not a registry: phase 4 of the viewer decoupling plan
  * makes it registry-driven once a real plugin registry exists, and building that now would be
  * speculative. Each `id` is the viewer-settings row its dispatch point reads through
  * `isViewerEnabled` (molviewer: `open-file-tab.ts`; pdfviewer: the registry descriptor `toggle`).

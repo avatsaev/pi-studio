@@ -14,7 +14,6 @@
 > [../architecture/external-client-fixtures.md](../architecture/external-client-fixtures.md)
 > (fixture format and tests), [../architecture/workbench-host-adapter.md](../architecture/workbench-host-adapter.md)
 > (`files.upload`)
-> Consumer brief: [../../docs/desktop-client-handoff.md](../../docs/desktop-client-handoff.md)
 
 ## Purpose
 

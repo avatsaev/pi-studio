@@ -3,7 +3,8 @@
 What the live checks of sprints 168–171 proved with a real bundled Pi (1.4.0) on Linux. Specs:
 `swe/features/extension-activity-timeline.md`, `extension-tool-calls.md`, `extension-surfaces.md`,
 `timeline-row-folding.md`; survey and probe design in `swe/notes/extension-compat-survey.md` (P1–P9, D1–D8).
-Screenshots: `docs/screenshots/extension-compat/`. macOS and Windows were not run.
+Screenshots: `docs/screenshots/extension-compat/` (removed from the repository on 2026-12-09, in git history).
+macOS and Windows were not run.
 
 ## 2026-12-08 — all four sprints against a real Pi
 

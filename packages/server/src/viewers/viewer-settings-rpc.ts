@@ -11,8 +11,8 @@ import {
 } from "./viewer-settings-state.js";
 
 /**
- * `viewer_settings_get`/`_set` RPCs + the `viewer_settings_update` broadcast
- * (docs/MOLVIEWER_DECOUPLING.md § 4.4). Thin orchestration only — every decision (merge
+ * `viewer_settings_get`/`_set` RPCs + the `viewer_settings_update` broadcast.
+ * Thin orchestration only — every decision (merge
  * semantics, defaults, fallback direction) lives in `viewer-settings-state.ts`.
  */
 

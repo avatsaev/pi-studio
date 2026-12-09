@@ -12,8 +12,7 @@
 > body, the note wins, and where the specification differs from the note, the specification wins.
 >
 > - **Milestone.** Part of desktop milestone 4 (with the relay in Rust), after milestones 2 (the
->   transport bridge) and 3 (the transfer engine). `docs/desktop-client-handoff.md` § Suggested
->   milestones.
+>   transport bridge) and 3 (the transfer engine).
 > - **How.** SSH is built into the app with a Rust library (`russh` 0.65 with the `ring` provider,
 >   Apache-2.0), not the machine's `ssh` program. Its dependencies were checked against the
 >   permissive-only rule (`desktop/ATTRIBUTION.md`), and the build passed on the macOS and Windows

@@ -1,6 +1,6 @@
 /**
- * Viewer settings store — the single client-side answer to "is viewer X enabled?"
- * (docs/MOLVIEWER_DECOUPLING.md § 5 phase 0 step 1). Holds the daemon's `viewer_settings_*`
+ * Viewer settings store — the single client-side answer to "is viewer X enabled?".
+ * Holds the daemon's `viewer_settings_*`
  * document, hydrated on connect and replaced wholesale by every `viewer_settings_update` push
  * (`use-viewer-settings.ts`'s `useViewerSettingsBoot`).
  *

@@ -7,7 +7,6 @@
 > package is built around), [design-system.md](design-system.md) and
 > [../grills/ui-library.md](../grills/ui-library.md) (the package this one sits on, and the
 > packaging precedent), [client-app-runtime.md](client-app-runtime.md) (SDK layers)
-> Consumer brief: [../../docs/desktop-client-handoff.md](../../docs/desktop-client-handoff.md)
 > Decisions (2026-11-14): name `@av-pi-studio/workbench`; public surface is the whole app plus the
 > shell regions; protocol follow-ups are a separate spec
 > ([../features/desktop-client-protocol-followups.md](../features/desktop-client-protocol-followups.md));

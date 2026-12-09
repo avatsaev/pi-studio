@@ -7,8 +7,8 @@ viewers, git, terminals, settings) lives in **`packages/workbench`** — read
 in `packages/ui-library` (`packages/ui-library/AGENTS.md`, `packages/ui-library/DESIGN_SYSTEM.md`).
 
 One Vite build target (`build:web` → `dist/web`); the unused `electron` target was removed in
-sprint-092. The desktop client is a Tauri app in a separate repository that consumes the workbench
-(`docs/desktop-client-handoff.md`).
+sprint-092. The desktop client is the Tauri app in `desktop/`, which renders the workbench with its
+own host (`desktop/AGENTS.md`).
 
 ---
 

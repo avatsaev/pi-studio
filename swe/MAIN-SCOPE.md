@@ -128,7 +128,7 @@ module and ships prebuilt binaries for common platforms.
 - **CLI** — Terminal client; can also start/manage a local daemon. (`packages/cli`)
 - **Desktop** — Native shell around the same UI. *Direction changed 2026-11-14:* built as a Tauri
   app with a Rust backend in a separate repository (`pi-studio-desktop`), consuming the workbench
-  from npm; see `docs/desktop-client-handoff.md`. The Electron shell described in
+  from npm. The Electron shell described in
   `features/desktop-app.md` was never built in this repository (`packages/desktop` does not exist).
 - **Relay** — E2EE bridge for remote access. Client and daemon channels with identical API.
   (`packages/relay`)
@@ -162,7 +162,7 @@ module and ships prebuilt binaries for common platforms.
 | `packages/workbench/src/`                                                         | The client application (features, stores, timeline, workspace, host adapter, shell components) |
 | `packages/web-client/src/`                                                        | Browser shell: `main.tsx`, brand override, build config |
 | `packages/cli/src/commands/`                                                      | CLI command tree                                                   |
-| _(separate repo `pi-studio-desktop`)_                                              | Tauri + Rust desktop app; consumes `@av-pi-studio/workbench` (`docs/desktop-client-handoff.md`) |
+| _(separate repo `pi-studio-desktop`)_                                              | Tauri + Rust desktop app; consumes `@av-pi-studio/workbench` |
 | `packages/relay/src/`                                                             | Relay server, E2EE channel, control frames, session id             |
 
 ## 5. Data Model Overview
@@ -280,7 +280,7 @@ provider overrides (`agents.providers`), and `app.baseUrl`. Per-project `pi-stud
 | [features/extensions-manager.md](features/extensions-manager.md)         | feature      | Settings-panel Extensions manager: render curated-pack status/sync (existing RPCs); Phase B `pi_packages_*` superseded by architecture/pi-resource-management.md |
 | [features/skills-manager.md](features/skills-manager.md)                 | feature      | Settings → Skills: list/enable/disable/remove/install/update-all Pi skills (npm/git packages skills-only, Agent Skills repos, host paths) |
 | [features/self-update.md](features/self-update.md)                       | feature      | Daemon self-update (roadmap 5b): the daemon checks npm, every client shows a "Daemon X" pill, one confirmed click installs, updates extensions and restarts through a helper with rollback; `daemon_update_*` RPCs; clean shutdown (agents closed, PID file removed); CLI restart waits for the exit — **built and verified on Linux 2026-11-24 (sprints 135–138); amended 2026-11-24 for milestone 6, built and verified on Linux (sprint 142): the `binary` install kind and a rolled-back version skipped** |
-| [features/desktop-app.md](features/desktop-app.md)                       | feature      | **Superseded (2026-11-14)** — Electron shell: daemon supervision, windows, browser panes, updates. Desktop is now a Tauri app in a separate repository; see `docs/desktop-client-handoff.md` |
+| [features/desktop-app.md](features/desktop-app.md)                       | feature      | **Superseded (2026-11-14)** — Electron shell: daemon supervision, windows, browser panes, updates. Desktop is now a Tauri app in a separate repository |
 | [features/desktop-client-protocol-followups.md](features/desktop-client-protocol-followups.md) | feature      | Additive protocol work the desktop client needs: `hello.platform`, paced file transfer with an upload completion push, fixtures for file transfer and terminals (incl. binary frames) — **shipped (sprint-096; first carried by 0.0.118)** |
 | [features/desktop-client-protocol-followups-2.md](features/desktop-client-protocol-followups-2.md) | feature      | Second round for the desktop client: download by path with ranges, size, resume validator and cancel (the download token is **removed**), `hello.agentStreams` (`all`/`none`), `--json` on `daemon start/restart/pair/stop`, fixtures `formatVersion` 2 — **shipped (sprints 097 and 098, 2026-11-15; first carried by 0.0.119)** |
 | [features/relay-multi-client.md](features/relay-multi-client.md) | feature      | Several clients per daemon through the relay, with transfer parity: one daemon socket per client piped by the relay, binary frames, backpressure, message counters on the NaCl box, refusal reasons, fixed-key fixtures; hard cut, pairing unchanged — **built (sprints 099–101, 2026-11-15); ships with the next release after 0.0.120** |
@@ -310,7 +310,7 @@ provider overrides (`agents.providers`), and `app.baseUrl`. Per-project `pi-stud
 | [features/feature-panels-ui.md](features/feature-panels-ui.md)           | feature (UI) | File explorer/preview, git diff/PR/review, terminal, browser, subagents track |
 | [features/html-file-preview.md](features/html-file-preview.md)           | feature (UI) | HTML files previewed in a sandboxed iframe; descriptor-driven file-viewer registry; workspace-confined local asset inlining |
 | [features/pdf-file-preview.md](features/pdf-file-preview.md)             | feature (UI) | PDF files rendered in place with pdf.js (lazy pages, text selection, zoom, live refresh); `pdfviewer` viewer-settings toggle, on by default |
-| [features/viewer-unbound-tabs.md](features/viewer-unbound-tabs.md)       | feature (UI) | Viewer plugin tabs opened without a file and saved to a new one: host Save-As dialog, tab rebind, exclusive-create write (phase 5 of `docs/MOLVIEWER_DECOUPLING.md`) |
+| [features/viewer-unbound-tabs.md](features/viewer-unbound-tabs.md)       | feature (UI) | Viewer plugin tabs opened without a file and saved to a new one: host Save-As dialog, tab rebind, exclusive-create write (phase 5 of the viewer decoupling plan) |
 | [features/ui-components.md](features/ui-components.md)                   | feature (UI) | Shared primitives: pressables, inputs, overlays, headers, feedback            |
 | [features/conversation-fork.md](features/conversation-fork.md)           | feature      | Fork-based conversation time-travel: post-fork timeline resync (daemon) + transcript fork UI (web) |
 | [features/session-tree-navigation.md](features/session-tree-navigation.md) | feature      | Pi `/tree` in the web app: session-tree view + in-place time-travel navigation (Phase 2 gated on an upstream `navigate_tree` Pi RPC) |
@@ -346,7 +346,7 @@ provider overrides (`agents.providers`), and `app.baseUrl`. Per-project `pi-stud
 | [architecture/client-app-runtime.md](architecture/client-app-runtime.md)       | architecture | Host runtime controller, session context, reconnection, platform gating       |
 | [architecture/design-system.md](architecture/design-system.md)                 | architecture | Theme tokens, six theme variants, breakpoints, styling-engine rules, overlays |
 | [architecture/structured-generation.md](architecture/structured-generation.md) | architecture | Daemon-side metadata generation (titles, commit messages, branch names)       |
-| [architecture/viewer-plugin-system.md](architecture/viewer-plugin-system.md) | architecture | Viewer plugin contract/registry/barrel; molviewer as plugin #1 (phase 1 of `docs/MOLVIEWER_DECOUPLING.md`) |
+| [architecture/viewer-plugin-system.md](architecture/viewer-plugin-system.md) | architecture | Viewer plugin contract/registry/barrel; molviewer as plugin #1 (phase 1 of the viewer decoupling plan) |
 | [architecture/pi-resource-management.md](architecture/pi-resource-management.md) | architecture | Daemon backend over Pi's resolver/settings + pinned `skills` CLI: single `skills_*` family, toggle mirror, stateless preview, FIFO queue, watcher (supersedes extensions-manager Phase B) |
 | [architecture/external-client-fixtures.md](architecture/external-client-fixtures.md) | architecture | Canonical JSON fixtures of every wire message external clients (Pi Studio Dashboard) consume + in-process daemon contract test; changing a fixture shape is a breaking change — **shipped (sprint-083)** |
 | [architecture/workbench-package.md](architecture/workbench-package.md) | architecture | `@av-pi-studio/workbench`: the application moved out of `web-client` into a prebuilt library (whole app + shell regions), `web-client` reduced to a browser shell, `electron` target removed — **shipped (sprints 091, 092, 094, 095; released with the merge of `feat/workbench`)** |

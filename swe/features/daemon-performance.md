@@ -24,7 +24,7 @@
 > [single-binary-daemon.md](single-binary-daemon.md) (worker files in the compiled binary)
 > Related: [../architecture/agent-timeline-persistence.md](../architecture/agent-timeline-persistence.md)
 > (not adopted; its objection to idle eviction is answered in C3),
-> [../../docs/daemon-audit-handoff.md](../../docs/daemon-audit-handoff.md) (findings A5, A6)
+> the daemon audit (findings A5, A6)
 
 ## Purpose
 

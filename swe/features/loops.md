@@ -1,6 +1,6 @@
 # Loops — Clean Room Scope
 
-> **Status: retired (2026-11-24).** Dropped from the daemon, CLI and docs; see [daemon-audit-handoff.md](../../docs/daemon-audit-handoff.md) § Decisions → Approved drops.
+> **Status: retired (2026-11-24).** Dropped from the daemon, CLI and docs, an approved drop of the daemon audit.
 
 > Part of: [MAIN-SCOPE.md](../MAIN-SCOPE.md)
 > Related scopes: [agent-sessions.md](agent-sessions.md), [cli.md](cli.md),

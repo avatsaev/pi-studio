@@ -1401,7 +1401,7 @@ export const providerAuthLogoutResponseSchema = z
 export type ProviderAuthLogoutResponse = z.infer<typeof providerAuthLogoutResponseSchema>;
 
 // ===========================================================================
-// Viewer settings (docs/MOLVIEWER_DECOUPLING.md § 4.4) — additive, new in sprint-073
+// Viewer settings — additive, new in sprint-073
 //
 // Durable, multi-client, per-viewer enable/disable state, owned by the daemon (not
 // `localStorage`) so a phone over the relay and a desktop browser talking to the same daemon

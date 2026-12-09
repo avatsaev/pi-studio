@@ -2,7 +2,8 @@
 
 What the live check of sprint 172 proved with a real bundled Pi (1.8.0) and the real rpiv-ask-user-question 2.16.0 on
 Linux. Spec: `swe/features/questionnaire-form.md`; the method follows `extension-activity-live-results.md`.
-Screenshots: `docs/screenshots/questionnaire-form/` (`172-*-real-pi.webp`). macOS and Windows were not run.
+Screenshots: `docs/screenshots/questionnaire-form/` (`172-*-real-pi.webp`; removed from the repository on
+2026-12-09, in git history). macOS and Windows were not run.
 
 ## 2026-12-08 — the form against a real Pi
 

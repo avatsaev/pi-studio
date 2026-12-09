@@ -636,7 +636,7 @@ All communication uses a **single WebSocket connection** per client.
   clamp write-back on every model change) is task-003. **Task-005 shipped the composer
   consumer**: `web-client`'s `ThinkingMenu` (brain-icon picker in `.toolbarRight`, immediately
   after `ModelMenu`) — see `packages/workbench/AGENTS.md`'s "Thinking-level selector" invariant.
-- **`viewer_settings_*`** (sprint-073, `docs/MOLVIEWER_DECOUPLING.md` § 4.4) is the daemon-backed
+- **`viewer_settings_*`** (sprint-073) is the daemon-backed
   viewer-settings family — the runtime kill switch for the molecule viewer and the settings
   document every future viewer plugin reads. Five real `sessionMessageSchema` members **including
   the push**: unlike `provider_auth_flow_event` above, `viewer_settings_update` carries the same

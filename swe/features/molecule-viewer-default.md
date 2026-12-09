@@ -6,7 +6,7 @@
 > **Compatibility is not a concern** (owner, 2026-11-22): no migration.
 
 > Part of: [../MAIN-SCOPE.md](../MAIN-SCOPE.md)
-> Dependencies: `docs/MOLVIEWER_DECOUPLING.md` § 4.4 (the viewer-settings contract; amended when built),
+> Dependencies: the viewer-settings contract (root `AGENTS.md`, the `viewer_settings_*` bullet),
 > [pdf-file-preview.md](pdf-file-preview.md) (the other toggled viewer, unchanged)
 > Consumed by: [desktop-onboarding.md](desktop-onboarding.md) ("Scientist" turns it on)
 
@@ -57,9 +57,8 @@ turn it on. The PDF viewer stays on by default.
 - [x] The existing tests asserting "absent row = enabled" for the molecule viewer are updated
   (`viewer-settings-store.test.ts`); the daemon's tests (`viewer-settings-state.test.ts`,
   `viewer-settings-rpc.test.ts`) are unchanged, since the daemon's rule does not change.
-- [ ] Docs: `docs/MOLVIEWER_DECOUPLING.md` § 4.4 ("Absent row = enabled", "degrade to enabled") rewritten to
-  "absent row = the viewer's default"; `packages/workbench/AGENTS.md`; root `AGENTS.md`'s `viewer_settings_*`
-  bullet ("Every degrade direction means *enabled*").
+- [ ] Docs rewritten to "absent row = the viewer's default": `packages/workbench/AGENTS.md`; root `AGENTS.md`'s
+  `viewer_settings_*` bullet ("Every degrade direction means *enabled*").
 
 ## TODO(verify)
 

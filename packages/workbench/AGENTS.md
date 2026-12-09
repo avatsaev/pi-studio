@@ -411,8 +411,8 @@ src/
                            `waiting` for `queued` — `percentOf`, the four-line cap
                            `visibleActivities` with `hiddenActivitiesText` (`and N more`), and
                            `cancelActivityName` (`Cancel: <label>`)) (+ tests)
-  viewer-plugins/          Viewer settings — the per-viewer enable/disable store
-                           (docs/MOLVIEWER_DECOUPLING.md § 5 phase 0 step 1). New in sprint-073;
+  viewer-plugins/          Viewer settings — the per-viewer enable/disable store.
+                           New in sprint-073;
                            phase 1 of the decoupling plan fills this directory with the plugin
                            contract/registry, so it lands here first rather than under `stores/`.
                            viewer-settings-store.ts (useViewerSettingsStore — `loaded`/`capable`/
@@ -1748,7 +1748,7 @@ client`'s `parsePairingUrl` and switches to `createRelayTransport` when the link
   does not call `openFileTab`, which _dispatches_ on extension and would turn a persisted
   `file:/a/x.cif` into a `molecule` tab, orphan the claim, and prune the pane. Unknown prefixes are
   ignored, never guessed — a record written by a newer client may name kinds this one has never heard of.
-- **Viewer-disable gate (sprint-073/task-005, docs/MOLVIEWER_DECOUPLING.md § 5 phase 0 step 5).**
+- **Viewer-disable gate (sprint-073/task-005).**
   `viewer-plugins/viewer-settings-store.ts`'s `isViewerEnabled(id)` is the single predicate every
   molviewer dispatch point reads before offering the viewer; a `false` row hides the affordance or
   reroutes the open to the plain-file path, NEVER refuses the file outright — disabling a viewer
@@ -2793,7 +2793,7 @@ Infinity`, permanent leak). Do not migrate this cache onto Query — re-implemen
   the new one is ready; each render uses a fresh element id): without that, a diagram drawn under Dark
   kept its light text on a Light page and its labels drawn straight on the page (sequence messages,
   pie title and legend) became invisible. Checked live across all six themes, both directions
-  (`packages/server/docs/svg-diagrams-live-results.md`, `docs/screenshots/theme-switch/`).
+  (`packages/server/docs/svg-diagrams-live-results.md`).
   **Capability gate:** `connection-store.ts` advertises `CLIENT_CAPS.mermaid_diagram_markdown`
   unconditionally, alongside `inline_image_markdown`/`file_link_markdown` — see
   `packages/server/AGENTS.md` § Agent subsystem for the daemon-side `composeSystemPrompt`

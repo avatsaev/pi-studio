@@ -11,8 +11,8 @@ import type { Logger } from "../logging/logger.js";
 import { atomicWriteJson, loadStore } from "../persistence/atomic-store.js";
 
 /**
- * `$PI_STUDIO_HOME/viewer-settings.json` — the durable, per-viewer enable/disable document
- * (docs/MOLVIEWER_DECOUPLING.md § 4.4). The daemon has zero plugin knowledge: rows are keyed by
+ * `$PI_STUDIO_HOME/viewer-settings.json` — the durable, per-viewer enable/disable document.
+ * The daemon has zero plugin knowledge: rows are keyed by
  * whatever id a client sends (no id enum, ever) and `config` is an opaque blob it never
  * interprets — § 3's dependency rule (core never knows a specific plugin) applied to persistence.
  */
@@ -38,8 +38,8 @@ export function viewerSettingsPath(home: string): string {
  * sentinel: extensions must not silently re-offer a package after a corrupt read (an identity
  * already offered must stay offered), whereas an unreadable viewer setting must degrade toward
  * *offering* the viewer — the same direction every other viewer-settings degrade path takes
- * (absent row, capability-free daemon, failed client fetch all mean "enabled";
- * docs/MOLVIEWER_DECOUPLING.md § 4.4 rules). A corrupt file must never end up hiding a file
+ * (absent row, capability-free daemon, failed client fetch all mean "enabled").
+ * A corrupt file must never end up hiding a file
  * behind a "which viewer can open this" decision.
  */
 export async function loadViewerSettings(home: string, logger: Logger): Promise<ViewerSettings> {

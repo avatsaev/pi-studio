@@ -679,8 +679,7 @@ src/
                                     of `@av-pi-studio/server`'s public surface, and what the CLI's
                                     `extensions list --local` (sprint-057/task-005) imports.
 
-  viewers/                        Viewer settings — per-viewer enable/disable state
-                                   (docs/MOLVIEWER_DECOUPLING.md § 4.4).
+  viewers/                        Viewer settings — per-viewer enable/disable state.
     viewer-settings-state.ts       viewer-settings.json store: viewerSettingsPath/
                                     loadViewerSettings(home, logger) (a damaged file is set aside, then
                                     an empty document — deliberately NOT extensions-state.ts's "unreadable"
@@ -2896,7 +2895,7 @@ also runs) and `dispose()` on `close()`.
 
 ### Viewer settings (`viewers/`)
 
-Per-viewer enable/disable state (docs/MOLVIEWER_DECOUPLING.md § 4.4), the daemon-backed runtime
+Per-viewer enable/disable state, the daemon-backed runtime
 kill switch every future viewer plugin reads. Invariants:
 
 - **The daemon knows nothing about plugins.** Rows in `viewer-settings.json` are keyed by

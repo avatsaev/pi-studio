@@ -173,8 +173,8 @@ LRU.
   no DnD splitting (split actions hidden).
 
 ### Desktop tab strip
-Redesigned in sprint-061 to the 0.1.0 UI redesign's § 07 (`docs/UI design/redesign 0.1.0/Redesign
-Handoff Spec.dc.html`). One strip per pane, absolutely positioned across the top of its pane's rect.
+Redesigned in sprint-061 to § 07 of the 0.1.0 redesign handoff spec (no longer in the repository). One strip
+per pane, absolutely positioned across the top of its pane's rect.
 
 - **Band.** Height 36 (`WORKSPACE_SECONDARY_HEADER_HEIGHT`, `platform/breakpoints.ts`), declared once
   as `--pane-strip-height` on `TabPanelHost.module.css`'s `.area` — every consumer (`pane-layout-view`'s

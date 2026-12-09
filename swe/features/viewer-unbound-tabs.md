@@ -5,7 +5,8 @@
 > (§ Tab lifecycle — hard prerequisite), [file-explorer-transfer.md](file-explorer-transfer.md)
 > (`file_create_request`'s exclusive-create semantics, the binary upload stream),
 > [workspace-split-panes.md](workspace-split-panes.md) (`paneOfTab`)
-> Plan: [`docs/MOLVIEWER_DECOUPLING.md`](../../docs/MOLVIEWER_DECOUPLING.md) § 5 Phase 5
+> Plan: `MOLVIEWER_DECOUPLING.md` § 5 Phase 5 (removed from the repository on 2026-12-09; in git history
+> under `docs/`)
 
 ## Purpose
 

@@ -2,7 +2,7 @@
  * MOLVIEWER_THEME — pi-studio's background/foreground override for `<MolViewer>`'s `theme` prop.
  *
  * `theme` is documented as raw CSS custom properties applied inline to the component's root
- * (`docs/molviewer-core-doc.md` § UI composition) — a completely separate knob from
+ * (`@molviewer/core`'s documentation, § UI composition) — a completely separate knob from
  * `initialView.backgroundColor` (the WebGL scene's clear color) and `colorScheme` (per-atom
  * coloring). Neither of those is touched here; this only changes chrome DOM elements (sidebar,
  * toolbars, panels, buttons, dropdowns), never the rendered molecule itself.

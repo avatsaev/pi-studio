@@ -6,7 +6,8 @@
 > [features/html-file-preview.md](../features/html-file-preview.md) (the *generic* file-viewer
 > registry this system deliberately sits beside, not inside),
 > [architecture/client-app-runtime.md](client-app-runtime.md)
-> Implementation plan: [`docs/MOLVIEWER_DECOUPLING.md`](../../docs/MOLVIEWER_DECOUPLING.md)
+> Implementation plan: `MOLVIEWER_DECOUPLING.md` (removed from the repository on 2026-12-09; in git
+> history under `docs/`)
 > ("the plan" below). The plan owns motivation, the level-2 readiness decisions (§12), and phases
 > 0/2/3/4; **this spec owns phase 1 in implementable detail** and records where its boundary was
 > moved relative to the plan, and why.

@@ -10,7 +10,6 @@
 > [connection-resilience.md](connection-resilience.md),
 > [desktop-client-protocol-followups.md](desktop-client-protocol-followups.md) (download pacing)
 > Decisions: [../grills/relay-multi-client.md](../grills/relay-multi-client.md)
-> Consumer brief: [../../docs/desktop-client-handoff.md](../../docs/desktop-client-handoff.md)
 
 ## Purpose
 

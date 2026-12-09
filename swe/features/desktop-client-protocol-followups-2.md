@@ -20,7 +20,6 @@
 > (fixture format, breaking-change rule),
 > [../architecture/workbench-host-adapter.md](../architecture/workbench-host-adapter.md) (browser
 > host `files`)
-> Consumer brief: [../../docs/desktop-client-handoff.md](../../docs/desktop-client-handoff.md)
 
 ## Purpose
 

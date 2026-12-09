@@ -4,7 +4,7 @@
 > Related scopes: [persistence.md](persistence.md), [agent-lifecycle.md](agent-lifecycle.md),
 > [../features/timeline-streaming.md](../features/timeline-streaming.md),
 > [../../docs/agent-stream-events.md](../../docs/agent-stream-events.md),
-> [../../docs/daemon-audit-handoff.md](../../docs/daemon-audit-handoff.md) (findings A5, A6; approved
+> the daemon audit (findings A5, A6; approved
 > improvement 3; improvement 8 for damaged files)
 
 **Status: not adopted (owner decision, 2026-11-25).** Nothing here is implemented, and nothing will be.

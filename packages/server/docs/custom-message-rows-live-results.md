@@ -1,7 +1,8 @@
 # Custom message rows — live results (sprint 174, 2026-12-08)
 
 Method: as `svg-diagrams-live-results.md` (dev daemon on 6790, Vite on 5173, headless WebKit). Screenshots:
-`docs/screenshots/custom-message-rows/` (dark `01`–`08`, light `09`–`10`).
+`docs/screenshots/custom-message-rows/` (dark `01`–`08`, light `09`–`10`; removed from the repository on
+2026-12-09, in git history).
 
 | Check | Result |
 |---|---|
