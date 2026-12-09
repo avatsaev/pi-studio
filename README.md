@@ -19,7 +19,7 @@ other machines. A CLI and a browser client talk to the same daemon.
 | Linux (x64)                     | `.deb`, `.rpm` or `.AppImage` |
 
 <p align="center">
-  <img src="packages/cli/assets/screenshots/chat-workspace.webp" alt="Pi-Studio — an agent reading, editing, and running shell commands, each as its own tool-call card" width="850">
+  <img src="packages/cli/assets/screenshots/chat-workspace.webp" alt="Pi-Studio — a turn in progress: tool-call cards with diff stats, the agent's todo list and the status line above the composer" width="850">
 </p>
 
 ---
@@ -71,25 +71,102 @@ The Daemons screen keeps a list of daemons and the app opens on the one used las
 
 ## The workspace
 
-Every tool call an agent makes (read/edit/write/shell) renders as its own card, with live diff
-stats, right in the chat — that's the screenshot above. Review what it changed without leaving the
-window:
+One window holds a project's chats, files, changes and terminals. The screenshot at the top shows a turn
+in progress.
+
+### Follow a turn as it happens
+
+- **Tool calls are cards.** Every read, edit, write and shell command, and any tool an extension adds, is
+  its own card in the chat, with its output as it arrives and, for an edit, the lines added and removed.
+  A card is open while it runs or when it failed, and folds once the conversation moves on; thinking
+  folds the same way.
+- **The agent's todo list** sits between the chat and the composer and follows the tasks as they start
+  and finish.
+- **A status line** above the composer says what the agent is doing (`Running npm test`, `Thinking`,
+  `Writing`) and for how long. Press Esc twice to stop the turn.
+- **Extensions show up too:** the messages they post, their status chips, widgets and notices, and the
+  turns they start on their own.
+- **Long conversations open fast:** a chat loads its newest 100 rows and fetches older ones as you
+  scroll up.
+
+### Answer the agent's questions in a form
+
+When the agent has several questions (`ask_user_question`), they arrive as one form instead of a
+series of dialogs: a step per question, single or multiple choice, a preview pane for options that
+carry code, room for your own answer, and a review before you send.
 
 <p align="center">
-  <img src="packages/cli/assets/screenshots/git-diff.webp" alt="Pi-Studio — git changes diff view" width="850">
+  <img src="packages/cli/assets/screenshots/questionnaire-form.webp" alt="Pi-Studio — a three-question form from the agent, the second question showing a code preview beside its options" width="850">
 </p>
 
-Split the workspace into multiple panes — chat next to a live terminal (backed by `node-pty`), a
-file, or another session — and the layout is kept per workspace:
+### Diagrams, tables and code in the reply
+
+A reply can carry Mermaid diagrams and SVG figures. Both are drawn in the chat in the colours of the
+current theme, and an SVG figure appears while the reply is still streaming. Every code block and
+message has a copy button; a table copies as Markdown or CSV.
 
 <p align="center">
-  <img src="packages/cli/assets/screenshots/split-panes.webp" alt="Pi-Studio — split panes with chat and a live terminal side by side" width="850">
+  <img src="packages/cli/assets/screenshots/diagrams.webp" alt="Pi-Studio in the Light theme — a reply with an SVG timeline and a Mermaid flowchart" width="850">
 </p>
 
-Every file opens with full syntax highlighting:
+### Review what changed
+
+The Changes panel lists the files git sees as changed; each opens as a diff, line by line:
+
+<p align="center">
+  <img src="packages/cli/assets/screenshots/git-diff.webp" alt="Pi-Studio — the Changes panel and the diff of an edited file" width="850">
+</p>
+
+### Chat next to a terminal
+
+Split the workspace into panes — a chat next to a live terminal (backed by `node-pty`), a file, or
+another session — and the layout is kept per workspace:
+
+<p align="center">
+  <img src="packages/cli/assets/screenshots/split-panes.webp" alt="Pi-Studio — split panes with a chat and a live terminal side by side" width="850">
+</p>
+
+### Files
+
+Every file opens with syntax highlighting; Markdown, images, video and PDF have their own viewers, and
+Settings → Viewers turns on a 3D viewer for molecule and crystal files. Drag a file from the tree onto
+the composer to insert its path.
 
 <p align="center">
   <img src="packages/cli/assets/screenshots/code-viewer.webp" alt="Pi-Studio — syntax-highlighted code viewer" width="850">
+</p>
+
+### The composer
+
+- **Prompt history.** ↑ and ↓ recall the earlier prompts of the conversation.
+- **Drafts are kept.** What you typed survives a reload, and a prompt that failed to send goes back
+  into the composer.
+- **Models and favourites.** Pick the model and the thinking level per chat; star the models you use
+  and switch between them with Alt+] and Alt+[.
+- **Commands.** `/` lists what the agent offers: extension commands, prompt templates and skills, and
+  `/compact`.
+- **Context.** The status bar shows how full the context is; click it to compact.
+- **Fork.** Fork the conversation from any of your messages.
+
+### Themes
+
+Settings → Appearance has six themes (Dark, Light, Zinc, Midnight, Claude, Ghostty) and "Match the
+system". In the desktop app the same page sets the interface scale, from 50% to 200%.
+
+<p align="center">
+  <img src="packages/cli/assets/screenshots/settings-appearance.webp" alt="Pi-Studio — Settings → Appearance with the six themes" width="850">
+</p>
+
+### Extensions and skills
+
+Settings → Extensions manages the Pi packages on the daemon's machine. The Baseline pack (the todo
+list, the question form, web access) is installed for you; the Science pack is one click; your own
+packages install from npm or git, each can be switched off or removed, and "Update all" brings them up
+to date. Settings → Skills does the same for Agent Skills. A Pi package runs with full access to that
+machine, so read a third-party package's source before you install it.
+
+<p align="center">
+  <img src="packages/cli/assets/screenshots/settings-extensions.webp" alt="Pi-Studio — Settings → Extensions with the Baseline pack's packages and the install field" width="850">
 </p>
 
 ## The CLI
