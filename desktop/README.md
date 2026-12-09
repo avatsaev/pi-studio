@@ -80,6 +80,5 @@ design.
 
 ## Licence
 
-Licensed under either of the [Apache License, Version 2.0](LICENSE-APACHE) or the
-[MIT licence](LICENSE-MIT), at your option. Bundled third-party assets are listed in
+Licensed under the [MIT licence](LICENSE). Bundled third-party assets are listed in
 [ATTRIBUTION.md](ATTRIBUTION.md).

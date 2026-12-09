@@ -187,8 +187,9 @@ Layering is enforced by `cargo xtask layers`. Register a new crate in `xtask/src
    `Services`.
 8. Tests are the gate. Every change comes with tests.
 9. Permissive licences only, for crates and npm packages alike. Check a dependency's licence
-   before adding it; record every bundled asset in `ATTRIBUTION.md`. Known exception, not yet
-   decided: the workbench and `@av-pi-studio/ui-library` are AGPL-3.0 and are bundled into the app.
+   before adding it; record every bundled asset in `ATTRIBUTION.md`. The project's own code is MIT
+   (`LICENSE`, and `license = "MIT"` in the workspace `Cargo.toml`). Known exception, not yet
+   decided: pdf.js ships Liberation Sans under GPL-2.0 with a font exception (`ATTRIBUTION.md`).
 10. Secrets (a direct entry's password, a relay entry's pairing link, an SSH entry's password, key passphrase and
     daemon password) live only in the secret store (`crates/secrets`), never in `daemons.json` (version 3:
     `hasPassword`, `hasSshPassword`, `hasPassphrase`); the CLI's `pairingUrl` is discarded, also from the output of an

@@ -1,6 +1,7 @@
 {
   "name": "@av-pi-studio/cli",
-  "version": "0.0.143",
+  "version": "0.3.22",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/avatsaev/pi-studio.git",
@@ -29,10 +30,10 @@
     "clean": "rm -rf dist *.tsbuildinfo"
   },
   "dependencies": {
-    "@av-pi-studio/client": "^0.0.143",
-    "@av-pi-studio/protocol": "^0.0.143",
-    "@av-pi-studio/relay": "^0.0.143",
-    "@av-pi-studio/server": "^0.0.143",
+    "@av-pi-studio/client": "^0.3.22",
+    "@av-pi-studio/protocol": "^0.3.22",
+    "@av-pi-studio/relay": "^0.3.22",
+    "@av-pi-studio/server": "^0.3.22",
     "@earendil-works/pi-coding-agent": "^1.8.0",
     "@inquirer/prompts": "^8.5.2",
     "bcryptjs": "^3.0.3",

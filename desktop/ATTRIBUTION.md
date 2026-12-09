@@ -10,7 +10,7 @@ permissive licence: `ISC`, `MIT`, `BSD-2-Clause`, `BSD-3-Clause`, `Apache-2.0`, 
 | `apps/pistudiodesktop/src-tauri/icons/` | Application icon (π with an orbiting dot on a charcoal rounded square; `icon.svg` is the source of every size) | The project | Drawn for the project (2026-12-07) | The project's own |
 | built frontend, `assets/CascadiaMono*.woff2` | Cascadia Mono and Cascadia Mono NF (the terminal font) | Microsoft Corporation | Bundled by the workbench: `packages/workbench/src/fonts/` (licence text beside the files) | OFL-1.1 |
 | built frontend, `assets/KaTeX_*` | KaTeX fonts (math in messages) | Khan Academy and contributors | npm `katex`, through the workbench | MIT |
-| built frontend, `assets/welcome-*.webp` | Welcome screen images (stills: screenshots of the app, 1440 × 810, of a demo project with an authored conversation; no third-party content) | The project | Captured for the project (2026-12-07): `packages/workbench/src/features/onboarding/assets/` | The project's own; same licence as the workbench (AGPL-3.0, see below) |
+| built frontend, `assets/welcome-*.webp` | Welcome screen images (stills: screenshots of the app, 1440 × 810, of a demo project with an authored conversation; no third-party content) | The project | Captured for the project (2026-12-07): `packages/workbench/src/features/onboarding/assets/` | The project's own (MIT) |
 | built frontend, `pdfjs/cmaps/` | Adobe CMap resources | Adobe Systems | npm `pdfjs-dist`, copied by the workbench's Vite plugin with its `LICENSE` | BSD-3-Clause |
 | built frontend, `pdfjs/standard_fonts/Foxit*` | Foxit fonts (the PDF standard 14) | PDFium Authors | npm `pdfjs-dist`, with `LICENSE_FOXIT` | BSD-3-Clause |
 | built frontend, `pdfjs/standard_fonts/LiberationSans*` | Liberation Sans | Red Hat | npm `pdfjs-dist`, with `LICENSE_LIBERATION` | GPL-2.0 with the Liberation font exception: **not on the list above; unresolved** |
@@ -28,8 +28,8 @@ permissive licence: `ISC`, `MIT`, `BSD-2-Clause`, `BSD-3-Clause`, `Apache-2.0`, 
 | Rust dependencies `hyper-rustls`, `constant_time_eq`, `filetime`, `xattr`, `typed-path`, `zeroize_derive`, `core-foundation` 0.9, `system-configuration`, `system-configuration-sys`, `windows-registry` (through the updater's HTTP client and archive readers) | | Their authors | crates.io | Apache-2.0 OR ISC OR MIT, CC0-1.0 OR MIT-0 OR Apache-2.0, or MIT OR Apache-2.0 |
 
 The rows marked "built frontend" come with the workbench (`@av-pi-studio/workbench`), which the
-app bundles; the browser client ships the same files. The workbench and `@av-pi-studio/ui-library`
-are themselves AGPL-3.0, which is also not on the list above: the app's licence is undecided.
+app bundles; the browser client ships the same files. The project's own code, the workbench and
+`@av-pi-studio/ui-library` included, is MIT (`LICENSE`).
 
 To change the icon, edit `apps/pistudiodesktop/src-tauri/icons/icon.svg` and run
 `npx tauri icon src-tauri/icons/icon.svg -o <scratch folder>` in `apps/pistudiodesktop`, then copy

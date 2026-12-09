@@ -353,3 +353,8 @@ dependency-free smoke test, use the `mock` provider instead.
   [`CONTRIBUTING.md`](CONTRIBUTING.md)
 - Architecture and feature specs: [`swe/`](swe/) — [`MAIN-SCOPE.md`](swe/MAIN-SCOPE.md) is the
   entry point. Each package also has its own `README.md` and `AGENTS.md`.
+
+## Licence
+
+[MIT](LICENSE). The desktop app's bundled third-party assets are listed in
+[`desktop/ATTRIBUTION.md`](desktop/ATTRIBUTION.md).

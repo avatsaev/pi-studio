@@ -1,6 +1,7 @@
 {
   "name": "@av-pi-studio/relay",
-  "version": "0.0.143",
+  "version": "0.3.22",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/avatsaev/pi-studio.git",

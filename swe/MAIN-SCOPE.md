@@ -21,7 +21,7 @@ adds no inference cost (bring-your-own-keys). The daemon, CLI and relay have no 
 login; the published desktop app sends anonymous usage data, on by default and off in Settings → Privacy
 ([features/desktop-usage-data.md](features/desktop-usage-data.md)).
 
-Guiding principles: cross-device, self-hosted, privacy-first, open source (AGPL-3.0). The protocol
+Guiding principles: cross-device, self-hosted, privacy-first, open source (MIT). The protocol
 is append-only/backward-compatible; individual features may require a newer daemon and are gated by
 capability flags.
 

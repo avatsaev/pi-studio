@@ -363,7 +363,10 @@ Or run the three steps individually — each is idempotent and safe to re-run on
 #    has NO "version" field — it is a private workspace root that nothing publishes and nothing
 #    reads; do not add one back, or it will silently drift from the real version. Every published
 #    package's "files" excludes "dist/**/*.map" and "dist/.tsbuildinfo" — build caches and source
-#    maps with no consumer at runtime — so tarballs only ship usable output.
+#    maps with no consumer at runtime — so tarballs only ship usable output. The whole repository is MIT
+#    (root `LICENSE`; `"license": "MIT"` in every package.json; `license = "MIT"` in desktop/Cargo.toml, with
+#    its own copy in `desktop/LICENSE`). Each of the five published packages holds a copy of `LICENSE`, because
+#    npm packs a licence file only from the package's own folder: keep the copies identical to the root file.
 #    Immediately before publishing it also rewrites relative README image paths (`src="assets/…"`)
 #    to absolute, version-pinned jsDelivr URLs
 #    (`cdn.jsdelivr.net/npm/@av-pi-studio/<pkg>@<version>/assets/…`) in the tarball only, restoring

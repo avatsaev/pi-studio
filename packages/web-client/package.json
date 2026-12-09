@@ -1,7 +1,8 @@
 {
   "name": "@av-pi-studio/web-client",
-  "version": "0.0.143",
+  "version": "0.3.22",
   "private": true,
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/avatsaev/pi-studio.git",

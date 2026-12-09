@@ -337,3 +337,7 @@ folder also holds a `bun` script and Pi's runtime assets, so
 it can be moved anywhere and needs no Node. macOS targets are ad-hoc signed only when built on
 macOS. `scripts/binary-container-check.sh` runs the main commands from an unpacked folder in a
 Node-less Docker container.
+
+## License
+
+MIT

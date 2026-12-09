@@ -3,6 +3,7 @@
   "version": "0.0.116",
   "private": true,
   "description": "Component gallery that consumes the BUILT @av-pi-studio/ui-library, proving it works standalone",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "vite",
