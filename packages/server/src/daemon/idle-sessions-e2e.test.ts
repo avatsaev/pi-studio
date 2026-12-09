@@ -82,6 +82,11 @@ describe("idle Pi processes, real daemon", () => {
     });
     const agentId = (created.payload as { agentId: string }).agentId;
     await untilIdle(c, agentId);
+    // The first prompt's title arrives on its own `agent_update`, not awaited by the turn: under
+    // load it can land after the agent is idle, so wait for it before counting.
+    await waitUntil(async () =>
+      expect(updatesFor(c, agentId).some((u) => u.title !== undefined)).toBe(true),
+    );
     const updatesBefore = updatesFor(c, agentId).length;
 
     // Stats requests are polled throughout: they must neither keep the agent alive nor start a process.
