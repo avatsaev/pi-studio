@@ -204,8 +204,12 @@ Each sprint ends in a buildable, testable state. Tests run per-file with Vitest
 | 176 | `sprint-176-prompt-history-drafts` | workbench: **Prompt history, persisted drafts, failed-send restore.** Pure history helpers; drafts in `host.storage`; ↑/↓ recall; a refused send or steer refills an empty composer; live check. | 5 |
 | 177 | `sprint-177-copy-actions` | workbench: **Copy actions.** Table serializers (pure); the copy button and code block header; table Markdown/CSV actions; Copy on assistant and user rows; live check in the browser and desktop. | 5 |
 | 178 | `sprint-178-model-favourites` | workbench: **Model favourites.** Store and helpers (per device); star and Favourites section in the model menu; Settings → Models to reorder and remove; Alt+] / Alt+[ cycle; live check. | 5 |
+| 179 | `sprint-179-figures-tool` | protocol + server + scripts: **Figures in the timeline, part 1 — the tool.** `figureDetailsSchema`; the built-in `show_figure` extension (image and script snapshots, look with three per reply, sequential, 500 MiB per agent); loaded with `-e` into every session and the single binary; no look on the wire; folders removed with their agent; `#figure` mock recipes. | 5 |
+| 180 | `sprint-180-figure-row` | workbench + host + server: **Figures in the timeline, part 2 — the row.** `parseFigure` and link groups (pure); inline image cache limits (two downloads, cancel, no automatic retry); the figure card; inline images refresh on change without downloads; live check against a real Pi and close. | 5 |
+| 181 | `sprint-181-managed-python-daemon` | protocol + server: **Managed Python, part 1 — the daemon.** Prerequisites on the wire and the off switch; the pinned set (uv, Python 3.13, hash lock for four targets); state, lock and retry policy (pure); the probe and the uv installer under the load limits; the sync pass, `PI_STUDIO_PYTHON`, the `prerequisite` broadcast and shutdown. | 5 |
+| 182 | `sprint-182-managed-python-close` | workbench + pi-molagent + scripts: **Managed Python, part 2 — UI, pack and close.** The "Python for plots" line in Settings and onboarding; pi-molagent uses `PI_STUDIO_PYTHON` and shows figures; container live check of every failure path; documents. | 3 |
 
-Total: **172 sprints, 856 tasks** (bumped by 175–178, +4/+19, 2026-12-08; by 174, +1/+7, 2026-12-08; by 173, +1/+4, 2026-12-08; by 172, +1/+7, 2026-12-08; recomputed from the table on 2026-12-08 when 168–171 were added, +4/+19; the previous figure, 161/814, had drifted from the table's 161/800; earlier bumps: by 165–167, +3/+17, 2026-12-07; by 164, +1/+5, 2026-12-06; by 159–163, +5/+24, 2026-11-30; by 157–158, +2/+9, 2026-11-25; by 151–156, +6/+30, 2026-11-25), recomputed from the table above when sprints 082–087 were added
+Total: **176 sprints, 888 tasks** (recomputed from the table on 2026-12-10 when 179–182 were added, +4/+18; the previous figure, 172/856, had drifted from the table's 172/870; by 175–178, +4/+19, 2026-12-08; by 174, +1/+7, 2026-12-08; by 173, +1/+4, 2026-12-08; by 172, +1/+7, 2026-12-08; recomputed from the table on 2026-12-08 when 168–171 were added, +4/+19; the previous figure, 161/814, had drifted from the table's 161/800; earlier bumps: by 165–167, +3/+17, 2026-12-07; by 164, +1/+5, 2026-12-06; by 159–163, +5/+24, 2026-11-30; by 157–158, +2/+9, 2026-11-25; by 151–156, +6/+30, 2026-11-25), recomputed from the table above when sprints 082–087 were added
 (2026-11-13), bumped by 088–090 (+3/+15, 2026-11-14), by 091–096 (+6/+30, 2026-11-14), by 097–098 (+2/+11, 2026-11-15), by 099–101 (+3/+15, 2026-11-15), by 102–106 (+5/+25, 2026-11-20), by 107–111 (+5/+26, 2026-11-20), by two CI tasks in 106 and 111 (+0/+2, 2026-11-20), by 112–117 (+6/+32, 2026-11-21), by the design task 112/t008 (+0/+1, 2026-11-22), by 118–123 (+6/+27, 2026-11-22), by dropping 123/t002–t003 (+0/−2, 2026-11-22), by adding 123/t005 (+0/+1, 2026-11-22), by 124–130 (+7/+27, 2026-11-22), by 131–134 (+4/+14, 2026-11-23), by 135–138 (+4/+19, 2026-11-23), by 139–145 (+7/+29, 2026-11-24) and by 146–150 (+5/+27, 2026-11-24), less 140/t002 (dropped: pi-background-tasks left the baseline, +0/−1, 2026-11-24; the table sums to 144/729). The previous hand-maintained figure (79/420) had drifted. Numbers 028, 031, 033 and
 034 were never used (no folder exists), and 048/049 exist on disk but have no rows (gap below).
 Recompute from the table rather than trusting a hand-maintained figure.
@@ -4349,6 +4353,67 @@ t001 beside t002 (independent of 175, 176, 178); t003 beside t004; t005.
 
 t001 (beside 175–177); t002 beside t003; t004 after s176/t004; t005.
 
+> **Figures in the timeline and the managed Python** (`features/timeline-figures.md` D1–D10,
+> `features/managed-python.md` D1–D9; owner decisions and sketches 2026-12-10). Two independent features: the
+> agent shows a plot as a figure card through a tool built into the daemon, and the Science pack brings its own
+> Python where the host lacks numpy, pandas or Matplotlib. Every failure path is bounded so it cannot load a
+> shared host (pull request 83). The four sprints run in order: 179 and 181 both edit
+> `packages/server/src/daemon/bootstrap.ts` and `packages/server/AGENTS.md` (s179/t003–t004, s181/t005), so they
+> do not run at once. Root `AGENTS.md` is edited only in the two closing tasks (s180/t005, s182/t003).
+> s182/t002 also needs s179/t003. s179/t003 starts with a probe of `-e` in the compiled binary; if it fails the
+> task is blocked and the plan is revisited. Live checks use a throwaway home and port and never touch the
+> owner's daemon.
+
+### sprint-179-figures-tool
+> **What it ships.** The agent can call `show_figure`: the plot and its script are saved with the conversation, and the model can look at what it drew.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Protocol: `figureDetailsSchema` | feature | none | § The tool (Result), P5, D10 |
+| task-002 | Server: the built-in `show_figure` extension | feature | task-001 | § The tool, D3, D4, D9, D10, P1–P4, P12, P15, P16, § Load safety |
+| task-003 | Server: load the extension into every Pi session | feature | task-002 | § Daemon, D2, P9, P10 |
+| task-004 | Server: figure folders removed with their agent | feature | task-003 | § Daemon (figure-store), L10 |
+| task-005 | Mock provider: `#figure` recipes | test | task-001 | § Mock provider |
+
+t001; t002 beside t005; t003; t004.
+
+### sprint-180-figure-row
+> **What it ships.** A shown plot appears in the chat as a figure with its caption and links to the script it was made with, and inline images refresh when the agent rebuilds them.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Workbench: `parseFigure` and the link groups (pure) | feature | sprint-179/task-001 | § Recognition, P6, D10 |
+| task-002 | Workbench: inline image cache limits | feature | none | P13, L6–L8 |
+| task-003 | Workbench: the figure row | feature | task-001, task-002, sprint-179/task-005 | § The figure row, P7, P8, § Appendix |
+| task-004 | Workbench: inline images refresh when their file changes | feature | task-002 | § Inline image refresh, D8, P14, L9 |
+| task-005 | Figures: live check against a real Pi; documents; spec close | test | task-003, task-004, sprint-179/task-003, sprint-179/task-004 | § Acceptance criteria, § TODO(verify) |
+
+t001 beside t002; t003 beside t004; t005.
+
+### sprint-181-managed-python-daemon
+> **What it ships.** On a daemon whose host lacks Matplotlib, choosing Science installs a Python for plots in the background, within limits that keep a shared server safe when anything fails.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Protocol and config: prerequisites on the wire, the off switch | feature | none | § Catalog and state, § Wire, P9, P11 |
+| task-002 | Server: the pinned Python set | feature | none | P4, P6, P7, D8 |
+| task-003 | Server: install state, lock and retry policy (pure) | feature | none | § Retries, L1, L11 |
+| task-004 | Server: the probe and the installer (`managed-python.ts`) | feature | task-002, task-003 | § Behavior, § The probe, § Limits, D2, D3, P3, P10, P12 |
+| task-005 | Server: Python in the sync pass, Pi processes, broadcast and shutdown | feature | task-001, task-004 | § Daemon, P1, P2, P5, D5, D7, L2, L12 |
+
+t001 beside t002 and t003; t004; t005.
+
+### sprint-182-managed-python-close
+> **What it ships.** Settings shows whether plots have a Python and lets you retry, the Science pack uses it and shows its figures, and every failure path has been seen on real hosts.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Workbench: the "Python for plots" line | feature | sprint-181/task-001 | § Workbench, D4 |
+| task-002 | pi-molagent: use the managed Python and show figures | feature | sprint-179/task-003, sprint-181/task-005 | § pi-molagent (both specs), D6 |
+| task-003 | Managed Python: live check in containers; documents; spec close | test | task-001, task-002 | § Acceptance criteria, § TODO(verify), D9 |
+
+t001 beside t002; t003.
+
 ## Coverage check
 
 Every feature and architecture scope is covered by at least one task, with **two deliberate
@@ -4549,6 +4614,8 @@ and is planned by sprints 107–111; see its row at the end of the table.
 | features/composer-prompt-history.md (owner decisions 2026-12-08) | s176/t001-005 (helpers; persisted drafts; recall; failed-send restore; live check and close). **Built 2026-12-08 (browser-checked; desktop restart not run).** Not turned into tasks, by decision: images, a stored history list, a toast Restore action |
 | features/timeline-copy-actions.md (owner decisions 2026-12-08) | s177/t001-005 (serializers; copy button and code header; table actions; row copy; live check and close). **Built 2026-12-08 (browser-checked; desktop webview, non-secure origin and a spreadsheet paste not run).** |
 | features/model-favourites.md (mockups A + C, per device, 2026-12-08) | s178/t001-005 (store; menu star; Settings → Models; cycle shortcut; live check and close). **Built 2026-12-08 (browser-checked on Chromium with a patched mock catalogue; Firefox, desktop webview, macOS Option, drag and the `F` key not run).** Not turned into tasks, by decision: favourites synced through the daemon, the toolbar chips of mockup B |
+| features/timeline-figures.md (D1–D10, sketch 2026-12-10) | s179/t001-005 (schema; the extension; loading and the binary; cleanup; mock recipes), s180/t001-005 (recognition; cache limits; the figure row; inline refresh; live check and close). Not turned into tasks, by decision: `plt.show()` capture, detection of new image files, interactive figures, a CSV table viewer |
+| features/managed-python.md (D1–D9, 2026-12-10) | s181/t001-005 (wire and config; pinned set; state and retries; probe and installer; daemon integration), s182/t001-003 (UI line; pi-molagent; container live check and close). Not turned into tasks, by decision: RDKit, conda-only tools, Windows and musl hosts, an editable package list |
 
 ## Open questions — TODO(verify)
 Carried from the scope; resolve against the live source while implementing the owning task.
@@ -4847,3 +4914,8 @@ Carried from the scope; resolve against the live source while implementing the o
       Alt+] / Alt+[, reduced motion and a narrow pane for the status line, a spreadsheet paste of Copy as CSV, drag and
       drop in Settings → Models and the `F` key in the model menu. Finding: a catalogue row without `provider` cannot be
       cycled to (the stock mock provider omits it; a real Pi sets it).
+- [ ] Timeline figures (`features/timeline-figures.md` § TODO(verify)): `-e` in the compiled binary (s179/t003,
+      first step); `executionMode` scope and `turn_start` order (s179/t002); `file_download_request` with
+      `length: 0` (s180/t004); the rest in s180/t005.
+- [ ] Managed Python (`features/managed-python.md` § TODO(verify)): uv's macOS floor (s181/t002); the uv
+      variables, niceness inheritance, sizes, file count and memory (s181/t004 manual run, s182/t003).
