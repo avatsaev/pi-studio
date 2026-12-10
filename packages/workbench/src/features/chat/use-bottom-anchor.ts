@@ -38,6 +38,8 @@ export interface BottomAnchor {
   followTail: () => void;
   /** Pin and scroll to the end regardless of state (jump-to-latest, the user's own message). */
   pinToBottom: () => void;
+  /** Count the scroll that follows as the reader's own (a key that jumps to a prompt), so it detaches. */
+  markGesture: () => void;
 }
 
 export function useBottomAnchor(
@@ -114,5 +116,9 @@ export function useBottomAnchor(
   const followTail = useCallback(() => dispatch({ kind: "tail" }), [dispatch]);
   const pinToBottom = useCallback(() => dispatch({ kind: "pin" }), [dispatch]);
 
-  return { pinned, followTail, pinToBottom };
+  const markGesture = useCallback(() => {
+    lastGestureAtRef.current = performance.now();
+  }, []);
+
+  return { pinned, followTail, pinToBottom, markGesture };
 }

@@ -1,14 +1,17 @@
 /**
  * Global keymap: Ctrl/Cmd+T new terminal, Ctrl/Cmd+W close active tab, Esc close overlays
  * (POC `document.addEventListener("keydown", …)`, POC_TO_APP_PLAN_UI.md §4.8), and Ctrl/Cmd + = / − / 0
- * zoom when the host has `zoom` (a browser keeps its own zoom keys), and Alt+] / Alt+[ cycling the
- * active chat's model through the favourites.
+ * zoom when the host has `zoom` (a browser keeps its own zoom keys), Alt+] / Alt+[ cycling the
+ * active chat's model through the favourites, and Alt+↑ / Alt+↓ stepping the active chat to the
+ * previous / next message the user sent.
  */
 
 import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { stepToPrompt } from "../features/chat/prompt-navigator.js";
 import { cycleFavouriteModel } from "../features/chat/switch-model.js";
 import { useConnectionStore } from "../lib/connection/connection-store.js";
+import type { PromptStep } from "../timeline/prompt-step.js";
 import { useTabStore, openNewTerminal, closeTab, type ChatTabData } from "../stores/tab-store.js";
 import { useUiStore } from "../stores/ui-store.js";
 import { useZoomStore, zoomShortcut } from "../stores/zoom-store.js";
@@ -23,6 +26,14 @@ function cycleDirection(ev: KeyboardEvent): 1 | -1 | null {
   if (!ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return null;
   if (ev.code === "BracketRight") return 1;
   if (ev.code === "BracketLeft") return -1;
+  return null;
+}
+
+/** Alt+↑ (`"previous"`) / Alt+↓ (`"next"`), `altKey` alone. */
+function promptStep(ev: KeyboardEvent): PromptStep | null {
+  if (!ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return null;
+  if (ev.key === "ArrowUp") return "previous";
+  if (ev.key === "ArrowDown") return "next";
   return null;
 }
 
@@ -72,6 +83,17 @@ export function useShortcuts(): void {
             direction,
           );
         }
+        return;
+      }
+
+      const step = promptStep(ev);
+      if (step !== null) {
+        // A focused terminal keeps its own Alt+arrows (shells use them for word and history motion).
+        if ((ev.target as Element | null)?.closest?.(".xterm")) return;
+        const sessionId = activeChatSessionId();
+        // Only a chat with a timeline takes the key; anywhere else (Settings' Alt+↑/↓ reorder) it stays.
+        if (sessionId === null || !stepToPrompt(sessionId, step)) return;
+        ev.preventDefault();
         return;
       }
 
