@@ -100,7 +100,7 @@ and materials work:
 </p>
 
 <p align="center">
-  <img src="packages/cli/assets/screenshots/science-figure.webp" alt="MolAgent — the agent fits OPLS torsion terms to a butane dihedral scan and shows the figure in the chat: the scan, the fitted curve, each Fourier term and the residuals, with links to the script and data" width="850">
+  <img src="packages/cli/assets/screenshots/science-figure.webp" alt="MolAgent — the agent fits OPLS torsion terms to a butane dihedral scan and shows the figure in the chat (the scan, the fitted curve, each Fourier term and the residuals), with the Matplotlib script that made it open beside it" width="850">
 </p>
 
 <details>
