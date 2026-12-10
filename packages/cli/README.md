@@ -1,10 +1,10 @@
 <p align="center">
-  <img src="assets/icon.svg" alt="Pi-Studio icon" width="128">
+  <img src="assets/icon.svg" alt="Pi Studio icon" width="128">
 </p>
 
 # `@av-pi-studio/cli`
 
-Pi-Studio's job is to drive [Pi](https://pi.dev) — the terminal coding agent by Earendil — locally
+Pi Studio's job is to drive [Pi](https://pi.dev) — the terminal coding agent by Earendil — locally
 or remotely, through a long-lived daemon that manages agent processes, terminals, and git
 worktrees. Three clients talk to that daemon: the desktop app
 ([download](https://github.com/avatsaev/pi-studio/releases/latest); it installs its own daemon and needs
@@ -16,7 +16,7 @@ pi-studio daemon start   # start (or find) a local daemon, print a pairing QR
 ```
 
 <p align="center">
-  <img src="assets/screenshots/chat-workspace.webp" alt="Pi-Studio web UI — an agent reading, editing, and running shell commands, each as its own tool-call card" width="850">
+  <img src="assets/screenshots/chat-workspace.webp" alt="Pi Studio web UI — an agent reading, editing, and running shell commands, each as its own tool-call card" width="850">
 </p>
 
 ---
@@ -68,20 +68,20 @@ own card, with live diff stats, right in the chat.
 Review what it changed without leaving the tab — a full diff view, line by line:
 
 <p align="center">
-  <img src="assets/screenshots/git-diff.webp" alt="Pi-Studio web UI — git changes diff view" width="850">
+  <img src="assets/screenshots/git-diff.webp" alt="Pi Studio web UI — git changes diff view" width="850">
 </p>
 
 Split the workspace into multiple panes — chat next to a live terminal (backed by `node-pty`), a
 file, or another session — and the layout persists across reloads:
 
 <p align="center">
-  <img src="assets/screenshots/split-panes.webp" alt="Pi-Studio web UI — split panes with chat and a live terminal side by side" width="850">
+  <img src="assets/screenshots/split-panes.webp" alt="Pi Studio web UI — split panes with chat and a live terminal side by side" width="850">
 </p>
 
 Every file opens with full syntax highlighting:
 
 <p align="center">
-  <img src="assets/screenshots/code-viewer.webp" alt="Pi-Studio web UI — syntax-highlighted code viewer" width="850">
+  <img src="assets/screenshots/code-viewer.webp" alt="Pi Studio web UI — syntax-highlighted code viewer" width="850">
 </p>
 
 ## Global options

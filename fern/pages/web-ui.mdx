@@ -3,7 +3,7 @@ title: Web UI
 subtitle: The production browser UI — chat, terminals, file diffs, and split panes.
 ---
 
-The Pi-Studio browser UI is a three-column workspace (sessions on the left, chat/terminal/code in
+The Pi Studio browser UI is a three-column workspace (sessions on the left, chat/terminal/code in
 the middle, files and git changes on the right). It is not served by the CLI; use the desktop app or
 the hosted web client, which connect to your daemon through the relay.
 
@@ -16,7 +16,7 @@ direct daemon address; use the desktop app to connect to a daemon directly.
 Every tool call an agent makes (read/edit/write/shell) renders as its own card, with live diff
 stats, right in the chat:
 
-<img src="/images/chat-workspace.webp" alt="Pi-Studio web UI — an agent reading, editing, and running shell commands, each as its own tool-call card" />
+<img src="/images/chat-workspace.webp" alt="Pi Studio web UI — an agent reading, editing, and running shell commands, each as its own tool-call card" />
 
 ## Pointing the agent at a file
 
@@ -28,20 +28,20 @@ backticks).
 
 Review what changed without leaving the tab — a full diff view, line by line:
 
-<img src="/images/git-diff.webp" alt="Pi-Studio web UI — git changes diff view" />
+<img src="/images/git-diff.webp" alt="Pi Studio web UI — git changes diff view" />
 
 ## Split panes
 
 Split the workspace into multiple panes — chat next to a live terminal (backed by `node-pty`), a
 file, or another session — and the layout persists across reloads:
 
-<img src="/images/split-panes.webp" alt="Pi-Studio web UI — split panes with chat and a live terminal side by side" />
+<img src="/images/split-panes.webp" alt="Pi Studio web UI — split panes with chat and a live terminal side by side" />
 
 ## Syntax-highlighted files
 
 Every file opens with full syntax highlighting:
 
-<img src="/images/code-viewer.webp" alt="Pi-Studio web UI — syntax-highlighted code viewer" />
+<img src="/images/code-viewer.webp" alt="Pi Studio web UI — syntax-highlighted code viewer" />
 
 ## Linking to an agent
 
@@ -69,7 +69,7 @@ terminals included; the level is kept between launches. In a browser, use the br
 
 The toolbar title and the browser favicon can be overridden **at build time**, with no source
 changes — useful for a reseller/operator shipping their own branded distribution. With both
-variables unset, the build is byte-for-byte the default Pi-Studio distribution; no theme, accent
+variables unset, the build is byte-for-byte the default Pi Studio distribution; no theme, accent
 color, or logo override is part of this mechanism.
 
 | Variable | Default | Effect |

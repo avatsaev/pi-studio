@@ -1,6 +1,6 @@
 instances:
   - url: https://pi-studio.docs.buildwithfern.com
-title: Pi-Studio Docs
+title: Pi Studio Docs
 logo:
   light: assets/logo-light.svg
   dark: assets/logo-dark.svg
