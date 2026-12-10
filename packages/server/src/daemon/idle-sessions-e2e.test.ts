@@ -59,11 +59,15 @@ const updatesFor = (c: TestClient, agentId: string): WireFrame[] =>
     .map((frame) => (frame.type === "session" ? (frame.message as WireFrame) : frame))
     .filter((m) => m.type === "agent_update" && m.agentId === agentId);
 
+/**
+ * Waits for the turn's end signal on the wire: the last `agent_update` carrying a status is `idle`.
+ * `list_agents_request` is not enough: `setStatus` sets the status before its write to disk and
+ * the `agent_update` follows the write, so a list answered meanwhile already reads `idle`.
+ */
 async function untilIdle(c: TestClient, agentId: string): Promise<void> {
   await waitUntil(async () => {
-    const list = await c.rpc("list_agents_request");
-    const agents = list.agents as { agentId: string; status: string }[];
-    expect(agents.find((a) => a.agentId === agentId)?.status).toBe("idle");
+    const statuses = updatesFor(c, agentId).filter((u) => u.status !== undefined);
+    expect(statuses.at(-1)?.status).toBe("idle");
   });
 }
 
