@@ -1,0 +1,44 @@
+name: Changelog
+
+# A pull request describes each user-visible change in a fragment file in `changes/` (format in
+# changes/README.md), which becomes a line of the release notes. One that changes nothing a user sees
+# carries the label `no-changelog` instead. Either way, every fragment must parse: a broken one would
+# fail the release that tries to render it. Also runs the root release scripts' tests, which no other
+# workflow runs.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: changelog-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changelog:
+    name: Changelog
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Test the release scripts
+        run: node --test 'scripts/release/*-test.mjs'
+
+      - name: Check the fragments
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          NO_CHANGELOG: ${{ contains(github.event.pull_request.labels.*.name, 'no-changelog') }}
+        run: |
+          if [ "$NO_CHANGELOG" = true ]; then allow=(--allow-none); else allow=(); fi
+          node scripts/release/changelog.mjs check --base "$BASE" "${allow[@]}"

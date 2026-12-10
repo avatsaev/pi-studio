@@ -1,0 +1,78 @@
+---
+tags: ["desktop"]
+---
+
+## Pi Studio Desktop 0.3.21
+<ChangelogTags>desktop</ChangelogTags>
+
+#### Added
+
+- A status line above the composer shows what the agent is doing. Press Esc twice to stop a turn or a compaction.
+- ↑ and ↓ bring back earlier prompts, and an unsent draft is kept.
+- Copy buttons on code blocks, tables (as Markdown or CSV) and messages.
+- Favourite models: star them in the model menu or in Settings → Models, and cycle through them with Alt+] and Alt+[.
+- SVG diagrams are drawn while the agent writes them.
+
+[Release page](https://github.com/avatsaev/pi-studio/releases/tag/desktop-v0.3.21)
+
+## Pi Studio Desktop 0.3.20
+<ChangelogTags>desktop</ChangelogTags>
+
+#### Added
+
+- SVG diagrams in a reply are drawn as images in the theme's colours; a toggle shows the source.
+- Messages from extensions get rows of their own, with a summary of the details they carry.
+
+#### Fixed
+
+- Mermaid diagrams take the new theme's colours after a theme switch.
+
+[Release page](https://github.com/avatsaev/pi-studio/releases/tag/desktop-v0.3.20)
+
+## Pi Studio Desktop 0.3.19
+<ChangelogTags>desktop</ChangelogTags>
+
+#### Added
+
+- Questions an agent asks with `ask_user_question` open as a form: a tab per question, Back, Review and one Submit. The answers stay in the chat.
+
+[Release page](https://github.com/avatsaev/pi-studio/releases/tag/desktop-v0.3.19)
+
+## Pi Studio Desktop 0.3.16
+<ChangelogTags>desktop</ChangelogTags>
+
+#### Added
+
+- What Pi extensions add to a conversation shows in the chat: their messages, status chips and widgets. A run an extension starts is a turn like yours, and you can interrupt it.
+- Tools that extensions add get a card with their arguments and output.
+
+#### Changed
+
+- Tool cards show their state in the header: a check when done, a red header when failed.
+- Thinking shows as a muted line you can open, and finished steps fold away as the conversation moves on.
+
+[Release page](https://github.com/avatsaev/pi-studio/releases/tag/desktop-v0.3.16)
+
+## Pi Studio Desktop 0.3.15
+<ChangelogTags>desktop</ChangelogTags>
+
+#### Added
+
+- A first-launch onboarding: welcome screens, Coding or Scientist, where the daemon runs (this machine, SSH, an address or a pairing link) and an optional model provider. Nothing downloads before you choose. Help → Show the Welcome Tour opens it again.
+- Choosing Scientist names the app MolAgent and sets up the Science pack.
+- Settings → Extensions: add or remove recommended packs; install, update, switch off and uninstall Pi packages; update them all at once.
+- A new app icon.
+
+#### Changed
+
+- Tool cards stay open while the tool runs or after it fails, so its output is visible, and close when it completes.
+- Long conversations open faster: the newest 100 rows load first, older ones as you scroll up.
+- An agent's Pi process closes after 20 minutes without activity; the next message resumes it.
+- The molecule viewer is off by default; turn it on in Settings → Viewers.
+
+#### Fixed
+
+- Closing a menu by clicking outside it no longer closes the Settings dialog.
+- The macOS menu bar no longer flashes while a daemon downloads.
+
+[Release page](https://github.com/avatsaev/pi-studio/releases/tag/desktop-v0.3.15)

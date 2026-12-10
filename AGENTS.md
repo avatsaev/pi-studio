@@ -84,6 +84,9 @@ fern/               User-facing docs site (Fern): docs.yml navigation + MDX page
                     daemon config, relay, Docker). Preview `cd fern && fern docs dev`; validate
                     `fern check`. Content mirrors README.md / packages/cli/README.md / docker/README.md —
                     update both when user-facing behavior changes.
+changes/            Changelog fragments: one file per user-visible change, added in its pull request
+                    (`type`, `products: desktop|daemon`, a sentence for users; format in changes/README.md).
+                    The release notes are rendered from them (§ Release, "Release notes").
 ```
 
 ### Dependency graph (compile-time, from each package's `package.json`)
@@ -256,7 +259,8 @@ npm run clean                 # rm dist/ and *.tsbuildinfo everywhere
 npm run version:set -- <patch|minor|major|x.y.z|next>   # raise the committed floor of the lockstep npm/daemon version, or (`next`, CI) write the release's (see § Release)
 npm run build:binary          # the single binary for one target (`-- --target <t>`, `--version`, `--out-dir`) -> dist-binary/
 npm run test:binary           # smoke-test a built binary (daemon, mock turn, terminal, 1 MiB transfer, a `pi` agent record's timeline read in the session-file worker, `__pi`)
-node --test 'scripts/release/*-test.mjs'   # the root release scripts (daemon-manifest, the version rules of set-version); the desktop's run from desktop/apps/pistudiodesktop
+node --test 'scripts/release/*-test.mjs'   # the root release scripts (daemon-manifest, the version rules of set-version, changelog); CI: changelog.yml; the desktop's run from desktop/apps/pistudiodesktop
+npm run docs:changelog       # regenerate fern/changelog/*.mdx from the published GitHub releases' notes (needs `gh`); run before publishing the docs
 
 # Run the production daemon (real Pi provider, disk persistence, full RPC surface; builds server first)
 npm start
@@ -297,6 +301,22 @@ is never offered an update (`UpdateService.resolveState`, `source` installs). Fo
 floor with `npm run version:set -- minor|major|x.y.z` in a pull request. There is no manual trigger; a
 failed run is retried by pushing again (the next run skips the half-published number). There are no git
 tags for npm versions; locally, `release.sh` publishes the committed version and refuses one npm has.
+
+**Release notes come from changelog fragments** (`changes/`, format in `changes/README.md`;
+`scripts/release/changelog.mjs`, tested by `changelog-test.mjs`). A pull request adds one file per
+user-visible change (`type`: `breaking|added|changed|fixed|removed`; `products`: `desktop` and/or
+`daemon`), or carries the label `no-changelog`; the `Changelog` workflow (`changelog.yml`) fails
+otherwise, and also fails on any malformed fragment. Nothing is committed back: a release's notes are the
+fragments added between the product's previous release tag (`desktop-v*` / `daemon-v*`, the highest below
+the version) and the released commit, rendered as a "What's changed" section between `<!-- changes:start -->`
+and `<!-- changes:end -->` at the top of the GitHub release body (desktop-release.yml's `release` job,
+daemon-binaries.yml's `publish` job; `daemon-v*` is the release page of the npm version too, titled
+"Daemon and CLI"). Both release workflows render the notes once before building, so a malformed fragment
+pushed straight to `main` fails the run before anything ships. A shipped fragment is never renamed (it
+would be listed again); published notes are corrected by editing the GitHub release. The docs' changelog
+(`fern/changelog/`, nav entry "Changelog") is generated from those release bodies by `npm run docs:changelog`
+and committed; the private packages' own `CHANGELOG.md` files are gone (the protocol fixtures'
+`CHANGELOG.md` is the wire-contract log, unrelated).
 
 **The desktop client is released separately, and also automatically.** It has its own version line
 and is in none of the three steps below. `.github/workflows/desktop-release.yml` runs on every push

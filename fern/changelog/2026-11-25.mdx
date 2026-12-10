@@ -1,0 +1,63 @@
+---
+tags: ["desktop"]
+---
+
+## Pi Studio Desktop 0.3.8
+<ChangelogTags>desktop</ChangelogTags>
+
+#### Added
+
+- Anonymous usage data: the app reports when it starts and closes, and once a day (a random ID, the system, the version and the language; the country only, no IP address). Turn it off in Settings → Privacy; `DO_NOT_TRACK=1` turns it off too.
+
+[Release page](https://github.com/avatsaev/pi-studio/releases/tag/desktop-v0.3.8)
+
+## Pi Studio Desktop 0.3.7
+<ChangelogTags>desktop</ChangelogTags>
+
+#### Added
+
+- Settings → Appearance: pick a theme from cards drawn in its own colours, or match the system, and set the window zoom (50–200%), also with Ctrl/Cmd + =, − and 0.
+
+#### Changed
+
+- The left sidebar is a quieter tree: lighter workspace headers and session rows, with the selection shown by an accent fill.
+
+[Release page](https://github.com/avatsaev/pi-studio/releases/tag/desktop-v0.3.7)
+
+## Pi Studio Desktop 0.3.6
+<ChangelogTags>desktop</ChangelogTags>
+
+#### Changed
+
+- Sending a message returns at once; the turn's progress and result arrive in the chat, and a refused message says why.
+- Stopping the daemon finishes within 10 seconds, and nothing it started outlives it.
+- The daemon also looks for an update when a client connects (at most every 10 minutes).
+
+#### Fixed
+
+- The Daemons screen shows why a daemon did not start, such as an unprotected address or an unreadable `config.json`.
+- A damaged file in the daemon's state folder is set aside as `<name>.corrupt-<timestamp>` and the daemon starts; a damaged `config.json` stops it with a clear error and is never overwritten.
+- Killing a terminal also stops the processes started in it.
+- A client that stops reading is disconnected instead of slowing the daemon down.
+
+[Release page](https://github.com/avatsaev/pi-studio/releases/tag/desktop-v0.3.6)
+
+## Pi Studio Desktop 0.3.5
+<ChangelogTags>desktop</ChangelogTags>
+
+#### Changed
+
+- A daemon on a network address refuses to start without a password.
+- The browser client connects through a pairing link and the relay only.
+
+#### Removed
+
+- Chat rooms, loops, schedules, agent modes and the service proxy.
+
+#### Fixed
+
+- When an agent's Pi process exits, its running turn ends with an error and the next message resumes the same conversation.
+- Requests to Pi time out instead of hanging, and stopping an agent really stops its Pi process.
+- An agent does one thing at a time: a second message or a compaction while it is busy is refused.
+
+[Release page](https://github.com/avatsaev/pi-studio/releases/tag/desktop-v0.3.5)

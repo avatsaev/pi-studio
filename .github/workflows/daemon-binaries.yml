@@ -8,6 +8,11 @@ name: Daemon binaries
 # all four targets. On a pull request that changes what the binary is made of it builds and
 # smoke-tests linux-x64 only (the cheap target; the release run covers the other three) and publishes
 # nothing. npm and Docker never wait for these jobs and never fail because of them.
+#
+# A target GitHub could not give a runner fails as "The job was not acquired by Runner of type hosted
+# even after multiple attempts" (seen on macos-15, the arm64 pool, under capacity limits): nothing is
+# published for that version. Rerun the release run's failed jobs, `gh run rerun <run id> --failed`,
+# within 7 days (the passed targets' archives are kept that long); the publish job then runs.
 on:
   workflow_call:
     inputs:
@@ -109,10 +114,12 @@ jobs:
       VERSION: ${{ inputs.version }}
       SHA: ${{ inputs.ref }}
     steps:
+      # All history and tags: the notes are the fragments added since the previous daemon-v* tag.
       - name: Checkout
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
+          fetch-depth: 0
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -135,6 +142,8 @@ jobs:
             --base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/daemon-v${VERSION}"
           ls -l archives
 
+      # The notes: the changelog fragments of this release (scripts/release/changelog.mjs), then how
+      # to install it. A re-run keeps the notes it already has.
       - name: Publish daemon-v${{ inputs.version }}
         run: |
           set -euo pipefail
@@ -142,10 +151,18 @@ jobs:
             echo "daemon-v${VERSION} already exists: replacing its assets"
             gh release upload "daemon-v${VERSION}" archives/*.tar.gz archives/SHA256SUMS --clobber
           else
+            node scripts/release/changelog.mjs notes --product daemon --version "$VERSION" --to "$SHA" > notes.md
+            cat >> notes.md <<EOF
+
+          ## Install
+
+          - **npm:** \`npm install -g @av-pi-studio/cli@${VERSION}\` installs the CLI and the daemon (Node.js 22.20 or later).
+          - **Single binary:** one archive per system (linux-x64, linux-arm64, darwin-arm64, darwin-x64), checksums in \`SHA256SUMS\`. The macOS binaries are signed ad hoc only.
+          EOF
             gh release create "daemon-v${VERSION}" archives/*.tar.gz archives/SHA256SUMS \
               --target "$SHA" --latest=false \
-              --title "Daemon binaries ${VERSION}" \
-              --notes "The single-binary Pi Studio daemon ${VERSION}: one archive per system (linux-x64, linux-arm64, darwin-arm64, darwin-x64), checksums in SHA256SUMS. The macOS binaries are signed ad hoc only."
+              --title "Daemon and CLI ${VERSION}" \
+              --notes-file notes.md
           fi
 
       - name: Point daemon-updates at it
