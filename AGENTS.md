@@ -377,10 +377,10 @@ Or run the three steps individually — each is idempotent and safe to re-run on
 #    fixes the source link, not image URLs. raw.githubusercontent was not an option when this was
 #    built — the repo was private then, so those URLs 404ed for anonymous package-page visitors (it
 #    is public now; jsDelivr stays because its URLs are pinned to the published version). jsDelivr mirrors published npm
-#    packages publicly, so the screenshots ship in the cli tarball (`assets`, ~640 KB of webp) and
+#    packages publicly, so the screenshots ship in the cli tarball (`assets`, ~900 KB of webp) and
 #    are served from there. Screenshots are webp at 2x their README display width: PNG at this size
-#    was 1.9 MB for four images. All eight are in `packages/cli/assets/screenshots/`: the root README uses
-#    every one, the cli README four (`chat-workspace`, `git-diff`, `split-panes`, `code-viewer`), and
+#    was 1.9 MB for four images. All ten are in `packages/cli/assets/screenshots/`: the root README uses
+#    nine (every one but `code-viewer`), the cli README four (`chat-workspace`, `git-diff`, `split-panes`, `code-viewer`), and
 #    `fern/images/` holds copies of those four.
 #    Requires: npm login locally. In CI (.github/workflows/release.yml) it uses npm trusted
 #    publishing (GitHub OIDC, `id-token: write`, npm >= 11.5.1) — no NPM_TOKEN secret; each of the

@@ -48,7 +48,7 @@ pi-studio auth login
 # start a local daemon (if one isn't already running) and print a pairing QR code
 pi-studio daemon start
 # ...or stay in the terminal: run an agent, list it, attach to stream live output
-pi-studio agent run --provider pi/claude-3-5-sonnet "implement user authentication"
+pi-studio agent run --provider pi "implement user authentication"
 pi-studio agent ls
 pi-studio agent attach <agentId>
 

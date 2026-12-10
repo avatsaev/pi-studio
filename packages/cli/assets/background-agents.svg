@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 320" width="960" height="320" role="img" aria-labelledby="t d">
+  <title id="t">Quit the app, the agents keep working</title>
+  <desc id="d">An animation. Pi Studio Desktop is open, then closed, then open again. The whole time, the pi-studio daemon keeps three agents working: their progress bars keep growing while the app is closed, one finishes and one stops to wait for answers.</desc>
+  <style>
+    svg { --bg: #ffffff; --surface: #f6f8fa; --border: #d0d7de; --fg: #1f2328; --muted: #59636e; --accent: #0969da; --ok: #1a7f37; --warn: #9a6700; --off: #8c959f; --band: rgba(9, 105, 218, 0.07); }
+    @media (prefers-color-scheme: dark) {
+      svg { --bg: #0d1117; --surface: #151b23; --border: #3d444d; --fg: #f0f6fc; --muted: #9198a1; --accent: #4493f8; --ok: #3fb950; --warn: #d29922; --off: #656c76; --band: rgba(68, 147, 248, 0.10); }
+    }
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: var(--fg); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .bg { fill: var(--bg); stroke: var(--border); stroke-width: 1; }
+    .card { fill: var(--surface); stroke: var(--border); stroke-width: 1.5; }
+    .h { font-size: 16px; font-weight: 700; }
+    .name { font-size: 14px; font-weight: 600; }
+    .sub { font-size: 12.5px; fill: var(--muted); }
+    .small { font-size: 12px; }
+    .on { fill: var(--bg); font-size: 12px; font-weight: 600; }
+    .ok { fill: var(--ok); } .warn { fill: var(--warn); } .acc { fill: var(--accent); } .muted { fill: var(--muted); }
+    .t-acc { fill: var(--accent); } .t-ok { fill: var(--ok); } .t-warn { fill: var(--warn); }
+    .track { fill: var(--border); }
+    .ghost { fill: none; stroke: var(--off); stroke-width: 1.5; stroke-dasharray: 5 4; }
+    .daemon { fill: none; stroke: var(--accent); stroke-width: 2; }
+    .glyph { fill: none; stroke: var(--fg); stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+    .pulse { animation: pulse 2s ease-in-out infinite; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+    @media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
+  
+    .loop { animation-duration: 12s; animation-iteration-count: infinite; animation-timing-function: ease-in-out; }
+    .bar { transform-box: fill-box; transform-origin: left center; }
+    .app-open { opacity: 0; animation-name: appOpen; }
+    .app-closed { opacity: 1; animation-name: appClosed; }
+    @keyframes appOpen { 0%, 17% { opacity: 1; } 21%, 79% { opacity: 0; } 83%, 100% { opacity: 1; } }
+    @keyframes appClosed { 0%, 21% { opacity: 0; } 25%, 75% { opacity: 1; } 79%, 100% { opacity: 0; } }
+    .b1 { transform: scaleX(1); animation-name: b1; } @keyframes b1 { 0% { transform: scaleX(0.1); } 62%, 100% { transform: scaleX(1); } }
+    .b2 { transform: scaleX(0.6); animation-name: b2; } @keyframes b2 { 0% { transform: scaleX(0.05); } 100% { transform: scaleX(0.85); } }
+    .b3 { transform: scaleX(0.55); animation-name: b3; } @keyframes b3 { 0% { transform: scaleX(0.15); } 45%, 100% { transform: scaleX(0.55); } }
+    .s-run1 { opacity: 0; animation-name: run1; } @keyframes run1 { 0%, 58% { opacity: 1; } 61%, 100% { opacity: 0; } }
+    .s-done1 { opacity: 1; animation-name: done1; } @keyframes done1 { 0%, 61% { opacity: 0; } 64%, 100% { opacity: 1; } }
+    .s-run3 { opacity: 0; animation-name: run3; } @keyframes run3 { 0%, 42% { opacity: 1; } 45%, 100% { opacity: 0; } }
+    .s-wait3 { opacity: 1; animation-name: wait3; } @keyframes wait3 { 0%, 45% { opacity: 0; } 48%, 100% { opacity: 1; } }
+    .scene { animation-name: scene; } @keyframes scene { 0% { opacity: 0; } 3%, 94% { opacity: 1; } 100% { opacity: 0; } }
+    @media (prefers-reduced-motion: reduce) { .loop { animation: none; } }
+  </style>
+  <rect class="bg" x="0.5" y="0.5" width="959" height="319" rx="16"/>
+  <g class="scene loop">
+
+  <g class="app-closed loop">
+  <rect class="ghost" x="32" y="72" width="260" height="176" rx="12"/>
+  <rect class="glyph" x="52" y="94" width="34" height="26" rx="4" style="stroke: var(--off)"/>
+  <line class="glyph" x1="52" y1="101" x2="86" y2="101" style="stroke: var(--off)"/>
+  <text class="name" x="100" y="112" style="fill: var(--muted)">Pi Studio Desktop</text>
+  <text class="h" x="52" y="168">App closed</text>
+  <text class="sub" x="52" y="194">The agents keep working</text>
+  <text class="sub" x="52" y="212">in the daemon.</text>
+    <line x1="292" y1="160" x2="344" y2="160" style="stroke: var(--off); stroke-width: 2; stroke-dasharray: 4 6"/>
+  </g>
+  <g class="app-open loop">
+    <rect class="card" x="32" y="72" width="260" height="176" rx="12"/>
+    <line x1="32" y1="98" x2="292" y2="98" style="stroke: var(--border); stroke-width: 1.5"/>
+    <circle class="muted" cx="46" cy="85" r="3.5"/><circle class="muted" cx="58" cy="85" r="3.5"/><circle class="muted" cx="70" cy="85" r="3.5"/>
+    <text class="sub small" x="162" y="89" text-anchor="middle">Pi Studio Desktop</text>
+    <text class="h" x="52" y="168">App open</text>
+    <text class="sub" x="52" y="194">Close it whenever you like.</text>
+    <line x1="292" y1="160" x2="344" y2="160" style="stroke: var(--accent); stroke-width: 2"/>
+    <circle class="acc" cx="342" cy="160" r="4"/>
+  </g>
+
+  <rect class="daemon" x="344" y="24" width="584" height="272" rx="14"/>
+  <text class="h" x="368" y="56">pi-studio daemon</text>
+  <circle class="ok pulse" cx="546" cy="51" r="5"/>
+  <text class="small t-ok" x="558" y="55" style="font-weight: 600">always running</text>
+  <text class="sub" x="368" y="76">on your computer or a server, with or without a window open</text>
+
+  <rect class="card" x="368" y="96" width="536" height="56" rx="8"/>
+  <circle class="ok" cx="388" cy="124" r="5"/>
+  <text class="name" x="404" y="120">fix-auth</text>
+  <text class="sub" x="404" y="138">fixing the login bug</text>
+  <rect class="track" x="600" y="122" width="180" height="4" rx="2"/>
+  <rect class="ok bar loop b1" x="600" y="122" width="180" height="4" rx="2"/>
+  <text class="small t-ok s-run1 loop" x="888" y="128" text-anchor="end">running</text>
+  <text class="small t-ok s-done1 loop" x="888" y="128" text-anchor="end">done ✓</text>
+
+  <rect class="card" x="368" y="160" width="536" height="56" rx="8"/>
+  <circle class="ok pulse" cx="388" cy="188" r="5"/>
+  <text class="name" x="404" y="184">migrate-db</text>
+  <text class="sub mono" x="404" y="202">edit src/db/schema.ts</text>
+  <rect class="track" x="600" y="186" width="180" height="4" rx="2"/>
+  <rect class="ok bar loop b2" x="600" y="186" width="180" height="4" rx="2"/>
+  <text class="small t-ok" x="888" y="192" text-anchor="end">running</text>
+
+  <rect class="card" x="368" y="224" width="536" height="56" rx="8"/>
+  <circle class="ok s-run3 loop" cx="388" cy="252" r="5"/>
+  <circle class="warn s-wait3 loop" cx="388" cy="252" r="5"/>
+  <text class="name" x="404" y="248">write-docs</text>
+  <text class="sub" x="404" y="266">writing the setup guide</text>
+  <rect class="track" x="600" y="250" width="180" height="4" rx="2"/>
+  <rect class="ok bar loop b3" x="600" y="250" width="180" height="4" rx="2"/>
+  <text class="small t-ok s-run3 loop" x="888" y="256" text-anchor="end">running</text>
+  <text class="small t-warn s-wait3 loop" x="888" y="256" text-anchor="end">waiting for you</text>
+  </g>
+</svg>
