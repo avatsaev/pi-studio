@@ -87,6 +87,8 @@ export const persistedConfigSchema = z
           .default({}),
         /** Daemon self-update (features/self-update.md § Check). */
         update: z.object({ autoCheck: z.boolean().default(true) }).default({}),
+        /** Managed Python (features/managed-python.md P9): `false` is the off switch for clusters and shared machines. */
+        python: z.object({ managed: z.boolean().default(true) }).default({}),
       })
       .default({}),
     app: z.object({ baseUrl: z.string().optional() }).default({}),
@@ -173,6 +175,10 @@ export function overlayEnv(config: PersistedConfig, env: Env): PersistedConfig {
   if (env.PI_STUDIO_UPDATE_AUTOCHECK !== undefined) {
     const v = env.PI_STUDIO_UPDATE_AUTOCHECK.trim().toLowerCase();
     next.daemon.update.autoCheck = !(v === "false" || v === "0");
+  }
+  if (env.PI_STUDIO_MANAGED_PYTHON !== undefined) {
+    const v = env.PI_STUDIO_MANAGED_PYTHON.trim().toLowerCase();
+    next.daemon.python.managed = !(v === "false" || v === "0");
   }
   // Not a number >= 0 (empty, "abc", "-1"): ignored, so the file's value stands.
   const idleMinutes = env.PI_STUDIO_AGENT_IDLE_TIMEOUT_MINUTES?.trim();

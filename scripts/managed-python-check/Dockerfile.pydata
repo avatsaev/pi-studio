@@ -1,0 +1,5 @@
+# Debian 12 whose system python3 has numpy, pandas and Matplotlib (the host-Python path).
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git python3 \
+      python3-numpy python3-pandas python3-matplotlib \
+ && rm -rf /var/lib/apt/lists/* && python3 -c "import numpy, pandas, matplotlib"

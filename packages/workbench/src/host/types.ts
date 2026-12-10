@@ -396,8 +396,16 @@ export interface UploadSource {
   readonly size?: number;
 }
 
-/** A daemon file a viewer can display by URL. */
-export interface ViewableFile {
+/** A daemon file's size and modification time: while both are the same, the file is. */
+export interface FileStamp {
+  /** Bytes. */
+  size: number;
+  /** Milliseconds since the epoch, as the daemon reports it (an integer). */
+  mtimeMs: number;
+}
+
+/** A daemon file a viewer can display by URL. `size` and `mtimeMs` are the file's when the download began. */
+export interface ViewableFile extends FileStamp {
   /** Loadable by `<img>`, `<video>`, `fetch()` and pdf.js. */
   url: string;
   mimeType?: string;
@@ -424,6 +432,11 @@ export interface TransferOptions {
   onStateChange?(state: TransferState): void;
   /** Aborting stops the transfer and rejects it with an error named `AbortError`. */
   signal?: AbortSignal;
+  /**
+   * A save only: the name to offer the user instead of the daemon file's own. Already safe as a
+   * file name (no separators, no leading dot); a host that cannot name a save ignores it.
+   */
+  fileName?: string;
 }
 
 /**
@@ -450,8 +463,17 @@ export interface HostFiles {
    * dialog this resolves and neither has run.
    */
   saveToDisk(path: string, options?: TransferOptions): Promise<void>;
-  /** Make the daemon file at `path` displayable by URL. */
-  openForView(path: string): Promise<ViewableFile>;
+  /**
+   * Make the daemon file at `path` displayable by URL. Aborting `options.signal` stops the
+   * download (the daemon is told to stop sending) and rejects with an error named `AbortError`.
+   */
+  openForView(path: string, options?: Pick<TransferOptions, "signal">): Promise<ViewableFile>;
+  /**
+   * The size and modification time of the daemon file at `path`, with none of its bytes
+   * transferred. Rejects with the daemon's reason (gone, unreadable). Absent: the host cannot ask,
+   * and the workbench never refreshes an image it has already shown.
+   */
+  stat?(path: string): Promise<FileStamp>;
   /** Optional native picker. Absent: the workbench uses an `<input type="file">`. */
   pickUploads?(): Promise<UploadSource[]>;
 }

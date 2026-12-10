@@ -30,3 +30,6 @@ export * from "./source-detect.js";
 
 // Pure Pi package install-source parser (Settings → Extensions), shared client/daemon.
 export * from "./pi-package-source.js";
+
+// `details.figure` of a completed `show_figure` tool call, shared by the daemon's built-in extension and the workbench.
+export * from "./figure-details.js";

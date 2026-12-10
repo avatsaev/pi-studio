@@ -39,6 +39,7 @@ function input(over: Partial<SummaryInput> = {}): SummaryInput {
     persona: "coding",
     pack: NO_REQUEST,
     science: null,
+    prerequisites: [],
     ...over,
   };
 }
@@ -134,6 +135,39 @@ describe("summaryView: the pack", () => {
       ],
     } as Partial<ExtensionPacksListResponse>);
     expect(summaryPackLine({ pack: "science", inFlight: false, response }).tone).toBe("warning");
+  });
+
+  it("shows Python for plots under the pack and offers Retry when it failed", () => {
+    const pack = { pack: "science", inFlight: false, response: list() };
+    const failed = summaryView(
+      input({
+        persona: "scientist",
+        pack,
+        prerequisites: [
+          { id: "python", title: "Python", state: "failed", message: "no route", command: "uv" },
+        ],
+      }),
+    );
+    const labels = failed.rows.map((row) => row.label);
+    expect(labels.indexOf("Python for plots")).toBe(labels.indexOf("Science tools") + 1);
+    expect(failed.rows.find((row) => row.label === "Python for plots")).toEqual({
+      label: "Python for plots",
+      text: "not set up. no route",
+      tone: "danger",
+    });
+    expect(failed.packRetry).toBe(true);
+
+    const ready = summaryView(
+      input({
+        persona: "scientist",
+        pack,
+        prerequisites: [{ id: "python", title: "Python", state: "ready", pythonVersion: "3.12.4" }],
+      }),
+    );
+    expect(ready.rows.find((row) => row.label === "Python for plots")?.text).toBe(
+      "ready (Python 3.12.4)",
+    );
+    expect(ready.packRetry).toBe(false);
   });
 });
 

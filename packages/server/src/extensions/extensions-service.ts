@@ -6,8 +6,10 @@ import {
   type PersistedConfig,
 } from "../config/daemon-config.js";
 import type { Logger } from "../logging/logger.js";
+import { systemClock } from "../python/managed-python-system.js";
+import type { Clock, ManagedPython, PythonStatus } from "../python/managed-python.js";
 import { createLimiter, type LimitFunction } from "../util/concurrency.js";
-import { CURATED_PACKS, selectEntries } from "./curated-packs.js";
+import { CURATED_PACKS, prerequisitesOf, selectEntries } from "./curated-packs.js";
 import {
   effectivePiHomeKey,
   loadExtensionsState,
@@ -29,6 +31,7 @@ import {
   type InstallSpawn,
   type SyncReport,
 } from "./sync-executor.js";
+import type { DescribedPrerequisite } from "./wire.js";
 
 /**
  * Orchestration only: reads `settings.json` + state, hands them to the pure planner, runs the plan
@@ -40,14 +43,25 @@ import {
 
 export type SyncReason = "bootstrap" | "manual" | "selection";
 
-/** Why `extension_packs_changed` is pushed: a selection was persisted, a sync ended, or an update
- *  of the installed Pi packages ended. */
-export type ExtensionPacksChangeReason = "selection" | "sync" | "update";
+/** Why `extension_packs_changed` is pushed: a selection was persisted, a sync ended, an update of the
+ *  installed Pi packages ended, or a prerequisite's state changed (the model catalogue is kept for that one). */
+export type ExtensionPacksChangeReason = "selection" | "sync" | "update" | "prerequisite";
 
 /** Daemon-side bound for the `pi update --extensions` an `extensions_update_request` runs: every
  *  installed package is fetched in one child, so it gets the Skills spawns' 600 s, not one
  *  install's 180 s. */
 const UPDATE_TIMEOUT_MS = 600_000;
+
+/** L11: a `bootstrap` pass that finds the host busy looks again this often, {@link HOST_BUSY_LOOKS} times at most. */
+export const HOST_BUSY_LOOK_MS = 10 * 60_000;
+/** L11: after this many looks the install waits for **Try again**. */
+export const HOST_BUSY_LOOKS = 6;
+
+/** What a sync pass needs of the managed Python (`ManagedPython`; a fake in tests). */
+export type PythonPrerequisite = Pick<
+  ManagedPython,
+  "ensure" | "onChange" | "remove" | "status" | "stop"
+>;
 
 /** How an update of the installed Pi packages ended; `error` is the redacted reason. */
 export interface ExtensionsUpdateResult {
@@ -69,6 +83,9 @@ export interface ExtensionsDescribe {
    *  the persisted field is forward-compat (a future daemon's new outcome value must round-trip
    *  through an older one without a type mismatch). */
   lastSync?: { at: string; outcome: string };
+  /** The state of each selected pack's prerequisites, by pack slug (from memory: see
+   *  {@link ExtensionsService.describe}); a pack with none, or before this daemon process has run a pass, is absent. */
+  prerequisites: Record<string, DescribedPrerequisite[]>;
 }
 
 export class ExtensionsService {
@@ -93,6 +110,10 @@ export class ExtensionsService {
   /** Aborted by {@link close}: queued syncs reject and the running one stops after its package. */
   private readonly stopping = new AbortController();
   private readonly onChanged?: (reason: ExtensionPacksChangeReason) => void;
+  private readonly python?: PythonPrerequisite;
+  private readonly clock: Pick<Clock, "after">;
+  /** Cancels the armed look at a busy host (L11); at most one is armed. */
+  private cancelLook: (() => void) | undefined;
 
   constructor(deps: {
     home: string;
@@ -107,15 +128,26 @@ export class ExtensionsService {
      *  outside the mutex so a re-list it prompts sees `syncInProgress` as it really is. The daemon
      *  wires it to the `extension_packs_changed` broadcast; a throw is logged, never propagated. */
     onChanged?: (reason: ExtensionPacksChangeReason) => void;
+    /** The managed Python (features/managed-python.md): set up by each sync pass for a selected pack that lists
+     *  the `python` prerequisite, removed by one where none does. Omitted = no prerequisites (the CLI, tests). */
+    python?: PythonPrerequisite;
+    /** The timer of the look at a busy host; default: an unref'd `setTimeout`. */
+    clock?: Pick<Clock, "after">;
   }) {
     this.home = deps.home;
     this.config = deps.config;
     this.logger = deps.logger;
     this.onChanged = deps.onChanged;
+    this.python = deps.python;
+    this.clock = deps.clock ?? systemClock;
     this.processes = new InstallProcesses({ logger: deps.logger });
     this.installSpawn = deps.spawn ?? this.processes.spawn;
     this.configPath = deps.configPath ?? join(deps.home, "config.json");
     this.piPackagesLock = deps.piPackagesLock ?? createLimiter(1);
+    // A change of the state or step, five at most per attempt (L12).
+    this.python?.onChange(() => {
+      if (!this.stopping.signal.aborted) this.notifyChanged("prerequisite");
+    });
   }
 
   private notifyChanged(reason: ExtensionPacksChangeReason): void {
@@ -130,15 +162,29 @@ export class ExtensionsService {
   }
 
   /**
-   * Runs one sync under the mutex. `dropped` is read only for `selection` (from
-   * {@link setSelectedPacks}): those packs' entries that Pi Studio installed unchanged are
+   * Runs one sync under the mutex: the packages step under the shared Pi packages lock, then the prerequisites step
+   * outside it (so Skills and package changes are not held for an install). `dropped` is read only for
+   * `selection` (from {@link setSelectedPacks}): those packs' entries that Pi Studio installed unchanged are
    * removed first, then the selected packs are installed. `bootstrap` and `manual` never remove.
    * Whatever the outcome (`noop` and `skipped` included), `onChanged("sync")` fires once the sync
    * has ended and released the mutex; a sync refused because the daemon is stopping does not.
    */
   async sync(reason: SyncReason, dropped: readonly string[] = []): Promise<SyncReport> {
+    // A deselection stops an install in flight now: the pass that runs it holds the mutex for up to 20 minutes,
+    // and this pass would wait behind it. That pass then removes whatever is left.
+    if (
+      reason === "selection" &&
+      this.config.daemon.extensions.autoSync &&
+      !this.wantsPython() &&
+      !this.stopping.signal.aborted
+    ) {
+      void this.removePython();
+    }
     try {
-      return await this.mutex(() => this.piPackagesLock(() => this.runSync(reason, dropped)));
+      return await this.mutex(async () => {
+        const report = await this.piPackagesLock(() => this.runSync(reason, dropped));
+        return this.runPrerequisites(reason, report);
+      });
     } finally {
       if (!this.stopping.signal.aborted) this.notifyChanged("sync");
     }
@@ -179,11 +225,14 @@ export class ExtensionsService {
   /**
    * Stops for good (the daemon is shutting down): a sync still queued, or requested later, rejects;
    * the running one ends after the install in flight, whose child is killed (SIGTERM, then SIGKILL
-   * after a grace) and which is not recorded as a failure. Resolves once no sync is running.
+   * after a grace) and which is not recorded as a failure. A running uv group of the managed Python is
+   * stopped too: its attempt reads `interrupted` at the next start. Resolves once no sync is running.
    */
   async close(): Promise<void> {
     this.stopping.abort(shuttingDownError());
-    await Promise.all([this.processes.stop(), this.mutex(() => undefined)]);
+    this.cancelLook?.();
+    this.cancelLook = undefined;
+    await Promise.all([this.processes.stop(), this.python?.stop(), this.mutex(() => undefined)]);
   }
 
   /**
@@ -252,7 +301,98 @@ export class ExtensionsService {
       entries: attachLastErrors(all, piHomeState),
       syncInProgress: this.mutex.activeCount > 0 || this.mutex.pendingCount > 0,
       lastSync: state === "unreadable" ? undefined : state.piHomes[piHomeKey]?.lastSync,
+      prerequisites: this.describePrerequisites(packs),
     };
+  }
+
+  /** What the selected packs' prerequisites are in, from memory (`status()`): a list request starts no process and
+   *  reads no file (L2). Nothing before the first pass of this daemon process has run. */
+  private describePrerequisites(packs: readonly string[]): Record<string, DescribedPrerequisite[]> {
+    const described: Record<string, DescribedPrerequisite[]> = {};
+    const status = this.python?.status() ?? null;
+    if (status === null) return described;
+    for (const slug of packs) {
+      if (prerequisitesOf(CURATED_PACKS, slug).includes("python")) {
+        described[slug] = [{ id: "python", status }];
+      }
+    }
+    return described;
+  }
+
+  /** Whether a selected pack lists the `python` prerequisite. */
+  private wantsPython(): boolean {
+    return this.config.daemon.extensions.packs.some((slug) =>
+      prerequisitesOf(CURATED_PACKS, slug).includes("python"),
+    );
+  }
+
+  /**
+   * The prerequisites step of a pass (P2): `ensure(reason)` when a selected pack lists `python`, `remove()` when
+   * none does. `null` when nothing was asked of the Python: no managed Python (the CLI, tests), the daemon is
+   * stopping, `autoSync` is off for an automatic pass, or the pack is not selected. A pass supersedes the pending
+   * look at a busy host. Never throws: a removal that fails is logged, and P10 keeps it from failing the pack.
+   * `looksDone` counts the looks at a busy host that came before this pass (L11).
+   */
+  private async syncPython(reason: SyncReason, looksDone = 0): Promise<PythonStatus | null> {
+    const python = this.python;
+    if (python === undefined || this.stopping.signal.aborted) return null;
+    if (!this.config.daemon.extensions.autoSync && reason !== "manual") return null;
+    this.cancelLook?.();
+    this.cancelLook = undefined;
+    if (!this.wantsPython()) {
+      await this.removePython();
+      return null;
+    }
+    const status = await python.ensure(reason);
+    if (reason === "bootstrap" && status.state === "failed" && status.reason === "host_busy") {
+      this.armLook(looksDone);
+    }
+    return status;
+  }
+
+  /** D7: `python/` is removed whole, a running install stopped first. A failure is logged and never fails the pass. */
+  private async removePython(): Promise<void> {
+    try {
+      await this.python?.remove();
+    } catch (err) {
+      this.logger.warn(
+        { err: (err as Error)?.message ?? String(err) },
+        "removing the managed Python failed",
+      );
+    }
+  }
+
+  /** The step after the packages step: the report names the prerequisite's state and keeps its own `outcome`. */
+  private async runPrerequisites(reason: SyncReason, report: SyncReport): Promise<SyncReport> {
+    const status = await this.syncPython(reason);
+    if (status === null) return report;
+    return {
+      ...report,
+      prerequisites: [
+        {
+          id: "python",
+          state: status.state,
+          ...(status.state === "failed" ? { reason: status.reason } : {}),
+        },
+      ],
+    };
+  }
+
+  /** L11: one timer, {@link HOST_BUSY_LOOK_MS} from now, for the next look at a host that was busy; none once
+   *  `looksDone` reaches {@link HOST_BUSY_LOOKS} (manual only from then on). */
+  private armLook(looksDone: number): void {
+    if (looksDone >= HOST_BUSY_LOOKS) return;
+    this.cancelLook = this.clock.after(HOST_BUSY_LOOK_MS, () => {
+      this.cancelLook = undefined;
+      void this.look(looksDone + 1);
+    });
+  }
+
+  /** One look at a busy host: a `bootstrap` pass of the prerequisites step alone, queued like a sync (no packages
+   *  are touched). Its own broadcast follows the mutex, so a re-list sees the true `syncInProgress`. */
+  private async look(looks: number): Promise<void> {
+    await this.mutex(() => this.syncPython("bootstrap", looks));
+    if (!this.stopping.signal.aborted) this.notifyChanged("prerequisite");
   }
 
   /** Persists only the `{ at, outcome }` summary (never the full report) so a freshly-booted

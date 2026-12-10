@@ -8,6 +8,7 @@ import type { Session } from "../ws/session.js";
 import type { HandlerRegistry, RpcHandlerContext } from "../ws/router.js";
 import { AgentManager } from "./agent-manager.js";
 import type { AgentStreamSubscriptions } from "./agent-stream-subscriptions.js";
+import { FIGURES_AGENT_ID_ENV } from "./figure-store.js";
 import type {
   AgentClient,
   AgentSession,
@@ -317,13 +318,13 @@ async function spawnSession(
     ? await client.resumeSession(
         handle as PersistenceHandle,
         { cwd, systemPrompt: record.config?.systemPrompt },
-        { cwd },
+        { cwd, env: { [FIGURES_AGENT_ID_ENV]: agentId } },
       )
     : await client.createSession(
         { provider: record.provider, cwd, ...record.config } as Parameters<
           AgentClient["createSession"]
         >[0],
-        { cwd },
+        { cwd, env: { [FIGURES_AGENT_ID_ENV]: agentId } },
       );
 
   try {
@@ -606,9 +607,7 @@ export class AgentService {
         .resolveClient(provider)
         .createSession(
           { provider, cwd, ...config } as Parameters<AgentClient["createSession"]>[0],
-          {
-            cwd,
-          },
+          { cwd, env: { [FIGURES_AGENT_ID_ENV]: agentId } },
         );
     } catch (error) {
       this.deps.logger?.error(

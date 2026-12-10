@@ -29,7 +29,7 @@
     }
   },
   "scripts": {
-    "build": "node scripts/gen-version.mjs && tsc -b && chmod +x dist/daemon/main.js",
+    "build": "node scripts/gen-version.mjs && tsc -b && node scripts/copy-assets.mjs && chmod +x dist/daemon/main.js",
     "start": "node ./dist/daemon/main.js",
     "clean": "rm -rf dist *.tsbuildinfo"
   },

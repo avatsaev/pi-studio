@@ -194,6 +194,8 @@ export interface CreateSessionOptions {
 export interface ImportSessionArgs {
   providerHandleId: string;
   cwd: string;
+  /** Environment of the session's process, on top of the provider's own (`LaunchContext.env`). */
+  env?: Record<string, string>;
 }
 
 export interface ImportSessionResult {

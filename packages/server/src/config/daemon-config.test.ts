@@ -171,6 +171,16 @@ describe("env overlay (env wins)", () => {
     );
   });
 
+  it("PI_STUDIO_MANAGED_PYTHON: default on; file off; env wins over the file", () => {
+    const on = persistedConfigSchema.parse({});
+    const off = persistedConfigSchema.parse({ daemon: { python: { managed: false } } });
+    expect(overlayEnv(on, {}).daemon.python.managed).toBe(true);
+    expect(overlayEnv(off, {}).daemon.python.managed).toBe(false);
+    expect(overlayEnv(on, { PI_STUDIO_MANAGED_PYTHON: "false" }).daemon.python.managed).toBe(false);
+    expect(overlayEnv(on, { PI_STUDIO_MANAGED_PYTHON: "0" }).daemon.python.managed).toBe(false);
+    expect(overlayEnv(off, { PI_STUDIO_MANAGED_PYTHON: "true" }).daemon.python.managed).toBe(true);
+  });
+
   it("PI_STUDIO_EXTENSION_PACKS splits and trims a CSV of pack slugs", () => {
     const base = persistedConfigSchema.parse({});
     expect(

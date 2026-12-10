@@ -38,6 +38,13 @@ import {
   type AskScriptRecipe,
 } from "./ask-script.js";
 import {
+  createFiguresDir,
+  figureScriptEvents,
+  getFigureScriptHelpText,
+  parseFigureScript,
+  type FigureScriptRecipe,
+} from "./figure-script.js";
+import {
   advanceTodos,
   blockedTodos,
   clearTodos,
@@ -160,6 +167,8 @@ export class MockAgentSession implements AgentSession {
   /** Timers of `#ext idle`'s out-of-turn activity; `close()` cancels them. */
   private readonly extTimers = new Set<ReturnType<typeof setTimeout>>();
   private activeTurn: string | null = null;
+  /** Temporary folder of `#figure` snapshots, created on first use. */
+  private figuresDir: string | null = null;
   private completionTimer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
   private readonly exitListeners = new Set<(reason: string) => void>();
@@ -217,6 +226,9 @@ export class MockAgentSession implements AgentSession {
   }
 
   startTurn(prompt: string): Promise<{ turnId: string }> {
+    const figureRecipe = parseFigureScript(prompt);
+    if (figureRecipe !== null) return this.startFigureScriptTurn(figureRecipe);
+
     const script = parseUiScript(prompt);
     if (script !== null) return this.startUiScriptTurn(script);
 
@@ -337,6 +349,35 @@ export class MockAgentSession implements AgentSession {
       this.activeTurn = null;
     };
     this.completionTimer = setTimeout(step, this.turnDelayMs);
+
+    return Promise.resolve({ turnId });
+  }
+
+  /** `#figure ...` prompt (sprint-179/task-005): after `turnDelayMs`, emit every scripted
+   *  `show_figure` call (running, then completed) in one go, then the echo and `turn_completed`.
+   *  `help` emits the recipe list and no tool events. */
+  private startFigureScriptTurn(recipe: FigureScriptRecipe): Promise<{ turnId: string }> {
+    const turnId = randomUUID();
+    this.activeTurn = turnId;
+    this.emit({ kind: "turn_started", turnId });
+
+    this.completionTimer = setTimeout(() => {
+      this.completionTimer = null;
+      if (this.activeTurn !== turnId) return;
+      let text: string;
+      if (recipe === "help") {
+        text = getFigureScriptHelpText();
+      } else {
+        this.figuresDir ??= createFiguresDir();
+        for (const event of figureScriptEvents(recipe, this.figuresDir, randomUUID)) {
+          this.emit(event);
+        }
+        text = `echo: #figure ${recipe}`;
+      }
+      this.emit({ kind: "assistant_message", messageId: randomUUID(), text, final: true });
+      this.emit({ kind: "turn_completed", turnId });
+      this.activeTurn = null;
+    }, this.turnDelayMs);
 
     return Promise.resolve({ turnId });
   }

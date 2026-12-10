@@ -32,9 +32,15 @@ export function openFileTab(path: string, workspaceCwd: string, targetPaneId?: s
  * This forces the tab *kind* only. Which viewer mounts inside `FilePanel` remains
  * `detectViewerKind`'s call — every molecule extension (and POSCAR/CONTCAR) falls through to
  * `TextViewer`, which is what makes this action meaningful for exactly those files.
+ *
+ * `label` replaces the file name as the tab's label (a figure's saved script opens as `<name> (saved)`).
  */
-export function openTextTab(path: string, workspaceCwd: string, targetPaneId?: string): void {
-  const label = path.split("/").pop() || path;
+export function openTextTab(
+  path: string,
+  workspaceCwd: string,
+  targetPaneId?: string,
+  label: string = path.split("/").pop() || path,
+): void {
   useTabStore.getState().open(
     {
       id: tabIds.file(path),

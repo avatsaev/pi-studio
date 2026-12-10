@@ -40,6 +40,9 @@ function outputOf(tool: Record<string, unknown>): string | undefined {
   return text || undefined;
 }
 
+/** Tools whose result images are for the model only: the mapper carries neither `images` nor `imagesOmitted`. */
+const NO_IMAGE_TOOLS: ReadonlySet<string> = new Set(["show_figure"]);
+
 /**
  * Map a Pi tool-call payload to a normalized `ToolCallDetail`. Accepts a
  * `tool_execution_start`-shaped record (`toolName` + `args`), a `tool_execution_update`-shaped one
@@ -100,9 +103,12 @@ export function mapToolCall(raw: unknown): ToolCallDetail {
           detail.details = trimmedDetails.value;
           if (trimmedDetails.cuts) detail.detailsCut = trimmedDetails.cuts;
         }
-        const { images, omitted } = pickImages(result.content);
-        if (images) detail.images = images;
-        if (omitted) detail.imagesOmitted = omitted;
+        // `show_figure`'s result carries the model's look: it belongs to the model, never to a client (P10).
+        if (!NO_IMAGE_TOOLS.has(name)) {
+          const { images, omitted } = pickImages(result.content);
+          if (images) detail.images = images;
+          if (omitted) detail.imagesOmitted = omitted;
+        }
       }
       return detail;
     }

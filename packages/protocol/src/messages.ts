@@ -1105,12 +1105,34 @@ export const extensionEntryInfoSchema = z
   .passthrough();
 export type ExtensionEntryInfo = z.infer<typeof extensionEntryInfoSchema>;
 
+/**
+ * A pack prerequisite's state (features/managed-python.md § Catalog and state). `state` is a plain
+ * string for forward-compat: `host | installing | ready | failed | off` today.
+ */
+export const prerequisiteStateSchema = z
+  .object({
+    id: z.string(),
+    title: z.string(),
+    state: z.string(),
+    path: z.string().optional(),
+    step: z.string().optional(),
+    pythonVersion: z.string().optional(),
+    setId: z.string().optional(),
+    reason: z.string().optional(),
+    message: z.string().optional(),
+    command: z.string().optional(),
+    retryAt: z.string().optional(),
+  })
+  .passthrough();
+export type PrerequisiteState = z.infer<typeof prerequisiteStateSchema>;
+
 export const extensionPackInfoSchema = z
   .object({
     id: z.string(),
     title: z.string(),
     description: z.string(),
     packages: z.array(extensionEntryInfoSchema),
+    prerequisites: z.array(prerequisiteStateSchema).optional(),
   })
   .passthrough();
 export type ExtensionPackInfo = z.infer<typeof extensionPackInfoSchema>;
@@ -1139,6 +1161,14 @@ export const extensionSyncReportSchema = z
     installed: z.array(z.string()),
     /** Identities uninstalled by this run (deselected packs' exclusive entries). */
     removed: z.array(z.string()).optional(),
+    /** Prerequisite states after this run. They never change {@link SyncOutcome}. */
+    prerequisites: z
+      .array(
+        z
+          .object({ id: z.string(), state: z.string(), reason: z.string().optional() })
+          .passthrough(),
+      )
+      .optional(),
     /** Entries left alone because they are not as Pi Studio installed them (changed by hand). */
     kept: z
       .array(z.object({ identity: z.string(), source: z.string(), pack: z.string() }).passthrough())
@@ -2040,7 +2070,8 @@ export type SkillsChanged = z.infer<typeof skillsChangedSchema>;
 
 /**
  * Broadcast, no `requestId` — every connected client re-lists extension packs. `reason` is a plain
- * string so a future reason stays append-only (same idiom as `skills_changed`).
+ * string so a future reason stays append-only (same idiom as `skills_changed`); `prerequisite`
+ * means a prerequisite's state changed.
  */
 export const extensionPacksChangedSchema = z
   .object({

@@ -196,6 +196,58 @@
   padding: 0 var(--pi-spacing-12) var(--pi-spacing-8) var(--pi-spacing-20);
 }
 
+/* ---- A pack's prerequisite lines ---- */
+
+.prerequisite {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pi-spacing-4);
+  padding: var(--pi-spacing-8) 0;
+  border-top: 1px solid var(--pi-color-border);
+  font-size: var(--pi-font-size-xs);
+  color: var(--pi-color-foregroundMuted);
+}
+
+.prerequisite[data-state="failed"] {
+  color: var(--pi-color-foreground);
+}
+
+.prerequisiteMain {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pi-spacing-8);
+  min-width: 0;
+}
+
+.prerequisiteText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.prerequisiteCommand {
+  display: flex;
+  align-items: center;
+  gap: var(--pi-spacing-6);
+  min-width: 0;
+}
+
+.prerequisiteCode {
+  flex: 1;
+  min-width: 0;
+  padding: var(--pi-spacing-4) var(--pi-spacing-8);
+  overflow: hidden;
+  border-radius: var(--pi-radius-base);
+  background: var(--pi-color-surface1);
+  font-family: var(--pi-font-mono);
+  font-size: var(--pi-font-size-2xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: all;
+}
+
 /* ---- Rows (shared by packs and your packages) ---- */
 
 .row {

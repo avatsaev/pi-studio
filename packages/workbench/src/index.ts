@@ -46,6 +46,7 @@ export type {
   DaemonErrorCode,
   DaemonPatch,
   DaemonSettings,
+  FileStamp,
   HostClipboard,
   HostConnection,
   HostDaemons,

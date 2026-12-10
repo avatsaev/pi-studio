@@ -129,6 +129,19 @@ describe("FileTransferService download", () => {
     expect(begin.opcode === "Begin" && begin.meta.mimeType).toBe("image/png");
   });
 
+  it("stamps svg and webp: a browser decodes an svg blob only with image/svg+xml", async () => {
+    for (const [name, mime] of [
+      ["plot.svg", "image/svg+xml"],
+      ["plot.webp", "image/webp"],
+    ] as const) {
+      const file = join(dir, name);
+      await writeFile(file, "x");
+      const { frames } = await download(new FileTransferService(), { path: file, stream: 1 });
+      const begin = frames[0]!;
+      expect(begin.opcode === "Begin" && begin.meta.mimeType).toBe(mime);
+    }
+  });
+
   it("follows a symlink to the real file", async () => {
     const file = join(dir, "real.txt");
     await writeFile(file, "real bytes");
@@ -189,6 +202,29 @@ describe("FileTransferService download", () => {
     expect(none.frames.map((f) => f.opcode)).toEqual(["Begin", "End"]);
   });
 
+  it("answers a zero length with the file's size and time and sends no data", async () => {
+    const file = join(dir, "plot.png");
+    await writeFile(file, "0123456789");
+    const none = await download(new FileTransferService(), { path: file, stream: 3, length: 0 });
+    expect(none.response).toMatchObject({
+      ok: true,
+      totalBytes: 10,
+      mtimeMs: Math.trunc((await stat(file)).mtimeMs),
+      offset: 0,
+      length: 0,
+    });
+    expect(none.frames.map((f) => f.opcode)).toEqual(["Begin", "End"]);
+    expect(none.frames[0]).toMatchObject({
+      meta: { totalBytes: 10, mtimeMs: none.response.mtimeMs, offset: 0, length: 0 },
+    });
+    expect(none.body.length).toBe(0);
+
+    // The same two numbers as the whole file's own answer, so one compares to the other.
+    const whole = await download(new FileTransferService(), { path: file, stream: 3 });
+    expect(none.response.totalBytes).toBe(whole.response.totalBytes);
+    expect(none.response.mtimeMs).toBe(whole.response.mtimeMs);
+  });
+
   describe("rejections (answered, and no binary frame follows)", () => {
     let file: string;
     beforeEach(async () => {
@@ -218,8 +254,9 @@ describe("FileTransferService download", () => {
       await rejects({ path: file, offset: -1 }, "invalid_range");
       await rejects({ path: file, offset: 1.5 }, "invalid_range");
       await rejects({ path: file, offset: "2" }, "invalid_range");
-      await rejects({ path: file, length: 0 }, "invalid_range");
       await rejects({ path: file, length: -5 }, "invalid_range");
+      await rejects({ path: file, length: 1.5 }, "invalid_range");
+      await rejects({ path: file, length: "9" }, "invalid_range");
     });
     it("range_not_satisfiable", async () =>
       rejects({ path: file, offset: 11 }, "range_not_satisfiable"));

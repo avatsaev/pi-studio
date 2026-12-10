@@ -89,8 +89,10 @@ src/
                                    assetFor, fetchBinaryManifest (15 s; offline|bad_answer|ok), RELEASES_PAGE.
     tar-extract.ts                extractTarGz(archive, dest, limits?) — streaming, refuses unsafe entries
                                    (UnsafeArchiveError).
-    binary-install.ts             downloadAsset (60 s stall, size, SHA-256), installBinaryVersion (unpack,
-                                   `--version` check, move into `bin/versions/<v>`).
+    binary-install.ts             downloadAsset (60 s stall, SHA-256, size checked when the target has one;
+                                   `DownloadTarget` = url + sha256 + optional size; a wrong hash throws
+                                   `ChecksumMismatchError`), installBinaryVersion (unpack, `--version` check,
+                                   move into `bin/versions/<v>`).
     binary-update.ts              lookupBinaryRelease, installBinaryRelease (also the CLI's), createBinaryUpdate
                                    (probes + pipeline steps for the daemon), redirectSpawn.
     binary-helper.ts              The binary's update helper: runBinaryHelper, realBinaryHelperSeams,
@@ -129,6 +131,9 @@ src/
                                    `close()` is memoized (a second call returns the first's
                                    promise) and lists its steps through `shutdown.ts` — order in
                                    "Daemon shutdown" below. shutdown.test.ts covers it.
+                                   Builds the managed Python (`new ManagedPython` over `systemSeams()`, `daemon.python.managed`;
+                                   `DaemonOptions.managedPythonSeams` replaces the seams in tests) and hands it to
+                                   `ExtensionsService`; every Pi process is given its path (`resolveClient` → `pythonPath`).
     dev-bootstrap.ts              DEV handler wiring — in-memory agents + mock provider only, no
                                    auth; a handler subset for local testing that includes file
                                    transfer (`FileTransferService` + upload binary handler) and
@@ -239,6 +244,11 @@ src/
                                    session (see "Extension activity" below): records every provider
                                    event into the timeline + `agent_stream`, owns the echo matching,
                                    provider-started turns (claim + status) and compaction rows.
+    figure-store.ts               `show_figure`'s snapshot folders: path helpers (`figuresDir(home)`,
+                                   `agentFiguresDir`), the two environment variable names the daemon gives Pi
+                                   (`PI_STUDIO_FIGURES_DIR`, `PI_STUDIO_AGENT_ID`), `removeAgentFigures` (a deleted
+                                   agent) and `sweepFigures` (the start-up sweep). The extension writes the files.
+    figure-store.test.ts
     agent-service.ts              AgentService — RPC handler wiring for agent operations;
                                    ensureSession / spawnOrResumeSession — the one spawn path;
                                    `manager.timelines.reset(agentId, rows)` (sprint-071/task-002) —
@@ -433,6 +443,10 @@ src/
                                    `tool_call` throttle for `PiAgentSession.emit()`; exports
                                    PARTIAL_MIN_INTERVAL_MS (200) and PARTIAL_OUTPUT_CAP_BYTES
                                    (65536); injected clock/timers for tests.
+        builtin-extensions/       The daemon's own Pi extensions, loaded into every session with `-e`
+                                   (see "Timeline figures"): `figures.ts` (`show_figure`), `paths.ts`
+                                   (`builtinExtensionPaths`: beside the module on Node, in the version folder in
+                                   the binary), tests beside them.
         rpc-transport.ts          Spawn + JSONL RPC transport (stdin/stdout): per-request timeouts,
                                    `close()` SIGTERM→SIGKILL, UTF-8 decoding across chunks;
                                    `pid` of the spawned process. A spawn `ENOENT` names the
@@ -499,6 +513,9 @@ src/
         stream-script.ts          Pure `#stream` recipe parser + `streamScriptEvents` builders
                                    (sprint-083, dev daemon): reasoning / fail / error / long / svg / help.
         stream-script.test.ts
+        figure-script.ts          Pure `#figure` recipe parser + `figureScriptEvents` builders (sprint 179): default /
+                                   live / png / many / wide / missing / bad / help; writes the snapshots a recipe claims.
+        figure-script.test.ts
         mock-provider.test.ts
 
   test-support/
@@ -528,6 +545,10 @@ src/
                                    updatable npm install; `asked.count` = asks of the channel).
     fake-process-host.ts          `fakeProcessHost()`: a `ProcessHost` that records handlers and exits instead of touching `process`.
     process-probe.ts              Real-process probes for tests: `isAlive` (zombies count as dead), `readPid`, `killQuietly`, `commandOf`, `descendantsOf`.
+    fake-python-seams.ts          `fakePythonSeams({ python3? })` → `PythonSeams` over fakes for daemon tests (no download, no
+                                   process; `spawned` records each by kind `probe|venv|install|check`, `handlers` says what each does —
+                                   default a clean success — and `host.which` answers `python3`); `FakePythonProcess` lives until
+                                   the test or a signal ends it.
 
   ws/
     ws-server.ts                  WebSocketServer — upgrade, handshake (hello/status), sessions;
@@ -572,6 +593,8 @@ src/
                                    ConfigUnreadableError, readRawConfig (a damaged file is never read as {}).
                                    `agents.idleTimeoutMinutes` (default 20) / env
                                    `PI_STUDIO_AGENT_IDLE_TIMEOUT_MINUTES`.
+                                   `daemon.python.managed` (default true; the managed-Python off switch) /
+                                   env `PI_STUDIO_MANAGED_PYTHON` (`false`/`0` off; env wins over the file).
     project-config.ts             Per-project config (.pi-studio/config.json).
     index.ts
 
@@ -584,12 +607,97 @@ src/
                                    loadStore (damaged file set aside), quarantineFile.
     index.ts
 
+  python/                         The managed Python for the Science pack (features/managed-python.md; sprint 181).
+    install-state.ts              Install state and the load-safety decisions (L1, L11, § Retries); `now` and `isAlive`
+                                   are injected, so no clock and no process. `readState(dir, logger)` /
+                                   `recordAttemptStart` / `recordResult` (over the pure `withAttemptStart` /
+                                   `withResult`) for `python/state.json`: per `setId`, `attempts`, the last
+                                   `startedAt`/`endedAt` and `result`; written before the first download; an attempt
+                                   with no result reads as `interrupted`; an unreadable file is set aside (`loadStore`)
+                                   and reads as no attempts. `mayAttempt(state, setId, reason, now)`: the retry table
+                                   (`offline`/`interrupted` three attempts, 1 h then 24 h after the previous start;
+                                   `install_failed`/`no_space`/`checksum_mismatch` manual only; `unsupported_platform`
+                                   never), the 10 min floor between automatic starts and 60 s after an end for a
+                                   manual one (both over every set; a new `setId` counts from none); denied → the
+                                   recorded failure + `retryAt`. `readLock(dir, isAlive)` (live pids or `null`;
+                                   `ManagedPython` hands it an `isAlive` that answers `false` for its own pid) /
+                                   `writeLock` / `removeLock` for `install.lock`; `hostBusy({ load1, cpus,
+                                   availableBytes })`.
+    install-state.test.ts         Each retry-table row with restarts between attempts (state re-read from disk), a
+                                   daemon restarting every 5 s (three attempts in two days), ten manual retries in a
+                                   minute (one start), the floors, a new set, the state file (set aside, atomic), the
+                                   lock with live and dead pids, `hostBusy` boundaries.
+    python-set.ts                 The pinned set: `UV_VERSION` + `UV_ARCHIVES` (per `PythonTarget` — `linux-x64|
+                                   linux-arm64|darwin-arm64|darwin-x64`, the binary's release target names — the
+                                   static musl uv archives on Linux: `{ url, sha256, entry }`, hashes from the
+                                   release's `.sha256` files), `PYTHON_VERSION` (an exact CPython 3.13.x that
+                                   that uv release knows for all four targets), `MIN_GLIBC`, `computeSetId(parts)` /
+                                   `buildPythonSet(lockText)` (`setId` = 16 hex of the SHA-256 over every part; the
+                                   lock's comments and blank lines are left out, so editing its header does not
+                                   rebuild environments), `lockPath(runtime?, moduleUrl?)` (beside the module on
+                                   Node, `BINARY_LOCK_PATH` = `python-set/requirements.lock` beside the binary),
+                                   `pinnedPythonSet()` (reads the lock once), `targetFor(platform, arch)`
+                                   (`binaryTarget` narrowed to the four). The doc comment has the regeneration
+                                   command and the uv macOS floor (13, as Bun's).
+    requirements.lock             numpy, pandas, Matplotlib and their dependencies, a hash on every file, no RDKit;
+                                   one lock for all four targets (resolved per target with `uv pip compile
+                                   --python-version 3.13 --generate-hashes --no-build`, byte-identical; the header
+                                   has the command). Shipped by `scripts/copy-assets.mjs` (`dist/python/`, so the
+                                   npm package's `dist` has it) and `scripts/build-binary.mjs`'s `SERVER_DATA_FILES`
+                                   (the version folder's `python-set/`). Not TypeScript: `tsc` does not emit it.
+    python-set.test.ts            Every target's uv URL/hash shape, the lock's three packages + a hash on every
+                                   requirement + no RDKit, `setId` changing with each part, `lockPath`, `targetFor`.
+    managed-python.ts             `ManagedPython` — the installer (`ensure(reason)`, `status()`, `onChange`, `remove()`,
+                                   `stop()`); every effect comes in as a seam (`download`, `spawn`, `clock`, `host`,
+                                   `isAlive`; the production ones are in managed-python-system.ts). `ensure` is
+                                   single flight (callers share one pass) and walks: removing → off → ready (`current`
+                                   links to `envs/<setId>` and `.complete` exists; a manual pass re-runs the import
+                                   check and rebuilds on failure) → a live `install.lock` (`installing`, nothing
+                                   started) → `mayAttempt` → the probe (`python3` with numpy, pandas and matplotlib
+                                   = `host`; cached per process, asked again on manual) → platform (`targetFor`,
+                                   glibc ≥ `MIN_GLIBC`, else `unsupported_platform`) → free space ≥ 1 GiB
+                                   (`no_space`) → `hostBusy` (bootstrap only; `host_busy`, not an attempt) → the
+                                   attempt. `state.json` and `install.lock` are written before the download; the
+                                   steps are `tool` (pinned uv: download to `tmp/`, hash, `extractTarGz`, move to
+                                   `uv/<version>/`), `python` (`uv venv --no-project --managed-python`) and
+                                   `packages` (`uv pip install --require-hashes --no-build` of the lock), then an
+                                   import check, `.complete`, an atomic `current` switch and pruning of older
+                                   `envs/*`, `uv/*`, `tmp/`. Limits: probe 10 s, check 60 s, each step 10 min, a
+                                   pass 20 min, SIGTERM to the group then SIGKILL after 5 s, a process that
+                                   survives it is abandoned (cleanup skipped, lock kept). uv runs with
+                                   `UV_NO_BUILD`, 2 downloads, 1 install/build, 30 s HTTP timeout, 2 retries,
+                                   no config, cache/interpreters/`TMPDIR` under `python/`, niceness 19, the
+                                   daemon's environment minus `UV_*` and `PYTHON*` settings. A failure removes
+                                   `envs/<setId>` and `tmp/` once, records the result, releases the lock and
+                                   answers `failed` with the last ≤ 4096 chars of redacted output, a `command` to
+                                   run by hand and an ISO `retryAt`. `remove()` aborts the flight and deletes
+                                   `python/`, keeping the attempt record in memory (so deselect/reselect cannot
+                                   reset the count; earlier successes only keep the 10 min floor). `stop()` stops
+                                   the running uv and records nothing. `PythonStatus` follows the spec
+                                   (`host|installing|ready|failed|off`); the wire carries it as it is (`extensions/wire.ts`
+                                   spreads it onto the protocol's `prerequisiteStateSchema`, which has the same members).
+    python-path.ts                `PYTHON_ENV` (`PI_STUDIO_PYTHON`) and `managedPythonPath(home)` (`<home>/python/current/bin/python`,
+                                   the path `ready` reports); a leaf module, so the provider registry need not load the installer.
+    managed-python.test.ts        Fake clock, fake processes and a real temp home: the branches that start
+                                   nothing, the probe, the floors, a full install and its order, a new set,
+                                   every failure reason with cleanup, the time limits and abandoned processes,
+                                   one pass for concurrent callers, restarts, `remove()`/`stop()` and toggle loops.
+    managed-python-system.ts      The production seams: `systemSeams(env)`, `spawnGroup` (own process group,
+                                   `os.setPriority`, output tail ≤ 64 KiB from a whole token, group `signalGroup`),
+                                   `createUvDownload` (over `downloadAsset`, 5 min cap, caller abort),
+                                   `systemHost` (load/CPUs/memory, `statfs`, `which`, glibc from the process
+                                   report or `getconf`), `systemClock`.
+    managed-python-system.test.ts Real children: group kill reaches a grandchild, niceness, output tail, a
+                                   hash mismatch, abort, and a whole install over a shell-script uv.
+
   extensions/                     Preinstalled-extensions sync (features/preinstalled-extensions.md).
     pi-source.ts                   ParsedSource/parseSource/identityOf/splitGitRef — pure Pi source
                                     parsing (`npm:`/`git:`), no server-version import so it loads inside
                                     the compiled binary; shared by curated-packs, sync-planner, resources
                                     and runtime/pi-overrides.
     curated-packs.ts               CURATED_PACKS manifest + selectEntries +
+                                    `prerequisitesOf(catalog, slug)` (a pack's `prerequisites`: `science` lists
+                                    `python`) + `PREREQUISITE_TITLES` +
                                     the checkCatalogInvariants guard (unpinned, disjoint identities,
                                     stable slugs, addedIn <= SERVER_VERSION, no placeholders).
     extensions-state.ts            extensions-state.json store (offered/failures/lastSync per
@@ -612,7 +720,7 @@ src/
                                     planRemovals — the removal half of a selection sync (removals /
                                     kept / forget for the dropped packs; same status rule as
                                     planSync via one shared helper); settingsHasIdentity.
-    wire.ts                        toExtensionPackInfoList(catalog, entries) — the ONE mapping from
+    wire.ts                        toExtensionPackInfoList(catalog, entries, prerequisites?) — the ONE mapping from
                                     DescribedEntry[] to the wire's ExtensionPackInfo[] shape
                                     (task-001), shared by extensions-rpc.ts and the CLI's `--local`
                                     path so the two can never render different data for the same
@@ -620,6 +728,9 @@ src/
                                     either side gains an unhandled value). Redacts `source`,
                                     `identity` and `lastError.message` on the way out, so text an
                                     earlier version stored unredacted never reaches a client.
+                                    `prerequisites` (`DescribedPrerequisite[]` per slug) become the pack's
+                                    `prerequisites` (`{ id, title, ...PythonStatus }`); a pack without any
+                                    has no field.
     sync-executor.ts               executePlan — spawns `pi install <spec>` per planned action via
                                     the required InstallSpawn seam (no default: callers pass
                                     `InstallProcesses.spawn` or a fake); one package failing never
@@ -641,6 +752,8 @@ src/
                                     `redactSource` (redacted BEFORE the tail is cut). The state key
                                     and `installedSpec` stay verbatim (the planner compares them
                                     byte for byte; they come from the bundled manifest).
+                                    `SyncReport.prerequisites?` (`{ id, state, reason? }[]`) is filled by
+                                    ExtensionsService's Python step, not by `executePlan`.
     install-processes.ts           InstallProcesses — the production InstallSpawn (`spawn`: child
                                     via `tree-kill`, bounded stdout tail (16 KiB) and stderr tail
                                     (64 KiB; a cut tail drops its leading partial token so no
@@ -679,11 +792,28 @@ src/
                                     request therefore pushes selection then sync before its answer.
                                     bootstrap.ts also pushes `skills_changed` (`"external"`) after
                                     an update: it can change the skills a package brings.
+                                    Python prerequisite (dep `python`, a `PythonPrerequisite`: the `ManagedPython`
+                                    slice `ensure|onChange|remove|status|stop`; absent in the CLI and most tests).
+                                    `sync()` runs its packages step under `piPackagesLock`, then, outside the lock
+                                    and inside the mutex (the answer waits for the install; `syncInProgress`
+                                    covers it), `ensure(reason)` while a selected pack lists `python`, else
+                                    `remove()`; only with autoSync on or for `manual`. The report's `outcome` ignores
+                                    it (`SyncReport.prerequisites`). `python.onChange` → `onChanged("prerequisite")`
+                                    (none after `close()`). A `bootstrap` pass that finds `host_busy` looks again
+                                    `HOST_BUSY_LOOK_MS` (10 min) later, `HOST_BUSY_LOOKS` (6) times at most, one
+                                    `clock.after` timer; a look runs only the Python step (under the mutex, no
+                                    package install) and ends in one `prerequisite` notification; any later pass
+                                    or `close()` cancels it. A `selection` sync that leaves no pack listing
+                                    python calls `remove()` at once, before it queues, so it stops an install in
+                                    flight (the pass calls it again; idempotent). `describe()` adds `prerequisites`
+                                    (per selected pack) from `python.status()` only: a list request never starts a
+                                    process. `close()` also cancels the look and calls `python.stop()`.
     extensions-rpc.ts              registerExtensionsHandlers — extension_packs_list_request /
                                     extension_packs_set_request / extensions_update_request
                                     (bootstrap.ts only). Thin: maps ExtensionsService.describe()/
                                     sync()/update() to wire types via wire.ts; never re-derives a
                                     status outside the planner.
+                                    `describe().prerequisites` goes to wire.ts with the entries.
     index.ts                       Public re-export barrel for the PURE planning surface only
                                     (curated-packs/sync-planner/extensions-state/wire) — deliberately
                                     excludes extensions-service.ts/sync-executor.ts (orchestration,
@@ -1343,8 +1473,9 @@ process, so the daemon never turns requests into processes one for one:
 - `ModelCatalogue` keeps one answer per `(provider, cwd)` for the model list and, separately, the
   default model. An answer stays while its input files are unchanged (`inputFiles`: `stat`
   inode/mtime/size per file, no watcher, so it holds on NFS; Pi: `pi-home.ts`'s
-  `piModelInputFiles`; mock: none) and until `invalidate()` (production: every
-  `extension_packs_changed`, since an update can change package code no settings file shows).
+  `piModelInputFiles`; mock: none) and until `invalidate()` (production: every `extension_packs_changed`
+  except reason `prerequisite`: each Python install step is one, and dropping the answers for each would
+  cost a Pi process per step; an update can change package code no settings file shows).
   Login, logout, custom providers and package installs write `auth.json`/`models.json`/
   `settings.json`, so they need no explicit hook.
 - Requests that arrive while a lookup runs wait for it (one lookup per key).
@@ -2121,7 +2252,7 @@ Everything a Pi extension does between or inside turns reaches the timeline thro
   case-sensitive name (`bash`/`powershell` → `shell`, `read`, `edit`, `write`, `grep`/`find` →
   `search`); any other tool becomes `{kind:"tool", name, arguments?, argumentsCut?, output?, images?,
   imagesOmitted?, details?, detailsCut?}` through `tool-arguments.ts` (caps above; `output` through `stripAnsi`; images only
-  on the result row; the result's JSON-serialisable `details` goes through `trimJson`, result rows only). The `fetch` and `task` kinds no longer exist.
+  on the result row, except `show_figure`'s, which carries none (timeline figures below); the result's JSON-serialisable `details` goes through `trimJson`, result rows only). The `fetch` and `task` kinds no longer exist.
 - **Extension UI text** (`PiAgentSession.forwardUiRequest`): every string of an
   `extension_ui_request`, except the envelope (`type`, `id`, `method`), goes through `stripAnsi` at
   any depth before `translateUiRequest`. A `select` with a styled option keeps the original string per
@@ -2158,6 +2289,52 @@ Everything a Pi extension does between or inside turns reaches the timeline thro
   the dev-daemon `daemon/extension-activity-e2e.test.ts`; the `custom_message` and generic-`tool`
   external fixtures are produced by `test-support/external-fixtures-scenario.ts` (`#tool ext`,
   `#ext custom`).
+
+### Timeline figures (`agent/figure-store.ts`, `providers/pi/builtin-extensions/`; sprint 179)
+
+Spec: `swe/features/timeline-figures.md`. The agent shows a plot with `show_figure`, a Pi extension the daemon ships and
+loads itself; the workbench renders its result as a figure row (sprint 180).
+
+- **The extension** (`providers/pi/builtin-extensions/figures.ts`, tests beside it) is one standalone file: its only
+  imports are Node built-ins and what Pi supplies to extensions (`@earendil-works/pi-coding-agent`, `typebox`), never
+  `@av-pi-studio/*` at run time (the protocol schema is imported by its test only). It registers `show_figure`
+  (`executionMode: "sequential"`) and nothing at all unless both environment variables below are set; a failure while
+  loading registers nothing. A call copies the image into `<PI_STUDIO_FIGURES_DIR>/<agentId>/<sha256>.<ext>` (streamed
+  hash and copy, a temporary file removed on any error; the same bytes again refresh the mtime) and a script of at most
+  1 MiB beside it; a data file is linked, never opened. The result's `details.figure` is `figureDetailsSchema`
+  (`@av-pi-studio/protocol`). **Looks:** the model gets a resized copy (1024 px, 128 KiB) of a raster figure when its
+  model takes images, the image is at most 40 megapixels by its header, and at most three looks per assistant message
+  (counter reset on Pi's `turn_start`; `look: false` and a failed resize do not count; the result text is the same
+  whether or not there was a look). The store is capped at 500 MiB per agent, oldest first, never the file just written.
+- **Loading** (`agent.ts`): `PiClientDeps.builtinExtensions` (the daemon passes `builtinExtensionPaths()`,
+  `builtin-extensions/paths.ts`) becomes `-e <path>` in `buildPiArgs` for `createSession` and `resumeSession`, before
+  `--append-system-prompt`; never for a sessionless process (model list, default model). A missing file is left out and
+  logged once per daemon. On Node the file is the compiled one beside `paths.js`; in the single binary it is
+  `builtin-extensions/figures.js` in the version folder beside the executable (`scripts/build-binary.mjs`'s
+  `BUILTIN_EXTENSIONS` copies it; `scripts/binary-smoke.mjs` checks it is there). `-e` loading, `typebox` and the Pi
+  package resolving inside the compiled binary were seen live (Pi 1.8.0, linux-x64; `show_figure` was in the session's
+  tools).
+- **Environment:** every Pi process gets `PI_STUDIO_FIGURES_DIR=<home>/figures` (`resolveProviderClient`, after the
+  provider's own `env`, so it cannot be overridden); every session gets `PI_STUDIO_AGENT_ID=<agent id>` through
+  `LaunchContext.env` on all four routes: first spawn and resume (`spawnSession`), the eager spawn at creation
+  (`createEagerSession`) and import (`ImportSessionArgs.env`, the id minted before the import). Names and folder
+  helpers: `figure-store.ts` (`FIGURES_DIR_ENV`, `FIGURES_AGENT_ID_ENV`, `figuresDir`, `agentFiguresDir`).
+- **Python:** every Pi process also gets `PI_STUDIO_PYTHON=<home>/python/current/bin/python` (`resolveProviderClient`'s
+  `pythonPath` dep: same place and precedence as the figures folder; `python/python-path.ts`), whether or not the
+  install exists yet.
+- **Cleanup:** `AgentManager.deleteAgent` removes `<home>/figures/<agentId>/` after the record is deleted
+  (`removeAgentFigures`: a failure is logged and never stops the delete); archiving keeps the folder. One sweep per
+  daemon process (`sweepFigures`, started from the `listening` handler of `bootstrap.ts`, only once agent recovery
+  succeeded, never after shutdown began): every entry of `figures/` that no live or archived agent owns is removed,
+  one at a time, each judged by `manager.get` at the moment it is reached; a failure is logged and not retried in
+  that process. Test: `figure-store.test.ts`, `daemon/figures-cleanup-e2e.test.ts`.
+- **The look never reaches a client:** `mapToolCall` carries neither `images` nor `imagesOmitted` for `show_figure`
+  (`NO_IMAGE_TOOLS`), live and hydrated alike; the text and `details` stay.
+- **Mock:** `#figure [live | png | many | wide | missing | bad | help]` (`providers/mock/figure-script.ts`) writes its
+  snapshots into a per-session temporary folder and emits a running then a completed `show_figure` call.
+- **Tests:** `providers/pi/builtin-extensions/{figures,paths}.test.ts`, `providers/mock/figure-script.test.ts`,
+  `figures-launch.test.ts` (the id reaches the process on all four routes), `provider-registry.test.ts`,
+  `providers/pi/{pi-adapter,tool-mapping,session-hydration}.test.ts`.
 
 ### Terminal subsystem (`terminal/`)
 
@@ -2357,7 +2534,9 @@ passthrough fallback, NOT a `messages.ts` discriminated union):
   `offset`, `length` (clamped); `Begin` repeats them. Errors (no binary frame): `missing_path`,
   `not_found`, `not_a_file` (checked by `stat` **before** `open`, which can block on a FIFO),
   `unreadable`, `invalid_stream`, `invalid_range`, `range_not_satisfiable` (`offset` > size;
-  `offset` == size is a legal empty download). A file that ends before `length` bytes were read
+  `offset` == size is a legal empty download, and so is `length: 0` — `Begin` + `End`, no `Chunk`:
+  the cost-free ask for a file's size and time, `totalBytes` and `mtimeMs`, used by the workbench's
+  inline-image refresh). A file that ends before `length` bytes were read
   sends one `Error` frame `changed`. `run` never rejects (it is detached; a throwing sink means the
   socket closed) and closes the file handle. Advertised as `fileDownloadRanges`.
   **Lifecycle (sprint-097/task-003).** Every accepted download is tracked per session and stream id
@@ -2557,6 +2736,11 @@ recommended extensions (features/preinstalled-extensions.md). Invariants:
 - **Never delays daemon readiness.** `bootstrap.ts` kicks off `sync("bootstrap")` fire-and-forget
   **after** `httpServer.listen(...)`, mirroring the agent-recovery block's pattern. **Not** wired
   into `dev-bootstrap.ts` — the mock-only dev daemon must never touch a real pi-home's settings.
+- **The Python prerequisite runs after the packages step, outside the Pi lock.** A sync that selects a pack
+  listing `python` (Science) installs the managed Python in the same pass; a failure is reported
+  (`SyncReport.prerequisites`, the pack's `prerequisites`) but never changes the sync's `outcome` and never
+  retries in a loop (`python/install-state.ts`'s retry table; the one repeat is the six `host_busy` looks at
+  start). The dev bootstrap has no `ExtensionsService`, so it reports no prerequisite and installs nothing.
 - **Single derivation for the effective pi-home.** `agent/pi-home.ts#resolvePiAgentDir` feeds both
   the spawned-agent env and `extensions-state.ts#effectivePiHomeKey` — install location and agent
   load location can never diverge. `resolvePiAgentDir` itself `~`-expands and absolutizes both
@@ -3021,7 +3205,7 @@ kill switch every future viewer plugin reads. Invariants:
   (`manager.closeAll()`, 7 s per session, in parallel) → `session files` (`SessionFileReader.close()`:
   ends the session-file worker thread; production order only)
   → `terminals` (`killAll()`: SIGKILL after 2 s for a shell that ignores SIGTERM) → `installs`
-  (`extensionsService.close()` + `resourceService.close()`) → `login flows`
+  (`extensionsService.close()`, which also stops the managed Python's uv, + `resourceService.close()`) → `login flows`
   (`providerAuthService.close()`) → `transfers` (`fileTransfer.close()`) → `file watch` →
   `status service` → `log service` → `relay` (control and data
   sockets) → `sockets` (`wsHandle.close()`, 1 s grace) → `http` (`closeHttpServer`: closes the
@@ -3034,7 +3218,8 @@ kill switch every future viewer plugin reads. Invariants:
   SIGHUP (`nohup`) is stopped too (`pty-backend.test.ts`, real processes). The three steps after
   `terminals` end what the daemon
   spawned or timed: install children (`pi install`, `skills`) are killed as process trees, SIGTERM
-  then SIGKILL after 2 s (`InstallProcesses.stop()`); queued installs reject; login-flow timers are
+  then SIGKILL after 2 s (`InstallProcesses.stop()`); queued installs reject; the managed Python's uv group is
+  stopped (`ManagedPython.stop()`: SIGTERM, SIGKILL after 5 s; the next start reads `interrupted`); login-flow timers are
   cleared; uploads in flight lose their `.pistudio-upload-*.part` file. The update helper is spawned
   detached outside that seam and survives by design; its steps finish before `close()` runs. Not
   covered: the update service's own `npm view` / `npm install -g` children (`update/npm.ts`, bounded

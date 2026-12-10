@@ -252,10 +252,14 @@ describe("a replaced or failed process is closed", () => {
   it("closes the process when the agent was deleted while it started", async () => {
     const { manager, processes, deps } = await setup(resumable());
 
-    const spawning = spawnOrResumeSession(deps, "agent-1");
+    // The outcome is watched before the delete: deleting removes the agent's figures folder (real file I/O),
+    // and the spawn settles while that is awaited.
+    const spawning = expect(spawnOrResumeSession(deps, "agent-1")).rejects.toThrow(
+      "closed while its session started",
+    );
     await manager.deleteAgent("agent-1");
 
-    await expect(spawning).rejects.toThrow("closed while its session started");
+    await spawning;
     expect(processes[0]?.closed).toBe(true);
   });
 });

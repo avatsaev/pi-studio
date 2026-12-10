@@ -1,12 +1,13 @@
 /**
  * The browser host's `files`: uploads hand the `File` itself to the SDK (sliced and paced there, so a
  * large upload never sits in memory), downloads collect the SDK's chunks straight into a `Blob`
- * (never one concatenated array), save-to-disk clicks a download anchor, and viewers get a `Blob`
- * object URL.
+ * (never one concatenated array), save-to-disk clicks a download anchor, viewers get a `Blob`
+ * object URL, and `stat` asks for a file's size and time through an empty range, so no bytes move.
  */
 
 import { type FileTransferClient } from "@av-pi-studio/client";
 import {
+  type FileStamp,
   type HostFiles,
   type SaveTarget,
   type TransferOptions,
@@ -78,7 +79,7 @@ async function downloadAsBlob(
   client: FileTransferClient,
   path: string,
   options?: TransferOptions,
-): Promise<{ blob: Blob; fileName?: string; mimeType?: string }> {
+): Promise<FileStamp & { blob: Blob; fileName?: string; mimeType?: string }> {
   const chunks: Uint8Array[] = [];
   const info = await client.downloadTo(path, (chunk) => void chunks.push(chunk), {
     ...(options?.signal ? { signal: options.signal } : {}),
@@ -89,7 +90,13 @@ async function downloadAsBlob(
   const blob = new Blob(chunks as BlobPart[], {
     type: info.mimeType || "application/octet-stream",
   });
-  return { blob, fileName: info.fileName, mimeType: info.mimeType };
+  return {
+    blob,
+    fileName: info.fileName,
+    mimeType: info.mimeType,
+    size: info.totalBytes,
+    mtimeMs: info.mtimeMs,
+  };
 }
 
 export function createBrowserFiles(
@@ -114,7 +121,7 @@ export function createBrowserFiles(
       throwIfAborted(options?.signal);
       if (saveTarget) {
         // Neither callback runs before this answer: the user has not chosen a destination yet.
-        const target = await saveTarget(path.split("/").pop() || "download");
+        const target = await saveTarget(options?.fileName ?? (path.split("/").pop() || "download"));
         if (target) await saveIntoTarget(transfer(), path, target, options);
         return;
       }
@@ -123,7 +130,7 @@ export function createBrowserFiles(
       const url = URL.createObjectURL(file.blob);
       const anchor = document.createElement("a");
       anchor.href = url;
-      anchor.download = file.fileName || path.split("/").pop() || "download";
+      anchor.download = options?.fileName || file.fileName || path.split("/").pop() || "download";
       anchor.rel = "noopener";
       document.body.appendChild(anchor);
       anchor.click();
@@ -132,12 +139,17 @@ export function createBrowserFiles(
       setTimeout(() => URL.revokeObjectURL(url), 0);
     },
 
-    async openForView(path: string): Promise<ViewableFile> {
-      const file = await downloadAsBlob(transfer(), path);
+    async openForView(
+      path: string,
+      options?: Pick<TransferOptions, "signal">,
+    ): Promise<ViewableFile> {
+      const file = await downloadAsBlob(transfer(), path, options);
       const url = URL.createObjectURL(file.blob);
       let released = false;
       return {
         url,
+        size: file.size,
+        mtimeMs: file.mtimeMs,
         ...(file.mimeType ? { mimeType: file.mimeType } : {}),
         ...(file.fileName ? { fileName: file.fileName } : {}),
         release() {
@@ -146,6 +158,12 @@ export function createBrowserFiles(
           URL.revokeObjectURL(url);
         },
       };
+    },
+
+    async stat(path: string): Promise<FileStamp> {
+      // `length: 0` makes the daemon answer `totalBytes` and `mtimeMs` and send no `Chunk`.
+      const info = await transfer().downloadTo(path, () => {}, { length: 0 });
+      return { size: info.totalBytes, mtimeMs: info.mtimeMs };
     },
   };
 }

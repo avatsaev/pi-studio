@@ -88,9 +88,19 @@ and materials work:
 - **See the structures.** PDB, mmCIF, MOL and MOL2, XYZ and extended XYZ, GRO, LAMMPS trajectories, XSF and
   POSCAR/CONTCAR files open in a 3D viewer, which reloads when the agent rewrites the file. Scientist turns it
   on; otherwise it is in Settings → Viewers.
+- **Plots in the chat.** Ask for a fit, a scan or an analysis and the agent writes the Matplotlib script, runs it
+  and puts the figure right in the conversation, linked to the script and data that made it. It looks at its own
+  plot too, so it can catch a covered label or a bad axis and fix it. Each figure stays as it was when shown,
+  so you can compare versions as the agent refines them; Save gives you the image. The Science pack brings its own
+  Python with numpy, pandas and Matplotlib when your computer or cluster has none (Settings → Extensions shows it as
+  "Python for plots"; `PI_STUDIO_MANAGED_PYTHON=false` turns it off).
 
 <p align="center">
   <img src="packages/cli/assets/screenshots/science-agent-job.webp" alt="MolAgent — the agent packs ten D18 tetramers with a pi-molagent skill, submits the LAMMPS job to SLURM and checks the queue, with the polymer box open in the 3D viewer" width="850">
+</p>
+
+<p align="center">
+  <img src="packages/cli/assets/screenshots/science-figure.webp" alt="MolAgent — the agent fits OPLS torsion terms to a butane dihedral scan, builds the scan with its fitted curve and the residuals as two standard figures, and shows both in the chat, with the figure's script open beside it" width="850">
 </p>
 
 <details>

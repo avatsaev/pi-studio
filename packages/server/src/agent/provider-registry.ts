@@ -1,7 +1,9 @@
 import type { ProviderDefinition } from "@av-pi-studio/protocol";
 
 import type { PersistedConfig } from "../config/daemon-config.js";
+import { PYTHON_ENV } from "../python/python-path.js";
 import type { AgentClient } from "./provider-contract.js";
+import { FIGURES_DIR_ENV } from "./figure-store.js";
 import { PROVIDER_MANIFEST } from "./manifest.js";
 import { resolvePiAgentDir, piHomeEnv } from "./pi-home.js";
 import { MockAgentClient } from "./providers/mock/mock-provider.js";
@@ -25,6 +27,13 @@ export interface ProviderClientDeps {
   binaryResolver?: (bin: string, env?: Record<string, string | undefined>) => boolean;
   /** The daemon's reader of Pi's session files (one worker thread for every Pi client). */
   sessionFiles?: SessionFileReader;
+  /** Extension files loaded into every Pi session with `-e` (`builtinExtensionPaths()`); none by default. */
+  builtinExtensions?: readonly string[];
+  /** Value of `PI_STUDIO_FIGURES_DIR` for every Pi process (`figuresDir(home)`); unset when absent. */
+  figuresDir?: string;
+  /** Value of `PI_STUDIO_PYTHON` for every Pi process (`managedPythonPath(home)`), set whether or not the environment
+   *  exists yet (managed-python.md P5); unset when absent. */
+  pythonPath?: string;
 }
 
 export type ProviderClientFactory = (deps?: ProviderClientDeps) => AgentClient;
@@ -55,11 +64,17 @@ export function resolveProviderClient(
   const override = config.agents.providers.pi;
   return new PiAgentClient({
     command: override?.command,
-    env: { ...piHomeEnv(config), ...override?.env },
+    env: {
+      ...piHomeEnv(config),
+      ...override?.env,
+      ...(deps?.figuresDir ? { [FIGURES_DIR_ENV]: deps.figuresDir } : {}),
+      ...(deps?.pythonPath ? { [PYTHON_ENV]: deps.pythonPath } : {}),
+    },
     transportFactory: deps?.transportFactory,
     binaryResolver: deps?.binaryResolver,
     logger: deps?.logger,
     sessionFiles: deps?.sessionFiles,
+    builtinExtensions: deps?.builtinExtensions,
   });
 }
 

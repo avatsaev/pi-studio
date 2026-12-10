@@ -31,6 +31,8 @@ import {
   extensionPacksListResponseSchema,
   extensionPacksSetResponseSchema,
   type DaemonUpdateStatus,
+  type ExtensionPacksListResponse,
+  type PrerequisiteState,
 } from "@av-pi-studio/protocol";
 import { CLIENT_CAPS } from "@av-pi-studio/protocol";
 
@@ -49,6 +51,12 @@ import { SVG_DIAGRAM_INSTRUCTIONS } from "../agent/svg-diagram-instructions.js";
 import { MAX_INLINE_FILE_READ_BYTES } from "../files/limits.js";
 import type { InstallSpawn } from "../extensions/sync-executor.js";
 import { persistedConfigSchema } from "../config/daemon-config.js";
+import { managedPythonPath } from "../python/python-path.js";
+import {
+  fakePythonSeams,
+  type FakePythonProcess,
+  type FakePythonSeams,
+} from "../test-support/fake-python-seams.js";
 import { updateCheckRig } from "../test-support/update-check-rig.js";
 import { UPDATE_CONNECT_CHECK_MIN_AGE_MS } from "../update/update-service.js";
 
@@ -932,7 +940,14 @@ describe("extension packs RPC (sprint-057)", () => {
     const home = mkdtempSync(join(tmpdir(), "pi-studio-ext-changed-"));
     writeFileSync(
       join(home, "config.json"),
-      JSON.stringify({ daemon: { piHome: join(home, "pihome"), extensions: { autoSync: false } } }),
+      JSON.stringify({
+        daemon: {
+          piHome: join(home, "pihome"),
+          extensions: { autoSync: false },
+          // Science is selected below, and the manual sync would install a real Python: this test is about the pushes.
+          python: { managed: false },
+        },
+      }),
       "utf8",
     );
     handle = startDaemon({
@@ -941,6 +956,7 @@ describe("extension packs RPC (sprint-057)", () => {
       home,
       logger: silentLogger(),
       extensionsInstallSpawn: succeedAlwaysSpawn,
+      managedPythonSeams: fakePythonSeams(),
     });
     const port = await listeningPort(handle.httpServer);
     const caller = await connect(port);
@@ -2025,6 +2041,330 @@ describe("relay transport end-to-end (real relay server, protocol 2, real E2EE +
       client.channel.close();
     } finally {
       spy.mockRestore();
+    }
+  }, 15000);
+});
+
+/** A Pi that answers every request with an empty success and records `PI_STUDIO_PYTHON` once per process. */
+const FAKE_PI = `
+import { appendFileSync } from "node:fs";
+appendFileSync(process.env.FAKE_PI_LOG, (process.env.PI_STUDIO_PYTHON ?? "<unset>") + "\\n");
+let buffer = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  for (let nl = buffer.indexOf("\\n"); nl !== -1; nl = buffer.indexOf("\\n")) {
+    const request = JSON.parse(buffer.slice(0, nl));
+    buffer = buffer.slice(nl + 1);
+    if (request.id === undefined) continue;
+    const data =
+      request.type === "get_available_models"
+        ? { models: [{ id: "m1", name: "Model 1", provider: "p" }] }
+        : {};
+    process.stdout.write(
+      JSON.stringify({ type: "response", id: request.id, command: request.type, success: true, data }) + "\\n",
+    );
+  }
+});
+`;
+
+interface PythonDaemon {
+  handle: DaemonHandle;
+  port: number;
+  home: string;
+  /** One entry per Pi process the daemon started: its `PI_STUDIO_PYTHON`. */
+  piProcesses: () => string[];
+}
+
+/** A production daemon over `seams`, with Pi replaced by {@link FAKE_PI}; the package installs succeed offline. */
+function bootPython(
+  seams: FakePythonSeams,
+  options: { home?: string; packs?: string[]; managed?: boolean; autoSync?: boolean } = {},
+): Promise<PythonDaemon> {
+  const home = options.home ?? mkdtempSync(join(tmpdir(), "pi-studio-python-"));
+  mkdirSync(home, { recursive: true });
+  const script = join(home, "fake-pi.mjs");
+  const log = join(home, "fake-pi.log");
+  writeFileSync(script, FAKE_PI, "utf8");
+  writeFileSync(
+    join(home, "config.json"),
+    JSON.stringify({
+      daemon: {
+        piHome: join(home, "pihome"),
+        extensions: { packs: options.packs ?? ["science"], autoSync: options.autoSync ?? true },
+        python: { managed: options.managed ?? true },
+      },
+      agents: {
+        providers: { pi: { command: [process.execPath, script], env: { FAKE_PI_LOG: log } } },
+      },
+    }),
+    "utf8",
+  );
+  const started = startDaemon({
+    host: "127.0.0.1",
+    port: 0,
+    home,
+    logger: silentLogger(),
+    extensionsInstallSpawn: succeedAlwaysSpawn,
+    managedPythonSeams: seams,
+  });
+  return listeningPort(started.httpServer).then((port) => ({
+    handle: started,
+    port,
+    home,
+    piProcesses: () =>
+      existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : [],
+  }));
+}
+
+async function listPacks(client: Client): Promise<ExtensionPacksListResponse> {
+  return extensionPacksListResponseSchema.parse(
+    await client.rpc({ type: "extension_packs_list_request" }),
+  );
+}
+
+/** The Science row's Python line, as a client's list request sees it. */
+async function sciencePython(client: Client): Promise<PrerequisiteState | undefined> {
+  const list = await listPacks(client);
+  return list.packs.find((pack) => pack.id === "science")?.prerequisites?.[0];
+}
+
+/** Resolves once the pass the daemon runs at start is over (and its `sync` broadcast sent). */
+async function startPassOver(client: Client): Promise<void> {
+  await vi.waitFor(async () => {
+    const list = await listPacks(client);
+    expect(list.syncInProgress).toBe(false);
+    expect(list.lastSync).toBeDefined();
+  });
+}
+
+function changeReason(message: unknown): unknown {
+  return typeof message === "object" && message !== null && "reason" in message
+    ? message.reason
+    : undefined;
+}
+
+function reasonsOf(client: Client): unknown[] {
+  return packChanges(client).map(changeReason);
+}
+
+/** Holds the pass at the probe (before anything is broadcast) until `release()`: a client can connect first. */
+function holdAtStart(seams: FakePythonSeams): () => void {
+  const start = Promise.withResolvers<void>();
+  seams.host.which = async () => {
+    await start.promise;
+    return null;
+  };
+  return () => start.resolve();
+}
+
+/** Makes `uv venv` (the `python` step) run until the test ends it; resolves with its process. */
+function holdVenv(seams: FakePythonSeams): Promise<FakePythonProcess> {
+  const started = Promise.withResolvers<FakePythonProcess>();
+  seams.handlers.venv = ({ spec, proc }) => {
+    mkdirSync(join(spec.args.at(-1) ?? "", "bin"), { recursive: true });
+    started.resolve(proc);
+  };
+  return started.promise;
+}
+
+describe("managed Python in the production daemon (features/managed-python.md)", () => {
+  it("an existing Science user whose Python has the packages: the first start probes once, writes nothing and reports `host`", async () => {
+    // config.json already lists science (selected before this daemon existed); autoSync is on.
+    const seams = fakePythonSeams({ python3: "/usr/bin/python3" });
+    seams.handlers.probe = ({ proc }) => proc.exit(0, "PI_STUDIO_PROBE 1 1 1\n");
+    const daemon = await bootPython(seams);
+    handle = daemon.handle;
+    const client = await connect(daemon.port);
+
+    await vi.waitFor(async () =>
+      expect(await sciencePython(client)).toMatchObject({
+        id: "python",
+        title: "Python",
+        state: "host",
+        path: "/usr/bin/python3",
+      }),
+    );
+    expect(seams.spawned.map((s) => s.kind)).toEqual(["probe"]);
+    expect(seams.download).not.toHaveBeenCalled();
+    expect(existsSync(join(daemon.home, "python"))).toBe(false);
+    client.close();
+  }, 15000);
+
+  it("an existing Science user with no usable Python gets the install on the first start; deselecting Science removes it", async () => {
+    const seams = fakePythonSeams();
+    const release = holdAtStart(seams);
+    const daemon = await bootPython(seams);
+    handle = daemon.handle;
+    const watcher = await connect(daemon.port);
+
+    release();
+    await vi.waitFor(async () => expect((await sciencePython(watcher))?.state).toBe("ready"));
+
+    const python = await sciencePython(watcher);
+    // The path a client is shown is the one every Pi process is given.
+    expect(python).toMatchObject({ pythonVersion: expect.any(String), setId: expect.any(String) });
+    expect(python?.path).toBe(managedPythonPath(daemon.home));
+    expect(existsSync(join(daemon.home, "python", "current"))).toBe(true);
+    expect(seams.spawned.map((s) => s.kind)).toEqual(["venv", "install", "check"]);
+    // Five at most per attempt: installing (tool, python, packages) and the result.
+    await startPassOver(watcher);
+    const changes = reasonsOf(watcher).filter((reason) => reason === "prerequisite").length;
+    expect(changes).toBeGreaterThanOrEqual(4);
+    expect(changes).toBeLessThanOrEqual(5);
+
+    const set = extensionPacksSetResponseSchema.parse(
+      await watcher.rpc({ type: "extension_packs_set_request", packs: [] }),
+    );
+    expect(set.ok).toBe(true);
+    expect(existsSync(join(daemon.home, "python"))).toBe(false);
+    expect(await sciencePython(watcher)).toBeUndefined();
+    watcher.close();
+  }, 15000);
+
+  it("twenty list requests during an install start no process but uv, and no sessionless Pi: the catalogue keeps its answer", async () => {
+    const seams = fakePythonSeams();
+    const release = holdAtStart(seams);
+    const venv = holdVenv(seams);
+    const daemon = await bootPython(seams);
+    handle = daemon.handle;
+    const client = await connect(daemon.port);
+
+    // The catalogue answers once (one sessionless Pi) before the install begins.
+    await client.rpc({ type: "list_provider_models", provider: "pi" });
+    expect(daemon.piProcesses()).toHaveLength(1);
+    release();
+    const uv = await venv;
+    await vi.waitFor(async () =>
+      expect(await sciencePython(client)).toMatchObject({ state: "installing", step: "python" }),
+    );
+    // The `tool` and `python` steps each reached the client as `prerequisite`.
+    expect(reasonsOf(client).filter((reason) => reason === "prerequisite").length).toBeGreaterThan(
+      0,
+    );
+
+    const answers = await Promise.all([
+      ...Array.from({ length: 20 }, () => sciencePython(client)),
+      ...Array.from({ length: 20 }, () =>
+        client.rpc({ type: "list_provider_models", provider: "pi" }),
+      ),
+    ]);
+    expect(answers.slice(0, 20).every((state) => state?.state === "installing")).toBe(true);
+
+    // No `python3` on this host, so uv's `venv` is the only process; and Pi was started once: the
+    // prerequisite broadcasts did not drop what the catalogue knew.
+    expect(seams.spawned.map((s) => s.kind)).toEqual(["venv"]);
+    expect(daemon.piProcesses()).toHaveLength(1);
+
+    uv.exit(0);
+    await vi.waitFor(async () => expect((await sciencePython(client))?.state).toBe("ready"));
+    client.close();
+  }, 15000);
+
+  it("a selection change still drops the model catalogue, and the pass's own broadcasts come in order", async () => {
+    const seams = fakePythonSeams({ python3: "/usr/bin/python3" });
+    seams.handlers.probe = ({ proc }) => proc.exit(0, "PI_STUDIO_PROBE 1 1 1\n");
+    const daemon = await bootPython(seams, { packs: [] });
+    handle = daemon.handle;
+    const client = await connect(daemon.port);
+    await startPassOver(client);
+    const models = (): Promise<Record<string, unknown>> =>
+      client.rpc({ type: "list_provider_models", provider: "pi" });
+
+    await models();
+    await models();
+    expect(daemon.piProcesses()).toHaveLength(1);
+
+    const mark = packChanges(client).length;
+    const set = extensionPacksSetResponseSchema.parse(
+      await client.rpc({ type: "extension_packs_set_request", packs: ["science"] }),
+    );
+    expect(set.ok).toBe(true);
+    expect(set.report?.prerequisites).toEqual([{ id: "python", state: "host" }]);
+    expect(reasonsOf(client).slice(mark)).toEqual(["selection", "prerequisite", "sync"]);
+
+    await models();
+    await models();
+    expect(daemon.piProcesses()).toHaveLength(2); // dropped once, answered once
+    client.close();
+  }, 15000);
+
+  it("every Pi process gets PI_STUDIO_PYTHON: a sessionless lookup, the default model and an agent's own", async () => {
+    const seams = fakePythonSeams();
+    const daemon = await bootPython(seams, { packs: [], autoSync: false });
+    handle = daemon.handle;
+    const client = await connect(daemon.port);
+
+    await client.rpc({ type: "list_provider_models", provider: "pi" });
+    await client.rpc({ type: "resolve_default_model", provider: "pi" });
+    const created = await client.rpc({
+      type: "create_agent_request",
+      config: { provider: "pi", cwd: daemon.home },
+    });
+    expect(created.type).toBe("create_agent_response");
+    // The agent's own Pi starts with its first prompt.
+    const agentId = (created.payload as { agentId?: string })?.agentId;
+    await client.rpc({ type: "send_agent_prompt", agentId, prompt: "go" });
+
+    await vi.waitFor(() => expect(daemon.piProcesses().length).toBeGreaterThanOrEqual(3));
+    const processes = daemon.piProcesses();
+    expect(processes.length).toBeGreaterThanOrEqual(3);
+    expect(new Set(processes)).toEqual(new Set([managedPythonPath(daemon.home)]));
+    client.close();
+  }, 15000);
+
+  it("shutdown during an install stops uv; the next start reads `interrupted` and starts nothing", async () => {
+    const first = fakePythonSeams();
+    const venv = holdVenv(first);
+    const a = await bootPython(first);
+    handle = a.handle;
+    const uv = await venv;
+
+    await a.handle.close();
+    handle = undefined;
+    expect(uv.signals).toContain("SIGTERM");
+
+    const second = fakePythonSeams();
+    const b = await bootPython(second, { home: a.home });
+    handle = b.handle;
+    const client = await connect(b.port);
+    await vi.waitFor(async () =>
+      expect(await sciencePython(client)).toMatchObject({
+        state: "failed",
+        reason: "interrupted",
+      }),
+    );
+    await startPassOver(client);
+    expect(second.spawned).toEqual([]);
+    expect(second.download).not.toHaveBeenCalled();
+    client.close();
+  }, 20000);
+
+  it("with `daemon.python.managed` off, Science reports `off` and nothing is probed, downloaded or started", async () => {
+    const seams = fakePythonSeams({ python3: "/usr/bin/python3" });
+    const daemon = await bootPython(seams, { managed: false });
+    handle = daemon.handle;
+    const client = await connect(daemon.port);
+    await startPassOver(client);
+
+    expect(await sciencePython(client)).toMatchObject({ state: "off" });
+    expect(seams.spawned).toEqual([]);
+    expect(seams.download).not.toHaveBeenCalled();
+    expect(existsSync(join(daemon.home, "python"))).toBe(false);
+    client.close();
+  }, 15000);
+
+  it("a dev daemon has no extension packs, so it reports no prerequisites and never installs", async () => {
+    const dev = startDevDaemon({ host: "127.0.0.1", port: 0, logger: silentLogger() });
+    const port = await listeningPort(dev.httpServer);
+    try {
+      const client = await connect(port);
+      const res = await client.rpc({ type: "extension_packs_list_request" });
+      expect(res.type).toBe("rpc_error");
+      expect(res.code).toBe("unknown_message_type");
+      client.close();
+    } finally {
+      await dev.close();
     }
   }, 15000);
 });

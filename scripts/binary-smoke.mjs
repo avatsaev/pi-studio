@@ -383,6 +383,12 @@ export async function smoke({ folder, expectVersion }) {
       return printed;
     });
 
+    await step("built-in extension in the version folder", async () => {
+      const file = join(dirname(binary), "builtin-extensions", "figures.js");
+      if (!existsSync(file)) throw new Error(`no extension at ${file}`);
+      return "builtin-extensions/figures.js";
+    });
+
     await step("--json daemon start", async () => {
       const started = JSON.parse(await cli(["--json", "-H", host, "daemon", "start"]));
       daemonPid = await readPid(pidFile);

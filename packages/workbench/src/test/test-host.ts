@@ -253,7 +253,11 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       openForView: async (path) => {
         const url = `test-view:${path}#${++viewCount}`;
         record("files.openForView", path, url);
-        return { url, release: () => record("files.release", url) };
+        return { url, size: 0, mtimeMs: 0, release: () => record("files.release", url) };
+      },
+      stat: async (path) => {
+        record("files.stat", path);
+        return { size: 0, mtimeMs: 0 };
       },
     },
     ...(preview ? { preview } : {}),

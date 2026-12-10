@@ -64,13 +64,24 @@ export function runExecutableVersion(executable: string): Promise<string> {
   return promise;
 }
 
+/** What {@link downloadAsset} fetches: `size` is optional for an archive that is pinned by its hash alone. */
+export type DownloadTarget = Pick<BinaryAsset, "url" | "sha256"> & { size?: number };
+
+/** The download's SHA-256 is not the expected one: nothing of it may be unpacked or run. */
+export class ChecksumMismatchError extends Error {
+  constructor(expected: string, actual: string) {
+    super(`checksum mismatch: expected ${expected}, got ${actual}`);
+    this.name = "ChecksumMismatchError";
+  }
+}
+
 /**
  * Downloads `asset` to `file`, hashing as it goes. Fails on an HTTP status other than 2xx, a
- * stall of `stallMs`, more bytes than the manifest announced, or a SHA-256 that is not the
- * manifest's.
+ * stall of `stallMs`, more bytes than the manifest announced (when it announced a size), or a
+ * SHA-256 that is not the manifest's ({@link ChecksumMismatchError}).
  */
 export async function downloadAsset(
-  asset: BinaryAsset,
+  asset: DownloadTarget,
   file: string,
   fetchFn: typeof fetch = fetch,
   stallMs: number = DOWNLOAD_STALL_MS,
@@ -99,7 +110,7 @@ export async function downloadAsset(
       if (done) break;
       arm();
       received += value.length;
-      if (received > asset.size) {
+      if (asset.size !== undefined && received > asset.size) {
         throw new Error(`download failed: more than the announced ${asset.size} bytes`);
       }
       hash.update(value);
@@ -119,13 +130,11 @@ export async function downloadAsset(
     clearTimeout(timer);
     await handle.close();
   }
-  if (received !== asset.size) {
+  if (asset.size !== undefined && received !== asset.size) {
     throw new Error(`download failed: ${received} bytes received, ${asset.size} announced`);
   }
   const actual = hash.digest("hex");
-  if (actual !== asset.sha256) {
-    throw new Error(`checksum mismatch: expected ${asset.sha256}, got ${actual}`);
-  }
+  if (actual !== asset.sha256) throw new ChecksumMismatchError(asset.sha256, actual);
 }
 
 function pathExists(path: string): Promise<boolean> {

@@ -11,6 +11,7 @@ import { useProviderAuthList } from "../../hooks/use-provider-auth-list.js";
 import { getHost } from "../../host/install.js";
 import { useConnectionStore, useOpenClient } from "../../lib/connection/connection-store.js";
 import { useDaemons } from "../daemons/use-daemons.js";
+import { useExtensionPacksQuery } from "../extensions/use-extension-packs.js";
 import { type PackTone } from "./pack-install.js";
 import { usePackInstallStore } from "./pack-install-store.js";
 import { type StepProps } from "./step-props.js";
@@ -34,6 +35,7 @@ export function SummaryStep({ flow, dispatch }: StepProps) {
   const pack = usePackInstallStore((s) => s.pack);
   const inFlight = usePackInstallStore((s) => s.inFlight);
   const response = usePackInstallStore((s) => s.response);
+  const packs = useExtensionPacksQuery();
 
   const current = snapshot?.entries.find((entry) => entry.id === snapshot.currentId);
   const view = summaryView({
@@ -46,6 +48,7 @@ export function SummaryStep({ flow, dispatch }: StepProps) {
     persona: flow.persona,
     pack: { pack, inFlight, response },
     science: flow.science.outcome,
+    prerequisites: packs.data?.packs.find((p) => p.id === pack)?.prerequisites ?? [],
   });
 
   return (

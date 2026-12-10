@@ -41,7 +41,9 @@ export const InlineImage = memo(function InlineImage({
   );
 
   // For local images, fetch and track state.
-  const imageState = useInlineImage(classification.kind === "local" ? classification.path : null);
+  const { state: imageState } = useInlineImage(
+    classification.kind === "local" ? classification.path : null,
+  );
 
   // Decide what to render.
   const view = selectInlineImageView(classification, imageState, src, alt);

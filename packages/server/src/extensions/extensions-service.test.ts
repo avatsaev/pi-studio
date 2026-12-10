@@ -6,10 +6,17 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { persistedConfigSchema, type PersistedConfig } from "../config/daemon-config.js";
 import { silentLogger } from "../logging/logger.js";
+import type { PassReason } from "../python/install-state.js";
+import type { PythonStatus } from "../python/managed-python.js";
 import { isAlive, killQuietly, readPid } from "../test-support/process-probe.js";
-import { createLimiter } from "../util/concurrency.js";
+import { createLimiter, type LimitFunction } from "../util/concurrency.js";
 import { effectivePiHomeKey, loadExtensionsState } from "./extensions-state.js";
-import { ExtensionsService } from "./extensions-service.js";
+import {
+  ExtensionsService,
+  HOST_BUSY_LOOK_MS,
+  HOST_BUSY_LOOKS,
+  type PythonPrerequisite,
+} from "./extensions-service.js";
 import { identityOf } from "./pi-source.js";
 import type { InstallSpawn, SyncReport } from "./sync-executor.js";
 
@@ -737,3 +744,408 @@ describe("ExtensionsService.update", () => {
     expect(spawned).toHaveLength(1);
   });
 });
+
+/** A `ManagedPython` stand-in: it records what the service asks of it and answers what the test says. */
+class FakePython implements PythonPrerequisite {
+  readonly calls: string[] = [];
+  current: PythonStatus | null = null;
+  /** What `ensure` answers. */
+  result: PythonStatus = {
+    state: "ready",
+    path: "/home/.pi-studio/python/current/bin/python",
+    pythonVersion: "3.13.18",
+    setId: "0123456789abcdef",
+  };
+  /** Runs inside `ensure`, before it answers. */
+  duringEnsure: (() => Promise<void>) | undefined;
+  private gate: PromiseWithResolvers<void> | undefined;
+  private readonly listeners = new Set<(status: PythonStatus) => void>();
+
+  /** The next `ensure` waits until `release()` (or a `remove()`, which stops an install). */
+  hold(): void {
+    this.gate = Promise.withResolvers<void>();
+  }
+
+  release(): void {
+    this.gate?.resolve();
+  }
+
+  get ensures(): string[] {
+    return this.calls.filter((call) => call.startsWith("ensure:"));
+  }
+
+  status(): PythonStatus | null {
+    return this.current;
+  }
+
+  onChange(listener: (status: PythonStatus) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  emit(status: PythonStatus): void {
+    this.current = status;
+    for (const listener of this.listeners) listener(status);
+  }
+
+  async ensure(reason: PassReason): Promise<PythonStatus> {
+    this.calls.push(`ensure:${reason}`);
+    await this.duringEnsure?.();
+    await this.gate?.promise;
+    this.current = this.result;
+    return this.result;
+  }
+
+  async remove(): Promise<void> {
+    this.calls.push("remove");
+    this.current = null;
+    this.gate?.resolve();
+  }
+
+  async stop(): Promise<void> {
+    this.calls.push("stop");
+  }
+}
+
+/** The look timer, moved by hand. */
+class FakeLookTimer {
+  private timers: Array<{ ms: number; fn: () => void }> = [];
+
+  after(ms: number, fn: () => void): () => void {
+    const timer = { ms, fn };
+    this.timers.push(timer);
+    return () => {
+      this.timers = this.timers.filter((t) => t !== timer);
+    };
+  }
+
+  get pending(): number {
+    return this.timers.length;
+  }
+
+  get pendingMs(): number[] {
+    return this.timers.map((t) => t.ms);
+  }
+
+  fire(): void {
+    const timer = this.timers.shift();
+    if (!timer) throw new Error("no look is armed");
+    timer.fn();
+  }
+}
+
+const HOST_BUSY: PythonStatus = {
+  state: "failed",
+  reason: "host_busy",
+  message: "The machine is busy: the install waits.",
+};
+
+const READY: PythonStatus = {
+  state: "ready",
+  path: "/home/.pi-studio/python/current/bin/python",
+  pythonVersion: "3.13.18",
+  setId: "0123456789abcdef",
+};
+
+interface PythonRig {
+  service: ExtensionsService;
+  python: FakePython;
+  timer: FakeLookTimer;
+  /** Every `onChanged` reason, in order. */
+  reasons: string[];
+  /** The source of every package the packages step installed. */
+  spawns: string[];
+}
+
+async function pythonRig(
+  options: {
+    packs?: string[];
+    autoSync?: boolean;
+    spawn?: InstallSpawn;
+    piPackagesLock?: LimitFunction;
+  } = {},
+): Promise<PythonRig> {
+  const home = await tempHome();
+  const config = persistedConfigSchema.parse({
+    daemon: {
+      piHome: join(home, "pihome"),
+      extensions: { packs: options.packs ?? ["science"], autoSync: options.autoSync ?? true },
+    },
+  });
+  const python = new FakePython();
+  const timer = new FakeLookTimer();
+  const reasons: string[] = [];
+  const spawns: string[] = [];
+  const service = new ExtensionsService({
+    home,
+    config,
+    logger: silentLogger(),
+    spawn: async (args) => {
+      spawns.push(args.command.at(-1) as string);
+      return (options.spawn ?? succeedAlways)(args);
+    },
+    piPackagesLock: options.piPackagesLock,
+    python,
+    clock: timer,
+    onChanged: (reason) => reasons.push(reason),
+  });
+  return { service, python, timer, reasons, spawns };
+}
+
+describe("ExtensionsService — the Python prerequisite", () => {
+  it("a sync with Science selected calls ensure once, after the packages step and outside the Pi packages lock", async () => {
+    const lock = createLimiter(1);
+    const { service, python, spawns } = await pythonRig({ piPackagesLock: lock });
+    let spawnsAtEnsure = -1;
+    let lockBusyAtEnsure: number | undefined;
+    const lockWasFree: string[] = [];
+    python.duringEnsure = async () => {
+      spawnsAtEnsure = spawns.length;
+      lockBusyAtEnsure = lock.activeCount + lock.pendingCount;
+      // The lock is free for Skills and package changes while the install runs.
+      await lock(() => lockWasFree.push("free"));
+    };
+
+    const report = await service.sync("bootstrap");
+
+    expect(python.calls).toEqual(["ensure:bootstrap"]);
+    expect(spawns).toHaveLength(4); // core's three and pi-molagent: the packages step is over
+    expect(spawnsAtEnsure).toBe(4);
+    expect(lockBusyAtEnsure).toBe(0);
+    expect(lockWasFree).toEqual(["free"]);
+    expect(report.prerequisites).toEqual([{ id: "python", state: "ready" }]);
+  });
+
+  it("passes the reason of the pass: bootstrap, selection and manual", async () => {
+    const { service, python } = await pythonRig();
+    await service.sync("bootstrap");
+    await service.sync("selection");
+    await service.sync("manual");
+    expect(python.calls).toEqual(["ensure:bootstrap", "ensure:selection", "ensure:manual"]);
+  });
+
+  it("deselecting Science removes the Python in the same pass, and nothing is ensured", async () => {
+    const { service, python } = await pythonRig();
+    await select(service, ["science"]);
+    python.calls.length = 0;
+
+    const report = await select(service, []);
+
+    expect(python.ensures).toEqual([]);
+    expect(python.calls).toContain("remove");
+    expect(report.prerequisites).toBeUndefined();
+  });
+
+  it("a sync with no pack that lists python removes whatever is there, on every trigger", async () => {
+    const { service, python } = await pythonRig({ packs: [] });
+    await service.sync("bootstrap");
+    await service.sync("manual");
+    expect(python.calls).toEqual(["remove", "remove"]);
+  });
+
+  it("an existing Science user gets the install on the first start: a bootstrap pass, with no action by the user", async () => {
+    // Selected before this daemon existed (config.json lists science), autoSync on by default.
+    const { service, python } = await pythonRig({ packs: ["science"] });
+    const report = await service.sync("bootstrap");
+    expect(python.ensures).toEqual(["ensure:bootstrap"]);
+    expect(report.prerequisites?.[0]?.id).toBe("python");
+  });
+
+  it("the answer of the sync waits for the install, and syncInProgress covers it", async () => {
+    const { service, python } = await pythonRig();
+    python.hold();
+    let answered = false;
+    const pending = service.sync("selection").then((report) => {
+      answered = true;
+      return report;
+    });
+
+    await vi.waitFor(() => expect(python.ensures).toHaveLength(1));
+    expect(answered).toBe(false);
+    expect((await service.describe()).syncInProgress).toBe(true);
+
+    python.release();
+    const report = await pending;
+    expect(report.prerequisites).toEqual([{ id: "python", state: "ready" }]);
+    expect((await service.describe()).syncInProgress).toBe(false);
+  });
+
+  it("autoSync off: nothing runs at start or on a selection change; a manual sync still does", async () => {
+    const { service, python } = await pythonRig({ autoSync: false });
+    expect((await service.sync("bootstrap")).prerequisites).toBeUndefined();
+    await service.sync("selection");
+    const dropped = await service.setSelectedPacks([]);
+    await service.sync("selection", dropped);
+    expect(python.calls).toEqual([]);
+
+    await service.sync("manual");
+    expect(python.calls).toEqual(["remove"]); // nothing selected now
+    await service.setSelectedPacks(["science"]);
+    await service.sync("manual");
+    expect(python.ensures).toEqual(["ensure:manual"]);
+  });
+
+  it("the report names the prerequisite but its outcome is what it would be without Python", async () => {
+    const offline: PythonStatus = {
+      state: "failed",
+      reason: "offline",
+      message: "Could not download uv",
+      command: "uv venv",
+    };
+    const failing = await pythonRig();
+    failing.python.result = offline;
+    const report = await failing.service.sync("bootstrap");
+    expect(report.outcome).toBe("ok");
+    expect(report.failures).toEqual([]);
+    expect(report.prerequisites).toEqual([{ id: "python", state: "failed", reason: "offline" }]);
+
+    // A package that fails is `partial` whatever the Python is in.
+    const partial = await pythonRig({ spawn: failWebAccess });
+    partial.python.result = READY;
+    const partialReport = await partial.service.sync("bootstrap");
+    expect(partialReport.outcome).toBe("partial");
+    expect(partialReport.prerequisites).toEqual([{ id: "python", state: "ready" }]);
+  });
+
+  it("a daemon without a managed Python (the CLI, tests) reports no prerequisites and asks for none", async () => {
+    const home = await tempHome();
+    const service = new ExtensionsService({
+      home,
+      config: persistedConfigSchema.parse({
+        daemon: { piHome: join(home, "pihome"), extensions: { packs: ["science"] } },
+      }),
+      logger: silentLogger(),
+      spawn: succeedAlways,
+    });
+    expect((await service.sync("bootstrap")).prerequisites).toBeUndefined();
+    expect((await service.describe()).prerequisites).toEqual({});
+  });
+
+  it("describe() reads the state from memory: no ensure, no remove, however often it is asked", async () => {
+    const { service, python } = await pythonRig();
+    expect((await service.describe()).prerequisites).toEqual({}); // no pass has run yet
+
+    python.current = { state: "installing", step: "python" };
+    for (let i = 0; i < 20; i += 1) await service.describe();
+
+    expect(python.calls).toEqual([]);
+    expect((await service.describe()).prerequisites).toEqual({
+      science: [{ id: "python", status: { state: "installing", step: "python" } }],
+    });
+  });
+
+  it("describe() lists a prerequisite only for a selected pack that has one", async () => {
+    const { service, python } = await pythonRig({ packs: [] });
+    python.current = { state: "off" };
+    expect((await service.describe()).prerequisites).toEqual({});
+
+    await service.setSelectedPacks(["science"]);
+    expect((await service.describe()).prerequisites).toEqual({
+      science: [{ id: "python", status: { state: "off" } }],
+    });
+  });
+
+  it("each change of the state is one `prerequisite` notification, none once the daemon stops", async () => {
+    const { service, python, reasons } = await pythonRig();
+    python.emit({ state: "installing", step: "tool" });
+    python.emit({ state: "installing", step: "python" });
+    python.emit({ state: "installing", step: "packages" });
+    expect(reasons).toEqual(["prerequisite", "prerequisite", "prerequisite"]);
+
+    await service.close();
+    python.emit({ state: "off" });
+    expect(reasons).toHaveLength(3);
+  });
+
+  it("a deselection stops an install in flight at once, without waiting for the pass that runs it", async () => {
+    const { service, python } = await pythonRig();
+    python.hold();
+    const installing = service.sync("selection");
+    await vi.waitFor(() => expect(python.ensures).toHaveLength(1));
+
+    const dropped = await service.setSelectedPacks([]);
+    const removing = service.sync("selection", dropped);
+    // `remove()` ran while the install still held the service's mutex: it is what stops the install.
+    await vi.waitFor(() => expect(python.calls).toContain("remove"));
+
+    await installing;
+    await removing;
+    expect(python.ensures).toEqual(["ensure:selection"]);
+  });
+
+  it("close() stops the managed Python's running install", async () => {
+    const { service, python } = await pythonRig();
+    await service.close();
+    expect(python.calls).toEqual(["stop"]);
+  });
+
+  describe("a busy host at start (L11)", () => {
+    /** The pass at start finds the host busy, and one look is armed. */
+    async function busy(): Promise<PythonRig> {
+      const r = await pythonRig();
+      r.python.result = HOST_BUSY;
+      await r.service.sync("bootstrap");
+      return r;
+    }
+
+    it("looks again every 10 minutes, six times, then stops: manual only", async () => {
+      const { python, timer, reasons, spawns } = await busy();
+      const packageSpawns = spawns.length;
+      expect(timer.pendingMs).toEqual([HOST_BUSY_LOOK_MS]);
+      expect(HOST_BUSY_LOOK_MS).toBe(10 * 60_000);
+      expect(HOST_BUSY_LOOKS).toBe(6);
+
+      for (let look = 1; look <= HOST_BUSY_LOOKS; look += 1) {
+        expect(timer.pending).toBe(1);
+        timer.fire();
+        await vi.waitFor(() => expect(looks(reasons)).toBe(look));
+      }
+
+      expect(python.ensures).toHaveLength(1 + HOST_BUSY_LOOKS);
+      expect(python.ensures.every((call) => call === "ensure:bootstrap")).toBe(true);
+      expect(timer.pending).toBe(0); // no seventh look
+      // A look touches the prerequisite only: no package is installed again.
+      expect(spawns).toHaveLength(packageSpawns);
+      // Each look's change reaches clients (their list shows the state), and only as `prerequisite`.
+      expect(reasons.filter((reason) => reason !== "prerequisite")).toEqual(["sync"]);
+    });
+
+    it("a look that finds the host free installs and arms nothing more", async () => {
+      const { python, timer, reasons } = await busy();
+      python.result = READY;
+      timer.fire();
+      await vi.waitFor(() => expect(looks(reasons)).toBe(1));
+      expect(python.ensures).toHaveLength(2);
+      expect(timer.pending).toBe(0);
+    });
+
+    it("a manual sync, a selection and close() end the wait: a look never runs on top of them", async () => {
+      const manual = await busy();
+      manual.python.result = READY;
+      await manual.service.sync("manual");
+      expect(manual.timer.pending).toBe(0);
+
+      const deselected = await busy();
+      const dropped = await deselected.service.setSelectedPacks([]);
+      await deselected.service.sync("selection", dropped);
+      expect(deselected.timer.pending).toBe(0);
+
+      const closed = await busy();
+      await closed.service.close();
+      expect(closed.timer.pending).toBe(0);
+    });
+
+    it("a pass that is not a start arms no look, whatever it finds", async () => {
+      const { service, python, timer } = await pythonRig();
+      python.result = HOST_BUSY;
+      await service.sync("selection");
+      await service.sync("manual");
+      expect(timer.pending).toBe(0);
+    });
+  });
+});
+
+/** How many `prerequisite` notifications a service has sent. */
+function looks(reasons: string[]): number {
+  return reasons.filter((reason) => reason === "prerequisite").length;
+}

@@ -173,3 +173,34 @@ describe("images of a generic tool's result", () => {
     expect(detail).not.toHaveProperty("images");
   });
 });
+
+describe("show_figure keeps its look off the wire (timeline-figures P10)", () => {
+  const png = { type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" };
+  const result = {
+    content: [{ type: "text", text: "Showed a figure." }, png],
+    details: { figure: { version: 1 } },
+  };
+
+  it("carries no images for the live end event, but still the text and details", () => {
+    const detail = mapToolCall({ toolName: "show_figure", result });
+    expect(detail).toMatchObject({
+      kind: "tool",
+      name: "show_figure",
+      output: "Showed a figure.",
+      details: { figure: { version: 1 } },
+    });
+    expect(detail).not.toHaveProperty("images");
+    expect(detail).not.toHaveProperty("imagesOmitted");
+  });
+
+  it("carries none for a result too large to carry either", () => {
+    const big = { ...png, data: "A".repeat(10 * 1024 * 1024) };
+    const detail = mapToolCall({ toolName: "show_figure", result: { content: [big] } });
+    expect(detail).not.toHaveProperty("images");
+    expect(detail).not.toHaveProperty("imagesOmitted");
+  });
+
+  it("still carries the images of any other tool", () => {
+    expect(mapToolCall({ toolName: "shots", result })).toHaveProperty("images");
+  });
+});

@@ -1,6 +1,7 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import type { AgentStreamEvent } from "@av-pi-studio/protocol";
 import { describe, expect, it, vi } from "vitest";
@@ -912,6 +913,55 @@ describe("PiAgentClient", () => {
     const args = spawns[0]?.spawnArgs.args ?? [];
     expect(args).toEqual(["pi", "--mode", "rpc", "--append-system-prompt", "be terse"]);
     expect(args).not.toContain("--system-prompt");
+  });
+
+  describe("built-in extensions", () => {
+    const present = fileURLToPath(import.meta.url);
+
+    it("loads them with -e on create and on resume, before the system prompt", async () => {
+      const { client, spawns } = clientWithFake({ builtinExtensions: [present] });
+      await client.createSession({ provider: "pi", cwd: "/work", systemPrompt: "be terse" });
+      await client.resumeSession(
+        { provider: "pi", sessionId: "s1", nativeHandle: "/tmp/prior-conversation.jsonl" },
+        { cwd: "/work", systemPrompt: "be terse" },
+        { cwd: "/work" },
+      );
+      for (const spawn of spawns) {
+        expect(spawn.spawnArgs.args).toEqual([
+          "pi",
+          "--mode",
+          "rpc",
+          "-e",
+          present,
+          "--append-system-prompt",
+          "be terse",
+        ]);
+      }
+      expect(spawns).toHaveLength(2);
+    });
+
+    it("never loads them into a sessionless process (the model list)", async () => {
+      const { client, spawns } = clientWithFake({ builtinExtensions: [present] });
+      await client.listModels();
+      expect(spawns).toHaveLength(1);
+      expect(spawns[0]?.spawnArgs.args).not.toContain("-e");
+    });
+
+    it("leaves a missing file out and logs it once, however many sessions start", async () => {
+      const error = vi.fn();
+      const missing = join(tmpdir(), "no-such-dir-xyz", "figures.js");
+      const { client, spawns } = clientWithFake({
+        builtinExtensions: [missing, present],
+        logger: { info: vi.fn(), warn: vi.fn(), error },
+      });
+      await client.createSession({ provider: "pi", cwd: "/work" });
+      await client.createSession({ provider: "pi", cwd: "/work" });
+      for (const spawn of spawns) {
+        expect(spawn.spawnArgs.args).toEqual(["pi", "--mode", "rpc", "-e", present]);
+      }
+      expect(error).toHaveBeenCalledTimes(1);
+      expect(error.mock.calls[0]?.[0]).toContain(missing);
+    });
   });
 
   it("isAvailable() is false when pi is not resolvable", () => {

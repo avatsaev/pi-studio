@@ -122,10 +122,22 @@ remount-stable ownership:
 - Bounded by entry count (LRU eviction, order of 32 entries).
 - Concurrent requests for the same path share one in-flight download.
 - An object URL is revoked only on LRU eviction or on connection teardown — never on row unmount.
-- The cache is keyed by path only, so an image whose file changes on disk is not automatically
-  refreshed (see § Error Handling & Edge Cases).
+- Each entry also keeps the file's size and modification time as its download reported them, so an
+  image whose file changes on disk is refreshed (see § Refresh when the file changes).
 
 Both hooks call the same underlying transfer primitive; only the retention policy differs.
+
+### Refresh when the file changes
+
+An image shown inline follows its file (specified in [timeline-figures.md](timeline-figures.md)
+§ Inline image refresh). On the debounced "files changed" signal after a tool call that may write
+files, and when a cached image is next shown, the client asks the daemon for the size and
+modification time of each image a row shows — a `file_download_request` with `length: 0`, which
+answers both and sends no bytes — at most once per image per 5 seconds. Equal: nothing happens.
+Different: the file is downloaded through the same queue, shown, and the old object URL freed. The
+file is gone, the check or download fails, or the host cannot make the check (`files.stat` absent):
+the shown image stays. A signal that arrives inside an image's 5 seconds is answered when they end.
+Figure snapshots are immutable and are never checked.
 
 ### Loading, error, and interaction states
 
@@ -227,8 +239,9 @@ metadata removes the reliance on sniffing and is a strictly additive, optional i
 - **Daemon:** the composed system prompt (caller-supplied text plus the appended image instruction)
   is stored in the agent record's config, as any system prompt already is. No new persisted entity,
   no schema migration.
-- **Wire:** no new message type, no new binary opcode, no changed field semantics. One added
-  capability flag string.
+- **Wire:** no new message type, no new binary opcode. `file_download_request` accepts `length: 0`
+  (an empty range) so the refresh check can ask for size and time alone. One added capability flag
+  string.
 
 ## Error Handling & Edge Cases
 
@@ -241,7 +254,7 @@ metadata removes the reliance on sniffing and is a strictly additive, optional i
 | `~` path before the home directory has resolved | Text fallback; re-renders as `local` once the home dir arrives |
 | Same image referenced by several rows / turns | One download, one object URL, shared by ref count |
 | Row scrolled out of view and back | Instant re-render from cache; no re-download |
-| Image file changes on disk after being rendered | Stale image is kept. Inline images do not subscribe to file-change pushes; the agent overwriting a path in place is rare relative to the watch cost, and the failure mode is benign |
+| Image file changes on disk after being rendered | Refreshed (§ Refresh when the file changes): one size-and-time check, then a download only if either differs; a deleted file or a host that cannot check keeps the shown image. An image no row shows is checked when it is next shown |
 | Very large image file | Downloaded in full. No size cap in this scope — see § Known Limitations |
 | Agent points at a sensitive non-image path | Renders as the text fallback (extension gate). No new capability is granted: the agent already reads arbitrary files with its own tools, and the daemon's file surface is explicitly not a security boundary |
 | Client does not advertise the capability | No instruction is appended; agent output is unchanged |
@@ -312,6 +325,8 @@ transferred.
 - [ ] Scrolling a rendered image out of the virtualized viewport and back shows it immediately with
       no second download.
 - [ ] Clicking a rendered inline image opens that file in a file tab.
+- [ ] A shown image whose file a tool call rewrites is replaced after one size-and-time check and one
+      download; 100 tool calls that leave the file alone download none of its bytes again.
 - [ ] While an assistant block is still streaming, no image request is issued for partial markdown.
 - [ ] A web-client-created agent session's persisted config contains the image instruction appended
       to (not replacing) any caller-supplied system prompt; a CLI-created session's does not.
@@ -327,7 +342,7 @@ transferred.
 - Embedding image bytes (base64 / data URLs) in timeline rows or persisted records.
 - A dedicated image-fetch RPC or an HTTP static-file route on the daemon.
 - Auto-detecting bare image paths in prose — markdown image syntax is the contract.
-- Live refresh of an inline image when its file changes on disk.
+- A file-watching push for inline images: they refresh on the post-tool-call signal only.
 - Video, audio, or PDF inline embedding.
 - Non-DOM clients (a future mobile client opts in by advertising the same capability flag and
   implementing the render half against its own image primitive).

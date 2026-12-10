@@ -8,6 +8,7 @@ import type { AgentStreamSubscriptions } from "./agent-stream-subscriptions.js";
 import type { AgentClient } from "./provider-contract.js";
 import type { AgentService } from "./agent-service.js";
 import { appendStreamEvent, spawnOrResumeSession } from "./agent-service.js";
+import { FIGURES_AGENT_ID_ENV } from "./figure-store.js";
 import type { ImageAttachment } from "@av-pi-studio/protocol";
 
 /**
@@ -236,11 +237,17 @@ export class SessionOperationsService {
     const client = this.deps.resolveClient(provider);
     if (!client.importSession) throw new Error(`provider ${provider} does not support import`);
 
-    const result = await client.importSession({ providerHandleId, cwd });
+    // The id is minted first: the imported session's process needs it (`show_figure`'s folder).
+    const agentId = randomUUID();
+    const result = await client.importSession({
+      providerHandleId,
+      cwd,
+      env: { [FIGURES_AGENT_ID_ENV]: agentId },
+    });
 
     // Create the agent record and seed the timeline BEFORE publishing.
     const record: AgentRecord = {
-      id: randomUUID(),
+      id: agentId,
       provider,
       cwd,
       createdAt: this.now(),
