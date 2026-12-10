@@ -26,7 +26,7 @@
     "build:protocol": "tsc -b packages/protocol",
     "build:relay": "node packages/relay/scripts/gen-version.mjs && tsc -b packages/relay && chmod +x packages/relay/dist/relay-main.js",
     "build:client": "tsc -b packages/client",
-    "build:server": "node packages/server/scripts/gen-version.mjs && tsc -b packages/server && chmod +x packages/server/dist/daemon/main.js",
+    "build:server": "npm run build -w packages/server",
     "build:web-client": "npm run build:web -w packages/web-client",
     "build:ui-library": "npm run build -w packages/ui-library",
     "build:workbench": "npm run build -w packages/workbench",
