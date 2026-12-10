@@ -1,0 +1,60 @@
+---
+tags: ["daemon","desktop"]
+---
+
+## Daemon and CLI 0.3.24
+<ChangelogTags>daemon</ChangelogTags>
+
+#### Fixed
+
+- Model-list requests no longer start a Pi process each: the answer is kept until Pi's settings files change, concurrent lookups share one, and after a failure the last good answer is served for 30 s to 5 min. At most one Pi process without a session runs at a time.
+- An agent started in a missing folder names that folder instead of reporting "not found on PATH".
+
+[Release page](https://github.com/avatsaev/pi-studio/releases/tag/daemon-v0.3.24)
+
+## Pi Studio Desktop 0.3.24
+<ChangelogTags>desktop</ChangelogTags>
+
+#### Fixed
+
+- Opening the model menu no longer starts a Pi process each time: the model list is kept until Pi's settings change, and a failed lookup waits before it is tried again.
+- Starting an agent in a folder that no longer exists names the folder instead of saying Pi was not found.
+
+[Release page](https://github.com/avatsaev/pi-studio/releases/tag/desktop-v0.3.24)
+
+## Daemon and CLI 0.3.23
+<ChangelogTags>daemon</ChangelogTags>
+
+#### Added
+
+- Custom OpenAI-compatible providers: `provider_custom_save_request` and `provider_custom_remove_request` fetch the models from `<baseUrl>/models` and write them to Pi's `models.json`, the key to `auth.json`. In the SDK: `PiStudioClient.saveCustomProvider` and `removeCustomProvider`.
+
+[Release page](https://github.com/avatsaev/pi-studio/releases/tag/daemon-v0.3.23)
+
+## Pi Studio Desktop 0.3.23
+<ChangelogTags>desktop</ChangelogTags>
+
+#### Added
+
+- Add a custom OpenAI-compatible provider in Settings → Model Providers: a name, an API base URL and an optional key. Its models are listed at once.
+
+[Release page](https://github.com/avatsaev/pi-studio/releases/tag/desktop-v0.3.23)
+
+## Pi Studio Desktop 0.3.22
+<ChangelogTags>desktop</ChangelogTags>
+
+#### Changed
+
+- Pi Studio is now under the MIT licence.
+
+[Release page](https://github.com/avatsaev/pi-studio/releases/tag/desktop-v0.3.22)
+
+## Daemon and CLI 0.3.22
+<ChangelogTags>daemon</ChangelogTags>
+
+#### Changed
+
+- The version jumps from 0.0.147 to 0.3.22 to follow the desktop app's.
+- Pi Studio is now under the MIT licence; each npm package ships a copy of it.
+
+[Release page](https://github.com/avatsaev/pi-studio/releases/tag/daemon-v0.3.22)

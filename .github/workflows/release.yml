@@ -68,6 +68,13 @@ jobs:
           node scripts/set-version.mjs next
           echo "version=$(node -p "require('./packages/protocol/package.json').version")" >> "$GITHUB_OUTPUT"
 
+      # The notes of daemon-v<version> are rendered by daemon-binaries.yml after the builds; a
+      # malformed fragment (pushed without the pull request check) fails here, before anything ships.
+      - name: Check the changelog fragments
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: node scripts/release/changelog.mjs notes --product daemon --version "$VERSION" --to HEAD
+
       - name: Release (npm publish only; Docker and deploy are off)
         run: npm run release -- --skip-docker --skip-deploy
 

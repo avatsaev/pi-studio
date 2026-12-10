@@ -463,5 +463,5 @@ is therefore required; unbundled raw-ESM use would throw `ReferenceError: proces
 - Whatever you add, run the full test suite before shipping — `theme/token-guard.test.ts` (and the
   per-package guard tests, see [Regression guards](#regression-guards)) will catch a dangling or
   illegal token immediately rather than months later.
-- **Breaking changes**: an export removal/rename or a changed prop is a breaking change for
-  downstream apps — record it in `CHANGELOG.md` (see `RELEASING.md`).
+- **Breaking changes**: an export removal/rename or a changed prop breaks the workbench and the
+  gallery; update them in the same change.

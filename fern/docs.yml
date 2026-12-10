@@ -50,6 +50,10 @@ navigation:
       - page: Docker
         path: pages/configuration/docker.mdx
         slug: docker
+  # Pages generated from the GitHub releases: `npm run docs:changelog` (fern/changelog/overview.mdx).
+  - changelog: ./changelog
+    title: Changelog
+    slug: changelog
 # Mirrors packages/ui-library's default dark theme (src/theme/variants.ts "dark") and light theme.
 colors:
   accent-primary:

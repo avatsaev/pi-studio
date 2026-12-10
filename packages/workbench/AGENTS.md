@@ -19,8 +19,8 @@ every host type. All browser-bound code is behind the host adapter (see
 build-time `define`s). The library build and `check-dist` are in place.
 
 Feature-level documentation (layout, stores, hooks, invariants) is in "Application reference"
-below, moved from web-client's AGENTS in sprint 094. User-facing docs: `README.md`; breaking
-changes: `CHANGELOG.md`.
+below, moved from web-client's AGENTS in sprint 094. User-facing docs: `README.md`. A change users
+see gets a changelog fragment in `changes/` (`changes/README.md`), product `desktop`.
 
 ---
 

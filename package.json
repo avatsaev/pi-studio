@@ -41,6 +41,7 @@
     "docker:deploy": "bash scripts/dokploy-deploy.sh",
     "release": "bash scripts/release.sh",
     "version:set": "node scripts/set-version.mjs",
+    "docs:changelog": "node scripts/release/changelog.mjs fern --out fern/changelog",
     "build:ui-gallery": "npm run build -w packages/ui-gallery",
     "build:binary": "node scripts/build-binary.mjs",
     "test:binary": "node scripts/binary-smoke.mjs"

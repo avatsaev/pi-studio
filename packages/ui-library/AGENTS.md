@@ -35,7 +35,6 @@ src/
   brand/                       `config.ts` (accent-only Zod schema, `resolveAccentColors`), `theme-injection.ts` (`injectBrandAccent`), `index.ts`.
   stores/                      `toast-store.ts`, `announcer-store.ts` — zustand module singletons.
 vite.config.ts                 Vite 6 library mode (see Build).
-CHANGELOG.md                   Breaking-change log.
 ```
 
 Tests are co-located `*.test.ts` (`theme/*.test.ts`, `ui/*.test.ts`, `stores/*.test.ts`).
@@ -115,5 +114,5 @@ repo root (`npm test`; the root `vitest.config.ts` aliases the package to `src/`
 ## Release
 
 Not published: `"private": true`, absent from `PUBLISH_ORDER` in `scripts/publish.sh`. It keeps the
-monorepo's lockstep version (`npm run version:set` sets it with the rest) and depends on no workspace package. Record
-breaking changes (removed/renamed export, changed prop, token rename) in `CHANGELOG.md`.
+monorepo's lockstep version (`npm run version:set` sets it with the rest) and depends on no workspace package. A change
+users see in the app gets a changelog fragment in `changes/` (`changes/README.md`), product `desktop`.

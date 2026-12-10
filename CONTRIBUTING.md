@@ -221,6 +221,9 @@ desktop installers), so a change goes through a pull request. Before opening one
 - the checks above pass, for the root and, when `desktop/` or a package the app builds from changed
   (workbench, ui-library, client, relay, protocol), for the desktop;
 - a bug fix comes with a test that fails without it;
+- each change a user sees has a changelog fragment in `changes/` (format in
+  [`changes/README.md`](changes/README.md)); a pull request that changes nothing a user sees gets the
+  label `no-changelog` instead;
 - the documentation the change makes untrue is updated.
 
 Do not change the version in `packages/*/package.json`: the release computes it. Contributions are
@@ -242,6 +245,7 @@ packages/
 desktop/   Pi Studio Desktop: a Cargo workspace (Tauri) with its own gate; see desktop/AGENTS.md
 swe/       specifications + the sprint implementation plan (av-swe layout)
 docker/    Dockerfiles + compose for the daemon, relay and web UI
+changes/   changelog fragments, one per user-visible change; the release notes are made from them
 fern/      the user-facing docs site
 scripts/   release, publish and single-binary build scripts
 ```

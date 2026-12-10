@@ -1,0 +1,24 @@
+---
+tags: ["desktop"]
+---
+
+## Pi Studio Desktop 0.3.4
+<ChangelogTags>desktop</ChangelogTags>
+
+#### Added
+
+- The app installs and runs its own daemon: choose "This machine" and it downloads a checked `pi-studio` binary. Node.js and npm are no longer needed.
+- Install a daemon on a remote host over SSH from the Daemons screen; the app sends the binary through the SSH connection.
+- Install the `pi-studio` command-line tool from the daemon's Settings, if you want it.
+
+[Release page](https://github.com/avatsaev/pi-studio/releases/tag/desktop-v0.3.4)
+
+## Pi Studio Desktop 0.3.1
+<ChangelogTags>desktop</ChangelogTags>
+
+#### Added
+
+- Daemons update themselves: a daemon looks for a newer version when it starts and every 6 hours, a pill in the window says when one is available, and a dialog installs it. A failed update goes back to the previous version. Settings → Daemon turns the automatic check off.
+- The Daemons screen offers Update for a local or SSH daemon that is stopped or too old for the app.
+
+[Release page](https://github.com/avatsaev/pi-studio/releases/tag/desktop-v0.3.1)
