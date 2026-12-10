@@ -187,9 +187,11 @@ jobs:
           - name: linux-x64
             os: ubuntu-22.04
             bundle-dir: desktop/target/release/bundle
-          # One .dmg for Apple Silicon and Intel.
+          # One .dmg for Apple Silicon and Intel. Built on Intel: a universal build compiles both
+          # architectures on either kind of Mac, and the arm64 runner pool (macos-15) can go hours
+          # without acquiring a job ("not acquired by Runner ... even after multiple attempts").
           - name: macos-universal
-            os: macos-15
+            os: macos-15-intel
             rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
             tauri-args: --target universal-apple-darwin
             bundle-dir: desktop/target/universal-apple-darwin/release/bundle
@@ -320,8 +322,9 @@ jobs:
           - name: linux-x64
             os: ubuntu-22.04
             bundle-dir: desktop/target/release/bundle
+          # On Intel, like `bundle` above: the arm64 pool can go hours without a runner.
           - name: macos-universal
-            os: macos-15
+            os: macos-15-intel
             rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
             tauri-args: --target universal-apple-darwin
             bundle-dir: desktop/target/universal-apple-darwin/release/bundle

@@ -8,6 +8,11 @@ name: Daemon binaries
 # all four targets. On a pull request that changes what the binary is made of it builds and
 # smoke-tests linux-x64 only (the cheap target; the release run covers the other three) and publishes
 # nothing. npm and Docker never wait for these jobs and never fail because of them.
+#
+# A target GitHub could not give a runner fails as "The job was not acquired by Runner of type hosted
+# even after multiple attempts" (seen on macos-15, the arm64 pool, under capacity limits): nothing is
+# published for that version. Rerun the release run's failed jobs, `gh run rerun <run id> --failed`,
+# within 7 days (the passed targets' archives are kept that long); the publish job then runs.
 on:
   workflow_call:
     inputs:
