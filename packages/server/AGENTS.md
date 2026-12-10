@@ -2189,7 +2189,8 @@ daemon derives an agent's todo list itself and serves it as the `agent_todos_*` 
   ends with an empty final output (exercises the terminal-output-authority edge on the client);
   `#tool fail` ends in an `error` row with a failing output; `#tool slow` emits the `shell` events one
   per `toolStepMs` (`MockSessionOptions`, 1.5 s by default) so the call can be seen `running`, and an
-  interrupt stops the rest;
+  interrupt stops the rest; `#tool burst` emits eight quick shell calls (a running and a completed row
+  each, 40 ms apart) to exercise the timeline's fold animation and dwell;
   `#tool ext` emits a non-built-in tool (the generic `tool` kind, `probe_lookup`: nested arguments on
   the running row, then a completed row with its output and one generated PNG);
   `#tool help` answers the recipe list with no tool events. Mock partials bypass the Pi coalescer
@@ -2203,7 +2204,9 @@ daemon derives an agent's todo list itself and serves it as the `agent_todos_*` 
   assistant message (prose, a ` ```svg ` sign-in mockup that uses the palette, a marker and an entity,
   prose) as 12-character `assistant_message` deltas, one per `streamStepMs` (`MockSessionOptions`, 40 ms by
   default; an interrupt stops the rest), then `turn_completed` — the way to watch the workbench draw an SVG
-  block while it is written; bare `#stream`,
+  block while it is written; `#stream think` writes a heading and 40 lines of prose as one `reasoning`
+  delta per `streamStepMs`, a `final` marker, the echo and `turn_completed` — the way to watch a long
+  thinking row stream, cap itself to its last lines and fold; bare `#stream`,
   `#stream help` or an unknown recipe answers the recipe list. These are the only mock paths that emit those event kinds (external-client fixtures).
   `MockAgentSession.fork(MOCK_REBIND_ENTRY_ID)` (`"mock-rebind"`) bumps a fork generation so
   `describePersistence().nativeHandle` changes and `handleFork` runs its real timeline-reset +

@@ -122,6 +122,8 @@ const MOCK_COMPACT_TOKENS_AFTER = 14_000;
 const MOCK_EXT_DELAY_MS = 1000;
 /** Default spacing of `#tool slow`'s tool events. */
 const MOCK_TOOL_STEP_MS = 1500;
+/** Spacing of `#tool burst`'s tool events: a call every other step, as a model reading files. */
+const MOCK_TOOL_BURST_STEP_MS = 40;
 /** Default spacing of `#stream svg`'s text deltas: about 300 characters a second. */
 const MOCK_STREAM_STEP_MS = 40;
 
@@ -332,7 +334,8 @@ export class MockAgentSession implements AgentSession {
     this.emit({ kind: "turn_started", turnId });
 
     const events = recipe === "help" ? [] : toolScriptEvents(recipe, randomUUID());
-    const stepMs = recipe === "slow" ? this.toolStepMs : 0;
+    const stepMs =
+      recipe === "slow" ? this.toolStepMs : recipe === "burst" ? MOCK_TOOL_BURST_STEP_MS : 0;
     let next = 0;
     const step = (): void => {
       if (this.activeTurn !== turnId) return;
@@ -548,7 +551,7 @@ export class MockAgentSession implements AgentSession {
 
   /** `#stream ...` prompt (sprint-083/task-002): after `turnDelayMs`, emit the event kinds the
    *  normal mock turn never produces (`reasoning`, `turn_failed`, `error`) through the same
-   *  `emit` path, ending on a terminal turn event. `svg` emits one event per `streamStepMs` instead,
+   *  `emit` path, ending on a terminal turn event. `svg` and `think` emit one event per `streamStepMs` instead,
    *  so its message grows the way a model writes one, and an interrupt stops the rest. `help` emits
    *  the recipe list as assistant text. */
   private startStreamScriptTurn(recipe: StreamScriptRecipe): Promise<{ turnId: string }> {
@@ -568,7 +571,7 @@ export class MockAgentSession implements AgentSession {
             { kind: "turn_completed", turnId },
           ]
         : streamScriptEvents(recipe, turnId, randomUUID());
-    const stepMs = recipe === "svg" ? this.streamStepMs : 0;
+    const stepMs = recipe === "svg" || recipe === "think" ? this.streamStepMs : 0;
     let next = 0;
     const step = (): void => {
       if (this.activeTurn !== turnId) return;

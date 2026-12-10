@@ -62,3 +62,22 @@ export function applyFolds(
   }
   return changed ? next : prev;
 }
+
+/**
+ * Tool calls that just appeared at the tail: no value in `prev`, and running or the newest item. The
+ * timeline holds these to their header for a moment (its dwell), so a burst of quick calls never
+ * opens one. A failed or canceled call is never held, and neither is a row an older page brings in.
+ */
+export function appendedToolRows(
+  prev: ReadonlyMap<string, boolean>,
+  rows: readonly (FoldInput & { id: string })[],
+): string[] {
+  return rows
+    .filter(
+      (row) =>
+        row.kind === "tool" &&
+        !prev.has(row.id) &&
+        (row.status === "running" || (row.status === "completed" && row.isNewest)),
+    )
+    .map((row) => row.id);
+}

@@ -15,6 +15,7 @@ import { clsx } from "clsx";
 import { Icon } from "@av-pi-studio/ui-library";
 import { toolBadge, toolBody } from "../../timeline/tool-mapping.js";
 import type { ToolRow } from "../../timeline/row-model.js";
+import { useFoldOverride } from "../chat/fold-overrides.js";
 import { RowShell } from "../chat/rows/RowShell.js";
 import { ToolBodySections } from "../chat/rows/ToolCard.js";
 import askStyles from "../agent-ui/AskCard.module.css";
@@ -40,7 +41,7 @@ export interface AnsweredGroupProps {
 function noop(): void {}
 
 export function AnsweredGroup({ row, view, defaultExpanded, connector }: AnsweredGroupProps) {
-  const [userExpanded, setUserExpanded] = useState<boolean | null>(null);
+  const [userExpanded, setUserExpanded] = useFoldOverride(row.id);
   const [openPreviews, setOpenPreviews] = useState<ReadonlySet<number>>(new Set());
   const rawOpen = userExpanded ?? defaultExpanded;
   const answered = view.kind === "answered" ? view.answers.filter((a) => a !== null).length : 0;

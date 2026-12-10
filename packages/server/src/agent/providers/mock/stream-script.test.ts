@@ -6,6 +6,7 @@ import {
   STREAM_SCRIPT_RECIPES,
   streamScriptEvents,
   SVG_STREAM_TEXT,
+  THINK_STREAM_LINES,
 } from "./stream-script.js";
 
 describe("parseStreamScript", () => {
@@ -36,7 +37,7 @@ describe("parseStreamScript", () => {
 
 describe("streamScriptEvents", () => {
   it("every recipe ends on a terminal turn event", () => {
-    for (const recipe of ["reasoning", "fail", "error", "long", "svg"] as const) {
+    for (const recipe of ["reasoning", "think", "fail", "error", "long", "svg"] as const) {
       const events = streamScriptEvents(recipe, "t1", "m1");
       const last = events.at(-1);
       expect(last?.kind === "turn_completed" || last?.kind === "turn_failed").toBe(true);
@@ -60,6 +61,20 @@ describe("streamScriptEvents", () => {
     expect(streamScriptEvents("error", "t1", "m1").map((e) => e.kind)).toEqual([
       "error",
       "turn_failed",
+    ]);
+  });
+
+  it("think writes a long reasoning block line by line, then closes it before the echo", () => {
+    const events = streamScriptEvents("think", "t1", "m1");
+    const deltas = events.filter((e) => e.kind === "reasoning" && e.final === undefined);
+    expect(deltas.length).toBeGreaterThan(12);
+    expect(deltas.map((e) => (e.kind === "reasoning" ? e.text : "")).join("")).toBe(
+      THINK_STREAM_LINES.join("\n"),
+    );
+    expect(events.slice(-3).map((e) => e.kind)).toEqual([
+      "reasoning",
+      "assistant_message",
+      "turn_completed",
     ]);
   });
 

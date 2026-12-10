@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyFolds, defaultOpen, type FoldInput } from "./row-folding.js";
+import { appendedToolRows, applyFolds, defaultOpen, type FoldInput } from "./row-folding.js";
 
 type Row = FoldInput & { id: string };
 
@@ -147,5 +147,24 @@ describe("custom rows", () => {
     expect(scrolled.get("a")).toBe(true);
     expect(scrolled.get("b")).toBe(true);
     expect(applyFolds(scrolled, rows, true).get("a")).toBe(false);
+  });
+});
+
+describe("appendedToolRows", () => {
+  it("names a new running call and a new completed call that is the newest item", () => {
+    const rows = [tool("a", "running"), tool("b", "completed", true)];
+    expect(appendedToolRows(new Map(), rows)).toEqual(["a", "b"]);
+  });
+
+  it("skips rows the fold state already knows, failed or canceled calls and anything that is not a tool call", () => {
+    const prev = new Map([["known", false]]);
+    const rows = [
+      tool("known", "running"),
+      tool("failed", "error"),
+      tool("stopped", "canceled"),
+      tool("old", "completed"),
+      thinking("t", true, true),
+    ];
+    expect(appendedToolRows(prev, rows)).toEqual([]);
   });
 });

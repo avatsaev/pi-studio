@@ -43,7 +43,7 @@ import {
   stackCustomRows,
   type CustomStackItem,
 } from "../../timeline/custom-stacks.js";
-import { applyFolds, type FoldInput } from "../../timeline/row-folding.js";
+import { appendedToolRows, applyFolds, type FoldInput } from "../../timeline/row-folding.js";
 import type { CustomRow, TimelineRow } from "../../timeline/row-model.js";
 import { AskCard, AskMoreRow } from "../agent-ui/AskCard.js";
 import {
@@ -71,6 +71,7 @@ import { ErrorRow } from "./rows/ErrorRow.js";
 import { SystemRow } from "./rows/SystemRow.js";
 import { CompactionRow } from "./rows/CompactionRow.js";
 import { CustomMessageRow, markupViewOf } from "./rows/CustomMessageRow.js";
+import { FoldOverridesProvider } from "./fold-overrides.js";
 import { NoticeRow } from "./rows/NoticeRow.js";
 import { emptyTimelineView, type EmptyTimelineView } from "./timeline-empty.js";
 import { useBottomAnchor } from "./use-bottom-anchor.js";
@@ -88,6 +89,9 @@ export interface TimelineProps {
  * minimum: every unmeasured row is estimated with this, so the further it sits from reality the
  * further a restored conversation's first jump-to-bottom lands from the real bottom. */
 const ESTIMATED_ROW_HEIGHT_PX = 160;
+
+/** How long no new tool call must appear before the ones held to their header open (the dwell). */
+const DWELL_MS = 250;
 
 // Extension-UI dialogs (sprint-068/task-005, extended by task-006 for resolved-collapsed and
 // task-007 for the past-four collapse) are never persisted `TimelineRow`s — they're composed into
@@ -149,6 +153,7 @@ function foldInputs(composed: readonly ComposedItem[]): (FoldInput & { id: strin
 }
 
 const NO_FOLDS: ReadonlyMap<string, boolean> = new Map();
+const NO_HELD: ReadonlySet<string> = new Set();
 const NO_STACKS_OPEN: ReadonlySet<string> = new Set();
 
 /** The timeline-owned open state of the custom message stacks, and how a click changes it. */
@@ -174,6 +179,7 @@ function renderRow(
   workspaceCwd: string | undefined,
   fork: ForkRowWiring,
   folds: ReadonlyMap<string, boolean>,
+  held: ReadonlySet<string>,
   questionnaire: QuestionnaireWiring,
 ) {
   switch (row.kind) {
@@ -245,6 +251,7 @@ function renderRow(
         <ToolCard
           row={row}
           defaultExpanded={folds.get(row.id) ?? false}
+          holding={held.has(row.id)}
           assetBase={assetBase}
           owningPaneId={owningPaneId}
           workspaceCwd={workspaceCwd}
@@ -290,6 +297,7 @@ function renderComposedItem(
   sessionTitle: string,
   fork: ForkRowWiring,
   folds: ReadonlyMap<string, boolean>,
+  held: ReadonlySet<string>,
   questionnaire: QuestionnaireWiring,
   stacks: StackWiring,
 ) {
@@ -327,6 +335,7 @@ function renderComposedItem(
     workspaceCwd,
     fork,
     folds,
+    held,
     questionnaire,
   );
 }
@@ -355,7 +364,7 @@ function renderEmpty(view: EmptyTimelineView, openSettings: () => void) {
   }
 }
 
-export function Timeline({ session, owningPaneId, workspaceCwd }: TimelineProps) {
+function TimelineBody({ session, owningPaneId, workspaceCwd }: TimelineProps) {
   const rows = session.timeline.rows;
   const running = session.status === "running";
   const homeDir = useHomeDir();
@@ -483,6 +492,10 @@ export function Timeline({ session, owningPaneId, workspaceCwd }: TimelineProps)
     anchorTo: "end",
     // Same number the controller detaches/re-attaches on, so "at the end" means one thing here.
     scrollEndThreshold: AT_BOTTOM_THRESHOLD_PX,
+    // Row positions and the inner height are written to the DOM inside the resize callback, before
+    // paint, instead of through a React render a frame later: a row that animates its height (a
+    // folding card) moves every row below it in the same frame, with no gap or overlap.
+    directDomUpdates: true,
   });
 
   const { pinned, followTail, pinToBottom } = useBottomAnchor(virtualizer, scrollRef);
@@ -495,7 +508,22 @@ export function Timeline({ session, owningPaneId, workspaceCwd }: TimelineProps)
   const [foldState, setFoldState] = useState<ReadonlyMap<string, boolean>>(NO_FOLDS);
   const foldRows = useMemo(() => foldInputs(composed), [composed]);
   const folds = applyFolds(foldState, foldRows, pinned);
-  if (folds !== foldState) setFoldState(folds);
+  // Dwell: a tool call that appears at the tail is held to its header until no new call has appeared
+  // for `DWELL_MS`, so a burst of quick calls reads as a list of lines and only the call the agent
+  // stops on opens. The rows of the first render (a restored conversation) are never held.
+  const [held, setHeld] = useState<ReadonlySet<string>>(NO_HELD);
+  const [primed, setPrimed] = useState(false);
+  if (folds !== foldState) {
+    const appended = primed ? appendedToolRows(foldState, foldRows) : [];
+    if (appended.length > 0) setHeld((current) => new Set([...current, ...appended]));
+    setFoldState(folds);
+  }
+  if (!primed && composed.length > 0) setPrimed(true);
+  useEffect(() => {
+    if (held.size === 0) return;
+    const timer = setTimeout(() => setHeld(NO_HELD), DWELL_MS);
+    return () => clearTimeout(timer);
+  }, [held]);
   // Stack open state (`timeline/custom-stacks.ts`): member ids, owned here for the same reason. Nothing
   // closes a stack but a click on it, so scrolling up and older pages never change it.
   const [openStacks, setOpenStacks] = useState<ReadonlySet<string>>(NO_STACKS_OPEN);
@@ -529,7 +557,7 @@ export function Timeline({ session, owningPaneId, workspaceCwd }: TimelineProps)
             openSettings,
           )
         ) : (
-          <div className={styles.inner} style={{ height: virtualizer.getTotalSize() }}>
+          <div className={styles.inner} ref={virtualizer.containerRef}>
             {virtualizer.getVirtualItems().map((virtualRow) => {
               const item = composed[virtualRow.index];
               if (!item) return null;
@@ -539,7 +567,6 @@ export function Timeline({ session, owningPaneId, workspaceCwd }: TimelineProps)
                   ref={virtualizer.measureElement}
                   data-index={virtualRow.index}
                   className={styles.rowWrap}
-                  style={{ transform: `translateY(${virtualRow.start}px)` }}
                 >
                   {renderComposedItem(
                     item,
@@ -552,6 +579,7 @@ export function Timeline({ session, owningPaneId, workspaceCwd }: TimelineProps)
                     session.title,
                     fork,
                     folds,
+                    held,
                     {
                       agentId: session.agentId,
                       views: questionnaires.byCallId,
@@ -593,5 +621,14 @@ export function Timeline({ session, owningPaneId, workspaceCwd }: TimelineProps)
         </button>
       )}
     </div>
+  );
+}
+
+/** The reader's own folds (`fold-overrides.tsx`) live above the virtualised rows, so they outlast them. */
+export function Timeline(props: TimelineProps) {
+  return (
+    <FoldOverridesProvider>
+      <TimelineBody {...props} />
+    </FoldOverridesProvider>
   );
 }

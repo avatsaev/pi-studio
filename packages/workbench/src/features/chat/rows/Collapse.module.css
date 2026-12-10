@@ -1,0 +1,30 @@
+/* Collapse — see Collapse.tsx. One grid row whose track animates between 0fr and 1fr; the content
+ * fades with it so a closing body does not read as being cut off. */
+
+.collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 180ms ease-out;
+}
+
+.collapse[data-open="true"] {
+  grid-template-rows: 1fr;
+}
+
+.content {
+  min-height: 0;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 180ms ease-out;
+}
+
+.collapse[data-open="true"] > .content {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .collapse,
+  .content {
+    transition: none;
+  }
+}
