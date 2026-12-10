@@ -1,7 +1,7 @@
 # Task 005 — Mock provider: `#figure` recipes
 
 - **Sprint:** sprints/sprint-179-figures-tool
-- **Status:** backlog
+- **Status:** done
 - **Type:** test
 - **Area:** packages/server (mock provider)
 - **Priority:** P2

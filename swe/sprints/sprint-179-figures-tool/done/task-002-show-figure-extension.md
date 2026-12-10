@@ -1,7 +1,7 @@
 # Task 002 — Server: the built-in `show_figure` extension
 
 - **Sprint:** sprints/sprint-179-figures-tool
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/server (Pi provider)
 - **Priority:** P1

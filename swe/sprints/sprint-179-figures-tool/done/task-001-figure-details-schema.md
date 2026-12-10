@@ -1,7 +1,7 @@
 # Task 001 — Protocol: `figureDetailsSchema`
 
 - **Sprint:** sprints/sprint-179-figures-tool
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/protocol
 - **Priority:** P1

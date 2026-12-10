@@ -26,6 +26,8 @@ src/
   ansi.ts                                 `stripAnsi(text)`: removes CSI/OSC escape sequences (the daemon applies it to extension text; shared so every client can).
   source-detect.ts                        Pure skill-install-source classifier (`detectSkillSource`), shared client/daemon.
   source-detect.test.ts
+  figure-details.ts                       `figureDetailsSchema`: `details.figure` of a completed `show_figure` call (timeline-figures P5); written by the daemon's built-in extension, read by the workbench.
+  figure-details.test.ts
   binary-frames/
     index.ts                              Re-exports both binary codecs + the slot allocator.
     terminal-stream-protocol.ts           Terminal binary frame codec (opcode+slot framing).
