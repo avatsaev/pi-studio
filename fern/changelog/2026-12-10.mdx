@@ -1,6 +1,16 @@
 ---
-tags: ["desktop"]
+tags: ["daemon","desktop"]
 ---
+
+## Daemon and CLI 0.3.25
+<ChangelogTags>daemon</ChangelogTags>
+
+#### Added
+
+- The Science pack needs a Python with numpy, pandas and Matplotlib. The daemon uses the host's `python3` when it has them, and otherwise installs its own into `$PI_STUDIO_HOME/python/` (about 350 MB). Every Pi process gets its path as `PI_STUDIO_PYTHON`. Set `PI_STUDIO_MANAGED_PYTHON=false` to never install one.
+- Every Pi session gets a built-in `show_figure` tool: it keeps a copy of the image (PNG, JPEG, WebP, GIF or SVG) and of the script that made it under `figures/<agentId>/`, and clients show the call as a figure. The copies are removed with the agent.
+
+[Release page](https://github.com/avatsaev/pi-studio/releases/tag/daemon-v0.3.25)
 
 ## Pi Studio Desktop 0.3.25
 <ChangelogTags>desktop</ChangelogTags>
