@@ -445,8 +445,12 @@ src/
                            `applyLive` — see § Invariants "Timeline window"), compaction.ts (+ test — pure
                            `isCompactionPending(rows)` and `compactionLabel(row)`, sprint-074/task-005),
                            row-folding.ts (+ test — the fold rule for tool and thinking rows:
-                           `defaultOpen` and `applyFolds`, the pinned/unpinned application over the
-                           timeline's fold-state map, sprint-168; see § Invariants "Row folding"),
+                           `defaultOpen`, `applyFolds` (the pinned/unpinned application over the
+                           timeline's fold-state map, sprint-168) and `appendedToolRows` (the calls the
+                           timeline's dwell holds closed); see § Invariants "Row folding"),
+                           row-estimate.ts (+ test — `estimateRowHeight(row, width)`, the height an
+                           unmeasured row is assumed to have, by kind and text length),
+                           prompt-step.ts (+ test — `stepPrompt`: which prompt Alt+↑ / Alt+↓ lands on),
                            live-tail.ts (+ test — `LIVE_TAIL_LINES` = 12 and the pure `liveTail(output)`
                            the running-tool card renders, sprint-058),
                            tool-mapping.ts (+ test — kind → icon/badge/labelled body sections `COMMAND`/`PATH`/
@@ -529,7 +533,8 @@ src/
                            connection after the first: each shown session's status from
                            `list_agents_request`, nothing else — a mounted tab's stream is
                            subscribed again by the SDK; `runSessionResync` is exported for direct
-                           testing) (+ test), use-shortcuts,
+                           testing) (+ test), use-shortcuts (Esc, Ctrl/Cmd+T/W, zoom, Alt+] / Alt+[ model
+                           cycling, Alt+↑ / Alt+↓ previous/next prompt of the active chat),
                            use-explorer, use-explorer-tree (one query per expanded tree directory,
                            feeds FileExplorer's flattened row list), use-file-read/-diff/-download
                            (download = host `files.openForView`, URL released when superseded and
@@ -1258,7 +1263,12 @@ src/
                             `relativeRefPath`/`formatRefToken`/`planInsertion`/`decideComposerDrop`
                             for dropping a Files-tree row onto the composer, sprint-081), use-bottom-anchor (the timeline's bottom-anchor
                             controller: gesture/scroll/resize listeners over
-                            timeline/bottom-anchor.ts's pure state machine), Attachments, ExtensionWidgets.tsx
+                            timeline/bottom-anchor.ts's pure state machine), deferred-scroll.ts (+ test — the
+                            virtualizer's `observeElementOffset`/`scrollToFn` that hold scroll corrections
+                            while the reader scrolls), fold-overrides.tsx (the reader's own fold choices,
+                            owned by `Timeline`; `useFoldOverride`), prompt-navigator.ts (the registry
+                            between use-shortcuts and each mounted `Timeline`: `registerPromptNavigator`,
+                            `stepToPrompt`), Attachments, ExtensionWidgets.tsx
                             (string `setWidget` blocks: `aboveEditor` between `TodoPanel` and `Composer`,
                             `belowEditor` under it),
                             rows/ (Assistant/User/System/Error/Compaction rows, ReasoningRow (a muted `Thinking · N lines · HH:MM`
@@ -3426,6 +3436,35 @@ typecheck` never covers it; only the full `npm run build` (which runs `vite buil
     a tool card's growing output tail, a late image/mermaid/highlight resolve, and an estimated
     row height being replaced by its real measured one. Do NOT reintroduce an app-level
     "scroll again after it grew" effect — it runs after the fact and always loses a frame.
+  - **Those corrections wait for the user's scroll to end** (`features/chat/deferred-scroll.ts`,
+    the virtualizer's `observeElementOffset` + `scrollToFn`). Safari on macOS paints a `scrollTop`
+    write a frame apart from the moved rows, so a correction per frame flashed the whole timeline
+    while scrolling up through unmeasured history. While the reader is scrolling (a wheel, touch or
+    key input within 150 ms, or a pointer held on the scroller, as in a scrollbar drag) a correction
+    translates the inner element instead and the sum is written once the scroll settles; the
+    virtualizer sees `scrollTop + pending`. **What the reader did decides, never the `scroll` event
+    itself**: the browser also scrolls when content shrinks under the view or when our own write
+    lands, and counting those as the reader's held the corrections that keep the tail followed (a
+    translated, half-empty tail while a tool burst streamed). Within two screens of either end the
+    held sum is written at once (empty space, and the older-pages trigger reads raw `scrollTop`).
+    Distance from the end measured on the element already equals the logical one. **A write made
+    while nobody scrolls is reported to the virtualizer at once, with its target** (`scrollToFn`
+    calls the offset callback itself): the virtualizer only learns the offset from the scroll event
+    a frame later, and a row measured in between (a row appended at the tail, measured against its
+    estimate) was corrected against the old offset, which wrote the view backwards for one frame.
+    The target, not `scrollTop`, is reported because the browser clamps a write that lands beyond a
+    scroll height that does not include the appended row yet.
+  - **Alt+↑ / Alt+↓ step between prompts** (`hooks/use-shortcuts.ts` → `features/chat/
+    prompt-navigator.ts` → the `Timeline` registered for the active chat; pure target choice in
+    `timeline/prompt-step.ts`). Previous goes to the nearest user message above the top of the view,
+    next to the nearest below it and, past the last, to the end (`pinToBottom`). A step is marked as
+    the reader's gesture so the view detaches from the tail. The key is left alone (not
+    `preventDefault`ed) when the active tab has no timeline (Settings' Alt+↑/↓ reorder) or focus is
+    in a terminal.
+  - **Unmeasured rows are guessed by kind and text length** (`timeline/row-estimate.ts`, pure,
+    fitted to measured rows), so scrolling up through unseen history corrects by a line or two per
+    row instead of by the gap to a flat 160 px. Dialog cards, notices and stacks keep the flat
+    `ESTIMATED_ROW_HEIGHT_PX`.
   - **Deciding whether to follow at all is `timeline/bottom-anchor.ts`** (pure, unit-tested) driven
     by `features/chat/use-bottom-anchor.ts` (listeners + `ResizeObserver`). One boolean, two
     rules: a **user gesture** (`wheel`/`touchmove`/`pointerdown`/`keydown`, matched to the scroll

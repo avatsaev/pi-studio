@@ -21,7 +21,7 @@
  * survive StrictMode's double-invoke. Re-asserting the bottom is idempotent, so both are gone.
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown } from "lucide-react";
 import { measureElement as measureElementDefault, useVirtualizer } from "@tanstack/react-virtual";
 import type { SessionEntry } from "../../stores/session-store.js";
@@ -35,6 +35,8 @@ import { useSessionStore } from "../../stores/session-store.js";
 import { useNotices, type Notice } from "../../stores/notice-store.js";
 import { useUiStore } from "../../stores/ui-store.js";
 import { AT_BOTTOM_THRESHOLD_PX, lastRowUserId } from "../../timeline/bottom-anchor.js";
+import { estimateRowHeight } from "../../timeline/row-estimate.js";
+import { stepPrompt, type PromptStep } from "../../timeline/prompt-step.js";
 import {
   closeStack,
   customStackKey,
@@ -71,6 +73,8 @@ import { ErrorRow } from "./rows/ErrorRow.js";
 import { SystemRow } from "./rows/SystemRow.js";
 import { CompactionRow } from "./rows/CompactionRow.js";
 import { CustomMessageRow, markupViewOf } from "./rows/CustomMessageRow.js";
+import { createDeferredScroll } from "./deferred-scroll.js";
+import { registerPromptNavigator } from "./prompt-navigator.js";
 import { FoldOverridesProvider } from "./fold-overrides.js";
 import { NoticeRow } from "./rows/NoticeRow.js";
 import { emptyTimelineView, type EmptyTimelineView } from "./timeline-empty.js";
@@ -85,9 +89,9 @@ export interface TimelineProps {
   workspaceCwd: string;
 }
 
-/** Median measured row height (rows sampled in a live session ran 51–571px), not a placeholder
- * minimum: every unmeasured row is estimated with this, so the further it sits from reality the
- * further a restored conversation's first jump-to-bottom lands from the real bottom. */
+/** What an unmeasured item that is not a timeline row (a dialog card, a notice, a stack) is assumed
+ * to be high; rows have their own estimate (`timeline/row-estimate.ts`). The further a guess sits
+ * from reality the further a restored conversation's first jump-to-bottom lands from the real bottom. */
 const ESTIMATED_ROW_HEIGHT_PX = 160;
 
 /** How long no new tool call must appear before the ones held to their header open (the dwell). */
@@ -459,11 +463,21 @@ function TimelineBody({ session, owningPaneId, workspaceCwd }: TimelineProps) {
     providersForNudge,
   );
 
+  // Scroll corrections wait for the user's scroll to end (`deferred-scroll.ts`): Safari shows a
+  // `scrollTop` write a frame apart from the moved rows, which flashed the whole timeline.
+  const [deferredScroll] = useState(createDeferredScroll);
   const virtualizer = useVirtualizer({
     count: composed.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => ESTIMATED_ROW_HEIGHT_PX,
+    estimateSize: (index) => {
+      const item = composed[index];
+      return item?.kind === "row"
+        ? estimateRowHeight(item.row, scrollRef.current?.clientWidth ?? 0)
+        : ESTIMATED_ROW_HEIGHT_PX;
+    },
     overscan: 8,
+    observeElementOffset: deferredScroll.observeElementOffset,
+    scrollToFn: deferredScroll.scrollToFn,
     getItemKey: (index) => {
       const item = composed[index];
       return item ? composedItemKey(item) : index;
@@ -498,8 +512,15 @@ function TimelineBody({ session, owningPaneId, workspaceCwd }: TimelineProps) {
     directDomUpdates: true,
   });
 
-  const { pinned, followTail, pinToBottom } = useBottomAnchor(virtualizer, scrollRef);
+  const { pinned, followTail, pinToBottom, markGesture } = useBottomAnchor(virtualizer, scrollRef);
   const olderPages = useOlderPages(session.id, scrollRef);
+  const innerRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      virtualizer.containerRef(node);
+      deferredScroll.setInner(node);
+    },
+    [virtualizer, deferredScroll],
+  );
 
   // Fold state of the tool and thinking rows (`timeline/row-folding.ts`), owned here so a
   // virtualised row that unmounts and mounts again comes back as it was. Applied during render
@@ -541,6 +562,27 @@ function TimelineBody({ session, owningPaneId, workspaceCwd }: TimelineProps) {
     if (trailingUserRowId !== null) pinToBottom();
   }, [trailingUserRowId, pinToBottom]);
 
+  // Alt+↑ / Alt+↓ (`hooks/use-shortcuts.ts`): the view goes to the previous or next message the user
+  // sent, and past the last one to the end. It counts as the reader's own scroll, so it detaches
+  // from the tail like a wheel would.
+  useEffect(() => {
+    return registerPromptNavigator(session.id, (step: PromptStep) => {
+      const promptIndexes: number[] = [];
+      composed.forEach((item, index) => {
+        if (item.kind === "row" && item.row.kind === "user") promptIndexes.push(index);
+      });
+      const starts = promptIndexes.map((index) => virtualizer.measurementsCache[index]?.start ?? 0);
+      const target = stepPrompt(starts, virtualizer.scrollOffset ?? 0, step);
+      if (target === null) return;
+      if (target === "end") {
+        pinToBottom();
+        return;
+      }
+      markGesture();
+      virtualizer.scrollToIndex(promptIndexes[target] ?? 0, { align: "start" });
+    });
+  }, [session.id, composed, virtualizer, pinToBottom, markGesture]);
+
   return (
     <div className={styles.root}>
       {/* One scroller for both states, never a conditional element: swapping it out would detach
@@ -557,7 +599,7 @@ function TimelineBody({ session, owningPaneId, workspaceCwd }: TimelineProps) {
             openSettings,
           )
         ) : (
-          <div className={styles.inner} ref={virtualizer.containerRef}>
+          <div className={styles.inner} ref={innerRef}>
             {virtualizer.getVirtualItems().map((virtualRow) => {
               const item = composed[virtualRow.index];
               if (!item) return null;
