@@ -95,8 +95,11 @@ and materials work:
 </p>
 
 <p align="center">
-  <img src="packages/cli/assets/screenshots/science-cluster-files.webp" alt="MolAgent — a MoS2 slab with a sulfur vacancy in the 3D viewer, beside its Quantum ESPRESSO relax input and the project's job.slurm" width="420">
-  <img src="packages/cli/assets/screenshots/science-molecule-viewer.webp" alt="MolAgent — the D18 parent unit in the 3D viewer, with its structure, polymer and periodic box tools" width="420">
+  <img src="packages/cli/assets/screenshots/science-cluster-files.webp" alt="MolAgent — a MoS2 slab with a sulfur vacancy in the 3D viewer, beside its Quantum ESPRESSO relax input and the project's job.slurm" width="850">
+</p>
+
+<p align="center">
+  <img src="packages/cli/assets/screenshots/science-molecule-viewer.webp" alt="MolAgent — the D18 parent unit in the 3D viewer, with its structure, polymer and periodic box tools" width="850">
 </p>
 
 ## The workspace
