@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 320" width="960" height="320" role="img" aria-labelledby="t d">
   <title id="t">Quit the app, the agents keep working</title>
-  <desc id="d">An animation. Pi Studio Desktop is open, then closed, then open again. The whole time, the pi-studio daemon keeps three agents working: their progress bars keep growing while the app is closed, one finishes and one stops to wait for answers. When the app opens again it reconnects and shows the same three agents where the daemon has them.</desc>
+  <desc id="d">An animation. Pi Studio Desktop is open, then closed, then open again. The whole time, the pi-studio daemon keeps three agents working: their progress bars keep growing while the app is closed, one finishes and one stops to wait for answers. The open app shows the same three agents running; when it opens again it reconnects and shows them where the daemon has them.</desc>
   <style>
     svg { --bg: #ffffff; --surface: #f6f8fa; --border: #d0d7de; --fg: #1f2328; --muted: #59636e; --accent: #0969da; --ok: #1a7f37; --warn: #9a6700; --off: #8c959f; --band: rgba(9, 105, 218, 0.07); }
     @media (prefers-color-scheme: dark) {
@@ -66,8 +66,21 @@
     <circle class="muted" cx="46" cy="69" r="3.5"/><circle class="muted" cx="58" cy="69" r="3.5"/><circle class="muted" cx="70" cy="69" r="3.5"/>
     <text class="sub small" x="162" y="73" text-anchor="middle">Pi Studio Desktop</text>
     <g class="first loop">
-      <text class="h" x="52" y="168">App open</text>
-      <text class="sub" x="52" y="194">Close it whenever you like.</text>
+      <rect x="44" y="92" width="236" height="26" rx="13" style="fill: var(--band)"/>
+      <circle class="ok" cx="60" cy="105" r="4"/>
+      <text class="small t-ok" x="72" y="109" style="font-weight: 600">Connected to the daemon</text>
+      <text class="name" x="52" y="148">fix-auth</text>
+      <text class="small t-ok" x="272" y="148" text-anchor="end">running</text>
+      <rect class="track" x="52" y="158" width="220" height="4" rx="2"/>
+      <rect class="ok bar loop b1" x="52" y="158" width="220" height="4" rx="2"/>
+      <text class="name" x="52" y="190">migrate-db</text>
+      <text class="small t-ok" x="272" y="190" text-anchor="end">running</text>
+      <rect class="track" x="52" y="200" width="220" height="4" rx="2"/>
+      <rect class="ok bar loop b2" x="52" y="200" width="220" height="4" rx="2"/>
+      <text class="name" x="52" y="232">write-docs</text>
+      <text class="small t-ok" x="272" y="232" text-anchor="end">running</text>
+      <rect class="track" x="52" y="242" width="220" height="4" rx="2"/>
+      <rect class="ok bar loop b3" x="52" y="242" width="220" height="4" rx="2"/>
     </g>
     <g class="back loop r0">
       <rect x="44" y="92" width="236" height="26" rx="13" style="fill: var(--band)"/>
