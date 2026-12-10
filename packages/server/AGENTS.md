@@ -239,9 +239,11 @@ src/
                                    session (see "Extension activity" below): records every provider
                                    event into the timeline + `agent_stream`, owns the echo matching,
                                    provider-started turns (claim + status) and compaction rows.
-    figure-store.ts               Path helpers of `show_figure`'s snapshots (`figuresDir(home)`,
-                                   `agentFiguresDir`) and the two environment variable names the daemon gives
-                                   Pi (`PI_STUDIO_FIGURES_DIR`, `PI_STUDIO_AGENT_ID`); no I/O.
+    figure-store.ts               `show_figure`'s snapshot folders: path helpers (`figuresDir(home)`,
+                                   `agentFiguresDir`), the two environment variable names the daemon gives Pi
+                                   (`PI_STUDIO_FIGURES_DIR`, `PI_STUDIO_AGENT_ID`), `removeAgentFigures` (a deleted
+                                   agent) and `sweepFigures` (the start-up sweep). The extension writes the files.
+    figure-store.test.ts
     agent-service.ts              AgentService — RPC handler wiring for agent operations;
                                    ensureSession / spawnOrResumeSession — the one spawn path;
                                    `manager.timelines.reset(agentId, rows)` (sprint-071/task-002) —
@@ -2198,6 +2200,12 @@ loads itself; the workbench renders its result as a figure row (sprint 180).
   `LaunchContext.env` on all four routes: first spawn and resume (`spawnSession`), the eager spawn at creation
   (`createEagerSession`) and import (`ImportSessionArgs.env`, the id minted before the import). Names and folder
   helpers: `figure-store.ts` (`FIGURES_DIR_ENV`, `FIGURES_AGENT_ID_ENV`, `figuresDir`, `agentFiguresDir`).
+- **Cleanup:** `AgentManager.deleteAgent` removes `<home>/figures/<agentId>/` after the record is deleted
+  (`removeAgentFigures`: a failure is logged and never stops the delete); archiving keeps the folder. One sweep per
+  daemon process (`sweepFigures`, started from the `listening` handler of `bootstrap.ts`, only once agent recovery
+  succeeded, never after shutdown began): every entry of `figures/` that no live or archived agent owns is removed,
+  one at a time, each judged by `manager.get` at the moment it is reached; a failure is logged and not retried in
+  that process. Test: `figure-store.test.ts`, `daemon/figures-cleanup-e2e.test.ts`.
 - **The look never reaches a client:** `mapToolCall` carries neither `images` nor `imagesOmitted` for `show_figure`
   (`NO_IMAGE_TOOLS`), live and hydrated alike; the text and `details` stay.
 - **Mock:** `#figure [live | png | many | wide | missing | bad | help]` (`providers/mock/figure-script.ts`) writes its

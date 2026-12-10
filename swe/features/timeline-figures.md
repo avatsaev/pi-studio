@@ -428,8 +428,10 @@ workbench retried failures, the node ran out of memory) is the case every path h
 
 ## TODO(verify)
 
-- `-e <file>` loads inside the compiled single binary from the version folder, and `typebox` and
-  `@earendil-works/pi-coding-agent` resolve there.
+- ~~`-e <file>` loads inside the compiled single binary from the version folder, and `typebox` and
+  `@earendil-works/pi-coding-agent` resolve there.~~ Seen 2026-12-10 (s179/t003): a linux-x64 binary with
+  the file in `builtin-extensions/` beside it listed `show_figure` among the session's tools, and a second
+  extension imported both modules (`resizeImage` is a function there; it was not run). macOS: not run.
 - What Pi does in RPC mode with `-e` on a missing or throwing file (expected: reports it and keeps running).
 - `resizeImage` works inside the compiled binary (its own notes say the worker may not load there and that it
   then resizes in-process).
@@ -439,10 +441,12 @@ workbench retried failures, the node ran out of memory) is the case every path h
   (the tests cover an offset at the end of the file and an empty file); if not, the check needs a small
   addition there, and until then images are not refreshed.
 - `executionMode: "sequential"` on a tool also holds against calls of other tools in the same message, or only
-  against its own (either is enough here).
+  against its own (either is enough here). Read in Pi 1.8.0's `agent-loop.js` (s179/t002): one sequential call
+  makes the whole batch of that message sequential. Not run live (s180/t005).
 - `turn_start` reaches an extension in RPC mode before the tool calls of that response run (Pi's extension
   guide, 1.8.0: "Fired for each turn (one LLM response + tool calls)"), so the count is zero for a reply's
-  first figure.
+  first figure. Read in Pi 1.8.0's `agent-loop.js` (s179/t002): emitted at the start of each turn, before the
+  model request. Not run live (s180/t005).
 - The cost of counting a 500 MiB figures folder once per Pi process on network storage.
 - The existing inline `![](path)` route has not been run live with a Matplotlib output.
 

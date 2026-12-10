@@ -4914,8 +4914,9 @@ Carried from the scope; resolve against the live source while implementing the o
       Alt+] / Alt+[, reduced motion and a narrow pane for the status line, a spreadsheet paste of Copy as CSV, drag and
       drop in Settings → Models and the `F` key in the model menu. Finding: a catalogue row without `provider` cannot be
       cycled to (the stock mock provider omits it; a real Pi sets it).
-- [ ] Timeline figures (`features/timeline-figures.md` § TODO(verify)): `-e` in the compiled binary (s179/t003,
-      first step); `executionMode` scope and `turn_start` order (s179/t002); `file_download_request` with
-      `length: 0` (s180/t004); the rest in s180/t005.
+- [ ] Timeline figures (`features/timeline-figures.md` § TODO(verify)): `file_download_request` with
+      `length: 0` (s180/t004); the rest in s180/t005. Closed in sprint 179: `-e` in the compiled binary
+      (linux-x64 seen, s179/t003; macOS not run); `executionMode` scope and `turn_start` order (read in Pi's
+      code, s179/t002; run live in s180/t005).
 - [ ] Managed Python (`features/managed-python.md` § TODO(verify)): uv's macOS floor (s181/t002); the uv
       variables, niceness inheritance, sizes, file count and memory (s181/t004 manual run, s182/t003).

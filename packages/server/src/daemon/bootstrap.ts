@@ -50,7 +50,7 @@ import { startTimelineSweep } from "../agent/timeline-eviction-sweep.js";
 import { SessionOperationsService } from "../agent/session-operations.js";
 import { SlashCommandOperationsService } from "../agent/slash-command-operations.js";
 import { registerTimelineHandler } from "../agent/timeline-rpc.js";
-import { figuresDir } from "../agent/figure-store.js";
+import { figuresDir, sweepFigures } from "../agent/figure-store.js";
 import { ProviderRegistry, resolveProviderClient } from "../agent/provider-registry.js";
 import { builtinExtensionPaths } from "../agent/providers/pi/builtin-extensions/paths.js";
 import { SessionFileReader } from "../agent/providers/pi/session-file-reader.js";
@@ -910,12 +910,15 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
   }
 
   // Recover persisted agents on boot (best-effort; provider sessions are re-attached lazily).
-  void manager.recover().then(
-    (recovered) => {
-      logger.info({ recovered }, "agent recovery complete");
+  // `recovered` settles to whether it worked: the figures sweep below must not run on an empty list.
+  const recovered: Promise<boolean> = manager.recover().then(
+    (count) => {
+      logger.info({ recovered: count }, "agent recovery complete");
+      return true;
     },
     (err: unknown) => {
       logger.error({ err: (err as Error)?.message ?? String(err) }, "agent recovery failed");
+      return false;
     },
   );
 
@@ -948,6 +951,16 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
   // removed (or skipped) the file, and nothing would remove this one.
   httpServer.on("listening", () => {
     if (closing === undefined) writePidLock(home);
+    // One sweep per start (timeline-figures L10): after listening and after the agents are loaded, never
+    // when loading them failed, in the background, one folder at a time.
+    void recovered.then((ok) => {
+      if (!ok || closing !== undefined) return;
+      void sweepFigures(home, {
+        hasAgent: (agentId) => manager.get(agentId) !== undefined,
+        stopped: () => closing !== undefined,
+        logger,
+      });
+    });
   });
 
   httpServer.listen(listen.port, listen.host);

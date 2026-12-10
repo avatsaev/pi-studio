@@ -1,7 +1,7 @@
 # Task 004 — Server: figure folders removed with their agent
 
 - **Sprint:** sprints/sprint-179-figures-tool
-- **Status:** in_progress
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/server (agent manager, bootstrap)
 - **Priority:** P2

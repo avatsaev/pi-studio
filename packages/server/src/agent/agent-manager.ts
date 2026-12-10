@@ -6,6 +6,7 @@ import {
 } from "../persistence/entity-stores.js";
 import type { AgentRecord } from "../persistence/entity-schemas.js";
 import type { Logger } from "../logging/logger.js";
+import { removeAgentFigures } from "./figure-store.js";
 import { PI_KILL_GRACE_MS } from "./providers/pi/rpc-transport.js";
 import type { AgentSession } from "./provider-contract.js";
 import { TimelineRegistry } from "./timeline-registry.js";
@@ -572,6 +573,9 @@ export class AgentManager {
     }
 
     await this.delete(managed.record.cwd, id);
+    // The agent is gone either way: a figures folder that cannot be removed is logged, and the start-up sweep
+    // takes it at the next start.
+    await removeAgentFigures(this.deps.home, id, this.deps.logger);
     this.broadcastDeleted(id);
 
     // Cascade to non-detached children (those whose parent label == this id) — snapshot first,
