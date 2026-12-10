@@ -15,7 +15,7 @@ to it and detach again. Quit the app and every agent keeps working; open it late
 another one, and pick up where they got to.
 
 <p align="center">
-  <img src="packages/cli/assets/background-agents.svg" alt="Pi Studio Desktop opens, closes and opens again, while the pi-studio daemon keeps three agents working the whole time: one finishes and one stops to wait for answers" width="850">
+  <img src="packages/cli/assets/background-agents.svg" alt="Pi Studio Desktop opens, closes and opens again, while the pi-studio daemon keeps three agents working the whole time: one finishes and one stops to wait for answers, and the reopened app shows them where the daemon has them" width="850">
 </p>
 
 - **The daemon owns the work.** Agents, their conversations, terminals and git worktrees live in the
