@@ -461,6 +461,7 @@ published — hence name-based lookup and no CLI.
 |`PI_STUDIO_AGENT_IDLE_TIMEOUT_MINUTES`|`20`|Minutes without activity after which an agent's Pi process is closed (`agents.idleTimeoutMinutes` in `config.json`); the next prompt resumes it. `0` never closes; a value that is not a number ≥ 0 is ignored. Env wins over `config.json`. An agent that is running, compacting, starting, waiting on an `agent_ui` dialog or whose Pi process has child processes is never closed|
 |`PI_STUDIO_DEV_UPDATE`|_(unset)_|Dev daemon only (`npm run dev:daemon`, `packages/server/src/update/dev-update-script.ts`): `available`, `cannot`, `fail` or `rollback` scripts the whole daemon-update flow with no npm and no helper process; unset: install kind `source`, never offers an update. The production daemon ignores it|
 |`PI_STUDIO_EXTENSION_PACKS`|_(unset, i.e. `core` only)_|CSV of extra audience pack slugs to select, additive to the always-implicit `core` (`daemon.extensions.packs`)|
+|`PI_STUDIO_MANAGED_PYTHON`|`true`|The managed Python of the Science pack (`daemon.python.managed`): `"false"`/`"0"` means the daemon never installs or removes one (clusters, shared machines); the host's own `python3` is still used. Env wins over `config.json` (`swe/features/managed-python.md`)|
 
 Also reads `$PI_STUDIO_HOME/config.json`; a damaged one stops the start (`config_unreadable`), it is never treated as empty.
 
@@ -684,7 +685,17 @@ All communication uses a **single WebSocket connection** per client.
   install, uninstall and on/off below; the skill switch stays outside it). Consumed by
   `PiStudioClient` (`listExtensionPacks`/`setExtensionPacks`/`syncExtensionPacks`/
   `updateExtensions`/`onExtensionPacksChanged`), `pi-studio extensions` and the workbench's
-  Settings → Extensions panel (`extension-packs` capability `extensionPacks`).
+  Settings → Extensions panel (`extension-packs` capability `extensionPacks`). **Prerequisites**
+  (sprints 181–182, `swe/features/managed-python.md`): a selected pack that needs a Python with numpy,
+  pandas and Matplotlib (`science`) lists `prerequisites: [{id:"python", title, state, …}]`
+  (`host` | `installing` | `ready` | `failed` | `off`; `failed` carries `reason`, `message`, `command`,
+  `retryAt?`), and the sync report carries `prerequisites` that never change its `outcome`. The sync pass
+  uses the host's `python3` when it already has the three packages (a 10 s probe, no imports), else
+  installs a pinned uv + CPython 3.13 + hash-locked set into `$PI_STUDIO_HOME/python/` at niceness 19,
+  with bounded retries (3 attempts for network failures, 10-minute floor between automatic starts) and a
+  busy-host check at start. A state change broadcasts `extension_packs_changed` reason `prerequisite`,
+  which alone does not drop the model catalogue. Every Pi process gets `PI_STUDIO_PYTHON`
+  (`<home>/python/current/bin/python`). The workbench shows it as the "Python for plots" line.
 - **`pi_packages_*`** (Settings → Extensions → Your packages, `swe/features/
   extension-packs-settings.md` § Your packages) manages every Pi package on the daemon host:
   `pi_packages_list_request`, `_install_request` (`{source}`: the install field's text, a source or
@@ -914,6 +925,16 @@ WebSocket instead — the `provider_auth_*` RPC family (§ Protocol overview abo
 `packages/server/AGENTS.md`'s "Provider auth" subsystem section); both paths write to the same
 `auth.json`/`models.json` a daemon-spawned `pi --mode rpc` process reads (`resolvePiAuthPaths`).
 
+**Built-in extension: `show_figure`** (sprints 179–180, `swe/features/timeline-figures.md`). Every Pi session the
+daemon starts loads `providers/pi/builtin-extensions/figures.ts` with `-e` (the single binary ships it as
+`builtin-extensions/figures.js` in its version folder); the model-list process does not. The tool copies an image
+(PNG, JPEG, WebP, GIF, SVG) into `figures/<agentId>/<sha256>.<ext>` and a script of at most 1 MiB beside it (data
+files are never opened), returns `details.figure` (`figureDetailsSchema`, `@av-pi-studio/protocol`), and gives a vision
+model a resized look (≤ 1024 px, ≤ 128 KiB; at most three per assistant message; never in client frames). Calls run
+one after another; the folder is capped at 500 MiB per agent. Env for Pi: `PI_STUDIO_FIGURES_DIR`, `PI_STUDIO_AGENT_ID`.
+The workbench renders the call as a figure card (Open, Save as `<title>.<ext>`, saved and current file links). Live
+check: `packages/server/docs/timeline-figures-live-results.md`.
+
 **Idle Pi processes.** A `pi` agent whose process has seen no activity for `agents.idleTimeoutMinutes` (default **20**;
 env `PI_STUDIO_AGENT_IDLE_TIMEOUT_MINUTES` wins; `0` never closes) loses its process: the production daemon sweeps once a
 minute (`packages/server/src/agent/idle-session-reaper.ts`), so a process closes between the period and one minute
@@ -956,6 +977,12 @@ package-filters.json  The resource filters a Pi package entry had when it was sw
                        as `package-filters.json.corrupt-<timestamp>` and loads empty (those packages come back with no filters)
 pending-uploads.json  Temporary files of the uploads in progress (`.pistudio-upload-<hex>.part`);
                        the next daemon removes every listed file at start, then this file
+figures/<agentId>/    `show_figure` snapshots (`<sha256>.<ext>`) and script copies; removed with the agent (not on
+                       archive), a folder with no agent is removed at the next start; at most 500 MiB per agent
+python/               The managed Python of the Science pack (only when the host's `python3` lacks the packages):
+                       `uv/`, `interpreters/`, `envs/<setId>/`, `current` (link to the ready environment), `state.json`
+                       (attempts per set; a damaged file is set aside as `.corrupt-<timestamp>`), `install.lock`, `tmp/`
+                       (uv's cache, removed after an install); about 350 MB; removed when no selected pack needs it
 logs/                 Rotating NDJSON log files (pino)
 agents/
   <sanitized-cwd>/

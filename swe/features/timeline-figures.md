@@ -1,6 +1,7 @@
 # Feature — Figures in the timeline (`show_figure`)
 
-> **Status: specified 2026-12-10 (owner decisions below); planned in sprints 179–180; not built.**
+> **Status: built 2026-12-10 in sprints 179–180; live check `packages/server/docs/timeline-figures-live-results.md`
+> (Linux, browser; the desktop webview not run).**
 > Part of: [../MAIN-SCOPE.md](../MAIN-SCOPE.md)
 > Dependencies: [extension-tool-calls.md](extension-tool-calls.md) (the `tool` kind, its `details` and `images`),
 > [questionnaire-form.md](questionnaire-form.md) (result `details` on the wire; the precedent for showing a known
@@ -433,13 +434,13 @@ workbench retried failures, the node ran out of memory) is the case every path h
   the file in `builtin-extensions/` beside it listed `show_figure` among the session's tools, and a second
   extension imported both modules (`resizeImage` is a function there; it was not run). macOS: not run.
 - What Pi does in RPC mode with `-e` on a missing or throwing file (expected: reports it and keeps running).
-- `resizeImage` works inside the compiled binary (its own notes say the worker may not load there and that it
-  then resizes in-process).
+- ~~`resizeImage` works inside the compiled binary (its own notes say the worker may not load there and that it
+  then resizes in-process).~~ Seen 2026-12-10 (s180/t005): a compiled daemon's session showed a PNG and the model
+  described it.
 - Whether Pi's `images.blockImages` and `images.autoResize` settings apply to an extension tool's image blocks.
 - `ctx.model.input` for a custom OpenAI-compatible provider row (expected `["text"]`, so no look).
-- `file_download_request` with `length: 0` and no `offset` answers `totalBytes` and `mtimeMs` and sends no data
-  (the tests cover an offset at the end of the file and an empty file); if not, the check needs a small
-  addition there, and until then images are not refreshed.
+- ~~`file_download_request` with `length: 0` and no `offset` answers `totalBytes` and `mtimeMs` and sends no data.~~
+  It was refused (`invalid_range`); since s180/t004 it answers them with `Begin` and `End` and no chunk.
 - `executionMode: "sequential"` on a tool also holds against calls of other tools in the same message, or only
   against its own (either is enough here). Read in Pi 1.8.0's `agent-loop.js` (s179/t002): one sequential call
   makes the whole batch of that message sequential. Not run live (s180/t005).

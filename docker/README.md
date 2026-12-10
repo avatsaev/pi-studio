@@ -233,8 +233,9 @@ Static SPA on `:8080`, no volumes, no daemon address: the page is opened from a 
 
 - **`/data`** (`PI_STUDIO_HOME`) — persistent daemon state: agent records, the Curve25519
   `daemon-keypair.json`, `server-id`, `pi-studio.pid`, `logs/`, the `projects/` registries, and
-  `extensions-state.json` (preinstalled-extensions sync bookkeeping). Use a named volume so
-  agents, projects, the relay identity, and extensions-sync history survive restarts.
+  `extensions-state.json` (preinstalled-extensions sync bookkeeping), `figures/` (figures the agents
+  showed) and, with the Science pack selected, `python/` (its managed Python, about 350 MB). Use a named
+  volume so agents, projects, the relay identity, extensions-sync history and the Python survive restarts.
 - **`/workspace`** — bind-mount the host directories your agents operate on. Agents spawn their
   provider process (and terminals, git, worktrees) in these `cwd`s, so the paths you open via the
   client (e.g. `pi-studio open /workspace/my-repo`) must exist inside the container.

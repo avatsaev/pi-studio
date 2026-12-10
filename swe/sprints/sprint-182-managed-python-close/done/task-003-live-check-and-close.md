@@ -1,7 +1,7 @@
 # Task 003 — Managed Python: live check in containers; documents; spec close
 
 - **Sprint:** sprints/sprint-182-managed-python-close
-- **Status:** backlog
+- **Status:** done
 - **Type:** test
 - **Area:** scripts, server docs, root docs, fern, swe
 - **Priority:** P1

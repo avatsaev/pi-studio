@@ -1,7 +1,7 @@
 # Task 005 — Figures: live check against a real Pi; documents; spec close
 
 - **Sprint:** sprints/sprint-180-figure-row
-- **Status:** in_progress
+- **Status:** done
 - **Type:** test
 - **Area:** server, workbench, desktop webview, docs, swe
 - **Priority:** P1

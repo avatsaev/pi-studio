@@ -1,0 +1,4 @@
+# Debian 12 with git (the Science pack's package is a git source) and no Python at all.
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git \
+ && rm -rf /var/lib/apt/lists/* && ! command -v python3

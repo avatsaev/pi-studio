@@ -1,6 +1,7 @@
 # Feature — A managed Python for the Science pack (numpy, pandas, Matplotlib)
 
-> **Status: specified 2026-12-10 (owner decisions below); planned in sprints 181–182; not built.**
+> **Status: built 2026-12-10 in sprints 181–182; live check `packages/server/docs/managed-python-live-results.md`
+> (Linux containers; macOS and an NFS home not run).**
 > Part of: [../MAIN-SCOPE.md](../MAIN-SCOPE.md)
 > Dependencies: [extension-packs-settings.md](extension-packs-settings.md) (the catalog, the selection, the sync
 > pass, the list answer, `extension_packs_changed`, the Settings → Extensions panel),
@@ -352,19 +353,19 @@ $PI_STUDIO_HOME/python/
 
 ## TODO(verify)
 
-- The static uv build finds and runs a glibc Python and glibc wheels on a glibc host (expected; uv's policy page
-  says the binary needs no libc, and does not say which wheels it then selects).
+- ~~The static uv build finds and runs a glibc Python and glibc wheels on a glibc host.~~ Seen 2026-12-10: the musl
+  uv built a working environment on Debian 12 and on this Linux host.
 - The uv variables of L3 to L9 are listed on uv's environment reference (seen 2026-12-10); that each does what
   its row says with the pinned uv, in particular `UV_NO_BUILD` with a hash-required install from a lock covering
   four targets, and `TMPDIR` for uv's downloads.
-- uv's peak memory and thread count during the install at L4's settings, on 1 CPU.
-- Niceness set on the process after it starts reaches the processes uv starts later (expected: inherited).
-- The number of files the environment holds (home folders on clusters often have a file-count quota).
-- uv's macOS floor (its policy page; noted as macOS 13 when read on 2026-12-10) against the daemon's macOS
-  targets.
-- Whether an environment built by uv survives the removal of uv's cache (links or copies).
-- The sizes and the install time (estimates so far: about 100 MB downloaded, about 300 MB on disk, about a
-  minute at full parallelism; L4 and L5 make it slower).
+- ~~uv's peak memory and thread count on 1 CPU.~~ 53.4 MiB and 8 threads (1 CPU, 1 GiB container); two uv
+  processes in sequence, never two at once.
+- ~~Niceness reaches the processes uv starts later.~~ Yes: uv and its interpreter children ran at 19.
+- ~~The number of files.~~ 9,594 (about 10,200 after the first import).
+- ~~uv's macOS floor.~~ macOS 13, the same as Bun's; nothing extra for the daemon's macOS targets.
+- ~~Whether the environment survives the removal of uv's cache.~~ Yes (copies); the cache under `tmp/` is removed.
+- ~~The sizes and the install time.~~ 106 MiB downloaded, 310–346 MiB on disk, 2–6 s of install steps on a fast
+  link (a floor; seen up to 5.6 s on 1 CPU).
 - Whether the binary daemon's update path and the npm path both leave `python/` alone (expected: neither
   touches it).
 - pi-molagent: `env-check.ts` probes packages "one python process per interpreter"; that the new order reaches

@@ -4614,8 +4614,8 @@ and is planned by sprints 107–111; see its row at the end of the table.
 | features/composer-prompt-history.md (owner decisions 2026-12-08) | s176/t001-005 (helpers; persisted drafts; recall; failed-send restore; live check and close). **Built 2026-12-08 (browser-checked; desktop restart not run).** Not turned into tasks, by decision: images, a stored history list, a toast Restore action |
 | features/timeline-copy-actions.md (owner decisions 2026-12-08) | s177/t001-005 (serializers; copy button and code header; table actions; row copy; live check and close). **Built 2026-12-08 (browser-checked; desktop webview, non-secure origin and a spreadsheet paste not run).** |
 | features/model-favourites.md (mockups A + C, per device, 2026-12-08) | s178/t001-005 (store; menu star; Settings → Models; cycle shortcut; live check and close). **Built 2026-12-08 (browser-checked on Chromium with a patched mock catalogue; Firefox, desktop webview, macOS Option, drag and the `F` key not run).** Not turned into tasks, by decision: favourites synced through the daemon, the toolbar chips of mockup B |
-| features/timeline-figures.md (D1–D10, sketch 2026-12-10) | s179/t001-005 (schema; the extension; loading and the binary; cleanup; mock recipes), s180/t001-005 (recognition; cache limits; the figure row; inline refresh; live check and close). Not turned into tasks, by decision: `plt.show()` capture, detection of new image files, interactive figures, a CSV table viewer |
-| features/managed-python.md (D1–D9, 2026-12-10) | s181/t001-005 (wire and config; pinned set; state and retries; probe and installer; daemon integration), s182/t001-003 (UI line; pi-molagent; container live check and close). Not turned into tasks, by decision: RDKit, conda-only tools, Windows and musl hosts, an editable package list |
+| features/timeline-figures.md (D1–D10, sketch 2026-12-10) | s179/t001-005 (schema; the extension; loading and the binary; cleanup; mock recipes), s180/t001-005 (recognition; cache limits; the figure row; inline refresh; live check and close) — **built 2026-12-10**. Not turned into tasks, by decision: `plt.show()` capture, detection of new image files, interactive figures, a CSV table viewer |
+| features/managed-python.md (D1–D9, 2026-12-10) | s181/t001-005 (wire and config; pinned set; state and retries; probe and installer; daemon integration), s182/t001-003 (UI line; pi-molagent; container live check and close) — **built 2026-12-10**. Not turned into tasks, by decision: RDKit, conda-only tools, Windows and musl hosts, an editable package list |
 
 ## Open questions — TODO(verify)
 Carried from the scope; resolve against the live source while implementing the owning task.
@@ -4914,9 +4914,12 @@ Carried from the scope; resolve against the live source while implementing the o
       Alt+] / Alt+[, reduced motion and a narrow pane for the status line, a spreadsheet paste of Copy as CSV, drag and
       drop in Settings → Models and the `F` key in the model menu. Finding: a catalogue row without `provider` cannot be
       cycled to (the stock mock provider omits it; a real Pi sets it).
-- [ ] Timeline figures (`features/timeline-figures.md` § TODO(verify)): `file_download_request` with
-      `length: 0` (s180/t004); the rest in s180/t005. Closed in sprint 179: `-e` in the compiled binary
-      (linux-x64 seen, s179/t003; macOS not run); `executionMode` scope and `turn_start` order (read in Pi's
-      code, s179/t002; run live in s180/t005).
-- [ ] Managed Python (`features/managed-python.md` § TODO(verify)): uv's macOS floor (s181/t002); the uv
-      variables, niceness inheritance, sizes, file count and memory (s181/t004 manual run, s182/t003).
+- [x] Timeline figures (`features/timeline-figures.md` § TODO(verify)): `length: 0` was refused and is now
+      accepted (s180/t004); `-e` and `resizeImage` in the compiled binary seen on linux-x64 (s179/t003, s180/t005;
+      macOS not run); `executionMode` and `turn_start` read in Pi's code, six parallel calls seen in order
+      (s180/t005). Still open in the spec: Pi with `-e` on a throwing file, `images.*` settings, `ctx.model.input`
+      for a custom provider.
+- [x] Managed Python (`features/managed-python.md` § TODO(verify)): uv's macOS floor is 13 (s181/t002);
+      niceness inherited, 106 MiB download, ~310 MiB / 9,594 files on disk, uv 53 MiB on 1 CPU (s181/t004,
+      s182/t003). Still open in the spec: the update paths leaving `python/` alone, pi-molagent's `env-check.ts`
+      order, Matplotlib's font cache.
