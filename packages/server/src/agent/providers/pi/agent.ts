@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 
 import { stripAnsi } from "@av-pi-studio/protocol";
 import type {
@@ -61,6 +62,9 @@ const PI_RPC_ARGS = ["--mode", "rpc"] as const;
  *  slow host until all of them time out (incident 2026-12-09). The rest wait their turn. */
 const sessionlessPi = createLimiter(1);
 
+/** Built-in extension files already reported missing (`PiAgentClient.usableExtensions`). */
+const missingBuiltinExtensions = new Set<string>();
+
 export const PI_CAPABILITIES: AgentCapabilityFlags = {
   supportsStreaming: true,
   supportsSessionPersistence: true,
@@ -89,6 +93,12 @@ export interface PiClientDeps {
    * TypeScript sources need (a worker thread cannot load them).
    */
   sessionFiles?: SessionFileReader;
+  /**
+   * Absolute paths of the extensions the daemon ships, loaded into every session (create and resume) with
+   * `-e <path>`; never into a sessionless process. A path whose file is missing is left out and logged once.
+   * Defaults to none: the daemon passes `builtinExtensionPaths()`.
+   */
+  builtinExtensions?: readonly string[];
 }
 
 export interface PiSessionLaunch {
@@ -98,9 +108,13 @@ export interface PiSessionLaunch {
   sessionFile?: string;
 }
 
-/** Build Pi argv, appending (never replacing) the system prompt. */
-export function buildPiArgs(base: string[], opts: { appendSystemPrompt?: string }): string[] {
+/** Build Pi argv, appending (never replacing) the system prompt and loading `extensions` with `-e`. */
+export function buildPiArgs(
+  base: string[],
+  opts: { appendSystemPrompt?: string; extensions?: readonly string[] },
+): string[] {
   const args = [...base];
+  for (const path of opts.extensions ?? []) args.push("-e", path);
   if (opts.appendSystemPrompt) args.push("--append-system-prompt", opts.appendSystemPrompt);
   return args;
 }
@@ -789,6 +803,19 @@ export class PiAgentClient implements AgentClient {
     return this.resolver(this.command[0] as string, this.deps.env);
   }
 
+  /** The built-in extensions whose file exists; a missing one is logged once per daemon, not once per session. */
+  private usableExtensions(): string[] {
+    const usable: string[] = [];
+    for (const path of this.deps.builtinExtensions ?? []) {
+      if (existsSync(path)) usable.push(path);
+      else if (!missingBuiltinExtensions.has(path)) {
+        missingBuiltinExtensions.add(path);
+        this.deps.logger?.error(`built-in extension missing, sessions start without it: ${path}`);
+      }
+    }
+    return usable;
+  }
+
   /** Build a clear error when the Pi binary cannot be resolved (avoids a raw spawn ENOENT). */
   private unavailableError(): Error {
     return new Error(
@@ -813,7 +840,10 @@ export class PiAgentClient implements AgentClient {
     options?: CreateSessionOptions,
   ): Promise<AgentSession> {
     if (!this.isAvailable()) return Promise.reject(this.unavailableError());
-    const args = buildPiArgs(this.command, { appendSystemPrompt: config.systemPrompt });
+    const args = buildPiArgs(this.command, {
+      appendSystemPrompt: config.systemPrompt,
+      extensions: this.usableExtensions(),
+    });
     const transport = this.factory({
       args,
       cwd: launchContext?.cwd ?? config.cwd,
@@ -856,7 +886,10 @@ export class PiAgentClient implements AgentClient {
     const sessionFile = typeof handle.nativeHandle === "string" ? handle.nativeHandle : undefined;
     const cwd = launchContext?.cwd ?? overrides?.cwd ?? ".";
     const transport = this.factory({
-      args: buildPiArgs(this.command, { appendSystemPrompt: overrides?.systemPrompt }),
+      args: buildPiArgs(this.command, {
+        appendSystemPrompt: overrides?.systemPrompt,
+        extensions: this.usableExtensions(),
+      }),
       cwd,
       env: this.buildEnv(launchContext),
       sessionFile,
@@ -954,7 +987,7 @@ export class PiAgentClient implements AgentClient {
     const session = await this.resumeSession(
       { provider: this.provider, nativeHandle: args.providerHandleId },
       { cwd: args.cwd },
-      { cwd: args.cwd },
+      { cwd: args.cwd, env: args.env },
     );
     const persistence = session.describePersistence() as PersistenceHandle;
     return {

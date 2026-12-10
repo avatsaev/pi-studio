@@ -8,6 +8,7 @@
 //     bun                                             `#!/bin/sh` script: the same executable as Bun
 //     package.json README.md CHANGELOG.md docs/ theme/ assets/ export-html/ photon_rs_bg.wasm
 //                                                     what Pi reads from the executable's folder
+//     builtin-extensions/figures.js                   the daemon's own Pi extension, loaded with `-e`
 //   dist-binary/pi-studio-<version>-<target>.tar.gz
 //
 // Two flags exist for the live checks (scripts/binary-update-check/), never for a release:
@@ -52,6 +53,19 @@ const PI_WORKERS = ["dist/utils/image-resize-worker.js", "dist/extensions/codemo
  * (`--define PI_STUDIO_SESSION_WORKER`).
  */
 export const SESSION_FILE_WORKER = "packages/server/dist/agent/providers/pi/session-file-worker.js";
+
+/**
+ * The daemon's built-in Pi extensions (`packages/server/src/agent/providers/pi/builtin-extensions/`): Pi loads
+ * them with `-e <file>` from a real file, so they are not bundled into the executable but copied into the version
+ * folder (`from` relative to the repository, `to` relative to the version folder). `builtinExtensionPaths()`
+ * (`.../builtin-extensions/paths.ts`) looks for them at `to`; keep the two in step.
+ */
+export const BUILTIN_EXTENSIONS = [
+  {
+    from: "packages/server/dist/agent/providers/pi/builtin-extensions/figures.js",
+    to: "builtin-extensions/figures.js",
+  },
+];
 
 /** The `bun` script: the executable started as Bun itself (`BUN_BE_BUN`), for Pi's package manager. */
 export const BUN_SCRIPT = '#!/bin/sh\nBUN_BE_BUN=1 exec "$(dirname "$0")/pi-studio" "$@"\n';
@@ -180,7 +194,8 @@ function build({ target, version: override, outDir: outBase }) {
   const entry = join(ROOT, "packages/cli/dist/binary-main.js");
   const sessionWorker = join(ROOT, SESSION_FILE_WORKER);
   const piDir = join(ROOT, "node_modules/@earendil-works/pi-coding-agent");
-  for (const required of [entry, sessionWorker]) {
+  const extensions = BUILTIN_EXTENSIONS.map(({ from, to }) => ({ from: join(ROOT, from), to }));
+  for (const required of [entry, sessionWorker, ...extensions.map(({ from }) => from)]) {
     if (!existsSync(required))
       throw new Error(`${required} is missing: run \`npm run build\` first`);
   }
@@ -238,6 +253,10 @@ function build({ target, version: override, outDir: outBase }) {
   for (const { from, to } of piAssets(piDir, photonWasm)) {
     mkdirSync(dirname(join(outDir, to)), { recursive: true });
     cpSync(from, join(outDir, to), { recursive: true });
+  }
+  for (const { from, to } of extensions) {
+    mkdirSync(dirname(join(outDir, to)), { recursive: true });
+    cpSync(from, join(outDir, to));
   }
   writeFileSync(join(outDir, "bun"), BUN_SCRIPT);
   chmodSync(join(outDir, "bun"), 0o755);

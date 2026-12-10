@@ -1,7 +1,7 @@
 # Task 003 — Server: load the extension into every Pi session
 
 - **Sprint:** sprints/sprint-179-figures-tool
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/server, scripts (single binary)
 - **Priority:** P1

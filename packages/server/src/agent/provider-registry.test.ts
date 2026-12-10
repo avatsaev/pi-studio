@@ -72,6 +72,16 @@ describe("resolveProviderClient", () => {
     expect(spawns2[0]?.env.PI_CODING_AGENT_DIR).toBe("/explicit/agent");
   });
 
+  it("gives every Pi process the figures folder, which a provider env override cannot change", async () => {
+    const config = persistedConfigSchema.parse({
+      agents: { providers: { pi: { env: { PI_STUDIO_FIGURES_DIR: "/elsewhere" } } } },
+    });
+    const { deps, spawns } = fakeDeps();
+    const client = resolveProviderClient("pi", config, { ...deps, figuresDir: "/home/figures" });
+    await client.createSession({ provider: "pi", cwd: "/w" });
+    expect(spawns[0]?.env.PI_STUDIO_FIGURES_DIR).toBe("/home/figures");
+  });
+
   it("resolvePiAgentDir is byte-identical to the spawned PI_CODING_AGENT_DIR (plain + override)", async () => {
     const config = persistedConfigSchema.parse({ daemon: { piHome: "/custom/.pi" } });
     const { deps, spawns } = fakeDeps();

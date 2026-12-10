@@ -50,7 +50,9 @@ import { startTimelineSweep } from "../agent/timeline-eviction-sweep.js";
 import { SessionOperationsService } from "../agent/session-operations.js";
 import { SlashCommandOperationsService } from "../agent/slash-command-operations.js";
 import { registerTimelineHandler } from "../agent/timeline-rpc.js";
+import { figuresDir } from "../agent/figure-store.js";
 import { ProviderRegistry, resolveProviderClient } from "../agent/provider-registry.js";
+import { builtinExtensionPaths } from "../agent/providers/pi/builtin-extensions/paths.js";
 import { SessionFileReader } from "../agent/providers/pi/session-file-reader.js";
 import type { AgentClient } from "../agent/provider-contract.js";
 import { resolvePiAuthPaths, piModelInputFiles } from "../agent/pi-home.js";
@@ -312,7 +314,12 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
   // One worker thread reads every Pi session file (features/daemon-performance.md § C1).
   const sessionFiles = new SessionFileReader();
   const resolveClient = (provider: string): AgentClient =>
-    resolveProviderClient(provider, config, { logger, sessionFiles });
+    resolveProviderClient(provider, config, {
+      logger,
+      sessionFiles,
+      builtinExtensions: builtinExtensionPaths(),
+      figuresDir: figuresDir(home),
+    });
   // Model list and default model, answered once per input-file state (agent/model-catalogue.ts).
   const modelCatalogue = new ModelCatalogue({
     resolveClient,

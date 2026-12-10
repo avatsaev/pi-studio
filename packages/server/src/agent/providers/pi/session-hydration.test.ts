@@ -448,4 +448,43 @@ describe("hydrateTimelineFromSessionFile — extension tool calls", () => {
       details: { rows: 3 },
     });
   });
+
+  it("replays a show_figure result without the model's look, keeping its text and details", () => {
+    const sm = makeSessionManager();
+    sm.appendMessage({ role: "user", content: "plot it", timestamp: 1000 });
+    sm.appendMessage({
+      role: "assistant",
+      content: [
+        { type: "toolCall", id: "call_1", name: "show_figure", arguments: { path: "/a.png" } },
+      ],
+      api: "x",
+      provider: "p",
+      model: "m",
+      usage: USAGE,
+      stopReason: "toolUse",
+      timestamp: 2000,
+    });
+    sm.appendMessage({
+      role: "toolResult",
+      toolCallId: "call_1",
+      toolName: "show_figure",
+      content: [
+        { type: "text", text: "Showed a figure." },
+        { type: "image", data: "UE5H", mimeType: "image/png" },
+      ],
+      details: { figure: { version: 1 } },
+      isError: false,
+      timestamp: 3000,
+    });
+
+    const tools = hydrateTimelineFromSessionFile(sm.getSessionFile() as string)
+      .map((r) => r.event)
+      .filter((e) => e.kind === "tool_call");
+    expect(tools[1]?.tool).toEqual({
+      kind: "tool",
+      name: "show_figure",
+      output: "Showed a figure.",
+      details: { figure: { version: 1 } },
+    });
+  });
 });

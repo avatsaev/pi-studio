@@ -239,6 +239,9 @@ src/
                                    session (see "Extension activity" below): records every provider
                                    event into the timeline + `agent_stream`, owns the echo matching,
                                    provider-started turns (claim + status) and compaction rows.
+    figure-store.ts               Path helpers of `show_figure`'s snapshots (`figuresDir(home)`,
+                                   `agentFiguresDir`) and the two environment variable names the daemon gives
+                                   Pi (`PI_STUDIO_FIGURES_DIR`, `PI_STUDIO_AGENT_ID`); no I/O.
     agent-service.ts              AgentService — RPC handler wiring for agent operations;
                                    ensureSession / spawnOrResumeSession — the one spawn path;
                                    `manager.timelines.reset(agentId, rows)` (sprint-071/task-002) —
@@ -433,6 +436,10 @@ src/
                                    `tool_call` throttle for `PiAgentSession.emit()`; exports
                                    PARTIAL_MIN_INTERVAL_MS (200) and PARTIAL_OUTPUT_CAP_BYTES
                                    (65536); injected clock/timers for tests.
+        builtin-extensions/       The daemon's own Pi extensions, loaded into every session with `-e`
+                                   (see "Timeline figures"): `figures.ts` (`show_figure`), `paths.ts`
+                                   (`builtinExtensionPaths`: beside the module on Node, in the version folder in
+                                   the binary), tests beside them.
         rpc-transport.ts          Spawn + JSONL RPC transport (stdin/stdout): per-request timeouts,
                                    `close()` SIGTERM→SIGKILL, UTF-8 decoding across chunks;
                                    `pid` of the spawned process. A spawn `ENOENT` names the
@@ -499,6 +506,9 @@ src/
         stream-script.ts          Pure `#stream` recipe parser + `streamScriptEvents` builders
                                    (sprint-083, dev daemon): reasoning / fail / error / long / svg / help.
         stream-script.test.ts
+        figure-script.ts          Pure `#figure` recipe parser + `figureScriptEvents` builders (sprint 179): default /
+                                   live / png / many / wide / missing / bad / help; writes the snapshots a recipe claims.
+        figure-script.test.ts
         mock-provider.test.ts
 
   test-support/
@@ -2121,7 +2131,7 @@ Everything a Pi extension does between or inside turns reaches the timeline thro
   case-sensitive name (`bash`/`powershell` → `shell`, `read`, `edit`, `write`, `grep`/`find` →
   `search`); any other tool becomes `{kind:"tool", name, arguments?, argumentsCut?, output?, images?,
   imagesOmitted?, details?, detailsCut?}` through `tool-arguments.ts` (caps above; `output` through `stripAnsi`; images only
-  on the result row; the result's JSON-serialisable `details` goes through `trimJson`, result rows only). The `fetch` and `task` kinds no longer exist.
+  on the result row, except `show_figure`'s, which carries none (timeline figures below); the result's JSON-serialisable `details` goes through `trimJson`, result rows only). The `fetch` and `task` kinds no longer exist.
 - **Extension UI text** (`PiAgentSession.forwardUiRequest`): every string of an
   `extension_ui_request`, except the envelope (`type`, `id`, `method`), goes through `stripAnsi` at
   any depth before `translateUiRequest`. A `select` with a styled option keeps the original string per
@@ -2158,6 +2168,43 @@ Everything a Pi extension does between or inside turns reaches the timeline thro
   the dev-daemon `daemon/extension-activity-e2e.test.ts`; the `custom_message` and generic-`tool`
   external fixtures are produced by `test-support/external-fixtures-scenario.ts` (`#tool ext`,
   `#ext custom`).
+
+### Timeline figures (`agent/figure-store.ts`, `providers/pi/builtin-extensions/`; sprint 179)
+
+Spec: `swe/features/timeline-figures.md`. The agent shows a plot with `show_figure`, a Pi extension the daemon ships and
+loads itself; the workbench renders its result as a figure row (sprint 180).
+
+- **The extension** (`providers/pi/builtin-extensions/figures.ts`, tests beside it) is one standalone file: its only
+  imports are Node built-ins and what Pi supplies to extensions (`@earendil-works/pi-coding-agent`, `typebox`), never
+  `@av-pi-studio/*` at run time (the protocol schema is imported by its test only). It registers `show_figure`
+  (`executionMode: "sequential"`) and nothing at all unless both environment variables below are set; a failure while
+  loading registers nothing. A call copies the image into `<PI_STUDIO_FIGURES_DIR>/<agentId>/<sha256>.<ext>` (streamed
+  hash and copy, a temporary file removed on any error; the same bytes again refresh the mtime) and a script of at most
+  1 MiB beside it; a data file is linked, never opened. The result's `details.figure` is `figureDetailsSchema`
+  (`@av-pi-studio/protocol`). **Looks:** the model gets a resized copy (1024 px, 128 KiB) of a raster figure when its
+  model takes images, the image is at most 40 megapixels by its header, and at most three looks per assistant message
+  (counter reset on Pi's `turn_start`; `look: false` and a failed resize do not count; the result text is the same
+  whether or not there was a look). The store is capped at 500 MiB per agent, oldest first, never the file just written.
+- **Loading** (`agent.ts`): `PiClientDeps.builtinExtensions` (the daemon passes `builtinExtensionPaths()`,
+  `builtin-extensions/paths.ts`) becomes `-e <path>` in `buildPiArgs` for `createSession` and `resumeSession`, before
+  `--append-system-prompt`; never for a sessionless process (model list, default model). A missing file is left out and
+  logged once per daemon. On Node the file is the compiled one beside `paths.js`; in the single binary it is
+  `builtin-extensions/figures.js` in the version folder beside the executable (`scripts/build-binary.mjs`'s
+  `BUILTIN_EXTENSIONS` copies it; `scripts/binary-smoke.mjs` checks it is there). `-e` loading, `typebox` and the Pi
+  package resolving inside the compiled binary were seen live (Pi 1.8.0, linux-x64; `show_figure` was in the session's
+  tools).
+- **Environment:** every Pi process gets `PI_STUDIO_FIGURES_DIR=<home>/figures` (`resolveProviderClient`, after the
+  provider's own `env`, so it cannot be overridden); every session gets `PI_STUDIO_AGENT_ID=<agent id>` through
+  `LaunchContext.env` on all four routes: first spawn and resume (`spawnSession`), the eager spawn at creation
+  (`createEagerSession`) and import (`ImportSessionArgs.env`, the id minted before the import). Names and folder
+  helpers: `figure-store.ts` (`FIGURES_DIR_ENV`, `FIGURES_AGENT_ID_ENV`, `figuresDir`, `agentFiguresDir`).
+- **The look never reaches a client:** `mapToolCall` carries neither `images` nor `imagesOmitted` for `show_figure`
+  (`NO_IMAGE_TOOLS`), live and hydrated alike; the text and `details` stay.
+- **Mock:** `#figure [live | png | many | wide | missing | bad | help]` (`providers/mock/figure-script.ts`) writes its
+  snapshots into a per-session temporary folder and emits a running then a completed `show_figure` call.
+- **Tests:** `providers/pi/builtin-extensions/{figures,paths}.test.ts`, `providers/mock/figure-script.test.ts`,
+  `figures-launch.test.ts` (the id reaches the process on all four routes), `provider-registry.test.ts`,
+  `providers/pi/{pi-adapter,tool-mapping,session-hydration}.test.ts`.
 
 ### Terminal subsystem (`terminal/`)
 
