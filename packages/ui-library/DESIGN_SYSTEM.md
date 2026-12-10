@@ -148,7 +148,7 @@ Usage: `font-size: var(--pi-font-size-xs);`. Never a literal `px`/`rem` in a `.m
 | Group | Tokens | Meaning |
 |---|---|---|
 | Surfaces | `surface0`…`surface4` | Elevation ramp. `surface0` = app background, `surface1` subtle, `surface2` = badges/inputs/sheets, `surface3` highest, `surface4` extra emphasis (CSS currently only defines `el0`–`el3` classes in `Surface.module.css` — elevation `4` falls back to the `surface3` class) |
-| Surfaces (special) | `surfaceDiffEmpty`, `surfaceSidebar`, `surfaceSidebarHover`, `surfaceWorkspace` | Empty diff side, sidebar bg + hover, workspace main bg (dark: aliases `surface1`; light: `surface0`) |
+| Surfaces (special) | `surfaceDiffEmpty`, `surfaceSidebar`, `surfaceSidebarHover`, `surfaceWorkspace`, `surfacePaper` | Empty diff side, sidebar bg + hover, workspace main bg (dark: aliases `surface1`; light: `surface0`), a fixed white page for content that assumes paper (`#ffffff` in every theme) |
 | Text | `foreground`, `foregroundMuted` | Primary + secondary text |
 | Brand | `accent`, `accentBright`, `accentForeground` | Brand accent, brighter variant (used for e.g. the running-status spinner ring), text-on-accent (auto-derived via `contrastForeground` when a theme/brand doesn't specify it) |
 | Semantic | `destructive`, `destructiveForeground`, `success`, `successForeground` | Danger + success fills. Dark themes alias `success` to the theme `accent` (not a separate green) |

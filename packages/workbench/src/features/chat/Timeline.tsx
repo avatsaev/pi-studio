@@ -54,6 +54,9 @@ import {
 } from "../agent-ui/ask-list.js";
 import { mergeTimedLists, placeTimedItems, type TimedItem } from "../agent-ui/ask-placement.js";
 import { useAgentUiPending, useAgentUiResolved } from "../agent-ui/agent-ui-store.js";
+import { FigureCard } from "../figures/FigureCard.js";
+import { toolFoldInput } from "../figures/figure-folding.js";
+import { parseFigure } from "../figures/figure-details.js";
 import { bindQuestionnaires, type QuestionnaireView } from "../questionnaire/binding.js";
 import { useStoppedCalls } from "../questionnaire/draft-store.js";
 import { AnsweredGroup } from "../questionnaire/AnsweredGroup.js";
@@ -133,7 +136,9 @@ function foldInputs(composed: readonly ComposedItem[]): (FoldInput & { id: strin
     if (item.kind !== "row") return;
     const { row } = item;
     if (row.kind === "tool") {
-      inputs.push({ id: row.id, kind: "tool", status: row.status, isNewest });
+      // A figure row has no folded state and joins no group (`features/figures/`).
+      const input = toolFoldInput(row, isNewest);
+      if (input !== null) inputs.push(input);
     } else if (row.kind === "reasoning") {
       inputs.push({ id: row.id, kind: "reasoning", streaming: row.streaming, isNewest });
     } else if (row.kind === "custom" && markupViewOf(row).kind !== "prose") {
@@ -220,6 +225,18 @@ function renderRow(
             row={row}
             view={form}
             defaultExpanded={folds.get(row.id) ?? false}
+            connector={!isLast}
+          />
+        );
+      }
+      const figure = parseFigure(row);
+      if (figure !== null) {
+        return (
+          <FigureCard
+            figure={figure}
+            assetBase={assetBase}
+            owningPaneId={owningPaneId}
+            workspaceCwd={workspaceCwd}
             connector={!isLast}
           />
         );

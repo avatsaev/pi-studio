@@ -33,7 +33,7 @@ function toListFields(
   return {
     autoSync: described.autoSync,
     selected: described.selected,
-    packs: toExtensionPackInfoList(CURATED_PACKS, described.entries),
+    packs: toExtensionPackInfoList(CURATED_PACKS, described.entries, described.prerequisites),
     syncInProgress: described.syncInProgress,
     ...(described.lastSync ? { lastSync: described.lastSync } : {}),
   };

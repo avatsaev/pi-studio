@@ -147,7 +147,7 @@ export function createEngineFiles(
     },
     saveToDisk: async (path, options) => {
       if (options?.signal?.aborted) throw abortError();
-      const handle = await beginSave(ipc, path.split("/").pop() || "download");
+      const handle = await beginSave(ipc, options?.fileName ?? (path.split("/").pop() || "download"));
       if (handle === null) return;
       if (options?.signal?.aborted) {
         await ipc.invoke("save_discard", { handle }).catch((error: unknown) => log("save_discard failed", error));

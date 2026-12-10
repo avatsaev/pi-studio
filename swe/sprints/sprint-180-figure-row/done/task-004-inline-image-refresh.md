@@ -1,7 +1,7 @@
 # Task 004 — Workbench: inline images refresh when their file changes
 
 - **Sprint:** sprints/sprint-180-figure-row
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/workbench, host adapters; packages/server only if the check needs it
 - **Priority:** P2

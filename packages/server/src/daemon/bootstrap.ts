@@ -83,6 +83,10 @@ import { WorktreeService } from "../projects/worktree-service.js";
 import { TerminalManager } from "../terminal/terminal-manager.js";
 import { registerTerminalHandlers, makeTerminalBinaryHandler } from "../terminal/terminal-rpc.js";
 
+import { systemSeams } from "../python/managed-python-system.js";
+import { ManagedPython, type PythonSeams } from "../python/managed-python.js";
+import { managedPythonPath } from "../python/python-path.js";
+
 import { isBinary } from "../runtime/self.js";
 import { effectivePiHomeKey } from "../extensions/extensions-state.js";
 import { ExtensionsService } from "../extensions/extensions-service.js";
@@ -151,6 +155,8 @@ export interface DaemonOptions {
   /** Test-only injection for the process seam of the extensions sync and the update's extensions
    *  step; production spawns through the extensions service's own `InstallProcesses`. */
   extensionsInstallSpawn?: InstallSpawn;
+  /** Test-only: the managed Python's processes, download, clock and host figures; production uses `systemSeams()`. */
+  managedPythonSeams?: PythonSeams;
   /**
    * Called after an update's shutdown has finished, to end the process (`daemon/main.ts` exits 0).
    * Without it the daemon does not own its process (embedding, tests) and an apply fails before
@@ -319,6 +325,7 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
       sessionFiles,
       builtinExtensions: builtinExtensionPaths(),
       figuresDir: figuresDir(home),
+      pythonPath: managedPythonPath(home),
     });
   // Model list and default model, answered once per input-file state (agent/model-catalogue.ts).
   const modelCatalogue = new ModelCatalogue({
@@ -340,6 +347,14 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
   // syncs and updates and `ResourceService`'s installs, removes and updates.
   const piPackagesLock = createLimiter(1);
   const extensionsLogger = logger.child({ component: "extensions-sync" });
+  // The managed Python (features/managed-python.md): the sync pass sets it up or removes it, and stopping the
+  // extensions service stops its running uv. `daemon.python.managed` is the off switch.
+  const managedPython = new ManagedPython({
+    ...(opts.managedPythonSeams ?? systemSeams()),
+    home,
+    logger: logger.child({ component: "managed-python" }),
+    managed: config.daemon.python.managed,
+  });
   const extensionsService = new ExtensionsService({
     home,
     config,
@@ -347,9 +362,11 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
     spawn: opts.extensionsInstallSpawn,
     configPath,
     piPackagesLock,
+    python: managedPython,
     onChanged: (reason) => {
-      // A sync or an update can change package code that no settings file shows.
-      modelCatalogue.invalidate();
+      // A sync or an update can change package code that no settings file shows. A prerequisite changes no
+      // model list, and a dropped catalogue is one more Pi process at the next request (L12).
+      if (reason !== "prerequisite") modelCatalogue.invalidate();
       broadcast(getActiveSessions(), { type: "extension_packs_changed", reason });
       if (reason === "update") {
         broadcast(getActiveSessions(), { type: "skills_changed", reason: "external" });
@@ -1010,7 +1027,8 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
           { name: "session files", run: () => sessionFiles.close() },
           { name: "terminals", run: () => terminalManager.killAll() },
           {
-            // Queued syncs and skills operations reject; the install children are killed.
+            // Queued syncs and skills operations reject; the install children are killed, and the managed
+            // Python's uv group is stopped (`ManagedPython.stop()`, through `extensionsService.close()`).
             name: "installs",
             run: async () => {
               await Promise.all([extensionsService.close(), resourceService.close()]);

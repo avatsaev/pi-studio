@@ -106,6 +106,7 @@ interface TransferOptions {                     // of `upload` and `saveToDisk`;
   onProgress?(done: number, total?: number): void;   // restarts from 0 after "waiting"
   onStateChange?(state: TransferState): void;
   signal?: AbortSignal;                         // aborting rejects with an AbortError
+  fileName?: string;                            // a save only: the name to offer instead of the file's own
 }
 ```
 

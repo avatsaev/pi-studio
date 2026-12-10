@@ -1,7 +1,7 @@
 # Task 003 — Workbench: the figure row
 
 - **Sprint:** sprints/sprint-180-figure-row
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/workbench (chat timeline, files)
 - **Priority:** P1

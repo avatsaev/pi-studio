@@ -1,7 +1,7 @@
 # Task 001 — Workbench: the "Python for plots" line
 
 - **Sprint:** sprints/sprint-182-managed-python-close
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/workbench (extensions, onboarding)
 - **Priority:** P1

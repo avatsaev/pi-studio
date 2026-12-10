@@ -15,10 +15,11 @@ import { describe, expect, it, vi } from "vitest";
 
 import { persistedConfigSchema, type PersistedConfig } from "../config/daemon-config.js";
 import { silentLogger } from "../logging/logger.js";
+import type { PythonStatus } from "../python/managed-python.js";
 import { HandlerRegistry, routeTextFrame } from "../ws/router.js";
 import type { Session } from "../ws/session.js";
 import { CURATED_PACKS } from "./curated-packs.js";
-import { ExtensionsService } from "./extensions-service.js";
+import { ExtensionsService, type PythonPrerequisite } from "./extensions-service.js";
 import { effectivePiHomeKey, saveExtensionsState } from "./extensions-state.js";
 import { registerExtensionsHandlers } from "./extensions-rpc.js";
 import { planSync } from "./sync-planner.js";
@@ -567,5 +568,142 @@ describe("extensions_update_request", () => {
     expect(res.ok).toBe(false);
     expect(res.error).toMatch(/pi update --extensions exited 1/);
     expect(res.error).not.toMatch(/sekret/);
+  });
+});
+
+/** A managed Python that answers `status` and starts nothing; `touched` counts every other call. */
+function pythonAt(status: PythonStatus | null): {
+  python: PythonPrerequisite;
+  touched: string[];
+} {
+  const touched: string[] = [];
+  const python: PythonPrerequisite = {
+    status: () => status,
+    onChange: () => () => undefined,
+    ensure: async () => {
+      touched.push("ensure");
+      return status ?? { state: "off" };
+    },
+    remove: async () => {
+      touched.push("remove");
+    },
+    stop: async () => {
+      touched.push("stop");
+    },
+  };
+  return { python, touched };
+}
+
+async function listWith(
+  status: PythonStatus | null,
+  packs: string[],
+): Promise<{ list: ExtensionPacksListResponse; touched: string[] }> {
+  const home = await tempHome();
+  const config = persistedConfigSchema.parse({
+    daemon: { piHome: join(home, "pihome"), extensions: { packs, autoSync: false } },
+  });
+  const { python, touched } = pythonAt(status);
+  const service = new ExtensionsService({
+    home,
+    config,
+    logger: silentLogger(),
+    spawn: succeedAlways,
+    python,
+  });
+  const registry = new HandlerRegistry();
+  registerExtensionsHandlers(registry, { service, logger: silentLogger() });
+  return { list: await rpcList(registry), touched };
+}
+
+describe("pack prerequisites on the wire (features/managed-python.md § Wire)", () => {
+  it("a selected Science pack carries the state of its Python, and no other pack does", async () => {
+    const { list } = await listWith({ state: "installing", step: "packages" }, ["science"]);
+    expect(list.packs.find((p) => p.id === "science")?.prerequisites).toEqual([
+      { id: "python", title: "Python", state: "installing", step: "packages" },
+    ]);
+    expect(list.packs.find((p) => p.id === "core")?.prerequisites).toBeUndefined();
+  });
+
+  it("carries every member of each of the five states", async () => {
+    const states: PythonStatus[] = [
+      { state: "host", path: "/usr/bin/python3" },
+      { state: "installing", step: "tool" },
+      {
+        state: "ready",
+        path: "/h/python/current/bin/python",
+        pythonVersion: "3.13.18",
+        setId: "ab",
+      },
+      {
+        state: "failed",
+        reason: "offline",
+        message: "Could not download uv",
+        command: "uv venv x",
+        retryAt: "2026-12-10T09:00:00.000Z",
+      },
+      { state: "off" },
+    ];
+    for (const status of states) {
+      const { list } = await listWith(status, ["science"]);
+      expect(list.packs.find((p) => p.id === "science")?.prerequisites).toEqual([
+        { id: "python", title: "Python", ...status },
+      ]);
+    }
+  });
+
+  it("a pack that is not selected, a daemon with no state yet and one without Python carry none", async () => {
+    const unselected = await listWith({ state: "off" }, []);
+    expect(unselected.list.packs.every((p) => p.prerequisites === undefined)).toBe(true);
+
+    const noState = await listWith(null, ["science"]);
+    expect(noState.list.packs.every((p) => p.prerequisites === undefined)).toBe(true);
+
+    const home = await tempHome();
+    const { registry } = boot(
+      home,
+      persistedConfigSchema.parse({
+        daemon: { piHome: join(home, "pihome"), extensions: { packs: ["science"] } },
+      }),
+    );
+    const bare = await rpcList(registry);
+    expect(bare.packs.every((p) => p.prerequisites === undefined)).toBe(true);
+  });
+
+  it("a list request starts nothing, however often it comes", async () => {
+    const { touched } = await listWith({ state: "installing", step: "python" }, ["science"]);
+    expect(touched).toEqual([]);
+  });
+
+  it("a set request's response and sync report carry the prerequisites", async () => {
+    const home = await tempHome();
+    const config = persistedConfigSchema.parse({
+      daemon: { piHome: join(home, "pihome"), extensions: { autoSync: true } },
+    });
+    const state: PythonStatus = {
+      state: "failed",
+      reason: "offline",
+      message: "Could not download uv",
+    };
+    const { python } = pythonAt(state);
+    const service = new ExtensionsService({
+      home,
+      config,
+      logger: silentLogger(),
+      spawn: succeedAlways,
+      python,
+    });
+    const registry = new HandlerRegistry();
+    registerExtensionsHandlers(registry, { service, logger: silentLogger() });
+
+    const set = await rpcSet(registry, { packs: ["science"] });
+    expect(set.ok).toBe(true);
+    expect(set.report?.outcome).toBe("ok");
+    expect(set.report?.prerequisites).toEqual([
+      { id: "python", state: "failed", reason: "offline" },
+    ]);
+    expect(set.packs.find((p) => p.id === "science")?.prerequisites?.[0]).toMatchObject({
+      state: "failed",
+      reason: "offline",
+    });
   });
 });

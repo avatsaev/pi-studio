@@ -17,6 +17,8 @@ import { extensionsLayout, packSummary, type PackView } from "./extensions-layou
 import { autoSyncNote, lastSyncLine } from "./extensions-presentation.js";
 import { EntryRow, FailureNote, MoreMenu, PackageRow, type PackageActions } from "./PackageRows.js";
 import { failureRowSource, uninstallConfirmText } from "./pi-packages-presentation.js";
+import { prerequisiteLine } from "./prerequisite-line.js";
+import { PrerequisiteRows } from "./PrerequisiteRows.js";
 import {
   controlsDisabled,
   describeOutcome,
@@ -153,6 +155,8 @@ export function ExtensionsPanel() {
               onAdd={() => void ops.setPack(data.selected, view.pack.id, true)}
               onRemove={() => void handleRemovePack(view)}
               onDismissFailure={ops.dismissFailure}
+              onRetry={() => void ops.syncNow()}
+              retrying={ops.operation?.kind === "sync"}
             />
           ))}
         </div>
@@ -185,6 +189,10 @@ interface PackGroupProps {
   onAdd: () => void;
   onRemove: () => void;
   onDismissFailure: () => void;
+  /** "Try again" on a prerequisite: a sync. */
+  onRetry: () => void;
+  /** The panel's own sync runs. */
+  retrying: boolean;
 }
 
 /** One pack: a header that opens and closes it (open by itself when something is missing), its
@@ -198,9 +206,13 @@ function PackGroup({
   onAdd,
   onRemove,
   onDismissFailure,
+  onRetry,
+  retrying,
 }: PackGroupProps) {
   const [open, setOpen] = useState<boolean | undefined>(undefined);
-  const expanded = open ?? view.attention;
+  const prerequisites = view.added ? (view.pack.prerequisites ?? []) : [];
+  const attention = view.attention || prerequisites.some((p) => prerequisiteLine(p).retry);
+  const expanded = open ?? attention;
   const listId = `pack-${view.pack.id}-packages`;
   return (
     <div className={styles.pack}>
@@ -252,6 +264,12 @@ function PackGroup({
               <EntryRow key={row.entry.identity} entry={row.entry} added={view.added} />
             ),
           )}
+          <PrerequisiteRows
+            prerequisites={prerequisites}
+            disabled={disabled}
+            retrying={retrying}
+            onRetry={onRetry}
+          />
         </div>
       )}
     </div>

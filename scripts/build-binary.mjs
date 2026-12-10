@@ -9,6 +9,7 @@
 //     package.json README.md CHANGELOG.md docs/ theme/ assets/ export-html/ photon_rs_bg.wasm
 //                                                     what Pi reads from the executable's folder
 //     builtin-extensions/figures.js                   the daemon's own Pi extension, loaded with `-e`
+//     python-set/requirements.lock                    the managed Python's hash-locked requirements
 //   dist-binary/pi-studio-<version>-<target>.tar.gz
 //
 // Two flags exist for the live checks (scripts/binary-update-check/), never for a release:
@@ -64,6 +65,20 @@ export const BUILTIN_EXTENSIONS = [
   {
     from: "packages/server/dist/agent/providers/pi/builtin-extensions/figures.js",
     to: "builtin-extensions/figures.js",
+  },
+];
+
+/**
+ * The daemon's data files the compiled code reads from beside itself: the managed Python's hash-locked
+ * requirements (`packages/server/src/python/requirements.lock`, copied into `dist/` by the server's build). The
+ * compiled module has no folder of its own, so they are copied into the version folder (`from` relative to the
+ * repository, `to` relative to the version folder). `lockPath()` (`.../python/python-set.ts`, `BINARY_LOCK_PATH`)
+ * looks for the lock at `to`; keep the two in step.
+ */
+export const SERVER_DATA_FILES = [
+  {
+    from: "packages/server/dist/python/requirements.lock",
+    to: "python-set/requirements.lock",
   },
 ];
 
@@ -194,8 +209,11 @@ function build({ target, version: override, outDir: outBase }) {
   const entry = join(ROOT, "packages/cli/dist/binary-main.js");
   const sessionWorker = join(ROOT, SESSION_FILE_WORKER);
   const piDir = join(ROOT, "node_modules/@earendil-works/pi-coding-agent");
-  const extensions = BUILTIN_EXTENSIONS.map(({ from, to }) => ({ from: join(ROOT, from), to }));
-  for (const required of [entry, sessionWorker, ...extensions.map(({ from }) => from)]) {
+  const daemonFiles = [...BUILTIN_EXTENSIONS, ...SERVER_DATA_FILES].map(({ from, to }) => ({
+    from: join(ROOT, from),
+    to,
+  }));
+  for (const required of [entry, sessionWorker, ...daemonFiles.map(({ from }) => from)]) {
     if (!existsSync(required))
       throw new Error(`${required} is missing: run \`npm run build\` first`);
   }
@@ -254,7 +272,7 @@ function build({ target, version: override, outDir: outBase }) {
     mkdirSync(dirname(join(outDir, to)), { recursive: true });
     cpSync(from, join(outDir, to), { recursive: true });
   }
-  for (const { from, to } of extensions) {
+  for (const { from, to } of daemonFiles) {
     mkdirSync(dirname(join(outDir, to)), { recursive: true });
     cpSync(from, join(outDir, to));
   }

@@ -19,6 +19,7 @@ import {
   packageSuccessText,
   type PiPackageOperation,
 } from "./pi-packages-presentation.js";
+import { refetchesPiPackages } from "./prerequisite-line.js";
 
 export function usePiPackagesQuery() {
   const client = useConnectionStore((s) => s.client);
@@ -28,7 +29,10 @@ export function usePiPackagesQuery() {
     if (!client) return;
     const refetch = () => void queryClient.invalidateQueries({ queryKey: rpcKeys.piPackages() });
     const offSkills = client.onSkillsChanged(refetch);
-    const offPacks = client.onExtensionPacksChanged(refetch);
+    // A prerequisite's state moving (Python for plots) changes no package: no refetch (L2).
+    const offPacks = client.onExtensionPacksChanged((reason) => {
+      if (refetchesPiPackages(reason)) refetch();
+    });
     return () => {
       offSkills();
       offPacks();

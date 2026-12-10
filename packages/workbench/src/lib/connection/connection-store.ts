@@ -19,7 +19,7 @@ import { CLIENT_CAPS } from "@av-pi-studio/protocol";
 import { getHost } from "../../host/install.js";
 import { connectFailure } from "./connect-failure.js";
 import { resolveConnectTarget } from "./resolve-connect-target.js";
-import { clearInlineImageCache } from "../inline-image-cache.js";
+import { clearInlineImageCache, forgetInlineImageFailures } from "../inline-image-cache.js";
 
 export interface ConnectOptions {
   /**
@@ -125,7 +125,11 @@ export const useConnectionStore = create<ConnectionStoreState>()((set, get) => (
     });
 
     detachDaemonState = daemon.onStateChange((state) => set({ status: state }));
-    reconnection.onReconnected(() => set({ error: null, errorReason: null }));
+    reconnection.onReconnected(() => {
+      // A failed image download is asked for again after a reconnect, not before.
+      forgetInlineImageFailures();
+      set({ error: null, errorReason: null });
+    });
     reconnection.onReconnectFailed((error) => set(connectFailure(error)));
 
     set({ daemon, client, reconnection, error: null, errorReason: null, status: "connecting" });

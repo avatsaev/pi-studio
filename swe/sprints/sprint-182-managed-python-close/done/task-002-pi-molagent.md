@@ -1,7 +1,7 @@
 # Task 002 — pi-molagent: use the managed Python and show figures
 
 - **Sprint:** sprints/sprint-182-managed-python-close
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** pi-molagent (separate repository, `~/DEV/avatsaev/pi-molagent`, its own release)
 - **Priority:** P1

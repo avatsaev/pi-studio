@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import {
   CURATED_PACKS,
+  PREREQUISITE_TITLES,
   type CuratedPackCatalog,
   checkCatalogInvariants,
+  prerequisitesOf,
   selectEntries,
 } from "./curated-packs.js";
 import { parseSource } from "./pi-source.js";
@@ -38,6 +40,16 @@ describe("CURATED_PACKS (the real manifest)", () => {
 
   it("passes checkCatalogInvariants with zero violations", () => {
     expect(checkCatalogInvariants(CURATED_PACKS)).toEqual([]);
+  });
+
+  it("science lists the python prerequisite (features/managed-python.md P1); core and unknown slugs list none", () => {
+    expect(CURATED_PACKS.science.prerequisites).toEqual(["python"]);
+    expect(prerequisitesOf(CURATED_PACKS, "science")).toEqual(["python"]);
+    expect(prerequisitesOf(CURATED_PACKS, "core")).toEqual([]);
+    expect(prerequisitesOf(CURATED_PACKS, "nope")).toEqual([]);
+    for (const id of CURATED_PACKS.science.prerequisites) {
+      expect(PREREQUISITE_TITLES[id]).toBeTruthy();
+    }
   });
 });
 

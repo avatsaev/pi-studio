@@ -24,10 +24,19 @@ export interface CuratedEntry {
   deprecated?: boolean;
 }
 
+/** What a pack needs besides Pi packages (swe/features/managed-python.md P1). The daemon knows what each id means
+ *  and sets it up in a sync pass; the catalog only names it. */
+export type PrerequisiteId = "python";
+
+/** The name a prerequisite goes by on the wire. */
+export const PREREQUISITE_TITLES: Record<PrerequisiteId, string> = { python: "Python" };
+
 export interface CuratedPack {
   title: string;
   description: string;
   packages: CuratedEntry[];
+  /** Prerequisites the daemon sets up while this pack is selected (`science`: `python`, for plots). */
+  prerequisites?: readonly PrerequisiteId[];
 }
 
 export type CuratedPackCatalog = Record<string, CuratedPack>;
@@ -53,6 +62,8 @@ export const CURATED_PACKS = {
     description:
       "Scientific tools: pi-molagent (molecular simulation skills: OPLS-AA, LAMMPS, Gaussian)",
     packages: [{ source: "git:github.com/avatsaev/pi-molagent", addedIn: "0.0.130" }],
+    // The plotting skill needs numpy, pandas and Matplotlib (features/managed-python.md).
+    prerequisites: ["python"],
   },
 } satisfies CuratedPackCatalog;
 
@@ -82,6 +93,14 @@ export function selectEntries(
     }
   }
   return { entries, unknownSlugs };
+}
+
+/** The prerequisites the pack `slug` lists (none for a slug the catalog does not have). */
+export function prerequisitesOf(
+  catalog: CuratedPackCatalog,
+  slug: string,
+): readonly PrerequisiteId[] {
+  return catalog[slug]?.prerequisites ?? [];
 }
 
 // ---------------------------------------------------------------------------

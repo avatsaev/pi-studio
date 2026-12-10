@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import {
   BUILTIN_EXTENSIONS,
   BUN_SCRIPT,
+  SERVER_DATA_FILES,
   SESSION_FILE_WORKER,
   TARGETS,
   codesignArgs,
@@ -42,6 +43,14 @@ test("every built-in extension is the compiled form of a source file and lands u
     assert.ok(existsSync(join(root, source)), `${source} is missing`);
     assert.match(to, /^builtin-extensions\/[^/]+\.js$/);
   }
+});
+
+test("the pinned Python's lock is copied from the server's dist (made by its build) to python-set/", () => {
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  assert.equal(SERVER_DATA_FILES.length, 1);
+  const [{ from, to }] = SERVER_DATA_FILES;
+  assert.ok(existsSync(join(root, from.replace("/dist/", "/src/"))), `${from}'s source is missing`);
+  assert.equal(to, "python-set/requirements.lock");
 });
 
 test("the ad-hoc signature is forced: Bun already signs some darwin builds", () => {

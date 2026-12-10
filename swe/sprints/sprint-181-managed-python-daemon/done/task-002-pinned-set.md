@@ -1,7 +1,7 @@
 # Task 002 — Server: the pinned Python set
 
 - **Sprint:** sprints/sprint-181-managed-python-daemon
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/server (`python/`)
 - **Priority:** P1

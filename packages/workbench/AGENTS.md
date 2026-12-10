@@ -39,8 +39,8 @@ Spec: `swe/architecture/workbench-host-adapter.md`. `src/host/`:
   `saveToDisk(path, options?)` — `options` is a `TransferOptions {onProgress?(done, total?), onStateChange?(state),
   signal?}` with `TransferState` = `"queued" | "running" | "waiting"`, both exported from the root; a host
   calls neither callback of a save before the user has chosen a destination and a `signal` that aborts
-  rejects with an error named `AbortError` — `openForView(path)` → `ViewableFile {url, mimeType?, fileName?, release()}`,
-  optional `pickUploads()`; `UploadSource` = `{name, size?}`, a `File` satisfies it) and the
+  rejects with an error named `AbortError` — `openForView(path, options?)` (`options.signal` aborts the download, which the SDK turns into `file_download_cancel_request`; same `AbortError`) → `ViewableFile {url, size, mtimeMs, mimeType?, fileName?, release()}` (`size`/`mtimeMs` are the file's when the download began, a `FileStamp`, exported from the root), optional
+  `stat(path)` → `FileStamp {size, mtimeMs}` with none of the file's bytes (the browser host asks with a `file_download_request` of `length: 0`; the desktop host inherits it; a host without `stat` never refreshes an inline image), optional `pickUploads()`; `UploadSource` = `{name, size?}`, a `File` satisfies it) and the
   optional `pdf` (`createWorker()`, `assetBaseUrl`; absent → `PdfUnavailableError` → the PDF
   viewer's error state). The browser host takes `pdf` as a `createBrowserHost` option because only
   the application bundle can build the worker. Optional `preview` (sprint-105, `HostPreview`):
@@ -269,7 +269,7 @@ src/
                            (`desktop/crates/model/src/address_rule.rs`) runs too — change a vector
                            and both tests must pass), query-client
                            (TanStack Query), rpc-keys, files-changed (cache-invalidation
-                           signaling), resume-action (resolveResumeAction — pure decision core:
+                           signaling; its debounced pass also calls `refreshInlineImages()`), resume-action (resolveResumeAction — pure decision core:
                            status/managerActive/managerStarted/probeInFlight →
                            none/reconnect-now/probe/connect-again — sprint-050)
                            (+ test, full decision table), resume-handler (createResumeHandler —
@@ -312,9 +312,24 @@ src/
                            same non-secure-context LAN-access rationale as host/browser-clipboard.ts —
                            never call crypto.randomUUID() directly in this package, use this
   lib/inline-image-cache.ts ref-counted, LRU-bounded (32-entry) object-URL cache for inline chat
-                           images (task-003 sprint-045); revokes only on LRU eviction or
-                           connection teardown, never on row unmount — deliberately NOT
-                           use-file-download's single-consumer/revoke-on-unmount policy
+                           images and figure snapshots (task-003 sprint-045); revokes only on LRU
+                           eviction or connection teardown, never on row unmount — deliberately NOT
+                           use-file-download's single-consumer/revoke-on-unmount policy. Load safety
+                           (sprint-180): one queue of `MAX_CONCURRENT_DOWNLOADS` (2) shared by every
+                           caller; a queued or open download whose acquirers all released is
+                           cancelled; a failure is remembered `FAILURE_MEMORY_MS` (5 min) and
+                           answered without a request until `retryInlineImage(path)`,
+                           `forgetInlineImageFailures()` (connection-store `onReconnected`) or
+                           `clearInlineImageCache()`; `acquireInlineImage(path, open, {immutable?, stat?})`.
+                           Refresh (sprint-180): a record keeps the size and mtime of the download it
+                           shows; `refreshInlineImages()` (the debounced files-changed signal) and a
+                           later acquire ask `stat` — size and time only, never the bytes — for each
+                           non-immutable record a row shows (`refs > 0`), at most once per
+                           `REFRESH_INTERVAL_MS` (5 s; a signal inside the interval is answered when
+                           it ends), and only a differing stamp downloads (through the same queue,
+                           cancelled when the last row leaves). A gone file, a failed ask or download,
+                           and a host without `stat` keep the shown image; `onInlineImageRefreshed(path,
+                           listener)` hears the replacement, and the old URL is freed after it
   lib/pane-layout-persistence.ts
                            versioned, client-local pane-layout record (localStorage key
                            `pi-studio-pane-layout` via ui-library's `localStorageKvStore`) keyed by stable
@@ -543,7 +558,7 @@ src/
                            unmoved; consumed by TextViewer, MarkdownFileViewer, and HtmlViewer),
                            use-inline-image (loadInlineImage — the framework-free effect core,
                            per the jsdom-less testing convention below — over
-                           inline-image-cache, task-003 sprint-045;
+                           inline-image-cache, task-003 sprint-045; returns `{state, retry}`;
                            consumed by timeline/InlineImage.tsx, task-004)
   use-agent-stream (`attachSessionStream` — one `timeline.subscribe` per mounted chat tab with
                            `limit: TIMELINE_PAGE_LIMIT`, `known` from the session's window and
@@ -972,9 +987,20 @@ src/
                             `packageDetail`, `resourceSummary`, `installConfirmText`,
                             `uninstallConfirmText`, `packageSuccessText`, `failureRowSource` (a
                             failure shows under its row while the package is listed, else under
-                            the install field), `packageErrorText`), use-pi-packages.ts
+                            the install field), `packageErrorText`), prerequisite-line.ts (+ test —
+                            pure: `prerequisiteLine` turns a pack prerequisite's state (`host |
+                            installing | ready | failed | off`; an unknown state passes through)
+                            into "Python for plots: …" with `label`/`status`/`tone`/`busy`, a failed
+                            one's last message line, `command`, "Next automatic try" and `retry`;
+                            `refetchesPiPackages(reason)` is false for `prerequisite`),
+                            PrerequisiteRows.tsx (the line under a pack's package rows in `PackGroup`:
+                            spinner while installing; failed = the command in a code field with a
+                            copy button and Try again = `syncNow`, disabled like the other controls;
+                            a failed prerequisite opens its pack), use-pi-packages.ts
                             (`usePiPackagesQuery` under `rpcKeys.piPackages()`, invalidated by
-                            `onSkillsChanged` and `onExtensionPacksChanged`;
+                            `onSkillsChanged` and by `onExtensionPacksChanged` except reason
+                            `prerequisite` (Python's state moves no Pi package: no refetch; the
+                            pack list itself re-lists on every reason);
                             `usePiPackageOperations`: one change at a time for pack rows and your
                             rows alike, the answer's `packages` replace the cache, success is a
                             toast, a failure keeps `stderr`). No component tests (project policy);
@@ -1176,7 +1202,10 @@ src/
                             answered request whose entries are still pending is `failed`, the store having
                             waited out a running sync) and
                             SummaryStep.tsx (+ `.module.css`: "Start using Pi Studio" = `finish`, Retry on a
-                            failed pack, `science: flow.science.outcome` into `summaryView`), science-step.ts
+                            failed pack or a failed prerequisite (`syncExtensionPacks`), `science:
+                            flow.science.outcome` and the live pack list's `prerequisites`
+                            (`useExtensionPacksQuery`) into `summaryView`, which adds a "Python for
+                            plots" row under "Science tools"), science-step.ts
                             (+ test; pure: `scienceEligible` — S2: persona "Scientist", the daemon connected
                             and not after an exit, `extensionUi`, a known `homeDir` —, `scienceEligibilityToSend`
                             — the answer to dispatch, only on the daemon and provider steps, so a dropped
@@ -1325,6 +1354,19 @@ src/
                             "preview ▸" opening the chosen option's preview inline (`answer-view.ts`'s
                             `chosenPreview`: the call's arguments first, else `details`' own `preview`), and
                             "Arguments & raw output" = `ToolBodySections` (extracted from `ToolCard`)
+    figures/                Timeline figures (sprint 180, `swe/features/timeline-figures.md`). Pure half:
+                            figure-details.ts = `parseFigure(row)` (the `Figure` of a `tool`-kind, `completed`
+                            `show_figure` row without `detailsCut` whose `details` parse with the protocol's
+                            `figureDetailsSchema` and `version === 1`; anything else `null` → the ordinary
+                            `ToolCard`, P6) and `figureLinks(figure)` → `{saved, current}` (D10: `saved` is the
+                            script copy under the script's own name, since the copy is stored under a content
+                            hash; `current` is Script, Data, Source; each entry only when its path is present,
+                            an empty group is left out); `CURRENT_FILES_TOOLTIP` is the `Current files` tooltip.
+                            figure-view.ts = the row's pure view state (`figureImageView` loading/ready/failed
+                            from the inline image state, `figureFrame` reserved aspect ratio and max width within
+                            `FIGURE_MAX_HEIGHT_PX`, `figureAlt`, `figureLinkGroups` with the `<name> (saved)` tab
+                            label); figure-folding.ts = `toolFoldInput` (a figure row yields no fold input);
+                            FigureCard.tsx (+ `.module.css`) = the row on `RowShell`.
     files/                  FilePanel, FileExplorer (tree view: lazy per-directory expansion
                             tracked in explorer-store + fetched via use-explorer-tree, rows
                             flattened by file-tree.ts and rendered through
@@ -1520,6 +1562,21 @@ src/
 ```
 
 ## Application invariants
+
+- **Figures (sprint 180).** `Timeline.renderRow` renders a tool row for which `parseFigure` returns a
+  figure as `FigureCard`, any other tool row as `ToolCard`. A figure row has no folded state and joins no
+  group: `foldInputs` takes tool rows through `features/figures/figure-folding.ts#toolFoldInput`, which
+  returns `null` for a figure, so the fold map has no entry for it and the rows around it fold as if it were
+  not there. The image is `useInlineImage(snapshot, {immutable: true})` shown as an `<img>` (never inline
+  SVG markup) in a box whose `aspect-ratio` and `max-width` come from `figureFrame` (at most 480 px high),
+  so a row keeps its height when the image arrives, on `--pi-color-surfacePaper` (a fixed white in every
+  theme). The failed state shows the snapshot path and **Retry** (`useInlineImage`'s `retry`); the caption and
+  links stay. Script links open through `openTextTab(path, cwd, pane, label)` whatever the extension, the
+  saved copy labelled `<name> (saved)`; Data and Source open through `openFileTab`. **Save** goes through
+  `saveToDisk(snapshot, figureSaveName(figure))`: the host offers `<title>.<ext>` (title made safe: no
+  separators or reserved characters, no leading dot, at most 100 characters; the snapshot's own name when
+  nothing is left) through `TransferOptions.fileName`, which the browser host (anchor `download`, `saveTarget`
+  suggested name) and the desktop engine host (`save_begin`'s `suggestedName`) honour.
 
 - **Agent deep link (`#agent=<urlencoded agentId>`, sprint-082).** `hooks/use-agent-deep-link-boot.ts`
   (mounted in `Boot` after `useConnectionBoot`) parses the fragment on mount and on `hashchange`
@@ -2698,7 +2755,7 @@ path.startsWith(root + "/")`, never a bare string prefix, which would wrongly ac
   download; `.webp`/`.svg` both admit per `viewer-registry.ts`'s `VIEWER_REGISTRY` descriptor
   table (`EXT_TO_VIEWER` is a derived, module-internal lookup — not itself exported).
   `lib/inline-image-cache.ts` + `hooks/use-inline-image.ts`'s `useInlineImage`/`loadInlineImage`
-  open view URLs through the host's `files.openForView` (the same call `use-file-download.ts` uses),
+  open view URLs through the host's `files.openForView(path, {signal})` (the same call `use-file-download.ts` uses),
   but with a DIFFERENT retention policy: a module-scoped, ref-counted, ~32-entry LRU cache that
   revokes an object URL only on eviction or `clearInlineImageCache()` (wired into
   `connection-store.ts#disconnect()`) — never on row unmount, since the chat timeline virtualizes
@@ -2712,7 +2769,12 @@ path.startsWith(root + "/")`, never a bare string prefix, which would wrongly ac
   either revoke too early (URL dies while a sibling row still needs it) or never (`gcTime:
 Infinity`, permanent leak). Do not migrate this cache onto Query — re-implementing ref-counted,
   LRU-bounded, revoke-on-evict retention on top of Query's own cache is strictly more code than
-  the ~130-line hand-rolled module it would replace, for a policy Query cannot express natively.
+  the hand-rolled module it would replace, for a policy Query cannot express natively.
+  `useInlineImage(path, {immutable?})` returns `{state, retry}`: `retry()` clears the path's
+  remembered failure and re-acquires (the rows' **Retry**). `state` turns `ready` again with the
+  new URL when a refresh replaces the file's image (`loadInlineImage` listens through
+  `onInlineImageRefreshed` and passes the host's `files.stat` to the cache), so a plot a tool call
+  rewrites updates in place; immutable images (figures) are never asked about.
   **Render layer (task-004):** `timeline/InlineImage.tsx` is `markdown.tsx`'s `img` node
   override, threaded an `assetBase: string | null` prop from `Markdown` → `AssistantRow` →
   `Timeline`'s `renderRow` (computed once per render as `normalizeCwd(session.cwd, homeDir)`) —

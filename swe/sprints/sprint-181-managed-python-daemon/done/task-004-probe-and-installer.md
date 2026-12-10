@@ -1,7 +1,7 @@
 # Task 004 — Server: the probe and the installer (`managed-python.ts`)
 
 - **Sprint:** sprints/sprint-181-managed-python-daemon
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/server (`python/`)
 - **Priority:** P1

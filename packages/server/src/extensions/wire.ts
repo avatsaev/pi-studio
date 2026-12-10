@@ -1,7 +1,16 @@
-import type { ExtensionEntryInfo, ExtensionPackInfo } from "@av-pi-studio/protocol";
+import type {
+  ExtensionEntryInfo,
+  ExtensionPackInfo,
+  PrerequisiteState,
+} from "@av-pi-studio/protocol";
 
+import type { PythonStatus } from "../python/managed-python.js";
 import { redactSource } from "../resources/spawn-runner.js";
-import type { CuratedPackCatalog } from "./curated-packs.js";
+import {
+  PREREQUISITE_TITLES,
+  type CuratedPackCatalog,
+  type PrerequisiteId,
+} from "./curated-packs.js";
 import type { DescribedEntry, EntryStatus as PlannerEntryStatus } from "./sync-planner.js";
 
 /**
@@ -43,11 +52,24 @@ function toWireEntry(entry: DescribedEntry): ExtensionEntryInfo {
   };
 }
 
+/** A prerequisite of a selected pack and the state the daemon last knew it in (`status()`, memory only). */
+export interface DescribedPrerequisite {
+  id: PrerequisiteId;
+  status: PythonStatus;
+}
+
+/** `PythonStatus` already has the wire's members (`state` and what each state carries): the id and title are added. */
+function toWirePrerequisite({ id, status }: DescribedPrerequisite): PrerequisiteState {
+  return { id, title: PREREQUISITE_TITLES[id], ...status };
+}
+
 /** Groups the planner's flat `entries` by pack, in manifest order, and attaches each pack's
- *  `title`/`description` from the catalog — the wire shape groups by pack, the planner doesn't. */
+ *  `title`/`description` from the catalog — the wire shape groups by pack, the planner doesn't.
+ *  `prerequisites` (by pack slug) is present on a pack only when it has any. */
 export function toExtensionPackInfoList(
   catalog: CuratedPackCatalog,
   entries: readonly DescribedEntry[],
+  prerequisites: Readonly<Record<string, readonly DescribedPrerequisite[]>> = {},
 ): ExtensionPackInfo[] {
   const byPack = new Map<string, DescribedEntry[]>();
   for (const entry of entries) {
@@ -57,10 +79,14 @@ export function toExtensionPackInfoList(
   }
   return Object.entries(catalog)
     .filter(([slug]) => byPack.has(slug))
-    .map(([slug, pack]) => ({
-      id: slug,
-      title: pack.title,
-      description: pack.description,
-      packages: (byPack.get(slug) ?? []).map(toWireEntry),
-    }));
+    .map(([slug, pack]) => {
+      const states = prerequisites[slug] ?? [];
+      return {
+        id: slug,
+        title: pack.title,
+        description: pack.description,
+        packages: (byPack.get(slug) ?? []).map(toWireEntry),
+        ...(states.length > 0 ? { prerequisites: states.map(toWirePrerequisite) } : {}),
+      };
+    });
 }

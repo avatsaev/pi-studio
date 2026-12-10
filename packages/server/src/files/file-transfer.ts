@@ -307,7 +307,9 @@ export class FileTransferService {
    * returned handle and releases the reservation.
    *
    * `offset` defaults to 0 and `length` to "to the end of the file"; `length` is clamped to it. An
-   * `offset` equal to the size is a legal empty range, one beyond it is `range_not_satisfiable`.
+   * `offset` equal to the size is a legal empty range, one beyond it is `range_not_satisfiable`;
+   * `length: 0` is a legal empty range too: the answer and `Begin` carry `totalBytes` and `mtimeMs`
+   * and no `Chunk` follows, which is how a client asks for a file's size and time alone.
    * `ifUnchanged` that does not equal the file's current size and modification time (a malformed
    * one never does) is `changed`.
    */
@@ -332,7 +334,7 @@ export class FileTransferService {
     }
 
     const offset = parseCount(message.offset, 0);
-    const requestedLength = parseCount(message.length, 1);
+    const requestedLength = parseCount(message.length, 0);
     if (offset === null || requestedLength === null) return { ok: false, error: "invalid_range" };
 
     // Check and reserve with no await in between: two requests for one id cannot both pass.

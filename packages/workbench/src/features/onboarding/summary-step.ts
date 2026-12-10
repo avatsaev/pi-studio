@@ -5,12 +5,14 @@
  * pack request. Pure: the component reads the stores and binds the rows. No React.
  */
 
+import type { PrerequisiteState } from "@av-pi-studio/protocol";
 import { outdatedDaemonNotice } from "../connection/outdated-daemon.js";
 import {
   type PackResponse,
   type PackState,
   packState,
 } from "../extensions/extensions-presentation.js";
+import { prerequisiteLine } from "../extensions/prerequisite-line.js";
 import {
   type DaemonKind,
   type Persona,
@@ -57,6 +59,8 @@ export interface SummaryInput {
    * with no known command.
    */
   science: ScienceOutcome | null;
+  /** The persona's pack's prerequisites from the live pack list (`ExtensionPackInfo.prerequisites`). */
+  prerequisites: readonly PrerequisiteState[];
 }
 
 export interface SummaryView {
@@ -129,14 +133,22 @@ export function summaryView(input: SummaryInput): SummaryView {
 
   const pack =
     personaPlan(input.persona).packsAdded.length > 0 ? summaryPackLine(input.pack) : null;
+  const prerequisites = pack === null ? [] : input.prerequisites.map(prerequisiteLine);
   if (pack !== null) {
     rows.push({ label: "Science tools", text: pack.text, tone: pack.tone });
+    for (const line of prerequisites) {
+      rows.push({
+        label: line.label,
+        text: line.status,
+        tone: line.tone === "neutral" ? null : line.tone,
+      });
+    }
     rows.push(...scienceRows(input.science));
   }
 
   return {
     rows,
     warning: outdatedDaemonNotice(input.minDaemonVersion, input.version),
-    packRetry: pack?.retry ?? false,
+    packRetry: (pack?.retry ?? false) || prerequisites.some((line) => line.retry),
   };
 }

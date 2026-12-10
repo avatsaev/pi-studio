@@ -18,8 +18,9 @@ export interface FileTransferActions {
   /**
    * Copy `path` from the daemon to the user's machine, as an activity of the transfer-activity
    * store. A cancel rejects with the host's `AbortError`, so a caller can tell it from a failure.
+   * `fileName` is the name offered to the user instead of the daemon file's own.
    */
-  saveToDisk(path: string): Promise<void>;
+  saveToDisk(path: string, fileName?: string): Promise<void>;
 }
 
 /** The hook's upload, outside React: host upload, then an explorer refresh. */
@@ -41,9 +42,9 @@ export async function uploadAndRefresh(
  * the save dialog) and goes when the call settles, leaving its outcome as the store's last result.
  * A call that settles without ever calling back (the user dismissed the dialog) leaves no result.
  */
-export async function saveToDiskActivity(path: string): Promise<void> {
+export async function saveToDiskActivity(path: string, fileName?: string): Promise<void> {
   const store = useTransferActivityStore.getState();
-  const name = path.split("/").pop() || path;
+  const name = fileName ?? (path.split("/").pop() || path);
   const controller = new AbortController();
   // An object, not a `let`: the callbacks assign it, and the code after the `await` reads it.
   const activity: { id: string | null } = { id: null };
@@ -56,6 +57,7 @@ export async function saveToDiskActivity(path: string): Promise<void> {
   try {
     await getHost().files.saveToDisk(path, {
       signal: controller.signal,
+      ...(fileName !== undefined ? { fileName } : {}),
       // A progress call means the file is moving: it ends a "waiting" after a restart.
       onProgress: (done, total) =>
         store.update(begin(), { percent: percentOf(done, total), state: "running" }),

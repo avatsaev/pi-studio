@@ -1,7 +1,7 @@
 # Task 003 — Server: install state, lock and retry policy (pure)
 
 - **Sprint:** sprints/sprint-181-managed-python-daemon
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/server (`python/`)
 - **Priority:** P1

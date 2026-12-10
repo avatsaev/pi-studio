@@ -65,6 +65,8 @@ export type ThemeColors = {
   surfaceSidebar: string;
   surfaceSidebarHover: string;
   surfaceWorkspace: string;
+  // A fixed light page for content that assumes white paper (a figure's image): one value in every theme.
+  surfacePaper: string;
   // Text
   foreground: string;
   foregroundMuted: string;
@@ -111,6 +113,8 @@ export type ThemeColors = {
   syntax: SyntaxColors;
   terminal: TerminalTheme;
 };
+
+const PAPER_SURFACE = "#ffffff";
 
 // Signal status colors — semantic success/danger/warning/merged. Kept a step
 // darker than the raw palette so they read as signals, not neon. Per Paseo
@@ -243,6 +247,7 @@ export function buildDarkColors(tint: DarkTintConfig): ThemeColors {
     surfaceSidebarHover: tint.surfaceSidebarHover,
     // Paseo dark: the workspace surface is surface1 (not the app background surface0).
     surfaceWorkspace: tint.surface1,
+    surfacePaper: PAPER_SURFACE,
     foreground,
     foregroundMuted: tint.mutedForeground,
     accent: tint.accent,
@@ -290,6 +295,7 @@ export function buildLightColors(): ThemeColors {
     surfaceSidebar: "#f4f4f5",
     surfaceSidebarHover: "#e9e9ec",
     surfaceWorkspace: "#ffffff",
+    surfacePaper: PAPER_SURFACE,
     foreground,
     foregroundMuted: "#71717a",
     accent,

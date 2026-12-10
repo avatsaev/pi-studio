@@ -20,6 +20,10 @@
  * cwd — `ChangesPanel`/`FileExplorer` then pick up the resulting push/refetch reactively, since
  * they're already subscribed (`use-checkout-status.ts`) or query-cache-driven (`use-explorer.ts`).
  *
+ * The same debounced pass is the signal `refreshInlineImages()` (`lib/inline-image-cache.ts`) takes
+ * to ask about the inline images on screen: a size-and-time check per image, a download only for
+ * one whose file changed (features/timeline-figures.md § Inline image refresh).
+ *
  * NOTE (follow-up, cross-slice): this module only *exports* the invalidation function. The actual
  * call site — wiring this into the timeline reducer's `tool_call` handling on `status:"completed"`
  * for `toolMutatesFiles(tool) === true` — belongs to the chat/session-store slice (built in
@@ -29,6 +33,7 @@
 
 import type { QueryClient } from "@tanstack/react-query";
 import type { PiStudioClient } from "@av-pi-studio/client";
+import { refreshInlineImages } from "../inline-image-cache.js";
 
 const DEBOUNCE_MS = 500;
 let pendingTimer: ReturnType<typeof setTimeout> | undefined;
@@ -53,6 +58,7 @@ export function invalidateAfterToolCompletion(
     pendingTimer = undefined;
     void queryClient.invalidateQueries({ queryKey: ["file"] });
     void queryClient.invalidateQueries({ queryKey: ["explorer"] });
+    refreshInlineImages();
     if (client && cwd) {
       void client.connection.request("checkout_refresh_request", { cwd }).catch(() => {});
     }

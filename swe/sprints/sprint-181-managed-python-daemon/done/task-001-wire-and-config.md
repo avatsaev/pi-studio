@@ -1,7 +1,7 @@
 # Task 001 — Protocol and config: prerequisites on the wire, the off switch
 
 - **Sprint:** sprints/sprint-181-managed-python-daemon
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/protocol, packages/server (config)
 - **Priority:** P1

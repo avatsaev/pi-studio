@@ -1,13 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadInlineImage, type InlineImageState } from "./use-inline-image.js";
-import { type ViewableFile } from "../host/types.js";
-import { clearInlineImageCache, MAX_INLINE_IMAGE_ENTRIES } from "../lib/inline-image-cache.js";
+import { type FileStamp, type ViewableFile } from "../host/types.js";
+import {
+  clearInlineImageCache,
+  MAX_INLINE_IMAGE_ENTRIES,
+  REFRESH_INTERVAL_MS,
+  refreshInlineImages,
+} from "../lib/inline-image-cache.js";
 
 let viewCounter = 0;
 
 /** What a host's `files.openForView` resolves to. */
-function view(mimeType?: string): ViewableFile {
-  return { url: `blob:mock-${++viewCounter}`, mimeType, release: () => {} };
+function view(mimeType?: string, stamp: FileStamp = { size: 1, mtimeMs: 1 }): ViewableFile {
+  return { url: `blob:mock-${++viewCounter}`, mimeType, ...stamp, release: () => {} };
 }
 
 function deferred<T>(): {
@@ -34,6 +39,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe("loadInlineImage — idle case", () => {
@@ -63,7 +69,7 @@ describe("loadInlineImage — loading/ready/error transitions", () => {
     loadInlineImage("/repo/a.png", download, (s) => states.push(s));
     expect(states[0]).toEqual({ status: "loading" });
     await vi.waitFor(() => expect(states.at(-1)?.status).toBe("ready"));
-    expect(download).toHaveBeenCalledWith("/repo/a.png");
+    expect(download).toHaveBeenCalledWith("/repo/a.png", expect.any(AbortSignal));
   });
 
   it("transitions loading -> error on a failed download", async () => {
@@ -142,5 +148,54 @@ describe("loadInlineImage — path change", () => {
     await vi.waitFor(() => expect(bStates.at(-1)?.status).toBe("ready"));
 
     expect(bStates.at(-1)).toEqual({ status: "ready", objectUrl: expect.any(String) });
+  });
+});
+
+describe("loadInlineImage — refresh", () => {
+  it("reports ready with the new URL when the file changed, and stops after cleanup", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    let stamp: FileStamp = { size: 1, mtimeMs: 1 };
+    const open = vi.fn(async () => view("image/png", stamp));
+    const stat = vi.fn(async () => stamp);
+
+    const first: InlineImageState[] = [];
+    const stopFirst = loadInlineImage("/repo/a.png", open, (s) => first.push(s), { stat });
+    await vi.waitFor(() => expect(first.at(-1)?.status).toBe("ready"));
+    const shown = first.at(-1);
+
+    stamp = { size: 2, mtimeMs: 2 };
+    refreshInlineImages();
+    await vi.waitFor(() => expect(first.at(-1)).not.toEqual(shown));
+    expect(first.at(-1)).toEqual({ status: "ready", objectUrl: expect.any(String) });
+    expect(stat).toHaveBeenCalledTimes(1);
+    expect(open).toHaveBeenCalledTimes(2);
+
+    // A hook that has cleaned up is not told about the next replacement; one still mounted is.
+    const second: InlineImageState[] = [];
+    loadInlineImage("/repo/a.png", open, (s) => second.push(s), { stat });
+    stopFirst?.();
+    const told = first.length;
+    vi.setSystemTime(Date.now() + REFRESH_INTERVAL_MS);
+    stamp = { size: 3, mtimeMs: 3 };
+    refreshInlineImages();
+    await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(3));
+    await vi.waitFor(() => expect(second.length).toBe(3)); // loading, ready, refreshed
+    expect(first.length).toBe(told);
+  });
+
+  it("never refreshes an immutable image", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    let stamp: FileStamp = { size: 1, mtimeMs: 1 };
+    const open = vi.fn(async () => view("image/png", stamp));
+    const stat = vi.fn(async () => stamp);
+    const states: InlineImageState[] = [];
+    loadInlineImage("/repo/fig.png", open, (s) => states.push(s), { immutable: true, stat });
+    await vi.waitFor(() => expect(states.at(-1)?.status).toBe("ready"));
+
+    stamp = { size: 2, mtimeMs: 2 };
+    refreshInlineImages();
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(stat).not.toHaveBeenCalled();
+    expect(open).toHaveBeenCalledTimes(1);
   });
 });

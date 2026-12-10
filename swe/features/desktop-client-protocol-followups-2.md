@@ -103,7 +103,7 @@ Advertised as `server_info.features.fileDownloadRanges`.
 | `path` | string, required | `~` is expanded by the daemon; the path is then resolved through symlinks |
 | `stream` | integer 0–255, optional | Chosen by the client. Omitted: the daemon picks one that is free on this session |
 | `offset` | integer ≥ 0, optional | First byte to send. Default 0 |
-| `length` | integer ≥ 1, optional | Most bytes to send. Default and upper bound: to the end of the file |
+| `length` | integer ≥ 0, optional | Most bytes to send. Default and upper bound: to the end of the file. 0 sends none: the answer and `Begin` still carry `totalBytes` and `mtimeMs` |
 | `ifUnchanged` | `{ size, mtimeMs }`, optional | Reject unless the file still has this size and modification time |
 
 Download stream ids are scoped to the session: two sessions may use the same id at once. Upload
@@ -119,7 +119,7 @@ Sent **before** any binary frame, as soon as the daemon has accepted or rejected
 | Rejected | `{ ok: false, error, stream? }`; no binary frame follows. `changed` also carries the current `totalBytes` and `mtimeMs` |
 
 `totalBytes` is the whole file's size. `length` is the number of bytes that will follow (the
-request's `length` clamped to the end of the file; 0 when `offset` equals `totalBytes`). `mtimeMs`
+request's `length` clamped to the end of the file; 0 when `offset` equals `totalBytes` or `length` is 0). `mtimeMs`
 is an **integer**: the modification time truncated to whole milliseconds, so every client can echo
 it back exactly.
 

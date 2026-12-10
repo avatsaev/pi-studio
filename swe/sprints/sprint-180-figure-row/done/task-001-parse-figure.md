@@ -1,7 +1,7 @@
 # Task 001 — Workbench: `parseFigure` and the link groups (pure)
 
 - **Sprint:** sprints/sprint-180-figure-row
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/workbench
 - **Priority:** P1

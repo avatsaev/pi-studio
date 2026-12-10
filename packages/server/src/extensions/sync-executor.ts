@@ -40,6 +40,9 @@ export interface SyncReport {
   /** Entries of a dropped pack left alone because they are not as Pi Studio installed them; present
    *  only when there are any. */
   kept?: { identity: string; source: string; pack: string }[];
+  /** What the sync pass left each prerequisite of a selected pack in (`ExtensionsService.sync`, not the
+   *  executor); present only when a selected pack has any. They never change `outcome`. */
+  prerequisites?: { id: string; state: string; reason?: string }[];
   failures: {
     identity: string;
     source: string;

@@ -1,7 +1,7 @@
 # Task 002 — Workbench: inline image cache limits
 
 - **Sprint:** sprints/sprint-180-figure-row
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/workbench (`lib/inline-image-cache.ts`)
 - **Priority:** P1

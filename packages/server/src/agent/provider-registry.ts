@@ -1,6 +1,7 @@
 import type { ProviderDefinition } from "@av-pi-studio/protocol";
 
 import type { PersistedConfig } from "../config/daemon-config.js";
+import { PYTHON_ENV } from "../python/python-path.js";
 import type { AgentClient } from "./provider-contract.js";
 import { FIGURES_DIR_ENV } from "./figure-store.js";
 import { PROVIDER_MANIFEST } from "./manifest.js";
@@ -30,6 +31,9 @@ export interface ProviderClientDeps {
   builtinExtensions?: readonly string[];
   /** Value of `PI_STUDIO_FIGURES_DIR` for every Pi process (`figuresDir(home)`); unset when absent. */
   figuresDir?: string;
+  /** Value of `PI_STUDIO_PYTHON` for every Pi process (`managedPythonPath(home)`), set whether or not the environment
+   *  exists yet (managed-python.md P5); unset when absent. */
+  pythonPath?: string;
 }
 
 export type ProviderClientFactory = (deps?: ProviderClientDeps) => AgentClient;
@@ -64,6 +68,7 @@ export function resolveProviderClient(
       ...piHomeEnv(config),
       ...override?.env,
       ...(deps?.figuresDir ? { [FIGURES_DIR_ENV]: deps.figuresDir } : {}),
+      ...(deps?.pythonPath ? { [PYTHON_ENV]: deps.pythonPath } : {}),
     },
     transportFactory: deps?.transportFactory,
     binaryResolver: deps?.binaryResolver,

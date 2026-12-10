@@ -1,7 +1,7 @@
 # Task 005 — Server: Python in the sync pass, Pi processes, broadcast and shutdown
 
 - **Sprint:** sprints/sprint-181-managed-python-daemon
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/server (extensions, bootstrap, shutdown)
 - **Priority:** P1

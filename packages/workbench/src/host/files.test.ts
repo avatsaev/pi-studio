@@ -199,20 +199,82 @@ describe("view URLs", () => {
     const downloadTo = vi.fn(async (_path: string, sink: (chunk: Uint8Array) => void) => {
       sink(new Uint8Array([1, 2]));
       sink(new Uint8Array([3]));
-      return { mimeType: "image/png", fileName: "a.png", totalBytes: 3, mtimeMs: 0, offset: 0 };
+      return {
+        mimeType: "image/png",
+        fileName: "a.png",
+        totalBytes: 3,
+        mtimeMs: 1700000000123,
+        offset: 0,
+      };
     });
     // `download` (the concatenating call) is deliberately absent: the host must not use it.
     const transfer = { downloadTo } as unknown as FileTransferClient;
     const files = createBrowserFiles(() => transfer);
 
     const view = await files.openForView("/work/a.png");
-    expect(view).toMatchObject({ url: "blob:v1", mimeType: "image/png", fileName: "a.png" });
+    // The size and time the daemon reported when the download began, for a later `stat` to compare.
+    expect(view).toMatchObject({
+      url: "blob:v1",
+      mimeType: "image/png",
+      fileName: "a.png",
+      size: 3,
+      mtimeMs: 1700000000123,
+    });
     expect(blobs[0]!.type).toBe("image/png");
     expect(new Uint8Array(await blobs[0]!.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]));
 
     view.release();
     view.release();
     expect(revoked).toEqual(["blob:v1"]);
+  });
+
+  it("browser host: a view's signal reaches the SDK download, so aborting cancels it", async () => {
+    const controller = new AbortController();
+    const downloadTo = vi.fn(
+      async (
+        _path: string,
+        _sink: (chunk: Uint8Array) => void,
+        options?: { signal?: AbortSignal },
+      ) => {
+        expect(options?.signal).toBe(controller.signal);
+        throw new DOMException("aborted", "AbortError");
+      },
+    );
+    const files = createBrowserFiles(() => ({ downloadTo }) as unknown as FileTransferClient);
+
+    await expect(
+      files.openForView("/work/a.png", { signal: controller.signal }),
+    ).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    expect(downloadTo).toHaveBeenCalledOnce();
+  });
+
+  it("browser host: stat asks for an empty range, so no bytes move", async () => {
+    const downloadTo = vi.fn(
+      async (
+        _path: string,
+        _sink: (chunk: Uint8Array) => void,
+        _options?: { offset?: number; length?: number },
+      ) => ({ totalBytes: 4096, mtimeMs: 1700000000123, offset: 0, length: 0 }),
+    );
+    const files = createBrowserFiles(() => ({ downloadTo }) as unknown as FileTransferClient);
+
+    await expect(files.stat!("/work/a.png")).resolves.toEqual({
+      size: 4096,
+      mtimeMs: 1700000000123,
+    });
+    expect(downloadTo).toHaveBeenCalledOnce();
+    expect(downloadTo.mock.calls[0]![0]).toBe("/work/a.png");
+    expect(downloadTo.mock.calls[0]![2]).toEqual({ length: 0 });
+  });
+
+  it("browser host: stat rejects with the daemon's reason when the file is gone", async () => {
+    const downloadTo = vi.fn(async () => {
+      throw new Error("not_found");
+    });
+    const files = createBrowserFiles(() => ({ downloadTo }) as unknown as FileTransferClient);
+    await expect(files.stat!("/work/gone.png")).rejects.toThrow("not_found");
   });
 
   it("browser host: saving clicks a download anchor named by the daemon's file name", async () => {
