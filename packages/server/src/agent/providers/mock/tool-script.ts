@@ -17,6 +17,8 @@ import type { AgentStreamEvent } from "@av-pi-studio/protocol";
  *   #tool fail    same, but the terminal row is an `error` with a failing output
  *   #tool slow    the `shell` events, one per step (the provider spaces them), so the call stays
  *                 `running` long enough to look at
+ *   #tool burst   eight quick calls, a few tens of milliseconds apart (the provider spaces them), each
+ *                 starting and completing at once: how a model that reads many files looks
  *   #tool ext     a tool that is not a Pi built-in (the generic `tool` kind): nested arguments on
  *                 the start row, then a completed row with its text output and one image
  *   #tool help    this list
@@ -24,7 +26,15 @@ import type { AgentStreamEvent } from "@av-pi-studio/protocol";
  * A bare `#tool` runs the `shell` recipe; an unrecognised recipe shows help.
  */
 
-export const TOOL_SCRIPT_RECIPES = ["shell", "empty", "fail", "slow", "ext", "help"] as const;
+export const TOOL_SCRIPT_RECIPES = [
+  "shell",
+  "empty",
+  "fail",
+  "slow",
+  "burst",
+  "ext",
+  "help",
+] as const;
 
 export type ToolScriptRecipe = (typeof TOOL_SCRIPT_RECIPES)[number];
 
@@ -35,6 +45,7 @@ const HELP_TEXT = `#tool script recipes:
   #tool empty   the same, but the completed call carries an empty final output
   #tool fail    the same, but the call ends in an error
   #tool slow    the shell call, one event at a time, so it can be seen running
+  #tool burst   eight quick calls in a row, each completing at once
   #tool ext     an extension tool (generic kind): nested arguments, then text output and one image
   #tool help    this list`;
 
@@ -100,6 +111,9 @@ function gradientPng(width: number, height: number): string {
   ]);
   return png.toString("base64");
 }
+/** Calls of the `burst` recipe. */
+const BURST_CALLS = 8;
+
 const OUTPUT_LINES = ["> running suite A", "> running suite B", "> running suite C"];
 
 /** The `tool_call` events for a non-`help` recipe, in emission order: start row, 3 partial
@@ -109,6 +123,29 @@ export function toolScriptEvents(
   recipe: Exclude<ToolScriptRecipe, "help">,
   callId: string,
 ): AgentStreamEvent[] {
+  if (recipe === "burst") {
+    return Array.from({ length: BURST_CALLS }, (_, i) => {
+      const command = `cat src/file-${i + 1}.ts`;
+      const output = Array.from(
+        { length: 6 + i },
+        (_l, line) => `line ${line + 1} of file ${i + 1}`,
+      );
+      return [
+        {
+          kind: "tool_call",
+          callId: `${callId}-${i}`,
+          status: "running",
+          tool: { kind: "shell", command },
+        },
+        {
+          kind: "tool_call",
+          callId: `${callId}-${i}`,
+          status: "completed",
+          tool: { kind: "shell", command, output: output.join("\n") },
+        },
+      ] satisfies AgentStreamEvent[];
+    }).flat();
+  }
   if (recipe === "ext") {
     extToolImage ??= gradientPng(96, 64);
     return [

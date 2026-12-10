@@ -11,6 +11,9 @@ import type { AgentStreamEvent } from "@av-pi-studio/protocol";
  * Grammar (also echoed verbatim by `#stream help`):
  *
  *   #stream reasoning   a `reasoning` block, then the usual echo and `turn_completed`
+ *   #stream think       a long thought (a heading, then 40 lines of prose) written one line per step, then
+ *                       the usual echo and `turn_completed`: how a client follows and folds a long
+ *                       thinking block
  *   #stream fail        `turn_failed` instead of `turn_completed` (agent status becomes `error`)
  *   #stream error       an `error` event, then `turn_failed`
  *   #stream long        a long history in one turn: 600 rounds of an assistant message of varying
@@ -22,7 +25,15 @@ import type { AgentStreamEvent } from "@av-pi-studio/protocol";
  * A bare `#stream` shows help.
  */
 
-export const STREAM_SCRIPT_RECIPES = ["reasoning", "fail", "error", "long", "svg", "help"] as const;
+export const STREAM_SCRIPT_RECIPES = [
+  "reasoning",
+  "think",
+  "fail",
+  "error",
+  "long",
+  "svg",
+  "help",
+] as const;
 
 export type StreamScriptRecipe = (typeof STREAM_SCRIPT_RECIPES)[number];
 
@@ -30,6 +41,7 @@ const RECIPE_SET: ReadonlySet<string> = new Set(STREAM_SCRIPT_RECIPES);
 
 const HELP_TEXT = `#stream script recipes:
   #stream reasoning   a reasoning block, then the echo and turn_completed
+  #stream think       a long reasoning block written one line per step, then the echo and turn_completed
   #stream fail        turn_failed instead of turn_completed (agent status becomes error)
   #stream error       an error event, then turn_failed
   #stream long        600 rounds of an assistant message and a shell tool call (1200 items), then turn_completed
@@ -116,6 +128,16 @@ export const SVG_STREAM_TEXT = `Here is the sign-in screen:
 
 The password field is the focused one.`;
 
+/** What `#stream think` writes: a heading, then lines of plain prose, so the folded preview has words to show. */
+export const THINK_STREAM_LINES: readonly string[] = [
+  "**Working out how to fold the row**",
+  ...Array.from(
+    { length: 40 },
+    (_, i) =>
+      `Step ${i + 1}: the row has to shrink without the rows below it jumping, so I weigh how the height changes between frames and where the view is anchored.`,
+  ),
+];
+
 /** One delta of `#stream svg`: 12 characters, about a model's two or three tokens. */
 const SVG_STREAM_DELTA = /[\s\S]{1,12}/g;
 
@@ -132,6 +154,18 @@ export function streamScriptEvents(
         { kind: "reasoning", text: "mock reasoning" },
         { kind: "reasoning", final: true },
         { kind: "assistant_message", messageId, text: "echo: #stream reasoning", final: true },
+        { kind: "turn_completed", turnId },
+      ];
+    case "think":
+      return [
+        ...THINK_STREAM_LINES.map(
+          (line, i): AgentStreamEvent => ({
+            kind: "reasoning",
+            text: i === 0 ? line : `\n${line}`,
+          }),
+        ),
+        { kind: "reasoning", final: true },
+        { kind: "assistant_message", messageId, text: "echo: #stream think", final: true },
         { kind: "turn_completed", turnId },
       ];
     case "fail":

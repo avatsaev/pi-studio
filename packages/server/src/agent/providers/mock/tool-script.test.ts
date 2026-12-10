@@ -59,6 +59,18 @@ describe("toolScriptEvents", () => {
   });
 });
 
+describe("toolScriptEvents: burst", () => {
+  it("is eight calls, each a running row then a completed one, with distinct call ids", () => {
+    const events = toolScriptEvents("burst", "c1");
+    expect(events).toHaveLength(16);
+    const ids = events.map((e) => (e.kind === "tool_call" ? e.callId : null));
+    expect(new Set(ids).size).toBe(8);
+    expect(events.map((e) => (e.kind === "tool_call" ? e.status : null))).toEqual(
+      Array.from({ length: 8 }, () => ["running", "completed"]).flat(),
+    );
+  });
+});
+
 describe("toolScriptEvents: ext", () => {
   const events = toolScriptEvents("ext", "c1");
 

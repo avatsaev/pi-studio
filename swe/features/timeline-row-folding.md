@@ -44,8 +44,9 @@ function defaultOpen(row: FoldInput): boolean;
 - **Newest item** = the last item the timeline renders: any row kind (user, assistant, thinking, tool,
   error, system, compaction, and the custom-message and notice rows of the extension specs) and dialog
   cards. A `turn_completed` adds no row, so a turn that ends on a tool call leaves that call open.
-- **A click wins**: the existing per-card override (`userExpanded`) stays and now also applies to
-  thinking rows. It lasts as long as the row's component is mounted, as today.
+- **A click wins**: the reader's own open or close of a tool call, thinking block or answered
+  questionnaire overrides the default. The timeline keeps it (`features/chat/fold-overrides.tsx`),
+  not the row, so it survives the virtualiser unmounting the row when it scrolls far away.
 - **No fold under the reader's eyes**: while the reader has scrolled away from the bottom
   (`useBottomAnchor().pinned === false`), a row that stops being newest keeps its current state; the
   fold is applied when the timeline is pinned again (jump to latest, scrolling back down, sending a
@@ -69,6 +70,27 @@ not a line). While streaming the count updates live and the body follows the str
 
 Only the default changes: `expanded = userExpanded ?? defaultOpen(...)`. Header, live tail, output strip,
 diff preview and body are unchanged.
+
+### Motion, dwell and the thinking preview (timeline motion work, 2026-12-10)
+
+Owner-approved additions on top of rule A; the fold rule above is unchanged.
+
+- **Animated fold** (`rows/Collapse.tsx`): the live tail, diff preview and body of a tool card, and the
+  preview and body of a thinking row, open and close by transitioning a grid row between `0fr` and `1fr`
+  (180 ms, ease-out, content fades; `interpolate-size` is not used, WebKit lacks it). A row that mounts
+  already open does not animate; `prefers-reduced-motion: reduce` snaps. The virtualiser runs with
+  `directDomUpdates` so rows below an animating card follow it frame by frame.
+- **Dwell** (`Timeline.tsx`, `appendedToolRows`): a tool call that appears at the tail is held to its
+  header until no new call has appeared for 250 ms, so a burst of quick calls shows as header lines and
+  only the call the agent stops on opens. The first render (a restored conversation) is never held, and
+  a click still opens a held card.
+- **Thinking preview** (`rows/reasoning-preview.ts`): a folded thinking row shows the start of the
+  thought as plain text (markdown syntax stripped, line breaks folded) under the header, clamped to
+  three lines with an ellipsis, inside the same click target. A thought that fits the clamp is shown whole
+  with no chevron.
+- **Streaming cap**: an open thinking body nobody opened by hand (streaming, or the newest row) is capped
+  to its last `LIVE_TAIL_LINES` = 12 lines, follows its end while it streams, and fades its first line; a
+  click opens the whole thought.
 
 ## Behavior & algorithms
 

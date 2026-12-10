@@ -1263,7 +1263,10 @@ src/
                             `belowEditor` under it),
                             rows/ (Assistant/User/System/Error/Compaction rows, ReasoningRow (a muted `Thinking · N lines · HH:MM`
                             disclosure line over a `surface2`-tinted markdown body, folded by the
-                            row-folding rule; reasoning-header.ts (+ test) the pure header text),
+                            row-folding rule; folded it keeps a three-line plain-text preview of the thought,
+                            an open one nobody opened by hand shows its last 12 lines;
+                            reasoning-header.ts / reasoning-preview.ts (+ tests) the pure header text and
+                            preview text; Collapse.tsx (+ `.module.css`) the animated height of a fold),
                             CustomMessageRow (an extension's `custom_message` as one quiet line: humanised
                             label, content, time; markup text as a folded line or card, code view,
                             Details / Raw text footer, images; `markupViewOf`, `open`/`onToggle`, `bare`),
@@ -2041,13 +2044,36 @@ client`'s `parsePairingUrl` and switches to `createRelayTransport` when the link
   open. The timeline (not the rows) owns the fold-state map (`applyFolds`, applied during render
   from the composed items and `useBottomAnchor().pinned`), so a virtualised row that unmounts and
   mounts again comes back in its applied state; the rows take it as the required `defaultExpanded`
-  prop and a click (`userExpanded`) still wins while the row is mounted. **Nothing folds under the
+  prop; the reader's own click is kept by the timeline too (`features/chat/fold-overrides.tsx`, one
+  provider per `Timeline`, read with `useFoldOverride(row.id)` by `ToolCard`, `ReasoningRow` and
+  `AnsweredGroup`), so it survives the virtualiser unmounting the row; it wins over the default. **Nothing folds under the
   reader's eyes:** while the view is not pinned a row that stops being newest keeps its state (a row
   that newly opens still opens), and pinning again recomputes every value. Never move the rule into
   the rows or key it on anything but status and position: a reload must show the same result as the
   live view. `ReasoningRow` is the thinking treatment: a `role="button"` header (chevron, `Thinking`/
   `Thinking…`, line count by `toolOutputLineCount`, time) over a muted, non-italic body on `surface2`;
   empty text shows the header only.
+  **Fold motion.** `rows/Collapse.tsx` (+ `.module.css`) animates a body's
+  height with a `grid-template-rows` `0fr` ↔ `1fr` transition (180 ms, ease-out; not
+  `interpolate-size`, which WebKit lacks), mounts the children on open and unmounts them when the
+  transition ends; mounting already open never animates, and `prefers-reduced-motion` snaps.
+  `ToolCard` wraps its live tail, diff preview and body in it, and `ReasoningRow` its preview and body. `Timeline.tsx` runs the **dwell**: a
+  tool call that appears at the tail (`appendedToolRows`, never on the first render) is passed
+  `holding` and stays at its header until no new call has appeared for `DWELL_MS` = 250 ms, so a burst
+  of quick calls reads as a list of header lines and only the call the agent stops on opens. The
+  dwell is view state like the click override: the fold rule is unchanged and a reload still shows
+  the newest row open. The virtualizer runs with `directDomUpdates: true` (row `transform` and the
+  inner height are written in the resize callback, before paint, so rows below an animating card
+  follow it frame by frame); `.rowWrap` therefore sets no inline `transform`, and `.inner` takes
+  `virtualizer.containerRef` instead of a `height` style. **Thinking row:** folded, it shows `reasoningPreview(text)` (markdown syntax stripped, line
+  breaks folded, first 600 characters) under the header, clamped to three lines with an ellipsis and
+  inside the same click target; whether the clamp cuts the thought is measured on the element
+  (`ResizeObserver`), and a thought that fits is shown whole with no chevron unless it is open. An
+  open body nobody opened by hand (`userExpanded === null`: streaming, or the newest row) is capped
+  to `LIVE_TAIL_LINES` = 12 lines (`--tailLines`, CSS `max-height`), follows its end while it streams
+  and fades its first line; a click opens the whole thought. The cap is tied to who decided, not to
+  `expanded`, so a body that is folding away keeps its height. Try it with the mock `#tool burst` and
+  `#stream think`.
 - **Custom messages and notices are timeline items, not tool calls.** A `custom_message` event is a
   `custom` row (`reducer.ts`'s `onCustomMessage`; it closes the streaming prose before it, is never
   folded as prose). Sprint 174 (`swe/features/custom-message-rows.md`): `CustomRow` carries `details`/`detailsCut`;

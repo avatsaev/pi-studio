@@ -24,6 +24,7 @@
 
 import {
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -50,6 +51,8 @@ import {
 } from "../../../timeline/tool-mapping.js";
 import type { ToolRow } from "../../../timeline/row-model.js";
 import { liveTail } from "../../../timeline/live-tail.js";
+import { useFoldOverride } from "../fold-overrides.js";
+import { Collapse } from "./Collapse.js";
 import { RowShell } from "./RowShell.js";
 import { CopyArgumentsButton, ToolArguments } from "./ToolArguments.js";
 import styles from "./rows.module.css";
@@ -58,6 +61,9 @@ export interface ToolCardProps {
   row: ToolRow;
   /** The timeline's applied fold default for this row (`timeline/row-folding.ts`). */
   defaultExpanded: boolean;
+  /** The call just appeared at the tail and the timeline holds it to its header until the agent
+   * pauses (`Timeline`'s dwell); a click still opens it. */
+  holding?: boolean;
   assetBase?: string | null;
   owningPaneId?: string | null;
   workspaceCwd?: string | null;
@@ -159,13 +165,14 @@ export function ToolBodySections({
 export function ToolCard({
   row,
   defaultExpanded,
+  holding = false,
   assetBase = null,
   owningPaneId = null,
   workspaceCwd = null,
   connector,
 }: ToolCardProps) {
-  const [userExpanded, setUserExpanded] = useState<boolean | null>(null);
-  const expanded = userExpanded ?? defaultExpanded;
+  const [userExpanded, setUserExpanded] = useFoldOverride(row.id);
+  const expanded = userExpanded ?? (defaultExpanded && !holding);
   const bodyRef = useRef<HTMLDivElement>(null);
   const pinnedToEnd = useRef(true);
   const badge = toolBadge(row.tool);
@@ -177,8 +184,9 @@ export function ToolCard({
   const filePath =
     row.tool.kind === "edit" || row.tool.kind === "write" ? toolFilePath(row.tool) : null;
   const diffStats = row.tool.kind === "edit" ? toolDiffStats(row.tool.diff) : null;
-  const preview =
-    row.tool.kind === "edit" && row.tool.diff && !expanded ? diffPreview(row.tool.diff) : null;
+  // Built whether or not it shows, so a closing preview still has its content.
+  const diff = row.tool.kind === "edit" ? row.tool.diff : undefined;
+  const preview = useMemo(() => (diff ? diffPreview(diff) : null), [diff]);
 
   // Follow the newest output while a call streams, unless the reader scrolled up in the body.
   useLayoutEffect(() => {
@@ -271,32 +279,36 @@ export function ToolCard({
             )}
           </span>
         </div>
-        {row.status === "running" && row.tool.output && !(expanded && hasBody) && (
+        <Collapse
+          open={row.status === "running" && !!row.tool.output && !(expanded && hasBody) && !holding}
+        >
           <pre className={clsx(styles.toolCode, styles.toolLiveTail)}>
-            {liveTail(row.tool.output)}
+            {liveTail(row.tool.output ?? "")}
           </pre>
-        )}
+        </Collapse>
         {strip && <div className={styles.toolOutputStrip}>{strip}</div>}
-        {preview && (
-          <div className={styles.toolDiffPreview}>
-            <div
-              className={clsx(
-                styles.toolDiffPreviewLine,
-                preview.kind === "add" ? styles.toolDiffPreviewAdd : styles.toolDiffPreviewDel,
+        <Collapse open={preview !== null && !expanded}>
+          {preview && (
+            <div className={styles.toolDiffPreview}>
+              <div
+                className={clsx(
+                  styles.toolDiffPreviewLine,
+                  preview.kind === "add" ? styles.toolDiffPreviewAdd : styles.toolDiffPreviewDel,
+                )}
+              >
+                {preview.text}
+              </div>
+              {preview.moreCount > 0 && (
+                <div className={styles.toolDiffPreviewMore}>… {preview.moreCount} more lines</div>
               )}
-            >
-              {preview.text}
             </div>
-            {preview.moreCount > 0 && (
-              <div className={styles.toolDiffPreviewMore}>… {preview.moreCount} more lines</div>
-            )}
-          </div>
-        )}
-        {expanded && hasBody && (
+          )}
+        </Collapse>
+        <Collapse open={expanded && hasBody}>
           <div ref={bodyRef} className={styles.toolBody} onScroll={handleBodyScroll}>
             <ToolBodySections sections={body} onOpenImage={setOpenedImage} />
           </div>
-        )}
+        </Collapse>
       </div>
       <Dialog
         open={openedImage !== null}
