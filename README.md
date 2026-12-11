@@ -38,6 +38,9 @@ another one, and pick up where they got to.
 - **Run it where the work is.** The daemon runs on your laptop, or on a workstation, GPU box or server you
   own; the app installs and updates it there over SSH. On a machine that stays on, the agents keep working
   while your laptop sleeps.
+- **Keep your code private with local models.** Point Pi Studio at a model you run yourself (llama.cpp,
+  LM Studio, vLLM or any OpenAI-compatible server) and neither your code nor your prompts leave your
+  machines. See [Local models](#local-models-for-privacy).
 
 | System                          | Installer from the [latest release](https://github.com/avatsaev/pi-studio/releases/latest) |
 | ------------------------------- | ----------------------------- |
@@ -58,8 +61,8 @@ The native app for macOS, Linux and Windows is the main way to use Pi Studio.
    and where the daemon runs: your computer, an SSH host, an address or a pairing link. The "This machine"
    option downloads the app's own `pi-studio` daemon and starts it; there is no Node or npm to install.
    Windows has no local daemon: choose another machine or WSL2.
-3. **Log in to a model provider** in Settings → Model Providers, or add any OpenAI-compatible endpoint (vLLM,
-   Ollama, LM Studio, a proxy). The credential is stored on the daemon's machine, where the agents read it.
+3. **Log in to a model provider** in Settings → Model Providers, or add a model you run yourself
+   ([Local models](#local-models-for-privacy)). The credential is stored on the daemon's machine, where the agents read it.
 
 The published app sends a few anonymous usage events; turn them off in Settings → Privacy or with
 `DO_NOT_TRACK=1` ([details](https://pi-studio.docs.buildwithfern.com/usage-data)).
@@ -82,6 +85,27 @@ The Daemons screen keeps a list of daemons and the app opens on the one used las
 | SSH          | A daemon on a Linux or macOS host you can `ssh` into  | No open daemon port; uses your `~/.ssh/config` |
 | Address      | A daemon at `host:port`                               | The daemon's password when it listens beyond loopback |
 | Relay        | A daemon behind NAT or a firewall, through the [E2EE relay](#e2ee-relay) | A pairing link from `pi-studio daemon pair` |
+
+### Local models, for privacy
+
+Pi Studio already keeps your code on your own machines; with a local model, your prompts and the code
+the agent reads stay there too. Run a model with llama.cpp's `llama-server`, LM Studio, vLLM or anything
+else that speaks the OpenAI API, then open Settings → Model Providers and choose **Add a custom
+provider**: a name, the base URL and, only if the server needs one, an API key.
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src="packages/cli/assets/screenshots/custom-provider-form.webp" alt="Settings, Model Providers: the custom provider form with a name and the URL of a llama.cpp server on this machine"></td>
+    <td width="50%" valign="top"><img src="packages/cli/assets/screenshots/custom-provider-added.webp" alt="Settings, Model Providers: the llama.cpp server listed under Custom with its four models"></td>
+  </tr>
+  <tr>
+    <td valign="top"><b>Point it at your server.</b> No model ids to type: saving fetches the list the server offers.</td>
+    <td valign="top"><b>Pick its models in any chat.</b> The provider sits at the top of the list; Edit fetches the models again after you pull new ones.</td>
+  </tr>
+</table>
+
+The URL is reached from the daemon's machine, so `localhost` means the machine the agents run on: a GPU
+box running both the daemon and the model keeps everything on that one machine.
 
 ## For scientists: MolAgent
 
