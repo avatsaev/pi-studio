@@ -9,8 +9,8 @@
 - **Depends on:** task-003
 
 ## Goal
-The desktop app's `HostDaemons` implements the two new members and parses `stopping` and `foreign_daemon` from the
-registry view.
+The desktop app's `HostDaemons` implements the two new members and parses `stopping`, `foreign_daemon` and
+`stop_failed` from the registry view.
 
 ## Context / why
 The page reaches the engine only through `engine_command`; an unknown state shape makes `parseRemoteState` answer
@@ -23,13 +23,14 @@ The page reaches the engine only through `engine_command`; an unknown state shap
 
 ## What to build
 - `remote.stop: () => accepted("daemon.remote.stop")`, `remote.restart: () => accepted("daemon.remote.restart")`.
-- `parseRemoteState`: `"stopping"` with the field-less states; `"foreign_daemon"` in `REMOTE_FAIL_REASONS`.
+- `parseRemoteState`: `"stopping"` with the field-less states; `"foreign_daemon"` and `"stop_failed"` in
+  `REMOTE_FAIL_REASONS`.
 
 ## Acceptance criteria
 - [ ] `daemons.test.ts`: the engine calls for `remote.stop()` and `remote.restart()` are `{ id: "daemon.remote.stop" }`
       and `{ id: "daemon.remote.restart" }`; a rejection carries the engine's code.
-- [ ] `daemons-view.test.ts`: `{"state":"stopping"}` and `{"state":"failed","reason":"foreign_daemon"}` parse; an
-      unknown reason still answers `null`.
+- [ ] `daemons-view.test.ts`: `{"state":"stopping"}`, `{"state":"failed","reason":"foreign_daemon"}` and
+      `{"state":"failed","reason":"stop_failed"}` parse; an unknown reason still answers `null`.
 
 ## Test / verification plan
 - `npx vitest run desktop/apps/pistudiodesktop/src/host`

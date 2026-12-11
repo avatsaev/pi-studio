@@ -13,7 +13,7 @@ Every document that lists the remote daemon's commands and states says what was 
 carry one line for users.
 
 ## Scope references
-- `swe/features/desktop-ssh-daemon-stop-restart.md` § Public contract
+- `swe/features/desktop-ssh-daemon-stop-restart.md` § Public contract, § Behavior, § Known limit
 - `desktop/docs/control-protocol.md` (rows `daemon.remote.start` / `.refresh` / `.install` / `.update` ~103–107)
 - `desktop/docs/architecture.md` (`engine_command` allow list ~162; the remote queue paragraph ~370–390)
 - `desktop/AGENTS.md` (check that task-001/002 left it truthful)
@@ -21,10 +21,11 @@ carry one line for users.
 - `fern/` pages describing the Daemons screen's SSH row, if any mention its buttons (grep `Install` / `SSH` in `fern/pages`)
 
 ## What to build
-- Control protocol: rows for `daemon.remote.stop` and `.restart` (answer, state, errors), `stopping` and
-  `foreign_daemon` in the state lists.
-- Architecture: the allow list and the remote queue paragraph name the two actions, `mark_down`, and the
-  Restart → `started` rule.
+- Control protocol: rows for `daemon.remote.stop` and `.restart` (answer, the `checking` → `stopping` / `starting`
+  states, errors), and `stopping`, `foreign_daemon`, `stop_failed` in the state lists.
+- Architecture: the allow list and the remote queue paragraph name the two actions, the facts read before either,
+  the version comparison before a Restart, the port check after a Stop, `mark_down`, the Restart → `started` rule,
+  and the known limit (the PID in the host's folder, not the port).
 - `changes/ssh-daemon-stop-restart.md`: `type: added`, `products: desktop`; e.g. "The Daemons screen can stop and
   restart the daemon on an SSH host, like the local one."
 
