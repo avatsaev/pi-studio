@@ -17,7 +17,7 @@ import { identityOf } from "../extensions/pi-source.js";
  *    whole list, so a write never drops an entry from the user's settings.
  *
  * Mirrors Pi internals (`dist/core/settings-manager.js`, `dist/core/package-manager.js`, checked at
- * Pi 1.8.0); re-check on a Pi bump (root AGENTS.md § Pi dependency posture). Nothing is written to
+ * Pi 1.9.1); re-check on a Pi bump (root AGENTS.md § Pi dependency posture). Nothing is written to
  * disk.
  */
 

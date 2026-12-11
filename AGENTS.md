@@ -66,7 +66,7 @@ the auth engine. Boundary details: `packages/cli/AGENTS.md` Invariants.
 | Single binary | Bun (`bun build --compile`, `scripts/build-binary.mjs`): linux-x64/arm64 (glibc ≥ 2.17, no Alpine), darwin-arm64/x64. Node stays the dev and npm runtime |
 | Build / test / lint / fmt | `tsc -b` per package; Vitest; oxlint; oxfmt |
 | Validation / WS | Zod 3; `ws` (server), native WebSocket or injected transport (client) |
-| Agent runtime | `@earendil-works/pi-coding-agent` `^1.8.0` (see below); `pi --mode rpc` |
+| Agent runtime | `@earendil-works/pi-coding-agent` `^1.9.1` (see below); `pi --mode rpc` |
 | Agent Skills CLI | `skills` (vercel-labs), **exact-pinned** in `packages/server`; spawned, never imported. `remove` runs **without `-a`**; `add` needs the source **before** `-s` |
 | PTY / terminal emulation | `node-pty`, `@xterm/headless` |
 | Logging / CLI | `pino` (+ pretty, rotating-file-stream); `commander`; `@inquirer/prompts` (cli `auth login` only, lazy) |
@@ -75,7 +75,7 @@ the auth engine. Boundary details: `packages/cli/AGENTS.md` Invariants.
 
 ## Pi dependency posture
 
-`@earendil-works/pi-coding-agent` is ranged **`^1.8.0`** in `packages/server` and `packages/cli` (kept identical; the CLI
+`@earendil-works/pi-coding-agent` is ranged **`^1.9.1`** in `packages/server` and `packages/cli` (kept identical; the CLI
 resolves the same bundled binary the daemon spawns). Ordinary semver applies (Pi 1.x); do not reintroduce the old
 `>=0.85.1 <1.0.0` range. `package-lock.json` is committed, so a plain `npm install` keeps the locked version; bump with
 `npm update @earendil-works/pi-coding-agent` plus a committed lockfile.
