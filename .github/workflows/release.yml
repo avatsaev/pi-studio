@@ -80,10 +80,11 @@ jobs:
 
   # The single-binary daemon (swe/features/single-binary-daemon.md). A separate job so that the npm
   # release never waits for it or fails because of it; it builds the commit the release job pushed.
-  # Explicit condition: it runs when that commit exists, even if the npm publish failed.
+  # It runs only when the release job succeeded (tests, npm publish): a failed release never
+  # publishes a daemon binary for a version npm does not have.
   binaries:
     needs: release
-    if: ${{ !cancelled() && needs.release.outputs.commit != '' }}
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
     uses: ./.github/workflows/daemon-binaries.yml
     with:
       version: ${{ needs.release.outputs.version }}

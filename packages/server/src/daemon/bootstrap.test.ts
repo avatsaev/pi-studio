@@ -1939,6 +1939,17 @@ describe("relay transport end-to-end (real relay server, protocol 2, real E2EE +
       true,
     );
 
+    // `turn_completed` precedes the agent's `idle` status: a prompt sent in that gap is refused
+    // `busy`. Wait for the turn's end signal, the last status-bearing `agent_update` being `idle`.
+    await vi.waitFor(
+      () => {
+        const statuses = bystander.messages.filter(
+          (m) => m.type === "agent_update" && m.agentId === agentId && m.status !== undefined,
+        );
+        expect(statuses.at(-1)?.status).toBe("idle");
+      },
+      { timeout: 4000 },
+    );
     // Closing the watcher's channel runs the session cleanup: a later turn sends it nothing.
     watcher.channel.close();
     await watcher.closed;
@@ -1946,7 +1957,12 @@ describe("relay transport end-to-end (real relay server, protocol 2, real E2EE +
       type: "agent_stream_subscribe_request",
       agentId,
     });
-    await bystander.rpc("stream-send-b", { type: "send_agent_prompt", agentId, prompt: "again" });
+    const again = await bystander.rpc("stream-send-b", {
+      type: "send_agent_prompt",
+      agentId,
+      prompt: "again",
+    });
+    expect(again.type).not.toBe("rpc_error");
     await vi.waitFor(
       () => expect(bystander.messages.some((m) => m.type === "agent_stream")).toBe(true),
       { timeout: 4000 },
