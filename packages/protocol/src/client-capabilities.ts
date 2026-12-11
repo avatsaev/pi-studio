@@ -71,6 +71,11 @@ export const SERVER_FEATURES = {
    * about whether this install can update; `DaemonUpdateStatus.state` does.
    */
   daemonUpdate: "daemonUpdate",
+  /**
+   * `steer_retract_request` and `steer_force_request` are answered, and the
+   * `user_message_retracted` stream event is emitted.
+   */
+  steeringControls: "steeringControls",
 } as const;
 
 export type ServerFeatureKey = keyof typeof SERVER_FEATURES;
@@ -126,6 +131,8 @@ export const SERVER_FEATURE_COMPAT: Record<ServerFeatureKey, CompatTag> = {
   fileDownloadRanges: COMPAT({ name: "fileDownloadRanges", addedIn: "0.0.119", removeBy: "TBD" }),
   // COMPAT(daemonUpdate): added 0.0.130, remove by TBD
   daemonUpdate: COMPAT({ name: "daemonUpdate", addedIn: "0.0.130", removeBy: "TBD" }),
+  // COMPAT(steeringControls): added 0.3.28, remove by TBD
+  steeringControls: COMPAT({ name: "steeringControls", addedIn: "0.3.28", removeBy: "TBD" }),
 };
 
 // ---------------------------------------------------------------------------

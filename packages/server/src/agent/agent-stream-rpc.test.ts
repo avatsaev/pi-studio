@@ -10,7 +10,8 @@ import { AgentManager } from "./agent-manager.js";
 import { AgentService, appendStreamEvent } from "./agent-service.js";
 import { registerAgentStreamHandlers } from "./agent-stream-rpc.js";
 import { AgentStreamSubscriptions } from "./agent-stream-subscriptions.js";
-import { MockAgentClient } from "./providers/mock/mock-provider.js";
+import { MockAgentClient, type MockAgentSession } from "./providers/mock/mock-provider.js";
+import { SessionOperationsService } from "./session-operations.js";
 import type { AgentRecord } from "../persistence/entity-schemas.js";
 import { TIMELINE_IDLE_EVICT_MS } from "./timeline-registry.js";
 import type { TimelineRow } from "./timeline-store.js";
@@ -102,7 +103,15 @@ function rig() {
     const answer = returned === undefined ? answers[0] : (returned as Message);
     return answer!;
   };
-  return { streams, manager, service, calls, createAgent, call, subscribe };
+  const ops = new SessionOperationsService({
+    manager,
+    resolveClient: () => mock,
+    service,
+    broadcast: () => {},
+    streams,
+    now: () => NOW,
+  });
+  return { streams, manager, service, calls, ops, createAgent, call, subscribe };
 }
 
 describe("agent_stream_subscribe_request", () => {
@@ -258,6 +267,61 @@ describe("agent_stream_subscribe_request", () => {
       "agent_stream",
     ]);
     expect(a.received[1]!.seq as number).toBe((answer.seqEnd as number) + 1);
+  });
+
+  it("tells a connection that joins while messages are queued the queue, ids included, right after the answer", async () => {
+    const { createAgent, subscribe, ops } = rig();
+    const agentId = await createAgent("hello");
+    await ops.handleSteer({ agentId, message: "mine", clientMessageId: "m1" }, "steer");
+    const late = client("late");
+
+    await subscribe(late, { agentId, limit: 50 });
+
+    expect(late.received.map((m) => m.type)).toEqual([
+      "agent_stream_subscribe_response",
+      "agent_stream",
+    ]);
+    const frame = late.received[1]!;
+    expect(frame.agentId).toBe(agentId);
+    expect(frame.seq).toBeUndefined();
+    expect(frame.event).toEqual({
+      kind: "queue_update",
+      steering: ["mine"],
+      followUp: [],
+      steeringIds: ["m1"],
+      followUpIds: [],
+    });
+  });
+
+  it("sends the queue only to the connection that subscribed", async () => {
+    const { createAgent, subscribe, ops } = rig();
+    const agentId = await createAgent("hello");
+    const early = client("early");
+    await subscribe(early, { agentId, limit: 50 });
+    await ops.handleSteer({ agentId, message: "mine", clientMessageId: "m1" }, "steer");
+    const seen = early.received.length;
+
+    await subscribe(client("late"), { agentId, limit: 50 });
+
+    expect(early.received).toHaveLength(seen);
+  });
+
+  it("sends no queue_update when the queue is empty, or once Pi has emptied it", async () => {
+    const { createAgent, subscribe, ops, manager, service } = rig();
+    const agentId = await createAgent("hello");
+    const first = client("first");
+    await subscribe(first, { agentId, limit: 50 });
+    expect(first.received.map((m) => m.type)).toEqual(["agent_stream_subscribe_response"]);
+
+    await ops.handleSteer({ agentId, message: "mine", clientMessageId: "m1" }, "steer");
+    // Pi delivered it: the queue is empty again.
+    const session = manager.get(agentId)!.session as MockAgentSession;
+    await session.clearQueue();
+    await service.recorded(agentId);
+
+    const second = client("second");
+    await subscribe(second, { agentId, limit: 50 });
+    expect(second.received.map((m) => m.type)).toEqual(["agent_stream_subscribe_response"]);
   });
 
   it("rejects a request that breaks the protocol schema", async () => {

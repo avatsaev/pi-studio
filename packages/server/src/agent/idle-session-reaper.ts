@@ -3,9 +3,10 @@ import type { AgentManager, ManagedAgent } from "./agent-manager.js";
 
 /**
  * The idle sweep (features/daemon-performance.md § Behavior Part A): every minute, an agent whose Pi
- * process did nothing for the idle period loses it, unless it is busy, has a dialog open or its
- * process has child processes. Nothing is broadcast and the agent's status does not change; the
- * next prompt resumes it from the handle (`AgentManager.closeIdleSession`).
+ * process did nothing for the idle period loses it, unless it is busy, has a dialog open, holds a
+ * message Pi Studio queued (`manager.queues`: after a Stop the queue survives, and a closed process
+ * would lose it) or its process has child processes. Nothing is broadcast and the agent's status
+ * does not change; the next prompt resumes it from the handle (`AgentManager.closeIdleSession`).
  */
 
 /** How often the sweep runs. */
@@ -16,7 +17,13 @@ const MS_PER_MINUTE = 60_000;
 export interface IdleSessionReaperDeps {
   manager: Pick<
     AgentManager,
-    "closeIdleSession" | "get" | "isClaimed" | "isSpawning" | "lastActivityAt" | "listAll"
+    | "closeIdleSession"
+    | "get"
+    | "isClaimed"
+    | "isSpawning"
+    | "lastActivityAt"
+    | "listAll"
+    | "queues"
   >;
   /** Idle period in minutes; the reaper does not exist for a value that is not above 0. */
   idleTimeoutMinutes: number;
@@ -67,7 +74,8 @@ export function startIdleSessionReaper(deps: IdleSessionReaperDeps): IdleSession
       !manager.isSpawning(id) &&
       managed.record.lastStatus !== "running" &&
       managed.record.lastStatus !== "initializing" &&
-      !deps.hasPendingUi(id)
+      !deps.hasPendingUi(id) &&
+      !manager.queues.holds(id)
     );
   };
 

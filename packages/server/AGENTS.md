@@ -185,6 +185,9 @@ src/
                                    so a client holding the old one is answered with a page). Idle clock
                                    (`touch`, `lastActivityAt`, `isClaimed`, `isSpawning`; `clock` dep)
                                    and `closeIdleSession(id)`: see "Idle Pi processes".
+                                   `manager.queues` (a `SteeringQueues`, sprint 184) is the daemon's
+                                   copy of each live session's steering queue (`steering-queue.ts`);
+                                   the recorder creates it at attach and drops it at detach.
     agent-stream-subscriptions.ts AgentStreamSubscriptions (sprint-166) — which sessions watch which
                                    agent's `agent_stream` frames: `subscribe(session, agentId)`
                                    (registers under `SessionSubscriptions` key `agent_stream:<id>`;
@@ -209,6 +212,9 @@ src/
                                    `items`); else the newest `limit` items (`limit` 0: none;
                                    `seqStart` is then `lastSeq + 1`), `seqEnd` = the store's last
                                    seq (`null` when empty), `hasOlder`.
+                                   When the agent's queue shows a message (`manager.queues`), the new
+                                   subscriber gets one `queue_update`, ids included, right after the
+                                   answer (`sendEphemeralStreamEvent`, to that session only).
     stream-delta-batcher.ts       createStreamDeltaBatcher({deliver, schedule?}) → {accept, flush}
                                    (sprint-166/task-004, § B6): one per turn in `executeTurn`, in
                                    front of `appendStreamEvent`. Joins consecutive text chunks
@@ -224,7 +230,21 @@ src/
                                    A steer row recorded while text is held can precede it by
                                    up to 40 ms.
     idle-session-reaper.ts        startIdleSessionReaper — the 60 s sweep that closes idle Pi
-                                   processes (`null`, no timer, when the period is 0).
+                                   processes (`null`, no timer, when the period is 0); an agent
+                                   whose queue copy holds a message is never closed.
+    steering-queue.ts             SteeringQueue / SteeringQueues (sprint 184) — the daemon's copy of
+                                   an agent's steering and follow-up queue: entries `{messageId,
+                                   kind, text, images, piText}`; `reconcile(steering, followUp)`
+                                   (drops what Pi no longer lists, returns the id arrays),
+                                   `observe` (a provider `queue_update` → the event with
+                                   `steeringIds`/`followUpIds`), `run(work, send)` (the per-agent
+                                   serial runner: one change at a time, Pi's `queue_update`s held
+                                   until it ends, then one update), `shown`, `end`, `find`, `takeAll` and `placeEntries` (which string of a list is which entry); the registry
+                                   is `manager.queues`.
+    steering-controls.ts          registerSteeringControlHandlers — `steer_retract_request` and
+                                   `steer_force_request` (Edit / Send now, sprint 184): clear Pi's
+                                   queue through `queue.run`, put the rest back in order; see "Retract
+                                   and Send now" under Steering.
     timeline-eviction-sweep.ts    startTimelineSweep — the 60 s unref'd timer (both bootstraps) that
                                    calls `TimelineRegistry.evictIdle`: a store unused for
                                    `TIMELINE_IDLE_EVICT_MS` (10 min) leaves memory unless
@@ -243,7 +263,8 @@ src/
     session-recorder.ts           SessionRecorder — the ONE standing `session.subscribe` per attached
                                    session (see "Extension activity" below): records every provider
                                    event into the timeline + `agent_stream`, owns the echo matching,
-                                   provider-started turns (claim + status) and compaction rows.
+                                   provider-started turns (claim + status), compaction rows and the
+                                   session's queue copy (`queue_update` ids, echo carry-over).
     figure-store.ts               `show_figure`'s snapshot folders: path helpers (`figuresDir(home)`,
                                    `agentFiguresDir`), the two environment variable names the daemon gives Pi
                                    (`PI_STUDIO_FIGURES_DIR`, `PI_STUDIO_AGENT_ID`), `removeAgentFigures` (a deleted
@@ -267,7 +288,8 @@ src/
                                    send site MUST go through it. Ephemeral
                                    branch (sprint-058): a `tool_call` with `partial` and every
                                    `queue_update` are sent with a daemon `timestamp`, no `seq`,
-                                   and are never appended to the timeline (so never fetched);
+                                   and are never appended to the timeline (so never fetched); the
+                                   one other send is `sendEphemeralStreamEvent`, to one session;
                                    ensureTimelineSeeded(agentId, manager, resolveClient) — ASYNC:
                                    seeds a store-less agent from `hydrateTimeline` (a promise: the Pi
                                    file is read in a worker thread), one read per agent at a time
@@ -348,7 +370,8 @@ src/
     provider-registry.ts          ProviderRegistry — register/lookup AgentClient by provider id;
                                    re-exports pi-home.ts's resolvePiAgentDir for its existing
                                    import surface (provider-registry.test.ts's path-parity tests).
-    session-operations.ts         Helpers: interrupt, steer/follow-up, update, resume, import.
+    session-operations.ts         Helpers: interrupt, steer/follow-up (through the queue copy's
+                                   runner), update, resume, import.
     slash-command-operations.ts   SlashCommandOperationsService — RPCs for Pi built-in slash
                                    commands with a real Pi RPC equivalent (/session, /compact,
                                    /new, /resume, /fork, /clone, /name, /export, /model, /copy),
@@ -1536,12 +1559,51 @@ creation" above.
   present when `capabilities.supportsSteering`) — **inject a message into a LIVE turn** without
   starting a new turn (Pi RPC `steer`/`follow_up`, docs/rpc.md). `steer` is delivered after the
   current assistant turn's tool calls, before the next LLM call; `follow_up` only after the agent
-  fully stops. Fire-and-forget like `interrupt`; the provider confirms queue state asynchronously
-  via a `queue_update` stream event (mapped in `event-mapper.ts`), NOT via a response. Wired as the
+  fully stops. Both are Pi RPC requests resolving `{ disposition: "queued" | "handled" }` (`handled` = an
+  extension consumed the message; anything else is `queued`); queue contents still arrive
+  asynchronously via a `queue_update` stream event (mapped in `event-mapper.ts`).
+  `AgentSession.clearQueue?()` (Pi `clear_queue`) empties the provider queues and resolves
+  `{ steering, followUp }` (missing arrays default to `[]`). The mock treats a message starting
+  `#handled` as `handled` and queues nothing. Wired as the
   daemon RPCs `steer_agent_request` / `follow_up_agent_request` in `session-operations.ts`
   (`handleSteer`) — these reach the live session directly, never route through a turn, and never
   change agent status. The handler optimistically appends the injected text as a `user_message`
-  timeline row so history shows it; `ok:false` when there is no live session.
+  timeline row so history shows it; `ok:false` when there is no live session. It runs through the
+  agent's queue copy (`manager.queues`, `steering-queue.ts`; features/steering-queue-controls.md
+  S4–S6, S9): one change at a time per agent, Pi's `queue_update` events held until it ends, then ONE
+  `queue_update` carrying `steeringIds` / `followUpIds` (per entry of Pi's lists the `messageId` Pi
+  Studio queued it under, `null` for any other string). Pi answering `queued` adds the entry
+  `{messageId, kind, text, images, piText}`; `piText` (Pi expands `/skill:` commands and templates
+  before queuing) is the last string of the matching list in a `queue_update` that arrived before the
+  answer, else the typed text. `handled` leaves no entry and appends a stored
+  `user_message_retracted {messageId}` for the row; a request Pi rejects stays an `rpc_error`, its row
+  stays, nothing is queued. The recorder passes every provider `queue_update` through the copy
+  (`reconcile`: an entry Pi no longer lists was delivered; matched by `piText`, in order, from the
+  back, so of two identical entries the earlier one is the delivered one). The copy is dropped when
+  the session detaches (one `queue_update` with empty lists and ids when clients were shown a queue);
+  a subscriber that joins while it shows a message gets one `queue_update` after its answer; the idle
+  reaper never closes an agent whose copy holds a message.
+- **Retract and Send now** (`steering-controls.ts`, sprint 184; features/steering-queue-controls.md
+  S1–S3, S8–S11, S14, S16): `steer_retract_request {agentId, messageId}` and `steer_force_request
+  {agentId, messageId?}`, registered by `registerSteeringControlHandlers` in both bootstraps
+  (`steeringControls` comes with `SERVER_FEATURES`). Pi can only clear its whole queue
+  (`clear_queue`), so both run through `queue.run`, take the copy's entries out (`takeAll`, echo
+  expectations forgotten), clear Pi's queue, place the copy's entries in what it returned
+  (`placeEntries`, same matching as `reconcile`) and put every string back into its own kind, in
+  order: copy entries with their text, images and `messageId` (echo expected again, no new row),
+  other strings as text. A put-back Pi refuses or `handled` is logged (`warn`) and an entry's row is
+  retracted. Retract answers `{ok:true, text, images?}` and appends `user_message_retracted`;
+  `{ok:false, reason:"not_queued"}` when the copy lacks the message or Pi delivered it before the
+  clear (the rest is put back). Force: `not_queued` (given id missing, or no id and an empty copy),
+  `compacting` (`manager.claimKind` is a compaction), else the target is resolved after the clear
+  (the given id, or the copy's oldest entry still in the lists: an extension's string is never the
+  target); a turn in flight is cancelled with the existing interrupt and `manager.whenUnclaimed` is
+  raced against `FORCE_CANCEL_TIMEOUT_MS` (30 s → `cancel_timeout`, everything put back with the
+  target where it was); the prompt is accepted by `AgentService.handleSendPrompt` (a new
+  `messageId`; `busy` → the old row retracted, `{ok:false, reason:"busy", text, images?}`); on
+  acceptance the old row is retracted, the turn begins, then the rest is put back, so clients get
+  ONE `queue_update` at the end and never see the queue empty. Unknown or archived agent: `rpc_error`
+  (`unknown agent`). Tests: `steering-controls.test.ts` (mock provider, fake timers).
 - `AgentSession.close()` — shut down the session.
 - `AgentSession.update(patch)` — change model/mode/features without recreating.
 - `AgentSession.importSession(args)` / `AgentClient.importSession(args)` — resume a
@@ -1681,7 +1743,8 @@ creation" above.
   session and neither touch nor start a process. `startIdleSessionReaper` (`idle-session-reaper.ts`,
   unref'd 60 s timer, `idleSweepPeriodMs` test seam on `DaemonOptions`) closes an agent when it has a
   session, has been idle for the period, holds no claim, has no spawn in flight, is not
-  `running`/`initializing`, has no pending `agent_ui` dialog (`AgentUiService.listPending`) and
+  `running`/`initializing`, has no pending `agent_ui` dialog (`AgentUiService.listPending`), holds no
+  message Pi Studio queued (`manager.queues.holds(id)`: a Stop leaves the queue in Pi) and
   `session.hasChildProcesses()` answers `false` (absent member: never closed; the answer is awaited,
   then eligibility is checked again against the same session). `closeIdleSession(id)` saves the
   handle on the record (`updatedAt` untouched, so the list order does not move), sets
@@ -2234,7 +2297,10 @@ Everything a Pi extension does between or inside turns reaches the timeline thro
   `messageId`; a steer registers its text through `service.expectEcho` (`session-operations.ts`
   `handleSteer`). Anything else is a message an extension injected (`sendUserMessage`) and is
   recorded as a `user_message` row. Echo state is cleared at every turn end, so an inline-handled
-  `/command` cannot swallow the next run's echo.
+  `/command` cannot swallow the next run's echo — except for the messages still in the session's
+  queue copy (`manager.queues`): their text and `messageId` are expected again (`rearmEchoes`),
+  because Pi keeps its queue past a Stop and echoes them when a later run delivers them (S12: no
+  second row). A message Pi no longer lists left the copy at its `queue_update` and keeps nothing.
 - **Provider-started turns.** A `turn_started` outside a client run (an idle `sendMessage` with
   `triggerTurn`, a P6 chained run) opens a provider turn: the recorder takes the agent's claim
   (`AgentManager.whenUnclaimed` first when a client turn, compaction or session operation holds it),
@@ -2287,7 +2353,7 @@ Everything a Pi extension does between or inside turns reaches the timeline thro
   calls running at once), `#ask help`; bare or unknown answers the default or the help text. The walk is
   the one copy inside the mock (header comment names the rpiv files it mirrors); `replayAskWalk` lets a
   test pin the dialog sequence for a set of replies. An interrupt ends the walk without raising more.
-- **Tests:** `session-recorder.test.ts` (stub session), `providers/pi/{extension-messages,tool-mapping,
+- **Tests:** `session-recorder.test.ts` (stub session), `steering-queue.test.ts`, `steering-controls.test.ts`, `providers/pi/{extension-messages,tool-mapping,
   tool-arguments,extension-ui-hygiene}.test.ts`, `providers/mock/{ext-script,ext-recipes,ask-script,
   ask-recipes}.test.ts` and
   the dev-daemon `daemon/extension-activity-e2e.test.ts`; the `custom_message` and generic-`tool`

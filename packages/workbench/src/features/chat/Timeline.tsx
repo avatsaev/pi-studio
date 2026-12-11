@@ -82,6 +82,7 @@ import { useBottomAnchor } from "./use-bottom-anchor.js";
 import { useOlderPages } from "./use-older-pages.js";
 import { RowFoldsProvider, useRowFolds } from "./use-row-folds.js";
 import { type ForkRowWiring, useForkAction } from "./use-fork-action.js";
+import { type QueueRowWiring, useQueueRowActions } from "./use-queue-actions.js";
 import styles from "./Timeline.module.css";
 
 export interface TimelineProps {
@@ -178,13 +179,21 @@ function renderRow(
   owningPaneId: string | null | undefined,
   workspaceCwd: string | undefined,
   fork: ForkRowWiring,
+  queue: QueueRowWiring,
   questionnaire: QuestionnaireWiring,
 ) {
   switch (row.kind) {
     case "user": {
       const ordinal = fork.ordinalByRowId.get(row.id);
       const onFork = ordinal !== undefined ? () => fork.onForkFromRow(ordinal) : null;
-      return <UserRow row={row} connector={!isLast} onFork={onFork} />;
+      return (
+        <UserRow
+          row={row}
+          connector={!isLast}
+          onFork={onFork}
+          queueActions={queue.actionsFor(row)}
+        />
+      );
     }
     case "assistant":
       return (
@@ -283,6 +292,7 @@ function renderComposedItem(
   autoFocusRequestId: string | null,
   sessionTitle: string,
   fork: ForkRowWiring,
+  queue: QueueRowWiring,
   questionnaire: QuestionnaireWiring,
   stacks: StackWiring,
 ) {
@@ -311,7 +321,16 @@ function renderComposedItem(
         connector={!isLast}
       />
     );
-  return renderRow(item.row, isLast, assetBase, owningPaneId, workspaceCwd, fork, questionnaire);
+  return renderRow(
+    item.row,
+    isLast,
+    assetBase,
+    owningPaneId,
+    workspaceCwd,
+    fork,
+    queue,
+    questionnaire,
+  );
 }
 
 function renderEmpty(view: EmptyTimelineView, openSettings: () => void) {
@@ -345,6 +364,7 @@ export function Timeline({ session, owningPaneId, workspaceCwd }: TimelineProps)
   const assetBase = normalizeCwd(session.cwd, homeDir);
   const scrollRef = useRef<HTMLDivElement>(null);
   const fork = useForkAction(session);
+  const queue = useQueueRowActions(session);
 
   // Extension-UI dialogs for THIS pane's own session/agent only (task-005's "cards render only
   // for the session the pane is showing" — a background session's dialog is invisible until that
@@ -602,6 +622,7 @@ export function Timeline({ session, owningPaneId, workspaceCwd }: TimelineProps)
                       autoFocusRequestId,
                       session.title,
                       fork,
+                      queue,
                       {
                         agentId: session.agentId,
                         views: questionnaires.byCallId,

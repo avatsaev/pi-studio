@@ -6,7 +6,7 @@ import {
 
 import type { HandlerRegistry } from "../ws/router.js";
 import type { AgentManager } from "./agent-manager.js";
-import { timelineFor } from "./agent-service.js";
+import { sendEphemeralStreamEvent, timelineFor } from "./agent-service.js";
 import type { AgentStreamSubscriptions } from "./agent-stream-subscriptions.js";
 import type { AgentClient } from "./provider-contract.js";
 import type { AgentTimelineStore } from "./timeline-store.js";
@@ -78,6 +78,8 @@ const refusal = (error: AgentStreamSubscribeRefusal): Record<string, unknown> =>
  * So the answer is on the wire before any frame of the subscription, and the page plus the frames
  * after it hold every recorded row exactly once. A refusal (`not_found`: no record or an archived
  * agent; `too_many_subscriptions`) is a domain answer, never an `rpc_error`, and registers nothing.
+ * When the agent's queue shows a message (`manager.queues`), the new subscriber gets that one
+ * `queue_update`, ids included, right after the answer: the queue is not part of the page.
  */
 export function registerAgentStreamHandlers(
   registry: HandlerRegistry,
@@ -110,6 +112,9 @@ export function registerAgentStreamHandlers(
     };
     ctx.session.send({ type: "session", message: answer });
     deps.streams.subscribe(ctx.session, agentId);
+    // The queue is not part of the page: a connection that joins while messages are queued is told.
+    const queued = deps.manager.queues.peek(agentId)?.shown();
+    if (queued) sendEphemeralStreamEvent(ctx.session, agentId, queued);
     return undefined;
   });
 

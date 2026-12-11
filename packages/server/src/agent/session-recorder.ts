@@ -5,6 +5,7 @@ import type { AgentStreamEvent } from "@av-pi-studio/protocol";
 import type { Logger } from "../logging/logger.js";
 import type { AgentManager } from "./agent-manager.js";
 import type { AgentSession, Unsubscribe } from "./provider-contract.js";
+import type { SteeringQueue } from "./steering-queue.js";
 import { createStreamDeltaBatcher, type StreamDeltaBatcher } from "./stream-delta-batcher.js";
 import type { AgentTimelineStore } from "./timeline-store.js";
 
@@ -22,6 +23,9 @@ import type { AgentTimelineStore } from "./timeline-store.js";
  * - **Echo matching.** Pi echoes every user message it adds, including the client's own prompt,
  *   steers and follow-ups, which the daemon already recorded when it accepted them. An echo is
  *   dropped; any other user message was injected by an extension and becomes a row of its own.
+ * - **Queue copy.** Each session has its own `SteeringQueue` (`manager.queues`): a provider
+ *   `queue_update` passes through it and goes out with the ids of the messages Pi Studio queued, and a
+ *   message still in it keeps its echo expectation past a turn end (Pi delivers it in a later run).
  * - **Turns Pi starts on its own.** A `turn_started` with no client turn in `run()` opens a
  *   provider turn: it takes the agent's claim, so the agent is `running` and a client's send is
  *   refused `busy`, and its terminal event settles the status, with one `agent_update` each way.
@@ -54,6 +58,8 @@ interface Recorder {
   timeline?: AgentTimelineStore;
   /** Tail of the ordered chain every event and every operation on the recorder runs through. */
   queue: Promise<void>;
+  /** The daemon's copy of the session's steering / follow-up queue; created at attach, dropped at detach. */
+  steering: SteeringQueue;
   /** Texts of user messages the daemon recorded itself and Pi will echo (`consumeEcho`). */
   expectedEchoes: string[];
   /** Ids of those messages: a provider that echoes one back with its id adds no second row. */
@@ -112,6 +118,7 @@ export class SessionRecorder {
         },
       }),
       queue: Promise.resolve(),
+      steering: this.deps.manager.queues.begin(agentId),
       expectedEchoes: [],
       recordedMessageIds: new Set(),
       clientRuns: 0,
@@ -131,9 +138,13 @@ export class SessionRecorder {
     const recorder = this.recorders.get(agentId);
     if (!recorder || recorder.session !== session) return;
     this.recorders.delete(agentId);
+    this.deps.manager.queues.release(agentId, recorder.steering);
     recorder.unsubscribe();
     this.chain(agentId, recorder, () => {
       recorder.batcher.flush();
+      // Clients were shown a queue this session held: it is gone with the session.
+      const cleared = recorder.steering.end();
+      if (cleared && recorder.timeline) this.deps.append(agentId, recorder.timeline, cleared);
       const turn = recorder.providerTurn;
       if (!turn) return;
       recorder.providerTurn = undefined;
@@ -176,8 +187,7 @@ export class SessionRecorder {
       recorder.clientRuns--;
       await this.drain(recorder);
       // A prompt Pi handled inline (an extension command) is never echoed.
-      recorder.expectedEchoes = [];
-      recorder.recordedMessageIds.clear();
+      this.rearmEchoes(recorder);
       return recorder.turnEnds > endsBefore;
     };
   }
@@ -188,6 +198,15 @@ export class SessionRecorder {
     if (!recorder) return;
     recorder.expectedEchoes.push(text);
     if (messageId !== undefined) recorder.recordedMessageIds.add(messageId);
+  }
+
+  /** Undo one `expectEcho`: the message left Pi's queue without being delivered. */
+  forgetEcho(agentId: string, text: string, messageId?: string): void {
+    const recorder = this.recorders.get(agentId);
+    if (!recorder) return;
+    const index = recorder.expectedEchoes.indexOf(text);
+    if (index >= 0) recorder.expectedEchoes.splice(index, 1);
+    if (messageId !== undefined) recorder.recordedMessageIds.delete(messageId);
   }
 
   /** Resolves once every event the session emitted so far is recorded and the batcher is flushed. */
@@ -214,6 +233,17 @@ export class SessionRecorder {
         error: error instanceof Error ? error.message : String(error),
       });
     });
+  }
+
+  /**
+   * A turn ended (or a run settled without a terminal event): forget the expectations Pi will not meet.
+   * What is still in the queue copy keeps its expectation, text and id: Pi holds it past the end (after
+   * a Stop the queue survives) and echoes it when it delivers it in a later run.
+   */
+  private rearmEchoes(recorder: Recorder): void {
+    const queued = recorder.steering.messages();
+    recorder.expectedEchoes = queued.map((message) => message.text);
+    recorder.recordedMessageIds = new Set(queued.map((message) => message.messageId));
   }
 
   private async drain(recorder: Recorder): Promise<void> {
@@ -285,6 +315,12 @@ export class SessionRecorder {
         return; // the provider's own copy of a message the daemon recorded
       }
     }
+    if (event.kind === "queue_update") {
+      // Out with the ids of the messages Pi Studio queued; held back while a change to the queue runs.
+      const update = recorder.steering.observe(event);
+      if (!update) return;
+      recorded = update;
+    }
     if (event.kind === "compaction") {
       recorder.openCompactionId = event.phase === "started" ? event.compactionId : undefined;
     }
@@ -296,8 +332,7 @@ export class SessionRecorder {
     if (!isTurnEnd(event)) return;
     recorder.batcher.flush();
     recorder.turnEnds++;
-    recorder.expectedEchoes = [];
-    recorder.recordedMessageIds.clear();
+    this.rearmEchoes(recorder);
     const turn = recorder.providerTurn;
     if (!turn) return; // a client turn settles itself
     recorder.providerTurn = undefined;

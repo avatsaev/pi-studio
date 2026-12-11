@@ -48,6 +48,7 @@ import { AgentStreamSubscriptions } from "../agent/agent-stream-subscriptions.js
 import { startIdleSessionReaper } from "../agent/idle-session-reaper.js";
 import { startTimelineSweep } from "../agent/timeline-eviction-sweep.js";
 import { SessionOperationsService } from "../agent/session-operations.js";
+import { registerSteeringControlHandlers } from "../agent/steering-controls.js";
 import { SlashCommandOperationsService } from "../agent/slash-command-operations.js";
 import { registerTimelineHandler } from "../agent/timeline-rpc.js";
 import { figuresDir, sweepFigures } from "../agent/figure-store.js";
@@ -475,6 +476,17 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
     streams: streamSubscriptions,
   });
   sessionOps.registerHandlers(registry, getActiveSessions);
+  registerSteeringControlHandlers(
+    registry,
+    {
+      manager,
+      service: agentService,
+      streams: streamSubscriptions,
+      interrupt: (agentId) => sessionOps.handleInterrupt({ agentId }, getActiveSessions),
+      logger,
+    },
+    getActiveSessions,
+  );
 
   const slashCommandOps = new SlashCommandOperationsService({
     manager,

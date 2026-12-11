@@ -1,0 +1,24 @@
+/* QueueBar — one line between the status line and the composer card: "N queued" at the left,
+   Send all now at the right. The label ellipsizes in a narrow pane, the button never shrinks. */
+
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pi-spacing-12);
+  min-width: 0;
+  padding: 0 var(--pi-spacing-6) var(--pi-spacing-6);
+  font-size: var(--pi-font-size-2xs);
+  color: var(--pi-color-foregroundMuted);
+}
+
+.count {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bar > button {
+  flex-shrink: 0;
+}

@@ -49,6 +49,8 @@ import type {
   SkillsRemoveResponse,
   SkillsSetEnabledResponse,
   SkillsUpdateAllResponse,
+  SteerForceResponse,
+  SteerRetractResponse,
   TimelineDirection,
   ViewerSettings,
   ViewerSettingsGetResponse,
@@ -259,6 +261,10 @@ export interface PiStudioAgentActions {
   /** Steer the LIVE turn — inject a message delivered after the current assistant turn's tool
    *  calls, before the next LLM call. Provider must support steering (Pi does). */
   steer(message: string, opts?: { clientMessageId?: string; images?: unknown[] }): Promise<unknown>;
+  /** Take a queued message back (`steeringControls`): `ok: true` hands its text/images back. */
+  retractSteer(messageId: string): Promise<SteerRetractResponse>;
+  /** Cancel the live turn and send queued message(s) now (`steeringControls`); no id = the oldest. */
+  forceSteer(messageId?: string): Promise<SteerForceResponse>;
   /** Queue a follow-up message delivered only after the agent fully stops. */
   followUp(
     message: string,
@@ -1437,6 +1443,23 @@ class AgentHandle implements PiStudioAgentActions {
       clientMessageId: opts.clientMessageId,
       images: opts.images,
     });
+  }
+
+  /** Take a queued steer/follow-up back. Needs `steeringControls`. */
+  retractSteer(messageId: string): Promise<SteerRetractResponse> {
+    return this.daemon.request<SteerRetractResponse>("steer_retract_request", {
+      agentId: this.agentId,
+      messageId,
+    });
+  }
+
+  /** Cancel the live turn and send queued message(s) now; no `messageId` = the oldest. */
+  forceSteer(messageId?: string): Promise<SteerForceResponse> {
+    return this.daemon.request<SteerForceResponse>(
+      "steer_force_request",
+      { agentId: this.agentId, messageId },
+      PI_COMMAND_TIMEOUT_MS,
+    );
   }
 
   followUp(

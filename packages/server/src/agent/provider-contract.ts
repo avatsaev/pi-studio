@@ -182,6 +182,11 @@ export interface RunOptions {
 
 export type StartTurnOptions = RunOptions;
 
+/** What the provider did with a steer / follow-up: held it in its queue, or handled it at once. */
+export interface SteerResult {
+  disposition: "queued" | "handled";
+}
+
 /** Options for a steering / follow-up message injected into a live turn. */
 export interface SteerOptions {
   images?: ImageAttachment[];
@@ -263,12 +268,14 @@ export interface AgentSession {
   tryHandleOutOfBand?(message: unknown): boolean;
 
   // Steering (features/agent-sessions.md § Steering) — inject a message into a LIVE turn without
-  // starting a new turn. Fire-and-forget, mirroring Pi RPC `steer`/`follow_up`. Present only where
+  // starting a new turn. Request/response, mirroring Pi RPC `steer`/`follow_up`. Present only where
   // the provider supports it (capabilities.supportsSteering).
   /** `steer` — queue a message delivered after the current assistant turn's tool calls. */
-  steer?(message: string, opts?: SteerOptions): Promise<void>;
+  steer?(message: string, opts?: SteerOptions): Promise<SteerResult>;
   /** `follow_up` — queue a message delivered only after the agent fully stops. */
-  followUp?(message: string, opts?: SteerOptions): Promise<void>;
+  followUp?(message: string, opts?: SteerOptions): Promise<SteerResult>;
+  /** `clear_queue` — empty the provider's steering and follow-up queues, returning what they held. */
+  clearQueue?(): Promise<{ steering: string[]; followUp: string[] }>;
 
   // Slash-command operations (sprint-037) — optional, present only where the provider RPC exists.
   /** `/session` — mirrors Pi RPC `get_session_stats`. */

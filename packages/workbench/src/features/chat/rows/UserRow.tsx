@@ -19,15 +19,18 @@
  * transient, retryable state, not an end state. `row.queued` (steered mid-turn, not yet handed to
  * the LLM — cleared by a `queue_update` stream event, see `timeline/reducer.ts`'s
  * `onQueueUpdate`) shows a small "queued" chip on the meta line. All three are terminal/transient
- * states set by the reducer — this component only reflects them.
+ * states set by the reducer — this component only reflects them. A confirmed queued row also shows
+ * Edit and Send now beside the chip (`queueActions`, present only with the daemon's
+ * `steeringControls` feature and while no request hides them — `features/chat/queue-actions.ts`).
  */
 
-import { Clock, GitFork, User } from "lucide-react";
+import { Clock, GitFork, Pencil, SendHorizontal, User } from "lucide-react";
 import { clsx } from "clsx";
 import { Icon, IconButton } from "@av-pi-studio/ui-library";
 import { CopyButton } from "../../../timeline/CopyButton.js";
 import { formatMetaTime } from "../../../timeline/format-meta-time.js";
 import type { UserRow as UserRowModel } from "../../../timeline/row-model.js";
+import type { QueueRowActions } from "../use-queue-actions.js";
 import { AttachedImages } from "./AttachedImages.js";
 import { RowShell } from "./RowShell.js";
 import shellStyles from "./RowShell.module.css";
@@ -40,6 +43,10 @@ export const FORK_ROW_TOOLTIP = "Fork from here";
  * needing row context first. */
 export const FORK_ROW_ARIA_LABEL = "Fork conversation from this message";
 
+/** Queued-row buttons: title and accessible name are the same sentence (spec § Workbench). */
+export const EDIT_QUEUED_LABEL = "Edit: take back into the composer";
+export const SEND_NOW_LABEL = "Send now: stop the current turn and send this";
+
 export interface UserRowProps {
   row: UserRowModel;
   /** Draw the rail connector below this row. `false` on the timeline's last row. */
@@ -50,9 +57,11 @@ export interface UserRowProps {
    * has no ordinal). Presence alone decides whether the button renders at all.
    */
   onFork?: (() => void) | null;
+  /** Edit / Send now on a queued row — `null`/`undefined` when the row offers neither. */
+  queueActions?: QueueRowActions | null;
 }
 
-export function UserRow({ row, connector, onFork }: UserRowProps) {
+export function UserRow({ row, connector, onFork, queueActions }: UserRowProps) {
   const time = formatMetaTime(row.timestamp);
 
   return (
@@ -74,6 +83,26 @@ export function UserRow({ row, connector, onFork }: UserRowProps) {
             <span className={styles.queuedBadge}>
               <Clock size={9} />
               queued
+            </span>
+          )}
+          {row.queued && !row.pending && !row.failed && queueActions && (
+            <span className={styles.queueActions}>
+              <IconButton
+                hoverBase="var(--pi-color-surface3)"
+                title={EDIT_QUEUED_LABEL}
+                aria-label={EDIT_QUEUED_LABEL}
+                onClick={queueActions.onEdit}
+              >
+                <Pencil size={12} strokeWidth={1.8} aria-hidden="true" />
+              </IconButton>
+              <IconButton
+                hoverBase="var(--pi-color-surface3)"
+                title={SEND_NOW_LABEL}
+                aria-label={SEND_NOW_LABEL}
+                onClick={queueActions.onSendNow}
+              >
+                <SendHorizontal size={12} strokeWidth={1.8} aria-hidden="true" />
+              </IconButton>
             </span>
           )}
           <span

@@ -27,6 +27,7 @@ import { ModelCatalogue, registerModelHandlers } from "../agent/model-catalogue.
 import { AgentStreamSubscriptions } from "../agent/agent-stream-subscriptions.js";
 import { deterministicFallback } from "../agent/structured-generation.js";
 import { SessionOperationsService } from "../agent/session-operations.js";
+import { registerSteeringControlHandlers } from "../agent/steering-controls.js";
 import { SlashCommandOperationsService } from "../agent/slash-command-operations.js";
 import { startTimelineSweep } from "../agent/timeline-eviction-sweep.js";
 import { registerTimelineHandler } from "../agent/timeline-rpc.js";
@@ -229,6 +230,17 @@ export function startDevDaemon(opts: DevBootstrapOptions): DevBootstrapHandle {
     streams: streamSubscriptions,
   });
   sessionOps.registerHandlers(registry, getActiveSessions);
+  registerSteeringControlHandlers(
+    registry,
+    {
+      manager,
+      service: agentService,
+      streams: streamSubscriptions,
+      interrupt: (agentId) => sessionOps.handleInterrupt({ agentId }, getActiveSessions),
+      logger,
+    },
+    getActiveSessions,
+  );
 
   const slashCommandOps = new SlashCommandOperationsService({
     manager,

@@ -4441,6 +4441,8 @@ t001 beside t002; t003.
 
 t001 beside t003; t002 beside t004; t005; t006.
 
+**Done 2026-12-11** (all six tasks). Live-checked on Linux against a real OpenSSH host in a container, in the real webview: Stop ("Stopping…" 0.3–0.5 s) leaves the window and the app no longer remembers the daemon up; Start and Install after it run on the host; Restart reconnects the window with the open chat's history (about 1 s); `foreign_daemon` for an npm-only host and a version mismatch, `stop_failed` for a daemon on the port from another folder (Retry connects), `config_unreadable` keeps the old daemon; the control socket runs both without a question; the app's log holds no host command or output. A daemon frozen with `SIGSTOP` showed "Stopping…" for 30.4 s and ended `stopped`. macOS and Windows hosts not run. Results: `desktop/docs/platform-checks.md` § SSH daemon Stop and Restart; summaries per task.
+
 > **Edit, Send now and Send all now for queued steering messages** (`features/steering-queue-controls.md` S1–S16; owner
 > request 2026-12-11; S1's merge, S2's put-back of extension-queued messages with the lost-notes limit, S3's stay-queued
 > rule with its order inversion, and S16's Send all now — the oldest becomes the prompt, the rest stay queued, a bar
@@ -4466,6 +4468,8 @@ t001 beside t003; t002 beside t004; t005; t006.
 | task-007 | Live check with real Pi in a browser and the desktop app; gates; spec close | test | task-006 | § Acceptance criteria, § TODO(verify) |
 
 t001 beside t002; t003 beside t005; t004; t006; t007.
+
+**Done 2026-12-11** (all seven tasks). Live-checked with real Pi 1.8.0 in two headless WebKit windows and through the SDK: all ten criteria seen; Send now inside a bash call shows "(canceled)" about 100 ms after the click (answer 6–11 ms, no `cancel_timeout` in 5 runs, including a command ignoring `INT`/`TERM`/`HUP`); Send all now with three queued gives the model the prompt and the first queued message in one request, then one per step; finding 3 confirmed before the sprint (2 rows) and gone after (1); a `/skill:` steer matches Pi's expanded form; an old daemon shows no buttons. The desktop window was not run (shared workbench; the desktop gate covers the build). Results: `packages/server/docs/steering-controls-live-results.md`.
 
 ## Coverage check
 
@@ -4669,8 +4673,8 @@ and is planned by sprints 107–111; see its row at the end of the table.
 | features/model-favourites.md (mockups A + C, per device, 2026-12-08) | s178/t001-005 (store; menu star; Settings → Models; cycle shortcut; live check and close). **Built 2026-12-08 (browser-checked on Chromium with a patched mock catalogue; Firefox, desktop webview, macOS Option, drag and the `F` key not run).** Not turned into tasks, by decision: favourites synced through the daemon, the toolbar chips of mockup B |
 | features/timeline-figures.md (D1–D10, sketch 2026-12-10) | s179/t001-005 (schema; the extension; loading and the binary; cleanup; mock recipes), s180/t001-005 (recognition; cache limits; the figure row; inline refresh; live check and close) — **built 2026-12-10**. Not turned into tasks, by decision: `plt.show()` capture, detection of new image files, interactive figures, a CSV table viewer |
 | features/managed-python.md (D1–D9, 2026-12-10) | s181/t001-005 (wire and config; pinned set; state and retries; probe and installer; daemon integration), s182/t001-003 (UI line; pi-molagent; container live check and close) — **built 2026-12-10**. Not turned into tasks, by decision: RDKit, conda-only tools, Windows and musl hosts, an editable package list |
-| features/desktop-ssh-daemon-stop-restart.md (T1–T11, owner request 2026-12-11, revised after review) | s183/t001-006 (engine and supervisor; app seen-up and reconnect; workbench row, question and lifecycle; desktop host; documents; live check and close). **Planned 2026-12-11.** Not turned into tasks, by decision: native menu items for the SSH daemon, stopping a daemon the app's binary is not installed for, counts of agents or transfers in the question, the daemon's PID in `/api/health` |
-| features/steering-queue-controls.md (S1–S16, owner request 2026-12-11; Send all now added the same day) | s184/t001-007 (wire and SDK; providers; daemon queue copy; retract and force, with the oldest-message target; workbench row actions, the Send all now bar and composer merge; documents; live check and close). **Planned 2026-12-11.** Not turned into tasks, by decision: editing in place in the timeline, sending a not-yet-queued message now, "Edit all", joining the queued messages into one prompt, CLI commands, reordering the queue, follow-up controls in the workbench, per-device access rules |
+| features/desktop-ssh-daemon-stop-restart.md (T1–T11, owner request 2026-12-11, revised after review) | s183/t001-006 (engine and supervisor; app seen-up and reconnect; workbench row, question and lifecycle; desktop host; documents; live check and close). **Done 2026-12-11**, live-checked on Linux against a real OpenSSH host (`desktop/docs/platform-checks.md`); macOS and Windows hosts not run. Not turned into tasks, by decision: native menu items for the SSH daemon, stopping a daemon the app's binary is not installed for, counts of agents or transfers in the question, the daemon's PID in `/api/health` |
+| features/steering-queue-controls.md (S1–S16, owner request 2026-12-11; Send all now added the same day) | s184/t001-007 (wire and SDK; providers; daemon queue copy; retract and force, with the oldest-message target; workbench row actions, the Send all now bar and composer merge; documents; live check and close). **Done 2026-12-11**, live-checked with real Pi in two browser windows (`packages/server/docs/steering-controls-live-results.md`); desktop window, Chromium, macOS and Windows not run. Not turned into tasks, by decision: editing in place in the timeline, sending a not-yet-queued message now, "Edit all", joining the queued messages into one prompt, CLI commands, reordering the queue, follow-up controls in the workbench, per-device access rules |
 
 ## Open questions — TODO(verify)
 Carried from the scope; resolve against the live source while implementing the owning task.
@@ -4986,10 +4990,12 @@ Carried from the scope; resolve against the live source while implementing the o
       second daemon in that folder can be stopped by mistake when the entry's daemon runs from another folder; closing it
       needs the daemon's PID in `/api/health` (a daemon change, not planned). Finding for the local daemon:
       `{"stopped":false,"error":"still_running"}` is still read as `stopped` there (the SSH row asks the port instead).
-      The local Restart still asks nothing, unlike the SSH one.
+      The local Restart still asks nothing, unlike the SSH one. The known limit was seen live (s183/t006): with a second
+      daemon in the default folder, Stop stopped that one and the row said "The daemon is still running".
 - [ ] Steering queue controls (`features/steering-queue-controls.md`, 2026-12-11): S1–S3 and S16 are the owner's decisions;
       the rest are proposals taken as accepted with the plan. Owner to confirm S13 (no question before Send now or Send
       all now, like the composer's Stop). Known limits: extension notes queued at that moment are lost; extension-queued
       messages come back as text only; Send now reads the forced message before older queued ones (Send all now does
-      not); after Send all now Pi still hands the rest over one per step. Unverified: Pi's `queue_update` reaching
-      the daemon before Pi's answer to the same steer (S5), and finding 3 (duplicate row after Stop then Send).
+      not); after Send all now Pi still hands the rest over one per step. Answered live (s184/t007): Pi's `queue_update`
+      reaches the daemon before its answer to the same steer (S5); finding 3 was real and is fixed. Still open: a steer
+      Pi rejects (an extension command typed during a turn) answers `rpc_error` and keeps a user row the model never got.

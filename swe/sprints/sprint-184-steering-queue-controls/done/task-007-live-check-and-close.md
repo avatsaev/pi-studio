@@ -1,7 +1,7 @@
 # Task 007 — Live check with real Pi in a browser and the desktop app; gates; spec close
 
 - **Sprint:** sprints/sprint-184-steering-queue-controls
-- **Status:** backlog
+- **Status:** done
 - **Type:** test
 - **Area:** throwaway daemon, web client and desktop window, swe
 - **Priority:** P1

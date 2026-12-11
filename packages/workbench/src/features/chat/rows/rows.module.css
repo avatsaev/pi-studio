@@ -17,6 +17,15 @@
   color: var(--pi-color-foregroundMuted);
 }
 
+/* Edit / Send now beside the "queued" chip: always visible (a queued message is waiting on the
+   user's decision), never wrapping onto a second line. */
+.queueActions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--pi-spacing-2);
+  flex-shrink: 0;
+}
+
 /* ─── User (design spec § 04 — shrink-to-fit accent bubble, not a `max-width` block) ──────────── */
 
 .userDisc {

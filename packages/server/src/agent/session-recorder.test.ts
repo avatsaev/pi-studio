@@ -9,7 +9,7 @@ import { noStreams } from "../test-support/stream-sink.js";
 import { AgentManager } from "./agent-manager.js";
 import { AgentService } from "./agent-service.js";
 import { MOCK_CAPABILITIES } from "./providers/mock/mock-provider.js";
-import type { AgentClient, AgentSession, Unsubscribe } from "./provider-contract.js";
+import type { AgentClient, AgentSession, SteerResult, Unsubscribe } from "./provider-contract.js";
 import { SessionOperationsService } from "./session-operations.js";
 
 /**
@@ -30,6 +30,8 @@ class StubSession implements AgentSession {
   script: (prompt: string, emit: (event: AgentStreamEvent) => void) => Promise<void> = () =>
     Promise.resolve();
   readonly steered: string[] = [];
+  /** What Pi does while it takes a steer, before it answers (a `queue_update`). */
+  onSteer: (message: string, emit: (event: AgentStreamEvent) => void) => void = () => {};
 
   subscribe(cb: (event: AgentStreamEvent) => void): Unsubscribe {
     this.subscribers.add(cb);
@@ -41,9 +43,10 @@ class StubSession implements AgentSession {
   run(prompt: string): Promise<void> {
     return this.script(prompt, (event) => this.emit(event));
   }
-  steer(message: string): Promise<void> {
+  steer(message: string): Promise<SteerResult> {
     this.steered.push(message);
-    return Promise.resolve();
+    this.onSteer(message, (event) => this.emit(event));
+    return Promise.resolve({ disposition: "queued" });
   }
   interrupt(): Promise<void> {
     return Promise.resolve();
@@ -202,15 +205,45 @@ describe("echo matching", () => {
     expect(injected?.kind === "user_message" && injected.messageId).toMatch(/^[0-9a-f-]{36}$/);
   });
 
-  it("does not let a steer Pi never delivered swallow a later injected message of the same text", async () => {
+  it("does not record the echo of a steer still queued when a turn ends as a second row (Stop, then Send)", async () => {
     const { agentId, session, service, calls, ops, userTexts } = await setup();
+    const gate = Promise.withResolvers<void>();
     session.script = async (prompt, emit) => {
       emit({ kind: "turn_started" });
       emit(user(prompt));
-      emit({ kind: "turn_canceled" }); // aborted: the steer was never delivered
+      await gate.promise;
+      emit({ kind: "turn_canceled" }); // Stop: Pi aborts the turn and keeps its queue
     };
     await calls.send({ agentId, prompt: "first" });
     await ops.handleSteer({ agentId, message: "same words" }, "steer");
+    gate.resolve();
+    await service.turnSettled(agentId);
+
+    session.script = (prompt, emit) => {
+      emit({ kind: "turn_started" });
+      emit(user(prompt));
+      emit(user("same words")); // the next run takes the leftover steer
+      emit({ kind: "turn_completed" });
+      return Promise.resolve();
+    };
+    await calls.sendSettled({ agentId, prompt: "second" });
+
+    expect(userTexts()).toEqual(["first", "same words", "second"]);
+  });
+
+  it("does not let a steer Pi no longer holds swallow a later injected message of the same text", async () => {
+    const { agentId, session, service, calls, ops, userTexts } = await setup();
+    const gate = Promise.withResolvers<void>();
+    session.script = async (prompt, emit) => {
+      emit({ kind: "turn_started" });
+      emit(user(prompt));
+      await gate.promise;
+      emit({ kind: "queue_update", steering: [], followUp: [] }); // the queue was emptied: never delivered
+      emit({ kind: "turn_canceled" });
+    };
+    await calls.send({ agentId, prompt: "first" });
+    await ops.handleSteer({ agentId, message: "same words" }, "steer");
+    gate.resolve();
     await service.turnSettled(agentId);
 
     session.script = (prompt, emit) => {
@@ -235,6 +268,80 @@ describe("echo matching", () => {
     session.emit({ kind: "turn_completed" });
     await vi.waitFor(() => expect(userTexts()).toContain("prompt sent by a command handler"));
     expect(userTexts()).toEqual(["/probe-run", "prompt sent by a command handler"]);
+  });
+});
+
+describe("the queue copy through the recorder", () => {
+  it("keeps the typed text as Pi's form when no queue_update came before Pi answered", async () => {
+    const { agentId, session, service, calls, ops, manager } = await setup();
+    const gate = Promise.withResolvers<void>();
+    session.script = async (prompt, emit) => {
+      emit({ kind: "turn_started" });
+      emit(user(prompt));
+      await gate.promise;
+      emit({ kind: "turn_completed" });
+    };
+    await calls.send({ agentId, prompt: "go" });
+    await ops.handleSteer({ agentId, message: "keep going", clientMessageId: "m1" }, "steer");
+
+    expect(manager.queues.of(agentId).messages()).toEqual([
+      { messageId: "m1", kind: "steer", text: "keep going", piText: "keep going" },
+    ]);
+    gate.resolve();
+    await service.turnSettled(agentId);
+  });
+
+  it("learns the form Pi queued a /skill steer under, shows its row once and drops it when Pi delivers it", async () => {
+    const { agentId, session, service, calls, ops, manager, userTexts } = await setup();
+    const gate = Promise.withResolvers<void>();
+    session.script = async (prompt, emit) => {
+      emit({ kind: "turn_started" });
+      emit(user(prompt));
+      await gate.promise;
+      emit({ kind: "queue_update", steering: [], followUp: [] }); // delivered
+      emit(user("Use the x skill to do it"));
+      emit({ kind: "turn_completed" });
+    };
+    // Pi expands the command before it queues it, and tells the daemon before it answers.
+    session.onSteer = (_message, emit) =>
+      emit({ kind: "queue_update", steering: ["Use the x skill to do it"], followUp: [] });
+    await calls.send({ agentId, prompt: "go" });
+    await ops.handleSteer({ agentId, message: "/skill:x do it", clientMessageId: "m1" }, "steer");
+
+    expect(manager.queues.of(agentId).messages()).toMatchObject([
+      { messageId: "m1", text: "/skill:x do it", piText: "Use the x skill to do it" },
+    ]);
+    gate.resolve();
+    await service.turnSettled(agentId);
+
+    expect(manager.queues.holds(agentId)).toBe(false);
+    expect(userTexts()).toEqual(["go", "/skill:x do it"]);
+  });
+
+  it("keeps a steer's echo expectation by id as well: a provider's copy with the id adds no row after a Stop", async () => {
+    const { agentId, session, service, calls, ops, userTexts } = await setup();
+    const gate = Promise.withResolvers<void>();
+    session.script = async (prompt, emit) => {
+      emit({ kind: "turn_started" });
+      emit(user(prompt));
+      await gate.promise;
+      emit({ kind: "turn_canceled" });
+    };
+    await calls.send({ agentId, prompt: "first" });
+    await ops.handleSteer({ agentId, message: "same words", clientMessageId: "m1" }, "steer");
+    gate.resolve();
+    await service.turnSettled(agentId);
+
+    session.script = (prompt, emit) => {
+      emit({ kind: "turn_started" });
+      emit(user(prompt));
+      emit({ kind: "user_message", messageId: "m1", text: "same words" });
+      emit({ kind: "turn_completed" });
+      return Promise.resolve();
+    };
+    await calls.sendSettled({ agentId, prompt: "second" });
+
+    expect(userTexts()).toEqual(["first", "same words", "second"]);
   });
 });
 

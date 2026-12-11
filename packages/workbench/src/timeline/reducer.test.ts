@@ -509,6 +509,78 @@ describe("timeline reducer — steering (queued flag + queue_update)", () => {
   });
 });
 
+const confirmed = (id: string, text = id) =>
+  ({ kind: "user_message", messageId: id, text }) as const;
+
+describe("timeline reducer — queued state by id (steeringIds)", () => {
+  it("marks confirmed rows queued exactly when their id is listed, in any window", () => {
+    let s = EMPTY_TIMELINE;
+    s = applyStreamEvent(s, confirmed("m1"));
+    s = applyStreamEvent(s, confirmed("m2"));
+    s = applyStreamEvent(s, confirmed("m3"));
+    s = applyStreamEvent(s, {
+      kind: "queue_update",
+      steering: ["m1", "x"],
+      steeringIds: ["m1", null],
+      followUpIds: ["m3"],
+    });
+    expect(s.rows.map((r) => r.kind === "user" && Boolean(r.queued))).toEqual([true, false, true]);
+  });
+
+  it("unmarks a row once its id leaves the lists, even if its text is still listed", () => {
+    let s = EMPTY_TIMELINE;
+    s = applyStreamEvent(s, confirmed("m1", "same"));
+    s = applyStreamEvent(s, {
+      kind: "queue_update",
+      steering: ["same"],
+      steeringIds: ["m1"],
+    });
+    expect(s.rows[0]).toMatchObject({ queued: true });
+    s = applyStreamEvent(s, { kind: "queue_update", steering: ["same"], steeringIds: [null] });
+    expect(s.rows[0]).toMatchObject({ queued: false });
+  });
+
+  it("leaves a pending row's flag alone, either way", () => {
+    let s = addOptimisticUserMessage(EMPTY_TIMELINE, "p1", "queued one", undefined, true);
+    s = addOptimisticUserMessage(s, "p2", "plain one");
+    s = applyStreamEvent(s, { kind: "queue_update", steering: [], steeringIds: ["p2"] });
+    expect(s.rows[0]).toMatchObject({ pending: true, queued: true });
+    expect(s.rows[1]?.kind === "user" && s.rows[1].queued).toBeFalsy();
+  });
+
+  it("is a no-op, same reference, when nothing changes", () => {
+    let s = applyStreamEvent(EMPTY_TIMELINE, confirmed("m1"));
+    s = applyStreamEvent(s, { kind: "queue_update", steering: [], steeringIds: [] });
+    const before = s;
+    expect(applyStreamEvent(s, { kind: "queue_update", steering: [], steeringIds: [] })).toBe(
+      before,
+    );
+  });
+
+  it("without ids keeps the text rule", () => {
+    let s = addOptimisticUserMessage(EMPTY_TIMELINE, "c1", "hello", undefined, true);
+    s = applyStreamEvent(s, { kind: "user_message", messageId: "c1", text: "hello" });
+    s = applyStreamEvent(s, { kind: "queue_update", steering: ["hello"] });
+    expect(s.rows[0]).toMatchObject({ queued: true });
+    s = applyStreamEvent(s, { kind: "queue_update", steering: [] });
+    expect(s.rows[0]).toMatchObject({ queued: false });
+  });
+
+  it("user_message_retracted removes a pending or a confirmed row, only that one", () => {
+    let s = applyStreamEvent(EMPTY_TIMELINE, confirmed("m1"));
+    s = applyStreamEvent(s, confirmed("m2"));
+    s = addOptimisticUserMessage(s, "m3", "pending", undefined, true);
+    s = applyStreamEvent(s, { kind: "user_message_retracted", messageId: "m1" });
+    s = applyStreamEvent(s, { kind: "user_message_retracted", messageId: "m3" });
+    expect(s.rows.map((r) => r.kind === "user" && r.clientMessageId)).toEqual(["m2"]);
+  });
+
+  it("a retraction for an unknown id is a no-op", () => {
+    const s = applyStreamEvent(EMPTY_TIMELINE, confirmed("m1"));
+    expect(applyStreamEvent(s, { kind: "user_message_retracted", messageId: "zz" })).toBe(s);
+  });
+});
+
 /**
  * Tool/error/system rows gained a `timestamp` for `ask-placement.ts`: without one, an extension
  * dialog cannot be placed relative to the tool call that raised it, and every card falls back to

@@ -9,6 +9,7 @@ import type { Logger } from "../logging/logger.js";
 import { removeAgentFigures } from "./figure-store.js";
 import { PI_KILL_GRACE_MS } from "./providers/pi/rpc-transport.js";
 import type { AgentSession } from "./provider-contract.js";
+import { SteeringQueues } from "./steering-queue.js";
 import { TimelineRegistry } from "./timeline-registry.js";
 
 /**
@@ -152,6 +153,8 @@ export interface SessionObserver {
 export class AgentManager {
   /** The in-memory timeline of every agent with history held; archive and delete evict. */
   readonly timelines: TimelineRegistry;
+  /** The daemon's copy of each live session's steering / follow-up queue (`SessionRecorder` keeps it). */
+  readonly queues = new SteeringQueues();
   private readonly agents = new Map<string, ManagedAgent>();
   private readonly busy = new Map<
     string,
@@ -264,6 +267,11 @@ export class AgentManager {
   /** Whether a turn, compaction or session operation holds the agent's claim. */
   isClaimed(id: string): boolean {
     return this.busy.has(id);
+  }
+
+  /** What holds the agent's claim: a turn, a compaction or a session operation; undefined when none. */
+  claimKind(id: string): BusyKind | undefined {
+    return this.busy.get(id)?.kind;
   }
 
   /** Whether a session is being spawned or resumed for the agent. */

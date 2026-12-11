@@ -37,6 +37,7 @@ describe("capability flag sets", () => {
         "providersSnapshot",
         "terminal-restore-modes",
         "thinkingLevels",
+        "steeringControls",
         "viewerSettings",
         "skills",
       ].toSorted(),

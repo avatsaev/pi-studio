@@ -1,6 +1,8 @@
 # Steering queue controls: Edit, Send now and Send all now
 
-> **Status:** specified 2026-12-11, planned as sprint 184, not built.
+> **Status:** built 2026-12-11 (sprint 184) and checked live on Linux against a real Pi in two browser windows
+> (`packages/server/docs/steering-controls-live-results.md`). Not run: the desktop window (shared workbench, covered by
+> the gate), Chromium, macOS, Windows.
 > **Origin:** owner request 2026-12-11 ("ability to edit the steering message by putting it back in the composer;
 > ability to force a steering message: cancel the current agent turn and send the steering message"). The three
 > behaviour decisions (S2, S3, S1's merge) are the owner's, settled in conversation the same day; the rest are
@@ -40,18 +42,18 @@ current turn and sends the queued messages, oldest first.
 | S2 | Pi's queue can only be emptied as a whole (`clear_queue`). Every other queued message, **extension-queued ones included**, is put back as it was: same queue (steering or follow-up), same order. Messages Pi Studio queued are put back from the daemon's own copy (text and images); an extension's come back as text only (`clear_queue` returns text). Extension *notes* (`pi.sendMessage` during a turn) sit in Pi's lower queue, invisible to RPC, and are **dropped** by `clear_queue`: accepted as a known limit, the same as Pi's own terminal UI. *(owner)* |
 | S3 | **Send now** removes the message from the queue, cancels the running turn (if any) and sends the message as a new prompt. The other queued messages **stay queued**, in order, and are delivered during the new turn: the agent reads them after the forced message, even ones written before it. This order inversion is accepted. *(owner)* |
 | S4 | The daemon keeps **its own copy of each agent's queue**: for every message it queued, `messageId`, kind (steer or follow-up), the text as typed, images, and the text as Pi holds it (S5). Pi's queue has no ids; this copy is what gives a queued message an identity. |
-| S5 | `steer` and `follow_up` go to Pi as **requests**, not notifications, so the daemon learns the `disposition` and the text as Pi stored it (Pi expands `/skill:` commands and prompt templates before queuing). Pi's form is the last entry of the `queue_update` that precedes Pi's answer; when it cannot be learned the typed text stands in. A steer Pi answers `handled` (an input hook consumed it) queued nothing: its row is retracted (S7). |
+| S5 | `steer` and `follow_up` go to Pi as **requests**, not notifications, so the daemon learns the `disposition` and the text as Pi stored it (Pi expands `/skill:` commands and prompt templates before queuing). Pi's form is the last entry of the `queue_update` that precedes Pi's answer; when it cannot be learned the typed text stands in. A steer Pi answers `handled` (an input hook consumed it) queued nothing: its row is retracted (S7). *Seen with a real Pi (s184/t007): the `queue_update` is written before the answer for `steer` and `follow_up`, and a `handled` steer writes none.* |
 | S6 | `queue_update` gains optional parallel arrays **`steeringIds` / `followUpIds`** (`string \| null` per entry; `null` = not queued by Pi Studio). Every window can then tell which timeline rows are queued and offer the buttons. A connection that subscribes to an agent's stream while its queue is not empty gets one `queue_update` right after the subscribe answer. |
 | S7 | A new stream event **`user_message_retracted {messageId}`** removes a user row that never reached the model. It is stored on the timeline like any row (so a late page fetch replays it); Pi's session file never held the message, so hydration after a restart agrees. |
 | S8 | Two requests behind one feature flag, **`steeringControls`**: `steer_retract_request` `{agentId, messageId}` and `steer_force_request` `{agentId, messageId?}` (without `messageId`: the oldest queued message, S16). Outcomes are answers with a closed `reason`, not `rpc_error` (§ Public contract). They work for follow-ups too (the daemon knows the kind); the workbench only ever queues steers. |
 | S9 | Every change to an agent's queue (steer, follow-up, retract, force) runs **one at a time per agent**. While a retract or a force runs, Pi's `queue_update` events are held and replaced by one final `queue_update` when it ends, so no client ever sees the queue empty for a moment (which would read as "delivered"). |
-| S10 | Force cancels with the existing interrupt and then waits for the agent's turn to settle (its claim released), **at most 30 s**. On timeout everything is put back, the forced message included, and the answer is `cancel_timeout`. |
+| S10 | Force cancels with the existing interrupt and then waits for the agent's turn to settle (its claim released), **at most 30 s**. On timeout everything is put back, the forced message included, and the answer is `cancel_timeout`. *Seen with a real Pi: a turn inside a long bash call settles about 5 ms after the interrupt (6–11 ms to the answer), also when the command ignores `INT`, `TERM` and `HUP`; the timeout never fired.* |
 | S11 | The forced message's old row is retracted and the prompt adds **a new row at the end**, after "(canceled)", where the agent actually reads it. |
 | S12 | Echo bookkeeping: the daemon expects Pi to echo every message it recorded, but forgets those expectations at a turn's end. Messages **still queued** keep their expectation past a turn end (needed by Force, where queued messages outlive the canceled turn; the same gap may duplicate rows today after Stop then Send, § Review findings). |
 | S13 | **No confirmation** before Send now or Send all now, like the composer's Stop button. |
 | S14 | Send now and Send all now are refused while the agent is **compacting** (`compacting`); Edit is allowed then. |
-| S15 | The idle-process reaper never closes a Pi process whose queue holds a message Pi Studio queued (after a Stop the agent is idle with a non-empty queue; closing it would lose the queue). |
-| S16 | **Send all now** is Send now on the **oldest** message Pi Studio queued: `steer_force_request` without `messageId`. The turn is canceled, the oldest becomes the prompt, and the rest stay queued (S3), so the agent reads them in the order they were written and nothing is inverted. They are **not joined** into one prompt: each keeps its row, its images and Pi's expansion of `/skill:` commands and templates. Pi hands the remaining ones over one per step, unless the user's Pi settings say `steeringMode: "all"` (the daemon never sets it). *(owner)* |
+| S15 | The idle-process reaper never closes a Pi process whose queue holds a message Pi Studio queued (after a Stop the agent is idle with a non-empty queue; closing it would lose the queue). *Seen with a 1-minute period: an idle agent with nothing queued closed at about 100 s, the one holding a queued message was still alive at 150 s and Send now on it worked.* |
+| S16 | **Send all now** is Send now on the **oldest** message Pi Studio queued: `steer_force_request` without `messageId`. The turn is canceled, the oldest becomes the prompt, and the rest stay queued (S3), so the agent reads them in the order they were written and nothing is inverted. They are **not joined** into one prompt: each keeps its row, its images and Pi's expansion of `/skill:` commands and templates. Pi hands the remaining ones over one per step, unless the user's Pi settings say `steeringMode: "all"` (the daemon never sets it). *(owner)* *Seen with a real Pi: the forced prompt and the first remaining message reach the model in one request, the next one a step later.* |
 
 ## Behavior
 
@@ -224,32 +226,51 @@ the composer. They show labels, states, buttons and toasts, not the exact layout
    are inserted confirmed, without the flag. S6 fixes this.
 2. A steer Pi answers `handled` leaves a row for a message that never existed: steers are notifications today, so
    the disposition is never seen. S5 fixes this.
-3. **[INFERENCE]** After Stop, a message still in Pi's queue is delivered with the next prompt; the recorder dropped its
-   echo expectation at the turn end, so the echo would be recorded as a second row (an "extension" row). Not
-   observed; task 003 starts with a test that shows it, and S12 fixes it.
+3. After Stop, a message still in Pi's queue is delivered with the next prompt; the recorder dropped its
+   echo expectation at the turn end, so the echo was recorded as a second row (an "extension" row). **Observed with a
+   real Pi** (s184/t007, pre-sprint daemon): two rows for the one message; S12 leaves one. It needs the message to be
+   still queued after Stop, i.e. a Stop while the model is writing: a Stop inside a bash call leaves nothing queued,
+   because Pi delivers the steering with the aborted tool's result.
 4. Pi's `abort` keeps the queue, and a new run takes leftover steering at its start (read in `pi-agent-core`
    `agent-loop.js` `runLoop`). Force relies on both.
 
 ## Acceptance criteria
 
-- [ ] Edit on a queued message: the row disappears in every window, the composer of the window that asked holds the
+- [x] Edit on a queued message: the row disappears in every window, the composer of the window that asked holds the
       text first and the earlier draft after a blank line, the images are attached, and the model never receives it.
-- [ ] Edit with three queued messages, middle one: the other two are delivered, in order, each once, with images.
-- [ ] Send now during a long tool call: the turn is canceled, a new user row appears after "(canceled)", the agent
-      answers it; the other queued messages are delivered during that turn, each once.
-- [ ] Send now on an idle agent with a leftover queue (after Stop): no cancel, the message runs as a prompt.
-- [ ] Send all now with three queued messages: the turn is canceled, the oldest appears as a new row after
+      *(seen: results file row 1)*
+- [x] Edit with three queued messages, middle one: the other two are delivered, in order, each once, with images.
+      *(seen, SDK with real Pi: row 2)*
+- [x] Send now during a long tool call: the turn is canceled, a new user row appears after "(canceled)", the agent
+      answers it; the other queued messages are delivered during that turn, each once. *(seen, browser and SDK: row 3)*
+- [x] Send now on an idle agent with a leftover queue (after Stop): no cancel, the message runs as a prompt.
+      *(seen through the SDK; not clicked in the browser: row 4)*
+- [x] Send all now with three queued messages: the turn is canceled, the oldest appears as a new row after
       "(canceled)", the other two stay queued and are delivered in the order written, each once. The bar shows
-      "3 queued" before and is absent with one message queued.
-- [ ] A message delivered before the request lands: `not_queued`, toast, nothing lost or duplicated.
-- [ ] A second window sees the queued chips and the buttons, and the rows disappear when the first window acts.
-- [ ] Stop, then Send, with a message still queued: one row for that message, not two (S12).
-- [ ] A steer handled by an input hook leaves no row (S5).
-- [ ] Without `steeringControls` (old daemon) the buttons are absent and the chip follows texts as today.
+      "3 queued" before and is absent with one message queued. *(seen, browser and SDK: row 5)*
+- [x] A message delivered before the request lands: `not_queued`, toast, nothing lost or duplicated. *(seen for a
+      request that arrives after the delivery, browser with a held stream and SDK; the race inside the daemon was not
+      made by hand: row 6)*
+- [x] A second window sees the queued chips and the buttons, and the rows disappear when the first window acts.
+      *(seen: row 7)*
+- [x] Stop, then Send, with a message still queued: one row for that message, not two (S12). *(seen: two rows before,
+      one after, with a real Pi: row 8)*
+- [x] A steer handled by an input hook leaves no row (S5). *(seen: row 9)*
+- [x] Without `steeringControls` (old daemon) the buttons are absent and the chip follows texts as today.
+      *(seen with the pre-sprint daemon: row 10)*
 
 ## TODO(verify)
 
 - That Pi's `queue_update` for a steer reaches the daemon before Pi's answer to that steer request (S5; same stdout,
-  event written first). Fallback in place: the typed text.
-- Finding 3 (duplicate row after Stop then Send) with real Pi.
-- The 30 s bound (S10) against a real Pi canceling a turn inside a long bash call.
+  event written first). Fallback in place: the typed text. **Answered (s184/t007):** yes. Raw `pi --mode rpc` stdout:
+  `queue_update` then the `steer` response, likewise for a `/skill:` steer and for `follow_up`; a `handled` steer has no
+  `queue_update`; `clear_queue` writes an empty `queue_update` and then its response. The daemon learned the expanded
+  `/skill:` form every time, so the fallback never ran.
+- Finding 3 (duplicate row after Stop then Send) with real Pi. **Answered (s184/t007):** it happens (two rows) on the
+  pre-sprint daemon when the message is still queued after Stop (Stop while the model is writing), and does not with
+  S12 (one row). Stop inside a bash call does not leave it queued.
+- The 30 s bound (S10) against a real Pi canceling a turn inside a long bash call. **Answered (s184/t007):** the cancel
+  takes about 5 ms (6–11 ms request to answer), also for a command that ignores `INT`, `TERM` and `HUP`; no
+  `cancel_timeout` was provoked.
+- Not asked in the spec, answered: Send all now with three queued messages reaches the model in the order written; the
+  forced prompt and the first remaining message arrive in one request, the third one step later.
