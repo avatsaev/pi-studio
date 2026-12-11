@@ -130,6 +130,30 @@ RemoteAction (daemon-presentation.ts): kind += "stop" | "restart"; call += "stop
 Before Stop and Restart a confirm dialog (`HostDialogs.confirm`) asks the T11 text. The dialog is the host's own, as
 for the local Stop and the Remove of an entry; Cancel leaves the row as it was.
 
+### Mockups
+
+Static drawings (fixed colors, `assets/desktop-ssh-daemon-stop-restart/`), made 2026-12-11 after the Daemons screen's
+row: name, kind, address, state line, buttons on the right. They show labels, states, buttons and notices, not pixel
+layout; the real row uses the ui-library `Button` and the CSS module. The question is the host's native dialog, so its
+chrome differs per operating system.
+
+**The question before Stop and Restart (T11).**
+
+![The question before Stop and Restart: the native dialog with OK and Cancel](assets/desktop-ssh-daemon-stop-restart/confirm.svg)
+
+**Stop: running → "Stopping…" (the window leaves) → stopped (Start brings it back).**
+
+![Stop: running, stopping, stopped](assets/desktop-ssh-daemon-stop-restart/stop-flow.svg)
+
+**Restart: running → "Starting…" (the socket drops) → running (the window reconnects by itself).**
+
+![Restart: running, starting, running](assets/desktop-ssh-daemon-stop-restart/restart-flow.svg)
+
+**The cases that do not run or do not work: a daemon the app did not install (A), a stop that did not stop (B), an
+old daemon (C).**
+
+![Stop and Restart: the cases that do not run or do not work](assets/desktop-ssh-daemon-stop-restart/failures.svg)
+
 ## Behavior
 
 ```
