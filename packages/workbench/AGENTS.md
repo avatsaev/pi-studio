@@ -947,14 +947,17 @@ src/
                             `SettingsDialog.tsx` also owns the stacked-dialog dismissal guard —
                             see AGENTS.md § Invariants "Stacked dialogs" (the login dialog and
                             the daemon update dialog, via `daemonUpdateDialogOpen`)
-    provider-auth/          ModelProvidersPanel (+ module.css — the Model Providers category: one
-                            row per provider with an auth-state badge, subscription tag, and
-                            login/re-login/logout actions; a custom OpenAI-compatible provider
-                            (`customEndpoint`) shows its URL and model count with Edit/Remove, and
-                            "Add custom provider" swaps the list for `CustomProviderForm` — an
-                            inline form, not a dialog, so it never stacks on Settings; saving makes
-                            the daemon fetch the endpoint's model list, there are no model ids to
-                            type; `custom-provider-form.ts` is its pure validation + error text),
+    provider-auth/          ModelProvidersPanel (+ module.css — the Model Providers category, two
+                            sections: **Custom** on top (custom OpenAI-compatible providers,
+                            `customEndpoint`, with URL, model count and Edit/Remove; while there are
+                            none, one dashed "Add a custom provider" tile, afterwards an `Add`
+                            button in the section header) and **Built-in** (one row per provider with
+                            an auth-state badge, subscription tag, and login/re-login/logout
+                            actions). `CustomProviderForm` opens inside the Custom section — an
+                            inline form, not a dialog, so it never stacks on Settings; the Built-in
+                            list stays below it; saving makes the daemon fetch the endpoint's model
+                            list, there are no model ids to type; `custom-provider-form.ts` is its
+                            pure validation + error text),
                             LoginDialog (+ module.css — drives one
                             login flow: every prompt kind, the status region, the OAuth
                             presentation (`auth_url` link + copy + QR, `device_code` with a

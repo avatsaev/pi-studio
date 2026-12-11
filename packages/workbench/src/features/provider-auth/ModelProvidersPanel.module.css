@@ -1,7 +1,113 @@
-.list {
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pi-spacing-20);
+}
+
+.section {
   display: flex;
   flex-direction: column;
   gap: var(--pi-spacing-8);
+}
+
+.sectionHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--pi-spacing-24);
+}
+
+.sectionTitle {
+  margin: 0;
+  font-size: var(--pi-font-size-2xs);
+  font-weight: var(--pi-font-weight-semibold);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--pi-color-foregroundMuted);
+}
+
+.addTile {
+  display: flex;
+  align-items: center;
+  gap: var(--pi-spacing-10);
+  width: 100%;
+  padding: var(--pi-spacing-12);
+  background: none;
+  border: 1px dashed var(--pi-color-accent);
+  border-radius: var(--pi-radius-md);
+  color: var(--pi-color-foreground);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.addTile:hover {
+  border-style: solid;
+}
+
+.addTile:focus-visible {
+  outline: 2px solid var(--pi-color-accent);
+  outline-offset: 2px;
+}
+
+.addTileIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: var(--pi-spacing-24);
+  height: var(--pi-spacing-24);
+  border: 1.5px solid var(--pi-color-accent);
+  border-radius: var(--pi-radius-full);
+  color: var(--pi-color-accent);
+}
+
+.addTileTitle {
+  font-size: var(--pi-font-size-sm);
+  font-weight: var(--pi-font-weight-semibold);
+  white-space: nowrap;
+}
+
+.addTileHint {
+  min-width: 0;
+  font-size: var(--pi-font-size-xs);
+  color: var(--pi-color-foregroundMuted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.formCard {
+  padding: var(--pi-spacing-12);
+  border: 1px solid var(--pi-color-accent);
+  border-radius: var(--pi-radius-md);
+}
+
+.customIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: var(--pi-spacing-24);
+  height: var(--pi-spacing-24);
+  border: 1px solid var(--pi-color-border);
+  border-radius: var(--pi-radius-base);
+  color: var(--pi-color-foregroundMuted);
+}
+
+.customText {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pi-spacing-2);
+  min-width: 0;
+}
+
+.endpoint {
+  font-size: var(--pi-font-size-2xs);
+  color: var(--pi-color-foregroundMuted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .row {
@@ -54,11 +160,6 @@
 
 .errorState {
   color: var(--pi-color-statusDanger);
-}
-
-.toolbar {
-  display: flex;
-  justify-content: flex-end;
 }
 
 .notice {

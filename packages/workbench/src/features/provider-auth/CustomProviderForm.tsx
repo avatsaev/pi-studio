@@ -66,9 +66,7 @@ export function CustomProviderForm({
 
   return (
     <form className={styles.form} onSubmit={(event) => void handleSubmit(event)}>
-      <h3 className={styles.title}>
-        {provider ? `Edit ${provider.name}` : "Add a custom OpenAI-compatible provider"}
-      </h3>
+      {provider && <h3 className={styles.title}>Edit {provider.name}</h3>}
       <Field id="name" label="Name" error={errors.name}>
         <TextInput
           id={`${ID}-name`}
