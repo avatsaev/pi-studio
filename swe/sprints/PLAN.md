@@ -208,8 +208,11 @@ Each sprint ends in a buildable, testable state. Tests run per-file with Vitest
 | 180 | `sprint-180-figure-row` | workbench + host + server: **Figures in the timeline, part 2 — the row.** `parseFigure` and link groups (pure); inline image cache limits (two downloads, cancel, no automatic retry); the figure card; inline images refresh on change without downloads; live check against a real Pi and close. | 5 |
 | 181 | `sprint-181-managed-python-daemon` | protocol + server: **Managed Python, part 1 — the daemon.** Prerequisites on the wire and the off switch; the pinned set (uv, Python 3.13, hash lock for four targets); state, lock and retry policy (pure); the probe and the uv installer under the load limits; the sync pass, `PI_STUDIO_PYTHON`, the `prerequisite` broadcast and shutdown. | 5 |
 | 182 | `sprint-182-managed-python-close` | workbench + pi-molagent + scripts: **Managed Python, part 2 — UI, pack and close.** The "Python for plots" line in Settings and onboarding; pi-molagent uses `PI_STUDIO_PYTHON` and shows figures; container live check of every failure path; documents. | 3 |
+| 183 | `sprint-183-ssh-daemon-stop-restart` | desktop + workbench: **Stop and Restart for an SSH host's daemon.** `daemon.remote.stop` / `.restart`, `stopping`, `foreign_daemon`, `stop_failed`; the remote supervisor reads the host first, runs `daemon stop` / `restart` with the app's binary, and asks the port after a stop; the app forgets a stopped daemon and reconnects after a restart; the SSH row's buttons and the window's reaction; live check against a real OpenSSH host. | 6 |
+| 184 | `sprint-184-steering-queue-controls` | protocol + client + server + workbench: **Edit, Send now and Send all now for queued steering messages.** `queue_update` ids, `user_message_retracted`, `steer_retract_*` / `steer_force_*` behind `steeringControls`; steer and follow-up become Pi requests; the daemon keeps a copy of each agent's queue, puts the rest back after a clear, cancels and sends for Send now (without a message id: the oldest one); queued rows in every window get Edit and Send now, a bar above the composer offers Send all now, and an edited message merges back into the composer with its images; live check with real Pi. | 7 |
+| 185 | `sprint-185-ssh-daemon-pid-check` | server + desktop: **SSH Stop/Restart refuse a daemon from another folder.** `/api/health` reports `pid`; the facts script reads the folder's `pi-studio.pid`; Stop and Restart answer `foreign_daemon` when the two differ (closes sprint 183's known limit); minimal tests by owner request; live check of the known-limit case only. | 4 |
 
-Total: **176 sprints, 888 tasks** (recomputed from the table on 2026-12-10 when 179–182 were added, +4/+18; the previous figure, 172/856, had drifted from the table's 172/870; by 175–178, +4/+19, 2026-12-08; by 174, +1/+7, 2026-12-08; by 173, +1/+4, 2026-12-08; by 172, +1/+7, 2026-12-08; recomputed from the table on 2026-12-08 when 168–171 were added, +4/+19; the previous figure, 161/814, had drifted from the table's 161/800; earlier bumps: by 165–167, +3/+17, 2026-12-07; by 164, +1/+5, 2026-12-06; by 159–163, +5/+24, 2026-11-30; by 157–158, +2/+9, 2026-11-25; by 151–156, +6/+30, 2026-11-25), recomputed from the table above when sprints 082–087 were added
+Total: **179 sprints, 905 tasks** (by 185, +1/+4, 2026-12-11; by 184, +1/+7, 2026-12-11; by 183, +1/+6, 2026-12-11, recomputed from the table; recomputed from the table on 2026-12-10 when 179–182 were added, +4/+18; the previous figure, 172/856, had drifted from the table's 172/870; by 175–178, +4/+19, 2026-12-08; by 174, +1/+7, 2026-12-08; by 173, +1/+4, 2026-12-08; by 172, +1/+7, 2026-12-08; recomputed from the table on 2026-12-08 when 168–171 were added, +4/+19; the previous figure, 161/814, had drifted from the table's 161/800; earlier bumps: by 165–167, +3/+17, 2026-12-07; by 164, +1/+5, 2026-12-06; by 159–163, +5/+24, 2026-11-30; by 157–158, +2/+9, 2026-11-25; by 151–156, +6/+30, 2026-11-25), recomputed from the table above when sprints 082–087 were added
 (2026-11-13), bumped by 088–090 (+3/+15, 2026-11-14), by 091–096 (+6/+30, 2026-11-14), by 097–098 (+2/+11, 2026-11-15), by 099–101 (+3/+15, 2026-11-15), by 102–106 (+5/+25, 2026-11-20), by 107–111 (+5/+26, 2026-11-20), by two CI tasks in 106 and 111 (+0/+2, 2026-11-20), by 112–117 (+6/+32, 2026-11-21), by the design task 112/t008 (+0/+1, 2026-11-22), by 118–123 (+6/+27, 2026-11-22), by dropping 123/t002–t003 (+0/−2, 2026-11-22), by adding 123/t005 (+0/+1, 2026-11-22), by 124–130 (+7/+27, 2026-11-22), by 131–134 (+4/+14, 2026-11-23), by 135–138 (+4/+19, 2026-11-23), by 139–145 (+7/+29, 2026-11-24) and by 146–150 (+5/+27, 2026-11-24), less 140/t002 (dropped: pi-background-tasks left the baseline, +0/−1, 2026-11-24; the table sums to 144/729). The previous hand-maintained figure (79/420) had drifted. Numbers 028, 031, 033 and
 034 were never used (no folder exists), and 048/049 exist on disk but have no rows (gap below).
 Recompute from the table rather than trusting a hand-maintained figure.
@@ -4414,6 +4417,80 @@ t001 beside t002 and t003; t004; t005.
 
 t001 beside t002; t003.
 
+**Done 2026-12-11** (all three tasks). `/api/health` reports `pid`; Stop and Restart answer `foreign_daemon` on a PID mismatch. Live-checked against a real OpenSSH container (daemon A on the entry port from another folder, daemon B in the default folder): both refused, both daemons kept running. Results: `desktop/docs/platform-checks.md`.
+
+> **Stop and Restart for an SSH host's daemon** (`features/desktop-ssh-daemon-stop-restart.md` T1–T11; owner request
+> 2026-12-11, revised the same day after a review against the code; both buttons ask first, "Agents running on this
+> daemon will stop", by the owner's decision after it). The local daemon's row already has both; the
+> SSH row gets them through the same remote queue and supervisor as Start and Install. Three rules come from the
+> review: `stopping` is reported only after the host's facts allow the stop (the window leaves on it), the port is
+> asked after `daemon stop` (the CLI stops the PID in the host's folder, whatever the port), and a Restart is refused
+> when the running daemon's version is not the binary's. t001 holds model, engine and supervisor together because
+> the new enum variants break the supervisor's exhaustive matches. t003 needs nothing from Rust: the host contract
+> is fixed by the spec. `desktop/AGENTS.md` is edited by t001 and t002 in sequence. The live check uses container
+> hosts and a throwaway config dir, never the owner's daemon.
+
+### sprint-183-ssh-daemon-stop-restart
+> **What it ships.** The Daemons screen can stop and restart the daemon on an SSH host; the window disconnects on a stop and reconnects after a restart or a start.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Engine and remote supervisor: Stop and Restart for the SSH daemon | feature | none | T1–T5, T10, § Public contract (Engine), § Behavior |
+| task-002 | App: a Stop forgets the daemon was seen up; a Restart reconnects the page | feature | task-001 | T6, T7 |
+| task-003 | Workbench: Stop and Restart on the SSH row; the window follows the stop | feature | none | T8, T9, T11, § Public contract (Workbench, Daemons screen) |
+| task-004 | Desktop host: `remote.stop` / `remote.restart` and the new states over the bridge | feature | task-003 | § Public contract |
+| task-005 | Documents and changelog fragment | docs | task-001, task-002, task-003, task-004 | § Public contract, § Known limit |
+| task-006 | Live check against a real OpenSSH host; gates; spec close | test | task-005 | § Acceptance criteria, § Known limit, § TODO(verify) |
+
+t001 beside t003; t002 beside t004; t005; t006.
+
+**Done 2026-12-11** (all six tasks). Live-checked on Linux against a real OpenSSH host in a container, in the real webview: Stop ("Stopping…" 0.3–0.5 s) leaves the window and the app no longer remembers the daemon up; Start and Install after it run on the host; Restart reconnects the window with the open chat's history (about 1 s); `foreign_daemon` for an npm-only host and a version mismatch, `stop_failed` for a daemon on the port from another folder (Retry connects), `config_unreadable` keeps the old daemon; the control socket runs both without a question; the app's log holds no host command or output. A daemon frozen with `SIGSTOP` showed "Stopping…" for 30.4 s and ended `stopped`. macOS and Windows hosts not run. Results: `desktop/docs/platform-checks.md` § SSH daemon Stop and Restart; summaries per task.
+
+> **Edit, Send now and Send all now for queued steering messages** (`features/steering-queue-controls.md` S1–S16; owner
+> request 2026-12-11; S1's merge, S2's put-back of extension-queued messages with the lost-notes limit, S3's stay-queued
+> rule with its order inversion, and S16's Send all now — the oldest becomes the prompt, the rest stay queued, a bar
+> above the composer — are the owner's decisions). Send all now is `steer_force_request` without a message id: no new
+> request, no new task. Pi's queue has no ids and can only be emptied whole, so
+> the daemon keeps its own copy of each agent's queue and puts the rest back after every clear, one queue change at a
+> time per agent, holding Pi's `queue_update`s meanwhile. The review against the code found three gaps fixed on the way:
+> the queued chip shows only in the window that steered, a steer an input hook handled leaves a row, and (inferred)
+> Stop then Send records a still-queued message twice. t001 fixes the wire contract so t005 runs beside the daemon
+> work; t002 (providers) has no dependency on t001.
+
+### sprint-184-steering-queue-controls
+> **What it ships.** A queued steering message can be taken back into the composer, or sent at once by stopping the current turn; all queued messages can be sent at once, oldest first.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Protocol and client SDK: queue ids, retraction event, retract and force requests | feature | none | S6–S8, S16, § Public contract (Wire, Client SDK) |
+| task-002 | Providers: steer and follow-up as requests, `clearQueue` | feature | none | S2, S5 |
+| task-003 | Daemon: the agent queue copy, queue ids, echo carry-over, handled steers | feature | task-001, task-002 | S4–S6, S12, S15, § Review findings |
+| task-004 | Daemon: `steer_retract_request` and `steer_force_request` | feature | task-003 | S1–S3, S8–S11, S14, S16, § Behavior, § Edge cases |
+| task-005 | Workbench: Edit and Send now on a queued row; the Send all now bar; queued state by id; composer images in the store | feature | task-001 | S1, S6, S7, S13, S16, § Public contract (Workbench), § Mockups |
+| task-006 | Documents and changelog fragment | docs | task-004, task-005 | § Public contract, § Known limits |
+| task-007 | Live check with real Pi in a browser and the desktop app; gates; spec close | test | task-006 | § Acceptance criteria, § TODO(verify) |
+
+t001 beside t002; t003 beside t005; t004; t006; t007.
+
+**Done 2026-12-11** (all seven tasks). Live-checked with real Pi 1.8.0 in two headless WebKit windows and through the SDK: all ten criteria seen; Send now inside a bash call shows "(canceled)" about 100 ms after the click (answer 6–11 ms, no `cancel_timeout` in 5 runs, including a command ignoring `INT`/`TERM`/`HUP`); Send all now with three queued gives the model the prompt and the first queued message in one request, then one per step; finding 3 confirmed before the sprint (2 rows) and gone after (1); a `/skill:` steer matches Pi's expanded form; an old daemon shows no buttons. The desktop window was not run (shared workbench; the desktop gate covers the build). Results: `packages/server/docs/steering-controls-live-results.md`.
+
+> **SSH Stop/Restart refuse a daemon from another folder** (owner request 2026-12-11, follow-up of sprint 183's
+> known limit; minimal testing, same PR). The daemon reports its PID on `/api/health`; the app compares it with the
+> folder's `pi-studio.pid` before Stop or Restart and answers the existing `foreign_daemon` when they differ, so no new
+> reason passes through model, engine, workbench or host. An older daemon without `pid` keeps today's behaviour.
+
+### sprint-185-ssh-daemon-pid-check
+> **What it ships.** Stop and Restart on the Daemons screen no longer act on a different daemon than the one on the entry's port.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Daemon: `/api/health` reports its PID | feature | none | § Known limit |
+| task-002 | Desktop: Stop and Restart refuse when the port's daemon is not the folder's | feature | none | § Known limit |
+| task-003 | Docs, changelog, live check of the known-limit case; gates; spec close | test + docs | task-001, task-002 | § Known limit |
+| task-004 | A probe of a daemon the app has not reached asks its port; finding it running reconnects the page | fix | none | live-run finding |
+
+t001 beside t002; t003.
+
 ## Coverage check
 
 Every feature and architecture scope is covered by at least one task, with **two deliberate
@@ -4616,6 +4693,8 @@ and is planned by sprints 107–111; see its row at the end of the table.
 | features/model-favourites.md (mockups A + C, per device, 2026-12-08) | s178/t001-005 (store; menu star; Settings → Models; cycle shortcut; live check and close). **Built 2026-12-08 (browser-checked on Chromium with a patched mock catalogue; Firefox, desktop webview, macOS Option, drag and the `F` key not run).** Not turned into tasks, by decision: favourites synced through the daemon, the toolbar chips of mockup B |
 | features/timeline-figures.md (D1–D10, sketch 2026-12-10) | s179/t001-005 (schema; the extension; loading and the binary; cleanup; mock recipes), s180/t001-005 (recognition; cache limits; the figure row; inline refresh; live check and close) — **built 2026-12-10**. Not turned into tasks, by decision: `plt.show()` capture, detection of new image files, interactive figures, a CSV table viewer |
 | features/managed-python.md (D1–D9, 2026-12-10) | s181/t001-005 (wire and config; pinned set; state and retries; probe and installer; daemon integration), s182/t001-003 (UI line; pi-molagent; container live check and close) — **built 2026-12-10**. Not turned into tasks, by decision: RDKit, conda-only tools, Windows and musl hosts, an editable package list |
+| features/desktop-ssh-daemon-stop-restart.md (T1–T11, owner request 2026-12-11, revised after review) | s183/t001-006 (engine and supervisor; app seen-up and reconnect; workbench row, question and lifecycle; desktop host; documents; live check and close). **Done 2026-12-11**, live-checked on Linux against a real OpenSSH host (`desktop/docs/platform-checks.md`); macOS and Windows hosts not run. § Known limit: s185/t001-003 (PID in `/api/health`, refusal as `foreign_daemon`), **done 2026-12-11**. Not turned into tasks, by decision: native menu items for the SSH daemon, stopping a daemon the app's binary is not installed for, counts of agents or transfers in the question |
+| features/steering-queue-controls.md (S1–S16, owner request 2026-12-11; Send all now added the same day) | s184/t001-007 (wire and SDK; providers; daemon queue copy; retract and force, with the oldest-message target; workbench row actions, the Send all now bar and composer merge; documents; live check and close). **Done 2026-12-11**, live-checked with real Pi in two browser windows (`packages/server/docs/steering-controls-live-results.md`); desktop window, Chromium, macOS and Windows not run. Not turned into tasks, by decision: editing in place in the timeline, sending a not-yet-queued message now, "Edit all", joining the queued messages into one prompt, CLI commands, reordering the queue, follow-up controls in the workbench, per-device access rules |
 
 ## Open questions — TODO(verify)
 Carried from the scope; resolve against the live source while implementing the owning task.
@@ -4923,3 +5002,20 @@ Carried from the scope; resolve against the live source while implementing the o
       niceness inherited, 106 MiB download, ~310 MiB / 9,594 files on disk, uv 53 MiB on 1 CPU (s181/t004,
       s182/t003). Still open in the spec: the update paths leaving `python/` alone, pi-molagent's `env-check.ts`
       order, Matplotlib's font cache.
+- [ ] SSH daemon Stop and Restart (`features/desktop-ssh-daemon-stop-restart.md`, 2026-12-11): T1–T10 are proposals taken as
+      accepted with the plan (T11, the question before Stop and Restart, is the owner's decision);
+      owner to confirm T2 (no Restart for an `outdated` daemon) and T4 (`foreign_daemon` instead of
+      running `pi-studio` from `PATH` on an npm-only host, and for a Restart of a daemon whose version is not the binary's).
+      Known limit for the owner: `daemon stop` / `restart` act on the PID in the host's folder, not on the entry's port, so a
+      second daemon in that folder can be stopped by mistake when the entry's daemon runs from another folder; closing it
+      needs the daemon's PID in `/api/health` (a daemon change, not planned). Finding for the local daemon:
+      `{"stopped":false,"error":"still_running"}` is still read as `stopped` there (the SSH row asks the port instead).
+      The local Restart still asks nothing, unlike the SSH one. The known limit was seen live (s183/t006): with a second
+      daemon in the default folder, Stop stopped that one and the row said "The daemon is still running".
+- [ ] Steering queue controls (`features/steering-queue-controls.md`, 2026-12-11): S1–S3 and S16 are the owner's decisions;
+      the rest are proposals taken as accepted with the plan. Owner to confirm S13 (no question before Send now or Send
+      all now, like the composer's Stop). Known limits: extension notes queued at that moment are lost; extension-queued
+      messages come back as text only; Send now reads the forced message before older queued ones (Send all now does
+      not); after Send all now Pi still hands the rest over one per step. Answered live (s184/t007): Pi's `queue_update`
+      reaches the daemon before its answer to the same steer (S5); finding 3 was real and is fixed. Still open: a steer
+      Pi rejects (an extension command typed during a turn) answers `rpc_error` and keeps a user row the model never got.

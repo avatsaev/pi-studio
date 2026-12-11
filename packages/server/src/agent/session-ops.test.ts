@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import type { AgentStreamEvent } from "@av-pi-studio/protocol";
+import { describe, expect, it, vi } from "vitest";
 
 import type { AgentRecord } from "../persistence/entity-schemas.js";
 import { agentCalls } from "../test-support/answer-then-run.js";
@@ -613,5 +614,161 @@ describe("steer / follow-up", () => {
       unknown
     >;
     expect(result.ok).toBe(false);
+  });
+});
+
+/** An `agent_stream` frame as the clients receive it, as far as these tests read it. */
+interface StreamFrame {
+  message?: { type?: string; event?: { kind?: string } };
+}
+
+/** The `agent_stream` events the clients were sent from `from` on, in order. */
+function sentFrames(broadcasts: unknown[], from = 0): Record<string, unknown>[] {
+  return broadcasts.slice(from).flatMap((m) => {
+    const frame: StreamFrame = m as StreamFrame; // the sink holds parsed frames of every type
+    return frame.message?.type === "agent_stream" && frame.message.event
+      ? [frame.message.event as Record<string, unknown>]
+      : [];
+  });
+}
+
+/** The `agent_stream` events of one kind the clients were sent, in order. */
+function sentEvents(broadcasts: unknown[], kind: string): Record<string, unknown>[] {
+  return sentFrames(broadcasts).filter((event) => event.kind === kind);
+}
+
+/** What Pi does on its own: the session emits `event` as if its process had. */
+function piEmits(session: AgentSession | null | undefined, event: AgentStreamEvent): void {
+  // `MockAgentSession.emit` is private: the test plays Pi's side of the process.
+  const pi = session as unknown as { emit(event: AgentStreamEvent): void };
+  pi.emit(event);
+}
+
+describe("the queue copy", () => {
+  it("names a steer by its message id in the one queue_update the clients get", async () => {
+    const { service, ops, broadcasts } = makeSetup();
+    const agentId = await createAgent(service, "first");
+
+    await ops.handleSteer({ agentId, message: "focus", clientMessageId: "m1" }, "steer");
+
+    expect(sentEvents(broadcasts, "queue_update")).toEqual([
+      {
+        kind: "queue_update",
+        steering: ["focus"],
+        followUp: [],
+        steeringIds: ["m1"],
+        followUpIds: [],
+      },
+    ]);
+  });
+
+  it("names a follow-up in followUpIds", async () => {
+    const { service, ops, broadcasts } = makeSetup();
+    const agentId = await createAgent(service, "first");
+
+    await ops.handleSteer({ agentId, message: "then", clientMessageId: "f1" }, "followUp");
+
+    expect(sentEvents(broadcasts, "queue_update").at(-1)).toMatchObject({
+      followUp: ["then"],
+      steeringIds: [],
+      followUpIds: ["f1"],
+    });
+  });
+
+  it("gives two identical steers two ids, and the second keeps its id when Pi delivers the first", async () => {
+    const { service, ops, manager, broadcasts } = makeSetup();
+    const agentId = await createAgent(service, "first");
+    await ops.handleSteer({ agentId, message: "same", clientMessageId: "m1" }, "steer");
+    await ops.handleSteer({ agentId, message: "same", clientMessageId: "m2" }, "steer");
+    expect(sentEvents(broadcasts, "queue_update").at(-1)).toMatchObject({
+      steering: ["same", "same"],
+      steeringIds: ["m1", "m2"],
+    });
+
+    piEmits(manager.get(agentId)!.session, {
+      kind: "queue_update",
+      steering: ["same"],
+      followUp: [],
+    });
+    await service.recorded(agentId);
+
+    expect(sentEvents(broadcasts, "queue_update").at(-1)).toMatchObject({
+      steering: ["same"],
+      steeringIds: ["m2"],
+    });
+  });
+
+  it("gives a string an extension queued null", async () => {
+    const { service, ops, manager, broadcasts } = makeSetup();
+    const agentId = await createAgent(service, "first");
+    await ops.handleSteer({ agentId, message: "mine", clientMessageId: "m1" }, "steer");
+
+    piEmits(manager.get(agentId)!.session, {
+      kind: "queue_update",
+      steering: ["from an extension", "mine"],
+      followUp: [],
+    });
+    await service.recorded(agentId);
+
+    expect(sentEvents(broadcasts, "queue_update").at(-1)).toMatchObject({
+      steeringIds: [null, "m1"],
+    });
+  });
+
+  it("leaves no row for a steer Pi handled: the row is retracted and nothing is queued", async () => {
+    const { service, ops, manager, broadcasts } = makeSetup();
+    const agentId = await createAgent(service, "first");
+    const before = broadcasts.length;
+
+    const result = (await ops.handleSteer(
+      { agentId, message: "#handled stop that", clientMessageId: "m1" },
+      "steer",
+    )) as Record<string, unknown>;
+
+    expect(result.ok).toBe(true);
+    const kinds = sentFrames(broadcasts, before).map((event) => event.kind);
+    expect(kinds).toEqual(["user_message", "user_message_retracted"]);
+    expect(sentEvents(broadcasts, "user_message_retracted")).toEqual([
+      { kind: "user_message_retracted", messageId: "m1" },
+    ]);
+    // Stored like any row, so a late page fetch replays it.
+    const stored = manager.timelines.get(agentId)!.allRows();
+    expect(stored.at(-1)?.event).toEqual({ kind: "user_message_retracted", messageId: "m1" });
+    expect(sentEvents(broadcasts, "queue_update")).toEqual([]);
+    expect(manager.queues.holds(agentId)).toBe(false);
+  });
+
+  it("keeps a refused steer as today: the request fails, its row stays, nothing is queued", async () => {
+    const { service, ops, manager, broadcasts } = makeSetup();
+    const agentId = await createAgent(service, "first");
+    manager.get(agentId)!.session!.steer = () => Promise.reject(new Error("refused"));
+
+    await expect(
+      ops.handleSteer({ agentId, message: "/ext-command", clientMessageId: "m1" }, "steer"),
+    ).rejects.toThrow("refused");
+
+    expect(sentEvents(broadcasts, "user_message").at(-1)).toMatchObject({ messageId: "m1" });
+    expect(sentEvents(broadcasts, "user_message_retracted")).toEqual([]);
+    expect(manager.queues.holds(agentId)).toBe(false);
+  });
+
+  it("empties the queue for the clients when the session goes", async () => {
+    const { service, ops, manager, broadcasts } = makeSetup();
+    const agentId = await createAgent(service, "first");
+    await ops.handleSteer({ agentId, message: "mine", clientMessageId: "m1" }, "steer");
+    expect(manager.queues.holds(agentId)).toBe(true);
+
+    await manager.closeIdleSession(agentId);
+
+    expect(manager.queues.holds(agentId)).toBe(false);
+    await vi.waitFor(() =>
+      expect(sentEvents(broadcasts, "queue_update").at(-1)).toEqual({
+        kind: "queue_update",
+        steering: [],
+        followUp: [],
+        steeringIds: [],
+        followUpIds: [],
+      }),
+    );
   });
 });

@@ -7,6 +7,10 @@
  * life, so in practice this also just naturally survives ordinary tab switches — the same "one
  * source of truth outside the component" shape as `toast-store.ts`, not a new pattern.
  *
+ * Attached images live here too (`images`, per session, never persisted): a queued-message row's
+ * Edit writes the pulled-back images into the composer of a session whose `Composer` is only
+ * reached through this store.
+ *
  * `pendingFeedback` is the visible/deferred-note handoff for § 11's `set_editor_text` treatment:
  * `replaceDraft`'s caller decides `flash` (true only when applied while that session's composer
  * was on screen at that exact moment — never replayed later), and the border flash/note UI those
@@ -21,6 +25,7 @@
  */
 
 import { create } from "zustand";
+import type { PendingImage } from "../features/chat/Attachments.js";
 import { getHost, onHostInstalled } from "../host/install.js";
 import { createDraftPersistence, sessionDraftKey } from "./draft-persistence.js";
 import { useSessionStore } from "./session-store.js";
@@ -40,11 +45,19 @@ interface DraftStoreState {
   /** Per-session draft text. A session with no entry has an empty draft — same default as the
    *  old per-composer `useState("")`. */
   drafts: Record<string, string>;
+  /** Per-session attached images, in attach order. Not persisted; a session with no entry has none. */
+  images: Record<string, PendingImage[]>;
   /** At most one queued `set_editor_text` feedback per session, consumed exactly once. */
   pendingFeedback: Record<string, DraftFeedback>;
   /** Ordinary user-driven draft edits (typing, slash-command completion, clearing on submit) —
    *  never produces feedback. */
   setDraft(sessionId: string, text: string): void;
+  /** Replaces the session's attached images (cleared on submit). */
+  setImages(sessionId: string, images: PendingImage[]): void;
+  /** Appends images after the ones already attached. */
+  addImages(sessionId: string, images: PendingImage[]): void;
+  /** Drops the attached image at `index`. */
+  removeImage(sessionId: string, index: number): void;
   /** `set_editor_text` effect application. `visible` is the target session's composer's on-screen
    *  state at the exact moment this is called — the caller (`agent-ui-store.ts`) must compute it
    *  fresh per effect, never cache it. */
@@ -52,6 +65,9 @@ interface DraftStoreState {
   /** Pops and returns `sessionId`'s queued feedback, or `undefined` if none is pending. */
   consumeFeedback(sessionId: string): DraftFeedback | undefined;
 }
+
+/** Stable empty list for a session with no attached images (selectors must not mint arrays). */
+export const NO_IMAGES: PendingImage[] = [];
 
 const persistence = createDraftPersistence({
   storage: () => getHost().storage,
@@ -66,11 +82,32 @@ const persistence = createDraftPersistence({
 
 export const useDraftStore = create<DraftStoreState>()((set, get) => ({
   drafts: {},
+  images: {},
   pendingFeedback: {},
 
   setDraft(sessionId, text) {
     set((s) => ({ drafts: { ...s.drafts, [sessionId]: text } }));
     persistence.touch(sessionId);
+  },
+
+  setImages(sessionId, images) {
+    set((s) => ({ images: { ...s.images, [sessionId]: images } }));
+  },
+
+  addImages(sessionId, images) {
+    if (images.length === 0) return;
+    set((s) => ({
+      images: { ...s.images, [sessionId]: [...(s.images[sessionId] ?? []), ...images] },
+    }));
+  },
+
+  removeImage(sessionId, index) {
+    set((s) => ({
+      images: {
+        ...s.images,
+        [sessionId]: (s.images[sessionId] ?? []).filter((_, i) => i !== index),
+      },
+    }));
   },
 
   replaceDraft(sessionId, text, visible) {
@@ -115,8 +152,12 @@ useSessionStore.subscribe((state, prev) => {
   for (const id of gone) persistence.forget(id, sessionDraftKey(id, prev.sessions[id]?.agentId));
   useDraftStore.setState((s) => {
     const drafts = { ...s.drafts };
-    for (const id of gone) delete drafts[id];
-    return { drafts };
+    const images = { ...s.images };
+    for (const id of gone) {
+      delete drafts[id];
+      delete images[id];
+    }
+    return { drafts, images };
   });
 });
 

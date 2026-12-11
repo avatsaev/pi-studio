@@ -125,19 +125,31 @@ pub fn switch_window<R: Runtime>(handle: &AppHandle<R>, window: &WebviewWindow<R
 
 /// The remote supervisor's way to the session: the requests the engine queued, with the daemon's
 /// port and whether the app saw it up, the stages an install passes through, and where the outcome
-/// goes. A Start, an Install or an Update that leaves the daemon running tells the page to connect again.
+/// goes. A Start, an Install, an Update or a Restart that leaves the daemon running tells the page to connect
+/// again, and so does a probe that finds a daemon the app had not reached (the page's first connect failed before
+/// the port answered); a Stop that ends `stopped` makes the app forget that it saw the daemon up.
 pub struct RemoteOwner {
     access: OwnerAccess,
     ssh: SshSessions,
-    /// The entries whose Start is being carried out, to tell a Start's outcome from a probe's.
-    starting: Mutex<HashSet<EntryId>>,
-    /// Called when a Start left the daemon running.
+    /// The entries whose request is being carried out, by what its outcome means, to tell it from a probe's.
+    under_way: Mutex<UnderWay>,
+    /// Called when a request in `UnderWay::starting` left the daemon running.
     started: Box<dyn Fn() + Send + Sync>,
+}
+
+/// The requests being carried out. The engine takes one per entry at a time, so an entry is in at most one set.
+#[derive(Default)]
+struct UnderWay {
+    /// A Start, an Install, an Update, a Restart, or a probe of a daemon the app had not reached: a `running` outcome
+    /// tells the page to connect again.
+    starting: HashSet<EntryId>,
+    /// A Stop: a `stopped` outcome means the daemon is down, whatever the app saw before.
+    stopping: HashSet<EntryId>,
 }
 
 impl RemoteOwner {
     pub fn new(access: OwnerAccess, ssh: SshSessions, started: impl Fn() + Send + Sync + 'static) -> Self {
-        Self { access, ssh, starting: Mutex::new(HashSet::new()), started: Box::new(started) }
+        Self { access, ssh, under_way: Mutex::new(UnderWay::default()), started: Box::new(started) }
     }
 }
 
@@ -149,15 +161,25 @@ impl RemoteAccess for RemoteOwner {
         }
         // A request is for the entry that was current when it was asked; the engine drops the queue when the entry changes.
         let Ok(plan) = self.access.ssh_plan() else { return Vec::new() };
-        let mut starting = self.starting.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut under_way = self.under_way.lock().unwrap_or_else(PoisonError::into_inner);
         requests
             .into_iter()
             .filter(|request| request.entry == plan.entry)
             .map(|request| {
-                if matches!(request.action, RemoteAction::Start | RemoteAction::Install | RemoteAction::Update) {
-                    starting.insert(request.entry.clone());
+                let seen_up = self.ssh.seen_up(&request.entry);
+                match request.action {
+                    RemoteAction::Start | RemoteAction::Install | RemoteAction::Update | RemoteAction::Restart => {
+                        under_way.starting.insert(request.entry.clone());
+                    }
+                    RemoteAction::Probe if !seen_up => {
+                        under_way.starting.insert(request.entry.clone());
+                    }
+                    RemoteAction::Stop => {
+                        under_way.stopping.insert(request.entry.clone());
+                    }
+                    RemoteAction::Probe => {}
                 }
-                RemoteJob { daemon_port: plan.fields.daemon_port, seen_up: self.ssh.seen_up(&request.entry), request }
+                RemoteJob { daemon_port: plan.fields.daemon_port, seen_up, request }
             })
             .collect()
     }
@@ -168,10 +190,18 @@ impl RemoteAccess for RemoteOwner {
     }
 
     fn apply(&self, entry: &EntryId, state: RemoteState) {
-        let was_start = self.starting.lock().unwrap_or_else(PoisonError::into_inner).remove(entry);
-        let running = state == RemoteState::Running;
+        let (was_start, was_stop) = {
+            let mut under_way = self.under_way.lock().unwrap_or_else(PoisonError::into_inner);
+            (under_way.starting.remove(entry), under_way.stopping.remove(entry))
+        };
+        let (running, stopped) = (state == RemoteState::Running, state == RemoteState::Stopped);
         if !self.access.apply_remote(entry, state) {
             return;
+        }
+        // Any other outcome of a Stop (`stop_failed`, a host that did not answer) leaves the daemon as it was seen: a
+        // Retry's probe must still find it up. Not marked for an entry that is no longer current: the session forgot it.
+        if was_stop && stopped {
+            self.ssh.mark_down(entry);
         }
         if was_start && running {
             (self.started)();

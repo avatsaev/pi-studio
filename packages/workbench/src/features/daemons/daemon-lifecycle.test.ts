@@ -402,3 +402,112 @@ describe("opening the screen for an SSH entry (S8)", () => {
     expect(log.opened).toBe(2);
   });
 });
+
+describe("the window and the SSH daemon's stop and start (T9)", () => {
+  const SSH_UP: LifecycleFacts = {
+    currentId: "s",
+    currentKind: "ssh",
+    local: "running",
+    remote: "running",
+    status: "open",
+    errorReason: null,
+    restartExpected: false,
+  };
+  const LEAVE = [{ kind: "leave" }];
+  const CONNECT = [{ kind: "connect" }];
+
+  it("leaves when the SSH daemon starts stopping, even after the Stop was being checked", () => {
+    expect(react({ ...SSH_UP, remote: "checking" }, { remote: "stopping" })).toEqual(LEAVE);
+    expect(react(SSH_UP, { remote: "stopping" })).toEqual(LEAVE);
+  });
+
+  it("keeps the window for a Stop that is still being checked or that was refused", () => {
+    expect(react(SSH_UP, { remote: "checking" })).toEqual([]);
+    expect(react({ ...SSH_UP, remote: "checking" }, { remote: "failed" })).toEqual([
+      { kind: "openScreen" },
+    ]);
+    expect(react({ ...SSH_UP, remote: "checking" }, { remote: "not_installed" })).toEqual([
+      { kind: "openScreen" },
+    ]);
+  });
+
+  it("leaves once when stopping is already known, and not for another kind of entry", () => {
+    expect(react({ ...SSH_UP, remote: "stopping" }, { remote: "stopping" })).toEqual([]);
+    expect(react(DIRECT_UP, { remote: "stopping" })).toEqual([]);
+    expect(react(LOCAL_UP, { remote: "stopping" })).toEqual([]);
+  });
+
+  it("still leaves for the local daemon's stop, and ignores the local state of an SSH entry", () => {
+    expect(react(LOCAL_UP, { local: "stopping" })).toEqual(LEAVE);
+    expect(react(SSH_UP, { local: "stopping" })).toEqual([]);
+  });
+
+  it("connects when a start, an install or a check ends in a running SSH daemon and the window is idle", () => {
+    for (const remote of ["starting", "installing", "checking"] as const) {
+      const idle: LifecycleFacts = { ...SSH_UP, remote, status: "idle" };
+      expect(react(idle, { remote: "running" }), remote).toEqual(CONNECT);
+      expect(react(idle, { remote: "failed" }), remote).toEqual([{ kind: "openScreen" }]);
+    }
+  });
+
+  it("does not connect while the window is connected or dialling, or when the daemon was already running", () => {
+    for (const status of ["open", "connecting", "closed"] as const) {
+      expect(
+        react({ ...SSH_UP, remote: "starting", status }, { remote: "running" }),
+        status,
+      ).toEqual([]);
+    }
+    expect(react({ ...SSH_UP, remote: "running", status: "idle" }, { status: "idle" })).toEqual([]);
+    expect(react({ ...SSH_UP, remote: "stopped", status: "idle" }, { remote: "running" })).toEqual(
+      [],
+    );
+  });
+
+  it("does not connect for another kind of entry", () => {
+    expect(
+      react({ ...DIRECT_UP, remote: "starting", status: "idle" }, { remote: "running" }),
+    ).toEqual([]);
+  });
+
+  it("leaves on Stop, shows Stopped, and connects when Start brings the daemon back (through the watcher)", async () => {
+    const daemons = createTestDaemons({
+      entries: [{ id: "s", kind: "ssh", name: "Box", host: "box" }],
+      currentId: "s",
+      remote: { state: "running" },
+    });
+    const { log } = mount(daemons);
+    setConnection({ status: "open" });
+
+    await daemons.remote.stop();
+    expect(log.leaves).toBe(1);
+    expect(useConnectionStore.getState().status).toBe("idle");
+    await daemons.settled();
+    expect(daemons.snapshot().remote?.state).toBe("stopped");
+    expect(log.connects).toBe(0);
+
+    await daemons.remote.start();
+    await daemons.settled();
+    expect(daemons.snapshot().remote?.state).toBe("running");
+    expect(log.leaves).toBe(1);
+    expect(log.connects).toBe(1);
+  });
+
+  it("connects again when Retry finds the daemon a stop could not stop", () => {
+    const daemons = createTestDaemons({
+      entries: [{ id: "s", kind: "ssh", name: "Box", host: "box" }],
+      currentId: "s",
+      remote: { state: "running" },
+    });
+    const { log } = mount(daemons);
+    setConnection({ status: "open" });
+
+    daemons.setRemoteState({ state: "checking" });
+    daemons.setRemoteState({ state: "stopping" });
+    daemons.setRemoteState({ state: "failed", reason: "stop_failed" });
+    expect(log.leaves).toBe(1);
+
+    daemons.setRemoteState({ state: "checking" });
+    daemons.setRemoteState({ state: "running" });
+    expect(log.connects).toBe(1);
+  });
+});

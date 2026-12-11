@@ -51,7 +51,7 @@ Spec: `swe/architecture/workbench-host-adapter.md`. `src/host/`:
   Optional `daemons` (sprint-109, `HostDaemons`: the desktop daemon registry — snapshot without
   secrets, local daemon actions, `resolveCurrent`, `switchTo`; milestone 4: SSH entries
   (`DaemonEntryView.kind: "ssh"`, `ssh`), `snapshot().remote` (`RemoteDaemonState`),
-  `remote.start/refresh/update`, `local.update`, `sshHosts()`) and `app.minDaemonVersion`; read by
+  `remote.start/refresh/install/update/stop/restart`, `local.update`, `sshHosts()`) and `app.minDaemonVersion`; read by
   the workbench (switcher, Daemons screen, outdated notice). `DaemonError` is exported as a type only (`shell/public-api.test.ts`
   pins the runtime exports): a host rejects with an `Error` carrying `code`.
   `HostDaemons.cliTool` (single-binary daemon, task 143/005; required on `HostDaemons`): `state()` and `install()`, each
@@ -384,8 +384,11 @@ src/
                            model-switch-notice-store (one-shot `Model: <label>` note or refusal per session for the
                            Alt+] / Alt+[ shortcut), draft-persistence (+ test — pure parse/prune/serialize and the
                            debounced writer behind draft-store, sprint-176),
+                           queue-action-store (in-flight Edit / Send now / Send all now requests: per row and per
+                           agent, hides the row buttons and disables the bar's),
                            draft-store (per-session composer draft text, persisted via draft-persistence, lifted out
-                           of Composer.tsx's own useState — sprint-069/task-007 — plus a one-shot
+                           of Composer.tsx's own useState — sprint-069/task-007 — plus the per-session attached
+                           `images` (not persisted; Edit on a queued row writes them) and a one-shot
                            `pendingFeedback` queue Composer.tsx consumes to show the § 11
                            `set_editor_text` border-flash/note; exists precisely so an extension
                            effect can write a session's draft even with no composer for it
@@ -613,7 +616,11 @@ src/
                             is `"file"`, `null` for `"keychain"` or an absent field; drawn as one
                             muted line under the settings) (+ test),
                             daemons-screen-actions.ts (host calls → failure code or `null`: open,
-                            local actions, `refreshesOnOpen`, remove after `dialogs.confirm`, settings) (+ test),
+                            local actions, `refreshesOnOpen`, remove after `dialogs.confirm`, settings;
+                            `runRemoteActionAsking` asks through `dialogs.confirm` before an SSH Stop
+                            (`STOP_CONFIRM_MESSAGE`) or Restart (`RESTART_CONFIRM_MESSAGE`) — whatever the
+                            connection is, since the row exists only for the current entry — and calls
+                            nothing and reports nothing on no; `remoteNeedsConfirm`/`remoteConfirmMessage`) (+ test),
                             DaemonForm.tsx (add/edit, swapped in for the list; values in component
                             state only, secrets in `type="password"` fields and never pre-filled;
                             "Reconnect now" after a saved address/password/link change on the current
@@ -622,13 +629,17 @@ src/
                             `refusalErrors` code → field, `needsReconnect`) (+ test),
                             daemon-form-actions.ts (`submitAdd`/`submitEdit`, never throw),
                             daemon-lifecycle.ts (pure `lifecycleReactions(prev, next)`: leave —
-                            manual disconnect + open the screen — when the current local entry goes
-                            `stopping` or the current entry is removed; mark a relay entry "pairing
+                            manual disconnect + open the screen — when the current local or SSH entry goes
+                            `stopping` (an SSH Stop reports `stopping` only once the host's facts allow it, so
+                            `checking` keeps the window) or the current entry is removed; mark a relay entry "pairing
                             link no longer valid" on `wrong_key`, clear it on connect or a saved new
                             link; `local.refresh()` once per dropped local connection, except while a
                             restart is expected (`restartExpected`); the page connects when the local
                             entry reaches `running` from `starting`, `updating`, `downloading` or
-                            `installing`; a restart
+                            `installing`, and when the current SSH entry reaches `running` from `starting`,
+                            `installing` or `checking` (`checking` is the way back from `failed(stop_failed)`:
+                            Retry looks at the host, finds the daemon the app saw up, and the window that left
+                            connects again) while the connection is `idle`; a restart
                             changes nothing; `watchDaemonLifecycle` applies it and opens the screen on
                             `onManageRequest`) (+ test), use-daemon-lifecycle.ts (mounted once in
                             WorkspaceShell). Stop on the current local entry while connected asks
@@ -645,20 +656,27 @@ src/
                             `needsReconnect`: saving the current entry offers "Reconnect now" for any
                             change but a rename (a secret-only change too). The row of an SSH entry shows
                             `user@host:port`; for the current one `remoteStateView` (daemon-presentation.ts:
-                            label/tone/actions per `RemoteDaemonState`): `stopped` Start and Update (SSH only); `not_installed`
+                            label/tone/actions per `RemoteDaemonState`): `running` Stop and Restart (`remote.stop()`,
+                            `remote.restart()`, each asked first); `stopping` "Stopping…", busy, no actions; `stopped` Start and Update (SSH only); `not_installed`
                             "pi-studio is not installed on this host" with Install (`remote.install()`) and a
                             line saying nothing is installed until the click; `outdated` "The pi-studio daemon X
-                            on this host is too old" with Update and Retry (`remote.refresh`); `unsupported`
+                            on this host is too old" with Update, Stop and Retry (`remote.refresh`); `unsupported`
                             "This system is not supported (<system>)" with no button; `installing` the stage
                             ("Downloading the daemon", "Sending the daemon to the host", "Unpacking the daemon on the
                             host", "Starting the daemon", with " · 42 %" while `done`/`total` are known), busy with no
                             actions; `failed` Retry only: `remote.install()` for `download_failed`,
                             `checksum_mismatch`, `send_failed`, `install_failed` (`isRemoteInstallFailure`; a line
                             saying what Retry does, and the host's last lines in `LocalNotice.output`, a `<pre>`, cut by
-                            `truncateOutput` to the last 8 lines and 600 characters), `remote.start()` for the others;
+                            `truncateOutput` to the last 8 lines and 600 characters), `remote.refresh()` for
+                            `foreign_daemon` ("This daemon was not started by the app": the app only stops and restarts
+                            the daemon it installed) and `stop_failed` ("The daemon is still running": the port still
+                            answers after the stop), each with a notice from `NOT_STOPPED_TEXTS`, `remote.start()` for the others
+                            (`timeout` reads "The host did not answer in time"); `stop_not_offered` and
+                            `restart_not_offered` (what `remote.stop()`/`remote.restart()` reject with) are
+                            `DaemonErrorCode`s with a banner message;
                             `unknown` Retry (`remote.refresh`). No row or banner shows a shell command or an npm
                             instruction (`copyCommand` stays for the command-line tool block only).
-                            `runRemoteAction` calls `remote.start/refresh/install/update`. Update (daemon self-update,
+                            `runRemoteAction` calls `remote.start/refresh/install/update/stop/restart`. Update (daemon self-update,
                             desktop only): the local row offers Update beside Retry for `outdated` only (a `stopped` row has Start,
                             which installs the pin when it is missing; Update there did nothing with a newer binary); an SSH row
                             offers it for `outdated` and `stopped` (`REMOTE_UPDATE`; it installs
@@ -1092,7 +1110,10 @@ src/
                             15 s `DIAL_LIMIT_MS` from the first dial for an address or pairing link and
                             from `running` without `open` for local and SSH, otherwise the host's own
                             states), `daemonAutoAction` (SSH install/update/start, a look at an `unknown`
-                            SSH state, and connect, P4), `canChooseAnother` (a failed new-stage attempt only, D27),
+                            SSH state, and connect, P4; Stop and Restart are the Daemons screen's, never run
+                            here: `remoteOutcome` narrows a failed state's first action to `DaemonAction`'s
+                            `start | refresh | install | update`, and `stopping` waits with "Stopping…"),
+                            `canChooseAnother` (a failed new-stage attempt only, D27),
                             `shouldShowProviderStep` (P5), `personaPlan`, `packSelectionWith`),
                             welcome-screens.ts (+ welcome-assets.test.ts — the five welcome topics'
                             placeholder texts, alt text and imported `assets/welcome-<n>.webp` stills
@@ -1308,7 +1329,14 @@ src/
                             gate + ordinal map + `forkMessages()` click handler into one
                             `ForkRowWiring` `Timeline` threads through `renderRow`/
                             `renderComposedItem` to each `UserRow`; commits its outcome into
-                            `stores/fork-store.ts`, never renders a dialog itself)
+                            `stores/fork-store.ts`, never renders a dialog itself),
+                            queue-actions.ts (+ test — the `steeringControls` queue controls, pure +
+                            store-driven: `mergeIntoDraft`, `countQueuedRows`/`showQueueBar`,
+                            `canShowRowActions`, and `editQueuedMessage`/`forceQueuedMessage` mapping every
+                            answer `reason` to a toast or a merge into the composer),
+                            use-queue-actions.ts (feature flag + `QueueRowWiring` for `Timeline`'s
+                            `UserRow`s + the bar's state), QueueBar.tsx (the "N queued" bar with
+                            Send all now above the composer card, two or more queued rows)
     agent-ui/               Extension-UI dialog rendering (sprint-068 — see AGENTS.md § Invariants
                             "Extension UI dialogs"): agent-ui-store.ts (the app-scoped controller
                             wiring over `@av-pi-studio/client`'s `AgentUiController`/
@@ -2192,10 +2220,20 @@ css-bridge.ts`'s `pxToRem()` emits each rung as `rem` against the untouched 16px
   routes through `submit("steer")`, calling `client.agent(id).steer(prompt, {clientMessageId,
 images})`. Steer reuses the exact optimistic-echo + reconciliation path Send uses
   (`addOptimisticUserMessage`/`onUserMessage` in `timeline/reducer.ts`), just with a `queued: true`
-  flag on the inserted `UserRow`. A `queue_update` stream event (`{steering: string[], followUp:
-string[]}`, no ids — best-effort text correlation) clears `queued` once the row's exact text is no
-  longer listed (`reducer.ts`'s `onQueueUpdate`, wired into `applyStreamEvent`'s `queue_update`
-  case); `UserRow.tsx` renders a small "queued" pill while it's set. Follow-up (`.followUp(...)`,
+  flag on the inserted `UserRow`. A `queue_update` stream event drives the flag
+  (`reducer.ts`'s `onQueueUpdate`, wired into `applyStreamEvent`'s `queue_update` case). With
+  `steeringIds`/`followUpIds` (daemon feature `steeringControls`) a CONFIRMED row is queued exactly
+  when its `clientMessageId` is listed, in every window; a pending row keeps its flag. Without ids
+  (older daemon) it is the best-effort rule: `queued` clears once the row's exact text is no longer
+  in `steering[]`. `user_message_retracted` removes the row with that `clientMessageId`.
+  `UserRow.tsx` renders a small "queued" pill while it's set, and, with `steeringControls`, **Edit**
+  and **Send now** `IconButton`s beside it on a confirmed queued row (`queue-actions.ts`: Edit
+  merges the taken-back text first, a blank line, then the current draft, and appends its images
+  to the draft store's `images`; Send now cancels the turn and sends it; `busy` merges the returned
+  message; `not_queued`/`compacting`/`cancel_timeout` and request failures toast). A request in
+  flight hides that row's buttons, a Send now / Send all now hides every row's and disables the
+  bar's (`stores/queue-action-store.ts`). `QueueBar` above the composer card shows "N queued" +
+  **Send all now** (`forceSteer()` without an id) only while two or more confirmed rows are queued. Follow-up (`.followUp(...)`,
   delivered only once the turn fully stops) is SDK/CLI-only — intentionally not surfaced in this UI.
   `Composer.tsx` tracks **two independent in-flight flags** (`sending` for Send, `steering` for
   Steer), each covering only its own request: the daemon answers `send_agent_prompt` and
@@ -2296,7 +2334,7 @@ string[]}`, no ids — best-effort text correlation) clears `queued` once the ro
     (`focusPane`), since a drop fires no `pointerdown`. Never log path text.
 - **`set_editor_text` composer feedback (sprint-069/task-007, § 11).** The draft is no longer
   `Composer.tsx`'s own `useState` — it reads/writes `stores/draft-store.ts`'s `drafts[sessionId]`
-  directly, so a `set_editor_text` effect can replace a session's draft even while no composer for
+  (and the attached images, `images[sessionId]`, likewise not component state) directly, so a `set_editor_text` effect can replace a session's draft even while no composer for
   it is mounted (no chat tab ever opened for that session). `draft-store.ts` also queues a
   one-shot `pendingFeedback` entry per session (`{ copy: "replaced" | "filled", flash: boolean }`)
   that `Composer.tsx` consumes in a `useEffect` gated on `useIsTabVisible(tabIds.chat(sessionId))`

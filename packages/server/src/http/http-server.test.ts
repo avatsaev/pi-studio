@@ -84,7 +84,11 @@ describe("HTTP server pipeline", () => {
     const port = await start({ hostnames: [] });
     const res = await call(port, { path: "/api/health", headers: { Host: "evil.example.com" } });
     expect(res.status).toBe(200);
-    expect(JSON.parse(res.body)).toEqual({ status: "ok", version: SERVER_VERSION });
+    expect(JSON.parse(res.body)).toEqual({
+      status: "ok",
+      version: SERVER_VERSION,
+      pid: process.pid,
+    });
   });
 
   it("rejects a disallowed Host with 403", async () => {

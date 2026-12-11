@@ -43,6 +43,7 @@ set the server can emit today:
 | `kind`             | Fields                                          | Meaning                                                                 |
 | ------------------ | ------------------------------------------------ | ------------------------------------------------------------------------ |
 | `user_message`      | `messageId?`, `text?`, `images?`                  | Echo of a submitted user prompt                                          |
+| `user_message_retracted` | `messageId` | A user message row that never reached the agent (an input hook handled it, or it was taken back from the queue): clients remove the row `messageId` names |
 | `custom_message`    | `customType`, `text?`, `images?`, `details?`, `detailsCut?` | A message an extension added to the conversation (`pi.sendMessage`, `display: true`); markdown `text` with ANSI removed. `details` is the message's `details` as JSON, trimmed to 64 KiB like a tool result's (`detailsCut` lists the cuts), not ANSI-stripped, and absent when the message has none. `display: false` messages are never sent |
 | `assistant_message` | `messageId?`, `text?`, `final?`                   | Streaming assistant text delta (several provider deltas when batched); `final: true` closes the block, may carry the batch's last text |
 | `reasoning`          | `text?`, `final?`                                | Streaming thinking delta (batched like text); `final: true` closes the block, may carry the batch's last text |
@@ -52,7 +53,7 @@ set the server can emit today:
 | `turn_failed`        | `turnId?`, `error?`                              | Turn ended in error                                                      |
 | `turn_canceled`      | `turnId?`                                        | Turn was aborted/interrupted                                             |
 | `error`              | `message?`                                       | Non-terminal error surfaced mid-stream                                   |
-| `queue_update`       | `steering?: string[]`, `followUp?: string[]`      | Pending steered/follow-up messages changed (**ephemeral**)               |
+| `queue_update`       | `steering?: string[]`, `followUp?: string[]`, `steeringIds?: (string \| null)[]`, `followUpIds?: (string \| null)[]` | Pending steered/follow-up messages changed (**ephemeral**); `steeringIds[i]` / `followUpIds[i]` is the `messageId` Pi Studio queued `steering[i]` / `followUp[i]` under, `null` for a string it did not queue (an extension's); the daemon adds the id arrays to a provider's update |
 | `compaction`         | `compactionId`, `phase`, `reason?`, `tokensBefore?`, `estimatedTokensAfter?`, `summary?`, `error?`, `willRetry?` | One context compaction, upserted by `compactionId`; `phase` is `started` → `completed`/`failed`/`canceled` |
 
 `tool_call.status` is a free-form string, not a further-narrowed enum (append-only rule 4 in

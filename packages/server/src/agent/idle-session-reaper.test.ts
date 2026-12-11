@@ -225,6 +225,24 @@ describe("idle session reaper — what is closed", () => {
     expect(session.closeSpy).toHaveBeenCalledOnce();
   });
 
+  it("does not close an agent that holds a message Pi Studio queued, until Pi delivers it", async () => {
+    const { clock, manager, reaper } = setup();
+    const session = fakeSession();
+    await agentWith(manager, "a", session);
+    // After a Stop the agent is idle and Pi still holds the queue.
+    const queue = manager.queues.of("a");
+    queue.add({ messageId: "m1", kind: "steer", text: "keep going", piText: "keep going" });
+
+    clock.now += 60 * MINUTE;
+    await reaper.sweep();
+    expect(session.closeSpy).not.toHaveBeenCalled();
+    expect(manager.get("a")?.session).toBe(session);
+
+    queue.reconcile([], []);
+    await reaper.sweep();
+    expect(session.closeSpy).toHaveBeenCalledOnce();
+  });
+
   it("does not close a process with child processes, or a session that cannot say", async () => {
     const { clock, manager, reaper } = setup();
     const withChildren = fakeSession(true);

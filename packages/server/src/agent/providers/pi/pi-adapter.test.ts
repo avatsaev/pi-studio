@@ -35,6 +35,16 @@ class FakeTransport implements PiRpcTransport {
     this.requests.push(command);
     this.rebind(command, params);
     switch (command) {
+      case "steer":
+        this.fire({ type: "queue_update", steering: ["steered"], followUp: [] });
+        return Promise.resolve({
+          disposition: String(params?.message).startsWith("#handled") ? "handled" : "queued",
+        });
+      case "follow_up":
+        this.fire({ type: "queue_update", steering: [], followUp: ["later"] });
+        return Promise.resolve({ disposition: "queued" });
+      case "clear_queue":
+        return Promise.resolve({ steering: ["a"], followUp: ["b", "c"] });
       case "get_state":
         return Promise.resolve({
           sessionFile: this.sessionFile,
@@ -166,11 +176,6 @@ class FakeTransport implements PiRpcTransport {
         messages: [{ role: "assistant", content: [], stopReason: "aborted" }],
       });
       this.fire({ type: "agent_settled" });
-    }
-    if (command === "steer")
-      this.fire({ type: "queue_update", steering: ["steered"], followUp: [] });
-    if (command === "follow_up") {
-      this.fire({ type: "queue_update", steering: [], followUp: ["later"] });
     }
   }
 
@@ -1054,24 +1059,34 @@ describe("PiAgentClient", () => {
     expect(events.map((e) => e.kind)).toEqual(["turn_canceled"]);
   });
 
-  it("steer sends a `steer` notify and surfaces the mapped queue_update", async () => {
+  it("steer sends a `steer` request, returns the disposition and surfaces the mapped queue_update", async () => {
     const { client, spawns } = clientWithFake();
     const session = await client.createSession({ provider: "pi", cwd: "/work" });
     const events: AgentStreamEvent[] = [];
     session.subscribe((e) => events.push(e));
-    await session.steer!("focus on error handling");
-    expect(spawns[0]?.notifies).toContain("steer");
+    expect(await session.steer!("focus on error handling")).toEqual({ disposition: "queued" });
+    expect(await session.steer!("#handled x")).toEqual({ disposition: "handled" });
+    expect(spawns[0]?.requests).toContain("steer");
+    expect(spawns[0]?.notifies).not.toContain("steer");
     expect(events).toContainEqual({ kind: "queue_update", steering: ["steered"], followUp: [] });
   });
 
-  it("followUp sends a `follow_up` notify and surfaces the mapped queue_update", async () => {
+  it("followUp sends a `follow_up` request and surfaces the mapped queue_update", async () => {
     const { client, spawns } = clientWithFake();
     const session = await client.createSession({ provider: "pi", cwd: "/work" });
     const events: AgentStreamEvent[] = [];
     session.subscribe((e) => events.push(e));
-    await session.followUp!("then summarize");
-    expect(spawns[0]?.notifies).toContain("follow_up");
+    expect(await session.followUp!("then summarize")).toEqual({ disposition: "queued" });
+    expect(spawns[0]?.requests).toContain("follow_up");
     expect(events).toContainEqual({ kind: "queue_update", steering: [], followUp: ["later"] });
+  });
+});
+
+describe("clearQueue", () => {
+  it("returns Pi's steering and follow-up lists", async () => {
+    const { client } = clientWithFake();
+    const session = await client.createSession({ provider: "pi", cwd: "/work" });
+    expect(await session.clearQueue!()).toEqual({ steering: ["a"], followUp: ["b", "c"] });
   });
 });
 

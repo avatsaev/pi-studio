@@ -1,7 +1,7 @@
 //! `transport_open` through Tauri's own IPC path with the app's real permissions, against a local
 //! WebSocket server that stands in for the daemon and a local client that stands in for the page.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Once};
 use std::time::{Duration, Instant};
 
@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use tauri::test::MockRuntime;
 use tauri::{App, Manager as _, RunEvent, WebviewWindow, WebviewWindowBuilder};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Notify;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request as UpgradeRequest, Response as UpgradeResponse};
@@ -80,6 +81,12 @@ pub(super) struct Daemon {
     events: Arc<Mutex<Vec<String>>>,
     offered: Arc<Mutex<Vec<Option<String>>>>,
     upgrades: Arc<AtomicUsize>,
+    /// Set by [`Self::stop`]: the daemon has exited, so a connection accepted from then on is dropped unanswered.
+    exited: Arc<AtomicBool>,
+    /// Told by [`Self::stop`]: the listener is dropped, and the port refuses from then on.
+    stopped: Arc<Notify>,
+    /// Set once the listener is dropped.
+    closed: Arc<AtomicBool>,
 }
 
 impl Daemon {
@@ -96,10 +103,29 @@ impl Daemon {
         let upgrades = Arc::new(AtomicUsize::new(0));
         let listener = tauri::async_runtime::block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
         let port = listener.local_addr().unwrap().port();
-        let daemon = Daemon { port, events, offered, upgrades };
+        let daemon = Daemon {
+            port,
+            events,
+            offered,
+            upgrades,
+            exited: Arc::new(AtomicBool::new(false)),
+            stopped: Arc::new(Notify::new()),
+            closed: Arc::new(AtomicBool::new(false)),
+        };
         let accepting = daemon.clone();
         tauri::async_runtime::spawn(async move {
-            while let Ok((tcp, _)) = listener.accept().await {
+            loop {
+                let tcp = tokio::select! {
+                    biased;
+                    () = accepting.stopped.notified() => break,
+                    accepted = listener.accept() => match accepted {
+                        Ok((tcp, _)) => tcp,
+                        Err(_) => break,
+                    },
+                };
+                if accepting.exited.load(Ordering::SeqCst) {
+                    continue;
+                }
                 if is_health_request(&tcp).await {
                     let (status, body) = version.map_or(("404 Not Found", String::new()), |v| ("200 OK", format!("{{\"status\":\"ok\",\"version\":\"{v}\"}}")));
                     let answer =
@@ -112,8 +138,23 @@ impl Daemon {
                 let n = accepting.upgrades.fetch_add(1, Ordering::SeqCst);
                 tauri::async_runtime::spawn(accepting.clone().serve(n, tcp, password));
             }
+            drop(listener);
+            accepting.closed.store(true, Ordering::SeqCst);
         });
         daemon
+    }
+
+    /// The daemon exits: a connection it accepts from now on is dropped unanswered (a health read included), and the
+    /// listener goes away soon after ([`Self::wait_stopped`]). The connections it took keep running. It does not wait:
+    /// the stand-in host calls it from a worker of the runtime that runs the listener, which must stay free to run it.
+    pub(super) fn stop(&self) {
+        self.exited.store(true, Ordering::SeqCst);
+        self.stopped.notify_one();
+    }
+
+    /// Wait until the listener is gone: the port refuses a connection from then on.
+    pub(super) fn wait_stopped(&self) {
+        wait_until("the daemon stand-in stopped listening", || self.closed.load(Ordering::SeqCst));
     }
 
     async fn serve(self, n: usize, tcp: TcpStream, password: Option<&'static str>) {

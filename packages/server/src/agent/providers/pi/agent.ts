@@ -30,6 +30,7 @@ import type {
   ProviderUiRequest,
   ProviderUiResponse,
   RunOptions,
+  SteerResult,
   Unsubscribe,
 } from "../../provider-contract.js";
 import type { TimelineRow } from "../../timeline-store.js";
@@ -584,18 +585,35 @@ class PiAgentSession implements AgentSession {
     return Promise.resolve();
   }
 
-  // Steering (docs/rpc.md `steer`/`follow_up`): fire-and-forget like `abort`. Injected into a live
-  // turn; delivery is reported asynchronously via the `queue_update` event, not a response.
-  steer(message: string, opts?: { images?: RunOptions["images"] }): Promise<void> {
-    const images = this.toPiImages(opts?.images);
-    this.transport.notify("steer", { message, ...(images ? { images } : {}) });
-    return Promise.resolve();
+  // Steering (docs/rpc.md `steer`/`follow_up`/`clear_queue`): request/response. Pi answers with
+  // `{disposition}` (`handled` when an extension consumed the message, otherwise `queued`); queue
+  // contents are reported via the `queue_update` event.
+  steer(message: string, opts?: { images?: RunOptions["images"] }): Promise<SteerResult> {
+    return this.queueRequest("steer", message, opts);
   }
 
-  followUp(message: string, opts?: { images?: RunOptions["images"] }): Promise<void> {
+  followUp(message: string, opts?: { images?: RunOptions["images"] }): Promise<SteerResult> {
+    return this.queueRequest("follow_up", message, opts);
+  }
+
+  async clearQueue(): Promise<{ steering: string[]; followUp: string[] }> {
+    const data = (await this.transport.request("clear_queue")) as
+      | { steering?: string[]; followUp?: string[] }
+      | undefined;
+    return { steering: data?.steering ?? [], followUp: data?.followUp ?? [] };
+  }
+
+  private async queueRequest(
+    command: "steer" | "follow_up",
+    message: string,
+    opts?: { images?: RunOptions["images"] },
+  ): Promise<SteerResult> {
     const images = this.toPiImages(opts?.images);
-    this.transport.notify("follow_up", { message, ...(images ? { images } : {}) });
-    return Promise.resolve();
+    const data = (await this.transport.request(command, {
+      message,
+      ...(images ? { images } : {}),
+    })) as { disposition?: string } | undefined;
+    return { disposition: data?.disposition === "handled" ? "handled" : "queued" };
   }
 
   // Slash-command operations (sprint-037): request/response Pi RPC commands, not fire-and-forget

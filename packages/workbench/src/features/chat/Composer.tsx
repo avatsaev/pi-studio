@@ -71,7 +71,7 @@ import { ArrowUp, Brain, ChevronDown, Cpu, Navigation, Plus, Slash, Square } fro
 import { Button, TextArea, filterOptions } from "@av-pi-studio/ui-library";
 import { useConnectionStore } from "../../lib/connection/connection-store.js";
 import { randomId } from "../../lib/random-id.js";
-import { useDraftStore } from "../../stores/draft-store.js";
+import { NO_IMAGES, useDraftStore } from "../../stores/draft-store.js";
 import { ensureMaterialized } from "../../stores/materialize.js";
 import { useModelSwitchNoticeStore } from "../../stores/model-switch-notice-store.js";
 import { useSessionStore } from "../../stores/session-store.js";
@@ -84,7 +84,7 @@ import { useCompactionStore } from "../../stores/compaction-store.js";
 import { composerDropProps, hasPathRef, readPathRef } from "../workspace/external-drag.js";
 import { useHomeDir } from "../../hooks/use-home-dir.js";
 import { useLayoutStore } from "../../stores/layout-store.js";
-import { Attachments, readImageFile, type PendingImage } from "./Attachments.js";
+import { Attachments, readImageFile } from "./Attachments.js";
 import { isComposerBusy } from "./composer-busy.js";
 import { canCompact, canSubmitDraft, shouldRestoreCompactDraft } from "./composer-gate.js";
 import { decideComposerDrop, refRoot, type InsertionPlan } from "./composer-path-drop.js";
@@ -97,6 +97,7 @@ import {
   stepHistory,
   type HistoryBrowse,
 } from "./prompt-history.js";
+import { QueueBar } from "./QueueBar.js";
 import { StatusLine } from "./StatusLine.js";
 import { switchModel } from "./switch-model.js";
 import { escStop } from "./status-line.js";
@@ -180,7 +181,10 @@ export function Composer({ sessionId, workspaceCwd, owningPaneId }: ComposerProp
   // freshly-mounted composer for that session reads as its initial text.
   const text = useDraftStore((s) => s.drafts[sessionId] ?? "");
   const setDraftText = useDraftStore((s) => s.setDraft);
-  const [images, setImages] = useState<PendingImage[]>([]);
+  const images = useDraftStore((s) => s.images[sessionId] ?? NO_IMAGES);
+  const setDraftImages = useDraftStore((s) => s.setImages);
+  const addDraftImages = useDraftStore((s) => s.addImages);
+  const removeDraftImage = useDraftStore((s) => s.removeImage);
   // Two independent in-flight flags, each covering only its own request: `sending` guards Send
   // (materialize + `send_agent_prompt`, answered at acceptance — `composer-send.ts`), `steering`
   // guards the separate steer RPC. Once a send is accepted the session is `running` and
@@ -330,7 +334,7 @@ export function Composer({ sessionId, workspaceCwd, owningPaneId }: ComposerProp
     if (!file.type.startsWith("image/")) return;
     try {
       const image = await readImageFile(file);
-      setImages((prev) => [...prev, image]);
+      addDraftImages(sessionId, [image]);
     } catch {
       // Best-effort attachment read — ignore unreadable files (POC has no error UI here either).
     }
@@ -353,7 +357,7 @@ export function Composer({ sessionId, workspaceCwd, owningPaneId }: ComposerProp
   }
 
   function handleRemoveImage(index: number): void {
-    setImages((prev) => prev.filter((_, i) => i !== index));
+    removeDraftImage(sessionId, index);
   }
 
   /** The draft's change pipeline — typing and a path drop's `setRangeText` fallback share it, so
@@ -606,7 +610,7 @@ export function Composer({ sessionId, workspaceCwd, owningPaneId }: ComposerProp
     setMenuOpen(false);
     if (textareaRef.current) autoResize(textareaRef.current);
     const sentImages = images;
-    setImages([]);
+    setDraftImages(sessionId, []);
 
     const prompt = trimmed || "Describe this image";
     const rpcImages =
@@ -702,6 +706,7 @@ export function Composer({ sessionId, workspaceCwd, owningPaneId }: ComposerProp
   return (
     <div className={styles.composer}>
       <StatusLine sessionId={sessionId} stopArmedUntil={stopArmedUntil} />
+      <QueueBar sessionId={sessionId} />
       <div
         className={clsx(
           styles.card,

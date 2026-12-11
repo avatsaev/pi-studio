@@ -89,6 +89,14 @@ function refusedNotice(reason: string, output: string | undefined): LocalNotice 
   return { text: REFUSED_TEXTS[reason], ...(path === undefined ? {} : { output: path }) };
 }
 
+/** What a row says under a daemon the app did not install (it leaves it alone) and under a stop that did not stop. */
+const NOT_STOPPED_TEXTS = {
+  foreign_daemon:
+    "Pi Studio only stops and restarts the daemon it installed. Run `pi-studio daemon stop` on the host; this row then offers Start or Install.",
+  stop_failed:
+    "The daemon on this host still answers after the stop. It may run from another folder or account, or it did not exit: stop it on the host. Retry looks again and reconnects.",
+} as const;
+
 export interface LocalRowView {
   label: string;
   tone: LocalTone;
@@ -187,6 +195,9 @@ export function remoteNotice(remote: RemoteDaemonState): LocalNotice | null {
         text: `Found version ${remote.version}. Update installs the version this app was built with and restarts the daemon on it; Retry looks again.`,
       };
     case "failed":
+      if (remote.reason === "foreign_daemon" || remote.reason === "stop_failed") {
+        return { text: NOT_STOPPED_TEXTS[remote.reason] };
+      }
       return isRemoteInstallFailure(remote.reason)
         ? installFailedNotice(remote.reason, remote.output)
         : refusedNotice(remote.reason, remote.output);

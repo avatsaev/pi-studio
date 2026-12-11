@@ -1568,6 +1568,12 @@ describe("PiStudioClient — per-request timeouts", () => {
       (c) => c.agent(AGENT_ID).switchSession("/s.jsonl"),
       PI_COMMAND_TIMEOUT_MS,
     ],
+    [
+      "forceSteer",
+      "steer_force_request",
+      (c) => c.agent(AGENT_ID).forceSteer("m1"),
+      PI_COMMAND_TIMEOUT_MS,
+    ],
     ["resume", "resume_agent", (c) => c.agent(AGENT_ID).resume(), SESSION_START_TIMEOUT_MS],
     ["fork", "agent_fork_request", (c) => c.agent(AGENT_ID).fork("e1"), SESSION_START_TIMEOUT_MS],
     [
@@ -1648,6 +1654,7 @@ describe("PiStudioClient — per-request timeouts", () => {
     ],
     ["send", "send_agent_prompt", (c) => c.agent(AGENT_ID).send("hi")],
     ["steer", "steer_agent_request", (c) => c.agent(AGENT_ID).steer("hi")],
+    ["retractSteer", "steer_retract_request", (c) => c.agent(AGENT_ID).retractSteer("m1")],
     ["setModel", "agent_set_model_request", (c) => c.agent(AGENT_ID).setModel("p", "m")],
     ["sessionStats", "agent_session_stats_request", (c) => c.agent(AGENT_ID).sessionStats()],
     ["applyDaemonUpdate", "daemon_update_apply_request", (c) => c.applyDaemonUpdate()],
@@ -1742,6 +1749,31 @@ describe("PiStudioClient — per-request timeouts", () => {
 
 const sentOf = (fake: { sent: Array<Record<string, unknown>> }, type: string) =>
   fake.sent.filter((m) => m.type === type);
+
+describe("PiStudioClient — steering controls", () => {
+  it("retractSteer sends agentId and messageId and resolves with the answer", async () => {
+    const { client, daemon } = await makeFacade();
+    const answer = { ok: true, text: "hi" };
+    const spy = vi.spyOn(daemon, "request").mockResolvedValue(answer);
+    await expect(client.agent("a1").retractSteer("m1")).resolves.toBe(answer);
+    expect(spy).toHaveBeenCalledWith("steer_retract_request", { agentId: "a1", messageId: "m1" });
+  });
+
+  it("forceSteer sends the messageId, and none for the oldest", async () => {
+    const { client, daemon } = await makeFacade();
+    const answer = { ok: false, reason: "busy", text: "t" };
+    const spy = vi.spyOn(daemon, "request").mockResolvedValue(answer);
+    await expect(client.agent("a1").forceSteer("m1")).resolves.toBe(answer);
+    expect(spy).toHaveBeenLastCalledWith(
+      "steer_force_request",
+      { agentId: "a1", messageId: "m1" },
+      PI_COMMAND_TIMEOUT_MS,
+    );
+    await client.agent("a1").forceSteer();
+    const params = spy.mock.lastCall?.[1] as Record<string, unknown>;
+    expect(params.messageId).toBeUndefined();
+  });
+});
 const tick = () => new Promise((r) => setTimeout(r, 5));
 
 async function agentWithRows(rows = 3) {

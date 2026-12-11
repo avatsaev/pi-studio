@@ -18,6 +18,17 @@ another one, and pick up where they got to.
   <img src="packages/cli/assets/background-agents.svg" alt="Pi Studio Desktop opens, closes and opens again, while the pi-studio daemon keeps three agents working the whole time: one finishes and one stops to wait for answers, and the reopened app shows them where the daemon has them" width="850">
 </p>
 
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src="packages/cli/assets/screenshots/chat-workspace.webp" alt="Pi Studio Desktop: a turn in progress, with tool-call cards, diff stats, the agent's todo list and the file tree"></td>
+    <td width="50%" valign="top"><img src="packages/cli/assets/screenshots/split-panes.webp" alt="Pi Studio Desktop: the finished turn beside a live terminal running the tests"></td>
+  </tr>
+  <tr>
+    <td valign="top"><b>Watch the agent work.</b> Every read, edit and command is a card with its diff stats, the agent keeps a live todo list, and you can steer it while it runs.</td>
+    <td valign="top"><b>Check its work beside it.</b> Split panes put a chat next to a real terminal, a file or a diff, with every session of the workspace one click away.</td>
+  </tr>
+</table>
+
 - **The daemon owns the work.** Agents, their conversations, terminals and git worktrees live in the
   `pi-studio` daemon, not in a window. Quitting the app or losing the network only detaches a client: a
   running turn finishes, and a question the agent asks waits until someone answers.

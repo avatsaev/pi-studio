@@ -383,6 +383,20 @@ export const agentStreamEventSchema = z.discriminatedUnion("kind", [
     kind: z.literal("queue_update"),
     steering: z.array(z.string()).optional(),
     followUp: z.array(z.string()).optional(),
+    /**
+     * Parallel to `steering` / `followUp`: the `messageId` Pi Studio queued each entry under,
+     * `null` for strings the daemon's queue copy does not own.
+     */
+    steeringIds: z.array(z.string().nullable()).optional(),
+    followUpIds: z.array(z.string().nullable()).optional(),
+  }),
+  /**
+   * A queued message was taken back (steer_retract_request) before the agent read it: the row
+   * with this `messageId` leaves the timeline. Stored; old clients ignore the unknown kind.
+   */
+  z.object({
+    kind: z.literal("user_message_retracted"),
+    messageId: z.string(),
   }),
   /**
    * One context compaction (manual or Pi's automatic threshold/overflow), upserted by
@@ -1009,6 +1023,59 @@ export const followUpAgentResponseSchema = z
   })
   .passthrough();
 export type FollowUpAgentResponse = z.infer<typeof followUpAgentResponseSchema>;
+
+// Queue controls (feature `steeringControls`): take a queued message back, or cancel the running
+// turn and send queued message(s) now. Outcomes are answers with a closed `reason`, not rpc_error.
+
+export const steerRetractRequestSchema = z
+  .object({
+    type: z.literal("steer_retract_request"),
+    requestId: z.string(),
+    agentId: z.string(),
+    messageId: z.string(),
+  })
+  .passthrough();
+export type SteerRetractRequest = z.infer<typeof steerRetractRequestSchema>;
+
+export const steerRetractResponseSchema = z
+  .object({
+    type: z.literal("steer_retract_response"),
+    requestId: z.string(),
+    agentId: z.string(),
+    ok: z.boolean(),
+    /** `ok: true`: the retracted message's text. */
+    text: z.string().optional(),
+    images: z.array(imageAttachmentSchema).optional(),
+    /** `ok: false`: the agent already took the message. */
+    reason: z.enum(["not_queued"]).optional(),
+  })
+  .passthrough();
+export type SteerRetractResponse = z.infer<typeof steerRetractResponseSchema>;
+
+export const steerForceRequestSchema = z
+  .object({
+    type: z.literal("steer_force_request"),
+    requestId: z.string(),
+    agentId: z.string(),
+    /** Absent: the oldest message Pi Studio queued. */
+    messageId: z.string().optional(),
+  })
+  .passthrough();
+export type SteerForceRequest = z.infer<typeof steerForceRequestSchema>;
+
+export const steerForceResponseSchema = z
+  .object({
+    type: z.literal("steer_force_response"),
+    requestId: z.string(),
+    agentId: z.string(),
+    ok: z.boolean(),
+    /** `ok: false`; `busy` also carries the message `text` / `images` handed back. */
+    reason: z.enum(["not_queued", "compacting", "cancel_timeout", "busy"]).optional(),
+    text: z.string().optional(),
+    images: z.array(imageAttachmentSchema).optional(),
+  })
+  .passthrough();
+export type SteerForceResponse = z.infer<typeof steerForceResponseSchema>;
 
 // ===========================================================================
 // Command discovery (agent_list_commands) — surfaces Pi's `get_commands`: user/project-authored
@@ -2663,6 +2730,10 @@ export const sessionMessageUnionSchema = z.discriminatedUnion("type", [
   agentLastAssistantTextResponseSchema,
   steerAgentRequestSchema,
   steerAgentResponseSchema,
+  steerRetractRequestSchema,
+  steerRetractResponseSchema,
+  steerForceRequestSchema,
+  steerForceResponseSchema,
   followUpAgentRequestSchema,
   followUpAgentResponseSchema,
   agentListCommandsRequestSchema,

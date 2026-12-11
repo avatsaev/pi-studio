@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 352" width="880" height="352" font-family="system-ui, -apple-system, Segoe UI, sans-serif" role="img" aria-label="Send now: the turn is canceled and the message sent">
+<rect width="880" height="352" fill="#ffffff"/>
+  <text x="0" y="14" font-size="12" fill="#667085">Before: Send now pressed on the second message</text>
+  <text x="450" y="14" font-size="12" fill="#667085">After</text>
+  <text x="440" y="130" font-size="18" fill="#667085" text-anchor="middle">→</text>
+
+  <!-- BEFORE -->
+  <g transform="translate(0,24)">
+    <rect width="430" height="236" rx="8" fill="#f6f7f9" stroke="#cfd4dc"/>
+    <circle cx="22" cy="24" r="4" fill="#3b6cf6"/><text x="36" y="28" font-size="13" fill="#1f2430">bash · sleep 60 &amp;&amp; npm test</text><text x="414" y="28" font-size="12" fill="#667085" text-anchor="end">running</text>
+
+    <text x="16" y="72" font-size="13" fill="#1f2430">use the v2 endpoint</text>
+    <rect x="262" y="58" width="54" height="18" rx="9" fill="none" stroke="#b25e09"/><text x="289" y="71" font-size="11" fill="#b25e09" text-anchor="middle">queued</text>
+
+    <text x="16" y="116" font-size="13" fill="#1f2430">stop, use the cached build instead</text>
+    <rect x="262" y="102" width="54" height="18" rx="9" fill="none" stroke="#b25e09"/><text x="289" y="115" font-size="11" fill="#b25e09" text-anchor="middle">queued</text>
+    <rect x="324" y="98" width="26" height="24" rx="5" fill="none" stroke="#cfd4dc"/><path d="M332 115 L332 113 L339 106 L341 108 L334 115 Z" fill="none" stroke="#667085"/>
+    <rect x="354" y="98" width="26" height="24" rx="5" fill="#f6f7f9" stroke="#3b6cf6" stroke-width="2"/><path d="M362 104 L370 110 L362 116 Z" fill="#3b6cf6"/><rect x="372" y="104" width="2" height="12" fill="#3b6cf6"/>
+
+    <text x="16" y="160" font-size="13" fill="#1f2430">and keep the changelog short</text>
+    <rect x="262" y="146" width="54" height="18" rx="9" fill="none" stroke="#b25e09"/><text x="289" y="159" font-size="11" fill="#b25e09" text-anchor="middle">queued</text>
+  </g>
+
+  <!-- AFTER -->
+  <g transform="translate(450,24)">
+    <rect width="430" height="236" rx="8" fill="#f6f7f9" stroke="#cfd4dc"/>
+    <circle cx="22" cy="24" r="4" fill="#667085"/><text x="36" y="28" font-size="13" fill="#1f2430">bash · sleep 60 &amp;&amp; npm test</text><text x="414" y="28" font-size="12" fill="#667085" text-anchor="end">canceled</text>
+
+    <text x="16" y="72" font-size="13" fill="#1f2430">use the v2 endpoint</text>
+    <rect x="262" y="58" width="54" height="18" rx="9" fill="none" stroke="#b25e09"/><text x="289" y="71" font-size="11" fill="#b25e09" text-anchor="middle">queued</text>
+
+    <text x="16" y="104" font-size="13" fill="#1f2430">and keep the changelog short</text>
+    <rect x="262" y="90" width="54" height="18" rx="9" fill="none" stroke="#b25e09"/><text x="289" y="103" font-size="11" fill="#b25e09" text-anchor="middle">queued</text>
+
+    <text x="16" y="140" font-size="12" fill="#667085" font-style="italic">(canceled)</text>
+
+    <text x="16" y="176" font-size="13" fill="#1f2430">stop, use the cached build instead</text>
+    <text x="16" y="194" font-size="11" fill="#667085">new row · no chip</text>
+
+    <circle cx="22" cy="216" r="4" fill="#3b6cf6"/><text x="36" y="220" font-size="13" fill="#1f2430">Using the cached build…</text>
+  </g>
+
+  <text x="0" y="288" font-size="12" fill="#1f2430">The agent reads the forced message first, then the two that stayed queued: that order inversion is accepted.</text>
+  <text x="0" y="308" font-size="12" fill="#667085">The forced message's old row is removed and a new one appears after "(canceled)", where the agent actually sees it.</text>
+  <text x="0" y="328" font-size="12" fill="#667085">The running tool is stopped like the Stop button would. No question is asked first.</text>
+  <text x="0" y="346" font-size="12" fill="#667085">Used when the agent is idle with a leftover queue (after a Stop): nothing is cancelled and the message just runs.</text>
+</svg>

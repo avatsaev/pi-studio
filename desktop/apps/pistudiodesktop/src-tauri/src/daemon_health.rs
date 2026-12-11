@@ -1,5 +1,5 @@
-//! The version a running local daemon reports: `GET /api/health` answers `{"status": "ok", "version": "<x.y.z>"}` without
-//! authentication. The supervisor asks it of a daemon it found running, to tell an old one (an npm daemon from before
+//! The version a running local daemon reports: `GET /api/health` answers `{"status": "ok", "version": "<x.y.z>", "pid": <n>}`
+//! without authentication (a daemon older than the `pid` field does not say it; the SSH entries read it). The supervisor asks it of a daemon it found running, to tell an old one (an npm daemon from before
 //! `minDaemonVersion`) from a current one: `pi-studio daemon status` carries no version.
 //!
 //! One plain HTTP/1.0 request to the daemon's own address (the loopback, or what the daemon says it listens on), a few
@@ -9,6 +9,7 @@ use std::io::{Read as _, Write as _};
 use std::net::{TcpStream, ToSocketAddrs as _};
 use std::time::Duration;
 
+use pistudiodesktop_shell::services::DaemonHealth;
 use serde_json::Value;
 
 /// How long the connect, the write and each read may take.
@@ -28,18 +29,22 @@ pub fn version(host: &str, port: u16) -> Option<String> {
     let mut answer = Vec::new();
     // A read that times out after some bytes still leaves what arrived: the body is short and the daemon closes after it.
     let _ = stream.take(MAX_BYTES).read_to_end(&mut answer);
-    parse(&String::from_utf8_lossy(&answer))
+    parse(&String::from_utf8_lossy(&answer)).map(|health| health.version)
 }
 
-/// The `version` of a `200` answer whose body is a JSON object (the local read above, and the SSH session's over a channel).
-pub(crate) fn parse(answer: &str) -> Option<String> {
+/// The `version` and `pid` of a `200` answer whose body is a JSON object (the local read above, and the SSH session's over
+/// a channel); a `pid` that is not a number is not known.
+pub(crate) fn parse(answer: &str) -> Option<DaemonHealth> {
     let (head, body) = answer.split_once("\r\n\r\n")?;
     let status = head.lines().next()?.split_whitespace().nth(1)?;
     if status != "200" {
         return None;
     }
     match serde_json::from_str::<Value>(body.trim()).ok()? {
-        Value::Object(map) => map.get("version")?.as_str().map(str::to_owned),
+        Value::Object(map) => {
+            let version = map.get("version")?.as_str()?.to_owned();
+            Some(DaemonHealth { version, pid: map.get("pid").and_then(Value::as_u64).and_then(|pid| u32::try_from(pid).ok()) })
+        }
         _ => None,
     }
 }
@@ -53,8 +58,8 @@ mod tests {
     #[test]
     fn the_version_of_a_200_answer_is_read() {
         let ok = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"status\":\"ok\",\"version\":\"0.0.131\"}";
-        assert_eq!(parse(ok).as_deref(), Some("0.0.131"));
-        assert_eq!(parse("HTTP/1.0 200 OK\r\n\r\n {\"version\":\"1.2.3\"}\n").as_deref(), Some("1.2.3"));
+        assert_eq!(parse(ok), Some(DaemonHealth { version: "0.0.131".into(), pid: None }));
+        assert_eq!(parse("HTTP/1.0 200 OK\r\n\r\n {\"version\":\"1.2.3\",\"pid\":4242}\n"), Some(DaemonHealth { version: "1.2.3".into(), pid: Some(4242) }));
     }
 
     #[test]

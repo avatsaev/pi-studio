@@ -63,7 +63,7 @@ export function refreshesOnOpen(local: LocalDaemonState): boolean {
   return !(local.state === "failed" && isInstallFailure(local.reason));
 }
 
-/** Start the current SSH entry's daemon, or probe its host again. Acceptance only: the outcome is a state change. */
+/** Run a `HostDaemons.remote` action on the current SSH entry's daemon. Acceptance only: the outcome is a state change. */
 export function runRemoteAction(
   daemons: HostDaemons,
   call: RemoteAction["call"],
@@ -96,6 +96,32 @@ export async function runLocalActionAsking(
 ): Promise<ActionOutcome> {
   if (ask && !(await dialogs.confirm(STOP_CONFIRM_MESSAGE))) return null;
   return runLocalAction(daemons, call);
+}
+
+export const RESTART_CONFIRM_MESSAGE = "Agents running on this daemon will stop while it restarts.";
+
+/**
+ * Stop and Restart end the agents running on the host, so they are asked first whatever the window's connection
+ * is: the SSH row exists only for the current entry, and the daemon may hold agents after the window left.
+ */
+export function remoteNeedsConfirm(call: RemoteAction["call"]): call is "stop" | "restart" {
+  return call === "stop" || call === "restart";
+}
+
+export function remoteConfirmMessage(call: "stop" | "restart"): string {
+  return call === "stop" ? STOP_CONFIRM_MESSAGE : RESTART_CONFIRM_MESSAGE;
+}
+
+/** `runRemoteAction`, after a confirm for Stop and Restart. Answering no does nothing and reports nothing. */
+export async function runRemoteActionAsking(
+  daemons: HostDaemons,
+  dialogs: HostDialogs,
+  call: RemoteAction["call"],
+): Promise<ActionOutcome> {
+  if (remoteNeedsConfirm(call) && !(await dialogs.confirm(remoteConfirmMessage(call)))) {
+    return null;
+  }
+  return runRemoteAction(daemons, call);
 }
 
 export function removeConfirmMessage(name: string): string {

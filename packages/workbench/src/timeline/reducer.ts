@@ -377,20 +377,45 @@ function onCustomMessage(
 }
 
 /**
- * `queue_update` carries the pending-steering queue as raw strings, not ids (Pi's `steer`/
- * `follow_up` RPC has no message-id concept — see `provider-contract.ts`). Clear the `queued` flag
- * on any row whose text no longer appears in `steering[]`: Pi has handed it to the LLM. Rows are
- * matched by exact text, best-effort — sufficient for a UX badge, not a precise queue model.
+ * `queue_update` marks which user rows are still queued. With `steeringIds` present (a daemon
+ * with `steeringControls`) the parallel id arrays say it exactly: a CONFIRMED row is queued iff
+ * its `clientMessageId` is listed, in any window, whether or not this window sent it. A row still
+ * pending (no `user_message` yet) keeps the flag it was inserted with. Without ids (an older
+ * daemon) the queue is only raw strings: a queued row whose text no longer appears in `steering[]`
+ * has been handed to the LLM, matched by exact text, best-effort.
  */
-function onQueueUpdate(state: TimelineState, steering: readonly string[]): TimelineState {
+function onQueueUpdate(
+  state: TimelineState,
+  steering: readonly string[],
+  steeringIds: readonly (string | null)[] | undefined,
+  followUpIds: readonly (string | null)[] | undefined,
+): TimelineState {
+  const queuedIds =
+    steeringIds === undefined
+      ? undefined
+      : new Set([...steeringIds, ...(followUpIds ?? [])].filter((id) => id !== null));
   let changed = false;
   const rows = state.rows.map((row) => {
-    if (row.kind !== "user" || !row.queued) return row;
-    if (steering.includes(row.text)) return row;
+    if (row.kind !== "user") return row;
+    let queued: boolean;
+    if (queuedIds !== undefined) {
+      if (row.pending || row.clientMessageId === undefined) return row;
+      queued = queuedIds.has(row.clientMessageId);
+      if (queued === Boolean(row.queued)) return row;
+    } else {
+      if (!row.queued || steering.includes(row.text)) return row;
+      queued = false;
+    }
     changed = true;
-    return { ...row, queued: false };
+    return { ...row, queued };
   });
   return changed ? { ...state, rows } : state;
+}
+
+/** A queued message was taken back before the agent read it: its row (pending or confirmed) goes. */
+function onUserMessageRetracted(state: TimelineState, messageId: string): TimelineState {
+  const rows = state.rows.filter((r) => !(r.kind === "user" && r.clientMessageId === messageId));
+  return rows.length === state.rows.length ? state : { ...state, rows };
 }
 
 /** Apply one `AgentStreamEvent` to timeline state. Pure — no mutation of the input. */
@@ -421,7 +446,9 @@ export function applyStreamEvent(
     case "error":
       return onError(state, event.message, timestamp);
     case "queue_update":
-      return onQueueUpdate(state, event.steering ?? []);
+      return onQueueUpdate(state, event.steering ?? [], event.steeringIds, event.followUpIds);
+    case "user_message_retracted":
+      return onUserMessageRetracted(state, event.messageId);
     case "compaction":
       return onCompaction(state, event, timestamp);
     default:

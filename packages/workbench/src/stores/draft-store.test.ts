@@ -27,7 +27,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(NOW);
   resetHostForTests();
-  useDraftStore.setState({ drafts: {}, pendingFeedback: {} });
+  useDraftStore.setState({ drafts: {}, images: {}, pendingFeedback: {} });
   useSessionStore.setState({ sessions: {}, order: [], activeSessionId: null });
 });
 
@@ -96,5 +96,43 @@ describe("draft store persistence", () => {
     expect(storedDrafts(host.data)).toEqual({
       "s-abcdefghijkl": { text: "keep", updatedAt: NOW },
     });
+  });
+});
+
+const img = (data: string) => ({
+  mimeType: "image/png",
+  data,
+  thumbUrl: `data:image/png;base64,${data}`,
+});
+
+describe("draft store images", () => {
+  it("keeps images per session, appends in order and removes by index", () => {
+    const store = useDraftStore.getState();
+    store.addImages("s-1", [img("A")]);
+    store.addImages("s-1", [img("B"), img("C")]);
+    store.addImages("s-2", [img("Z")]);
+    store.removeImage("s-1", 1);
+    expect(useDraftStore.getState().images["s-1"]?.map((i) => i.data)).toEqual(["A", "C"]);
+    expect(useDraftStore.getState().images["s-2"]?.map((i) => i.data)).toEqual(["Z"]);
+    store.setImages("s-1", []);
+    expect(useDraftStore.getState().images["s-1"]).toEqual([]);
+  });
+
+  it("never writes images to storage", () => {
+    const host = install();
+    useDraftStore.getState().addImages("s-1", [img("A")]);
+    vi.advanceTimersByTime(DRAFT_WRITE_DEBOUNCE_MS);
+    expect(host.data.has(DRAFTS_STORAGE_KEY)).toBe(false);
+  });
+
+  it("drops a removed session's images with its draft", () => {
+    useSessionStore.setState({
+      sessions: { "s-1": { id: "s-1", agentId: "a" } as never },
+      order: ["s-1"],
+      activeSessionId: null,
+    });
+    useDraftStore.getState().addImages("s-1", [img("A")]);
+    useSessionStore.getState().remove("s-1");
+    expect(useDraftStore.getState().images["s-1"]).toBeUndefined();
   });
 });

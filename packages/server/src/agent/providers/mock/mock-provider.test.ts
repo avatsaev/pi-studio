@@ -751,3 +751,27 @@ describe("MockAgentSession exit", () => {
     expect(reasons).toEqual(["killed"]);
   });
 });
+
+describe("mock provider — queue requests", () => {
+  it("clearQueue returns queued texts in order, empties both queues and emits one empty queue_update", async () => {
+    const session = await makeMockSession();
+    const { events } = collect(session);
+    await session.steer("s1");
+    await session.followUp("f1");
+    await session.steer("s2");
+    events.length = 0;
+    expect(await session.clearQueue()).toEqual({ steering: ["s1", "s2"], followUp: ["f1"] });
+    expect(events).toEqual([{ kind: "queue_update", steering: [], followUp: [] }]);
+    expect(await session.clearQueue()).toEqual({ steering: [], followUp: [] });
+  });
+
+  it("#handled answers handled and queues nothing", async () => {
+    const session = await makeMockSession();
+    const { events } = collect(session);
+    expect(await session.steer("#handled now")).toEqual({ disposition: "handled" });
+    expect(await session.followUp("#handled later")).toEqual({ disposition: "handled" });
+    expect(await session.steer("plain")).toEqual({ disposition: "queued" });
+    expect(events).toHaveLength(1);
+    expect(await session.clearQueue()).toEqual({ steering: ["plain"], followUp: [] });
+  });
+});

@@ -39,9 +39,10 @@ export interface UserRow {
   /**
    * True from the moment a steered message is optimistically inserted (`Composer`'s Steer path,
    * `clientMessageId`/`queued: true` on `addOptimisticUserMessage`) until a `queue_update` stream
-   * event no longer lists this row's `text` in its `steering[]` array — i.e. Pi has handed the
-   * steering message to the LLM. Best-effort text correlation (`queue_update` carries strings, not
-   * ids — see `reducer.ts`'s `onQueueUpdate`). Never set on a normal (non-steered) send.
+   * event says Pi has handed it to the LLM. With the event's `steeringIds`/`followUpIds` a
+   * confirmed row is queued exactly when its `clientMessageId` is listed (so every window shows
+   * it, not only the one that steered); without ids it is a best-effort text match against
+   * `steering[]` (see `reducer.ts`'s `onQueueUpdate`). Never set on a normal send.
    */
   queued?: boolean;
   /**

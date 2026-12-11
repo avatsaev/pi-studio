@@ -58,6 +58,10 @@ export interface TestDaemonsOptions {
   remoteUpdateOutcome?: RemoteDaemonState;
   /** The state a remote `install` ends in (default: `running`). */
   remoteInstallOutcome?: RemoteDaemonState;
+  /** The state a remote `stop` ends in (default: `stopped`). */
+  remoteStopOutcome?: RemoteDaemonState;
+  /** The state a remote `restart` ends in (default: `running`). */
+  remoteRestartOutcome?: RemoteDaemonState;
 }
 
 export interface TestDaemons extends HostDaemons {
@@ -293,6 +297,7 @@ export function createTestDaemons(options: TestDaemonsOptions = {}): TestDaemons
   const refuseWhileBusy = (): void => {
     if (
       remote.state === "starting" ||
+      remote.state === "stopping" ||
       remote.state === "checking" ||
       remote.state === "installing"
     ) {
@@ -496,6 +501,32 @@ export function createTestDaemons(options: TestDaemonsOptions = {}): TestDaemons
         pending = (async () => {
           await new Promise((resolve) => setTimeout(resolve, 0));
           setRemote(options.remoteUpdateOutcome ?? { state: "running" });
+        })();
+      },
+      stop: async () => {
+        refuseUnlessSsh();
+        refuseWhileBusy();
+        if (remote.state === "unsupported") throw new DaemonError("unsupported");
+        if (remote.state === "not_installed") throw new DaemonError("not_installed");
+        if (remote.state !== "running" && remote.state !== "outdated") {
+          throw new DaemonError("stop_not_offered");
+        }
+        setRemote({ state: "stopping" });
+        pending = (async () => {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          setRemote(options.remoteStopOutcome ?? { state: "stopped" });
+        })();
+      },
+      restart: async () => {
+        refuseUnlessSsh();
+        refuseWhileBusy();
+        if (remote.state === "unsupported") throw new DaemonError("unsupported");
+        if (remote.state === "not_installed") throw new DaemonError("not_installed");
+        if (remote.state !== "running") throw new DaemonError("restart_not_offered");
+        setRemote({ state: "starting" });
+        pending = (async () => {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          setRemote(options.remoteRestartOutcome ?? { state: "running" });
         })();
       },
     },

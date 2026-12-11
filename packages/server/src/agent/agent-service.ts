@@ -180,16 +180,42 @@ function sendStreamFrame(
   event: AgentStreamEvent,
 ): void {
   if (streams.count(agentId) === 0) return;
-  const text = JSON.stringify({
-    type: "session",
-    message: { type: "agent_stream", agentId, seq, timestamp, event },
-  });
+  const text = streamFrameText(agentId, seq, timestamp, event);
   for (const session of streams.of(agentId)) {
     try {
       session.sendText(text);
     } catch {
       // A dead socket: its close drops the subscription.
     }
+  }
+}
+
+/** One `agent_stream` frame as the text a session is sent. */
+function streamFrameText(
+  agentId: string,
+  seq: number | undefined,
+  timestamp: string,
+  event: AgentStreamEvent,
+): string {
+  return JSON.stringify({
+    type: "session",
+    message: { type: "agent_stream", agentId, seq, timestamp, event },
+  });
+}
+
+/**
+ * Send an ephemeral `event` (no `seq`, never recorded) to one session only: what a session that
+ * subscribes while the agent's queue is not empty gets right after its answer (`queue_update`).
+ */
+export function sendEphemeralStreamEvent(
+  session: Session,
+  agentId: string,
+  event: AgentStreamEvent,
+): void {
+  try {
+    session.sendText(streamFrameText(agentId, undefined, new Date().toISOString(), event));
+  } catch {
+    // A dead socket: its close drops the subscription.
   }
 }
 
@@ -407,6 +433,11 @@ export class AgentService {
   /** The daemon recorded a steer or follow-up itself: Pi echoes it when it delivers it. */
   expectEcho(agentId: string, text: string, messageId?: string): void {
     this.recorder.expectEcho(agentId, text, messageId);
+  }
+
+  /** The message `expectEcho` registered is not queued any more (taken back): Pi will not echo it. */
+  forgetEcho(agentId: string, text: string, messageId?: string): void {
+    this.recorder.forgetEcho(agentId, text, messageId);
   }
 
   /** Resolves once every event `agentId`'s session emitted so far is recorded and sent. */

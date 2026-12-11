@@ -58,9 +58,12 @@ fn the_facts_are_read_between_whatever_the_start_up_files_print() {
         pi-studio-fact:cpu=x86_64\n\
         pi-studio-fact:musl=0\n\
         pi-studio-fact:dir=/opt/pi home/.pi-studio\n\
-        pi-studio-fact:ver=0.0.131\n";
+        pi-studio-fact:ver=0.0.131\n\
+        pi-studio-fact:pid=4242\n";
     let facts = parse_facts(text).unwrap();
     assert_eq!(facts.folder, "/opt/pi home/.pi-studio");
+    assert_eq!(facts.pid, Some(4242));
+    assert_eq!(parse_facts(&text.replace("4242", "")).unwrap().pid, None);
     assert_eq!(facts.version, cli_answers::parse_version("0.0.131"));
     assert_eq!(facts.target, Ok("linux-x64"));
     // No version, an unreadable version: no binary.

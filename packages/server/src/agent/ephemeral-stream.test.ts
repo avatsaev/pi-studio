@@ -129,10 +129,13 @@ describe("ephemeral queue_update broadcast", () => {
     expect(queueFrames).toHaveLength(1);
     expect(queueFrames[0]!.seq).toBeUndefined();
     expect(typeof queueFrames[0]!.timestamp).toBe("string");
+    // "focus" was queued on the session directly, not by Pi Studio: no id.
     expect(queueFrames[0]!.event).toEqual({
       kind: "queue_update",
       steering: ["focus"],
       followUp: [],
+      steeringIds: [null],
+      followUpIds: [],
     });
     expect(
       manager.timelines

@@ -57,6 +57,8 @@ const CODES: Record<DaemonErrorCode, true> = {
   invalid_jump: true,
   not_installed: true,
   ssh_config: true,
+  stop_not_offered: true,
+  restart_not_offered: true,
 };
 
 /** What a `HostDaemons` call rejects with when the app answered with one of the spec's codes. */
@@ -233,6 +235,8 @@ export function createDesktopDaemons(
     },
     remote: {
       start: () => accepted("daemon.remote.start"),
+      stop: () => accepted("daemon.remote.stop"),
+      restart: () => accepted("daemon.remote.restart"),
       refresh: () => accepted("daemon.remote.refresh"),
       install: () => accepted("daemon.remote.install"),
       update: () => accepted("daemon.remote.update"),

@@ -22,6 +22,7 @@ import type {
   ProviderRuntimeInfo,
   ProviderUiRequest,
   ProviderUiResponse,
+  SteerResult,
   Unsubscribe,
 } from "../../provider-contract.js";
 import {
@@ -688,24 +689,31 @@ export class MockAgentSession implements AgentSession {
   private readonly steeringQueue: string[] = [];
   private readonly followUpQueue: string[] = [];
 
-  steer(message: string): Promise<void> {
-    this.steeringQueue.push(message);
-    this.emit({
-      kind: "queue_update",
-      steering: [...this.steeringQueue],
-      followUp: [...this.followUpQueue],
-    });
-    return Promise.resolve();
+  steer(message: string): Promise<SteerResult> {
+    return Promise.resolve(this.enqueue(this.steeringQueue, message));
   }
 
-  followUp(message: string): Promise<void> {
-    this.followUpQueue.push(message);
+  followUp(message: string): Promise<SteerResult> {
+    return Promise.resolve(this.enqueue(this.followUpQueue, message));
+  }
+
+  clearQueue(): Promise<{ steering: string[]; followUp: string[] }> {
+    const steering = this.steeringQueue.splice(0);
+    const followUp = this.followUpQueue.splice(0);
+    this.emit({ kind: "queue_update", steering: [], followUp: [] });
+    return Promise.resolve({ steering, followUp });
+  }
+
+  /** `#handled` messages are consumed at once (queue untouched); everything else is queued. */
+  private enqueue(queue: string[], message: string): SteerResult {
+    if (message.startsWith("#handled")) return { disposition: "handled" };
+    queue.push(message);
     this.emit({
       kind: "queue_update",
       steering: [...this.steeringQueue],
       followUp: [...this.followUpQueue],
     });
-    return Promise.resolve();
+    return { disposition: "queued" };
   }
 
   getRuntimeInfo(): ProviderRuntimeInfo {

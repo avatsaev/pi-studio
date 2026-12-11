@@ -33,6 +33,8 @@ pub const PAGE_COMMANDS: &[&str] = &[
     "daemon.remote.refresh",
     "daemon.remote.install",
     "daemon.remote.update",
+    "daemon.remote.stop",
+    "daemon.remote.restart",
     "settings.get",
     "settings.set",
     "cli_tool.state",
@@ -311,6 +313,8 @@ fn remote_request_to_json(request: &RemoteRequest) -> Value {
         RemoteAction::Probe => "probe",
         RemoteAction::Install => "install",
         RemoteAction::Update => "update",
+        RemoteAction::Stop => "stop",
+        RemoteAction::Restart => "restart",
     };
     json!({"entry": request.entry.as_str(), "action": action})
 }
@@ -323,6 +327,8 @@ pub fn remote_requests_from_json(value: &Value) -> Vec<RemoteRequest> {
             "probe" => RemoteAction::Probe,
             "install" => RemoteAction::Install,
             "update" => RemoteAction::Update,
+            "stop" => RemoteAction::Stop,
+            "restart" => RemoteAction::Restart,
             _ => return None,
         };
         Some(RemoteRequest { entry: EntryId::parse(item["entry"].as_str()?).ok()?, action })
@@ -471,6 +477,8 @@ mod tests {
             RemoteRequest { entry: entry.clone(), action: RemoteAction::Start },
             RemoteRequest { entry: entry.clone(), action: RemoteAction::Install },
             RemoteRequest { entry: entry.clone(), action: RemoteAction::Update },
+            RemoteRequest { entry: entry.clone(), action: RemoteAction::Stop },
+            RemoteRequest { entry: entry.clone(), action: RemoteAction::Restart },
             RemoteRequest { entry, action: RemoteAction::Probe },
         ];
         let wire = Value::Array(requests.iter().map(remote_request_to_json).collect());

@@ -32,7 +32,7 @@ use pistudiodesktop_engine::SshPlan;
 use pistudiodesktop_model::{EntryId, Secret};
 use pistudiodesktop_net::{DaemonSocket, Wire};
 use pistudiodesktop_shell::owner_access::OwnerAccess;
-use pistudiodesktop_shell::services::{RemoteDaemonVersionHook, RemoteOutput, RemoteRunFailure, RemoteRunHook, RemoteSendFailure, RemoteSendHook};
+use pistudiodesktop_shell::services::{DaemonHealth, RemoteDaemonHealthHook, RemoteOutput, RemoteRunFailure, RemoteRunHook, RemoteSendFailure, RemoteSendHook};
 use pistudiodesktop_shell::shell_env::{ShellEnv, process_env};
 use pistudiodesktop_shell::transports::{SshState, SshView};
 use pistudiodesktop_shell::{Services, dialogs};
@@ -147,8 +147,8 @@ impl SshEnv {
     }
 }
 
-/// What the SSH side learned about the entry it serves: whether the daemon answered the last open,
-/// and whether the refusal that followed was already looked into (one probe per outage).
+/// What the SSH side learned about the entry it serves: whether the daemon answered the last open, and whether the
+/// host was looked at since the daemon was found down (one probe per outage; a Stop that ended `stopped` is a look).
 #[derive(Default)]
 struct Seen {
     up: Option<EntryId>,
@@ -296,7 +296,7 @@ impl SshSessions {
     /// The host refused the daemon's port: the app has not seen it up, and the host is looked at
     /// once (a probe), then not again until a daemon has answered.
     async fn daemon_refused(&self, access: &OwnerAccess, plan: &SshPlan) {
-        if !self.inner.mark_refused(&plan.entry) {
+        if !self.inner.mark_down(&plan.entry) {
             return;
         }
         let access = access.clone();
@@ -380,10 +380,10 @@ impl SshSessions {
         })
     }
 
-    /// The version the daemon of the current entry reports on its health endpoint, asked over the session that is open.
+    /// What the daemon of the current entry reports on its health endpoint, asked over the session that is open.
     /// It never dials: the read follows a daemon that answered through that session, and a session closed since (the
     /// entry was edited or removed, the window left it) is no reason to open one. Blocks like [`Self::run_blocking`].
-    pub fn daemon_version_blocking(&self, access: &OwnerAccess) -> Option<String> {
+    pub fn daemon_health_blocking(&self, access: &OwnerAccess) -> Option<DaemonHealth> {
         tauri::async_runtime::block_on(async {
             let plan = current_plan(access).await?;
             let lease = self.inner.existing_lease(&plan.entry)?;
@@ -409,10 +409,10 @@ impl SshSessions {
         Arc::new(move |path, source, size, stall, progress| sessions.send_blocking(&access, path, source, size, stall, progress))
     }
 
-    /// The hook the shell's remote supervisor reads a running daemon's version through.
-    pub fn remote_daemon_version_hook(&self, access: OwnerAccess) -> RemoteDaemonVersionHook {
+    /// The hook the shell's remote supervisor reads a running daemon's version and PID through.
+    pub fn remote_daemon_health_hook(&self, access: OwnerAccess) -> RemoteDaemonHealthHook {
         let sessions = self.clone();
-        Arc::new(move || sessions.daemon_version_blocking(&access))
+        Arc::new(move || sessions.daemon_health_blocking(&access))
     }
 
     /// A lease on the session of `plan`'s entry, dialling it when there is none. A session that
@@ -432,6 +432,13 @@ impl SshSessions {
     /// Whether the last open of the daemon of `entry` reached it (what a probe reports as running).
     pub fn seen_up(&self, entry: &EntryId) -> bool {
         locked(&self.inner.seen).up.as_ref() == Some(entry)
+    }
+
+    /// The daemon of `entry` is down and the app knows it (a Stop ended `stopped`): it is no longer remembered as seen
+    /// up, which a probe and an Install would take as a daemon to leave alone, and the host counts as looked at, so a
+    /// refused port does not ask it again.
+    pub fn mark_down(&self, entry: &EntryId) {
+        self.inner.mark_down(entry);
     }
 
     /// Whether a session is open or being opened.
@@ -553,8 +560,9 @@ impl Inner {
         news
     }
 
-    /// The host refused the daemon's port. `true` when nobody has looked at the host since.
-    fn mark_refused(&self, entry: &EntryId) -> bool {
+    /// The daemon is down: not seen up, and the host counts as looked at (the port was refused, or a Stop ended).
+    /// `true` when nobody has looked at the host since.
+    fn mark_down(&self, entry: &EntryId) -> bool {
         let mut seen = locked(&self.seen);
         if seen.up.as_ref() == Some(entry) {
             seen.up = None;

@@ -9,6 +9,7 @@ import type { AgentClient } from "./provider-contract.js";
 import type { AgentService } from "./agent-service.js";
 import { appendStreamEvent, spawnOrResumeSession } from "./agent-service.js";
 import { FIGURES_AGENT_ID_ENV } from "./figure-store.js";
+import type { QueueKind } from "./steering-queue.js";
 import type { ImageAttachment } from "@av-pi-studio/protocol";
 
 /**
@@ -116,36 +117,75 @@ export class SessionOperationsService {
    * starting a new turn (Pi RPC `steer`/`follow_up`, docs/rpc.md). Unlike `send_agent_prompt` this
    * never starts a turn (`AgentService`), never changes agent status, and is only meaningful while the
    * turn is running. We optimistically append the injected text as a `user_message` timeline row so
-   * history shows what the user asked for; the provider then confirms queue state asynchronously
-   * via `queue_update` events, which the session recorder records.
+   * history shows what the user asked for, send Pi the request and, when it queued the message, add it
+   * to the agent's queue copy (`manager.queues`, features/steering-queue-controls.md S4–S6): the
+   * `queue_update` the clients get then names the message by id. Like every change to the queue it runs
+   * one at a time per agent, and Pi's `queue_update` events are held until it ends. A message an input
+   * hook handled (`disposition: "handled"`) was never queued: its row is retracted.
    */
-  async handleSteer(msg: Record<string, unknown>, kind: "steer" | "followUp"): Promise<unknown> {
+  async handleSteer(msg: Record<string, unknown>, kind: QueueKind): Promise<unknown> {
     const responseType = kind === "steer" ? "steer_agent_response" : "follow_up_agent_response";
     const agentId = msg.agentId as string;
     const message = msg.message as string;
     const images = msg.images as ImageAttachment[] | undefined;
-    const managed = this.deps.manager.get(agentId);
-    if (!managed || !managed.session) return { type: responseType, agentId, ok: false };
+    const session = this.deps.manager.get(agentId)?.session;
+    if (!session) return { type: responseType, agentId, ok: false };
 
-    const fn = kind === "steer" ? managed.session.steer : managed.session.followUp;
+    const fn = kind === "steer" ? session.steer : session.followUp;
     if (!fn) return { type: responseType, agentId, ok: false };
 
     // Optimistic user_message row (best-effort — only if a live timeline exists for this turn).
     const timeline = this.deps.manager.timelines.get(agentId);
     const messageId = (msg.clientMessageId as string | undefined) ?? randomUUID();
-    if (timeline) {
-      appendStreamEvent(
-        agentId,
-        timeline,
-        { kind: "user_message", messageId, text: message, images },
-        this.deps.streams,
-      );
-    }
+    const { streams, service } = this.deps;
+    const queue = this.deps.manager.queues.of(agentId);
 
-    await fn.call(managed.session, message, images ? { images } : undefined);
-    // Pi echoes the message when it delivers it; the row above already stands for it.
-    if (timeline) this.deps.service.expectEcho(agentId, message, messageId);
-    return { type: responseType, agentId, ok: true };
+    const ok = await queue.run(
+      async () => {
+        // The session may have gone while this waited for the changes ahead of it.
+        if (this.deps.manager.get(agentId)?.session !== session) return false;
+        if (timeline) {
+          appendStreamEvent(
+            agentId,
+            timeline,
+            { kind: "user_message", messageId, text: message, images },
+            streams,
+          );
+        }
+
+        const seen = queue.updatesSeen;
+        const { disposition } = await fn.call(session, message, images ? { images } : undefined);
+        if (disposition === "handled") {
+          // An input hook consumed it: nothing was queued and the agent never reads it.
+          if (timeline) {
+            appendStreamEvent(
+              agentId,
+              timeline,
+              { kind: "user_message_retracted", messageId },
+              streams,
+            );
+          }
+          return true;
+        }
+        if (!timeline) return true;
+        // Pi echoes the message when it delivers it; the row above already stands for it.
+        service.expectEcho(agentId, message, messageId);
+        // Pi's `queue_update` for this message precedes its answer: the recorder holds it once drained.
+        await service.recorded(agentId);
+        queue.add({
+          messageId,
+          kind,
+          text: message,
+          images,
+          piText: queue.expandedSince(seen, kind) ?? message,
+        });
+        return true;
+      },
+      (update) => {
+        if (timeline) appendStreamEvent(agentId, timeline, update, streams);
+      },
+    );
+    return { type: responseType, agentId, ok };
   }
 
   async handleUpdate(

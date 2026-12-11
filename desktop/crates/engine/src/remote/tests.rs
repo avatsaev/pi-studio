@@ -180,7 +180,7 @@ fn remote_commands_refuse_an_entry_that_is_not_ssh() {
     for id in ["daemon.remote.start", "daemon.remote.refresh"] {
         assert_eq!(code(&mut s, id), "wrong_kind", "{id}");
     }
-    for id in ["daemon.remote.install", "daemon.remote.update"] {
+    for id in ["daemon.remote.install", "daemon.remote.update", "daemon.remote.stop", "daemon.remote.restart"] {
         assert!(code(&mut s, id).ends_with("wrong_kind"), "{id}");
     }
     assert!(!s.has_remote_requests());
@@ -314,6 +314,101 @@ fn update_is_offered_for_an_outdated_daemon_and_a_stopped_one_only() {
     offers(&mut s, &entry, "daemon.remote.update", RemoteAction::Update, cases);
     s.execute("daemon.remote.refresh", json!({})).unwrap();
     assert_eq!(s.execute("daemon.list", json!({})).unwrap()["remote"], json!({"state": "checking"}));
+}
+
+#[test]
+fn stop_is_offered_for_a_running_or_an_outdated_daemon_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, _, id) = on_ssh(dir.path());
+    let entry = EntryId::parse(&id).unwrap();
+    let cases = vec![
+        (RemoteState::Running, None),
+        (RemoteState::Outdated { version: "0.0.1".into() }, None),
+        (RemoteState::NotInstalled, Some("not_installed")),
+        (RemoteState::Unsupported { system: "Windows".into() }, Some("unsupported")),
+        (RemoteState::Unknown, Some("stop_not_offered")),
+        (RemoteState::Checking, Some("stop_not_offered")),
+        (RemoteState::Stopped, Some("stop_not_offered")),
+        (RemoteState::Starting, Some("stop_not_offered")),
+        (RemoteState::Stopping, Some("stop_not_offered")),
+        (RemoteState::Installing { stage: RemoteInstallStage::Starting, done: None, total: None }, Some("stop_not_offered")),
+        (failed(RemoteFailReason::NotHealthy), Some("stop_not_offered")),
+        (failed(RemoteFailReason::Timeout), Some("stop_not_offered")),
+        (failed(RemoteFailReason::InstallFailed), Some("stop_not_offered")),
+        (failed(RemoteFailReason::ForeignDaemon), Some("stop_not_offered")),
+        (failed(RemoteFailReason::StopFailed), Some("stop_not_offered")),
+    ];
+    offers(&mut s, &entry, "daemon.remote.stop", RemoteAction::Stop, cases);
+}
+
+#[test]
+fn restart_is_offered_for_a_running_daemon_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, _, id) = on_ssh(dir.path());
+    let entry = EntryId::parse(&id).unwrap();
+    let cases = vec![
+        (RemoteState::Running, None),
+        // An outdated daemon restarts into the same old version: Update is the way forward.
+        (RemoteState::Outdated { version: "0.0.1".into() }, Some("restart_not_offered")),
+        (RemoteState::NotInstalled, Some("not_installed")),
+        (RemoteState::Unsupported { system: "Windows".into() }, Some("unsupported")),
+        (RemoteState::Unknown, Some("restart_not_offered")),
+        (RemoteState::Checking, Some("restart_not_offered")),
+        (RemoteState::Stopped, Some("restart_not_offered")),
+        (RemoteState::Starting, Some("restart_not_offered")),
+        (RemoteState::Stopping, Some("restart_not_offered")),
+        (RemoteState::Installing { stage: RemoteInstallStage::Sending, done: Some(1), total: Some(2) }, Some("restart_not_offered")),
+        (failed(RemoteFailReason::NotHealthy), Some("restart_not_offered")),
+        (failed(RemoteFailReason::SendFailed), Some("restart_not_offered")),
+        (failed(RemoteFailReason::ForeignDaemon), Some("restart_not_offered")),
+        (failed(RemoteFailReason::StopFailed), Some("restart_not_offered")),
+    ];
+    offers(&mut s, &entry, "daemon.remote.restart", RemoteAction::Restart, cases);
+}
+
+#[test]
+fn stop_and_restart_are_busy_while_another_action_is_in_flight() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, _, id) = on_ssh(dir.path());
+    let entry = EntryId::parse(&id).unwrap();
+    s.execute("daemon.remote.refresh", json!({})).unwrap();
+    // The host reports a state while the refresh is still running: the session stays busy.
+    assert!(s.set_remote_state_for(&entry, RemoteState::Running));
+    assert_eq!(code(&mut s, "daemon.remote.stop"), "busy");
+    assert_eq!(code(&mut s, "daemon.remote.restart"), "busy");
+    assert_eq!(s.take_remote_requests().len(), 1, "only the refresh was queued");
+    assert!(s.apply_remote_outcome(&entry, RemoteState::Running));
+    // A stop in flight blocks the others, even after the host reported that it passed `stopping`.
+    s.execute("daemon.remote.stop", json!({})).unwrap();
+    assert_eq!(s.take_remote_requests().len(), 1);
+    assert!(s.set_remote_state_for(&entry, RemoteState::Stopping));
+    assert_eq!(s.execute("daemon.list", json!({})).unwrap()["remote"], json!({"state": "stopping"}));
+    assert!(code(&mut s, "daemon.remote.stop").ends_with("stop_not_offered"));
+    assert!(code(&mut s, "daemon.remote.restart").ends_with("restart_not_offered"));
+    assert_eq!(code(&mut s, "daemon.remote.start"), "busy");
+    assert!(s.apply_remote_outcome(&entry, RemoteState::Stopped));
+    assert!(s.take_remote_requests().is_empty());
+    // A restart in flight, past its `starting` report, is not offered another stop or restart either.
+    assert!(s.apply_remote_outcome(&entry, RemoteState::Running));
+    s.execute("daemon.remote.restart", json!({})).unwrap();
+    assert!(s.set_remote_state_for(&entry, RemoteState::Starting));
+    assert!(code(&mut s, "daemon.remote.stop").ends_with("stop_not_offered"));
+    assert!(code(&mut s, "daemon.remote.restart").ends_with("restart_not_offered"));
+    assert_eq!(code(&mut s, "daemon.remote.refresh"), "busy");
+}
+
+#[test]
+fn stop_and_restart_need_a_current_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut s, _, id) = on_ssh(dir.path());
+    s.execute("daemon.remove", json!({"id": id})).unwrap();
+    assert!(s.current_entry_id().is_none());
+    for command in ["daemon.remote.stop", "daemon.remote.restart"] {
+        assert!(code(&mut s, command).ends_with("no_current"), "{command}");
+        let rows = s.execute("command.list", json!({"filter": command})).unwrap();
+        assert_eq!((rows[0]["enabled"].clone(), rows[0]["reason"].clone()), (json!(false), json!("no_current")), "{command}");
+    }
+    assert!(!s.has_remote_requests());
 }
 
 #[test]

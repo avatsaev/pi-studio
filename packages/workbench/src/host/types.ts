@@ -96,7 +96,14 @@ export type RemoteInstallStage = "downloading" | "sending" | "unpacking" | "star
  */
 export type RemoteDaemonState =
   | {
-      state: "unknown" | "checking" | "running" | "stopped" | "not_installed" | "starting";
+      state:
+        | "unknown"
+        | "checking"
+        | "running"
+        | "stopped"
+        | "not_installed"
+        | "starting"
+        | "stopping";
     }
   /** The host's daemon (running) is older than the minimum the desktop app drives. */
   | { state: "outdated"; version: string }
@@ -117,7 +124,11 @@ export type RemoteDaemonState =
         | "send_failed"
         | "install_failed"
         | "unprotected_bind"
-        | "config_unreadable";
+        | "config_unreadable"
+        /** A daemon the app did not install (the host has no app binary): the app does not stop or restart it. */
+        | "foreign_daemon"
+        /** A stop that did not stop: the entry's port still answers after it. */
+        | "stop_failed";
       /**
        * With `send_failed` or `install_failed`: the last lines the host printed. With `config_unreadable`: the
        * path of the damaged `config.json` on the host. Shown, never parsed.
@@ -195,7 +206,9 @@ export type DaemonErrorCode =
   | "invalid_path"
   | "invalid_jump"
   | "not_installed"
-  | "ssh_config";
+  | "ssh_config"
+  | "stop_not_offered"
+  | "restart_not_offered";
 
 /**
  * What a `HostDaemons` call rejects with: an `Error` whose `code` says why and whose message is the
@@ -272,7 +285,7 @@ export interface HostDaemons {
     update(): Promise<void>;
   };
   /**
-   * The current `ssh` entry's daemon. Rejects `wrong_kind` for any other entry, `busy`, and (start)
+   * The current SSH entry's daemon. Rejects `wrong_kind` for any other entry, `busy`, and (start)
    * `not_installed` or `outdated`.
    */
   remote: {
@@ -285,6 +298,16 @@ export interface HostDaemons {
     install(): Promise<void>;
     /** Installs the app's daemon on the host and restarts the daemon on it. Offered for `outdated` or `stopped`. */
     update(): Promise<void>;
+    /**
+     * Stops the daemon on the host. Offered for `running` and `outdated`. Resolves once accepted; rejects `busy`,
+     * `wrong_kind` and `stop_not_offered`. The window leaves when the state becomes `stopping`.
+     */
+    stop(): Promise<void>;
+    /**
+     * Restarts the daemon on the host. Offered for `running`. Resolves once accepted; rejects `busy`,
+     * `wrong_kind` and `restart_not_offered`.
+     */
+    restart(): Promise<void>;
   };
   /**
    * The `pi-studio` command-line tool on this machine: a link `~/.local/bin/pi-studio` to the daemon's installed
