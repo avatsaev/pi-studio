@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PREVIEW_SOURCE_CHARS, reasoningPreview } from "./reasoning-preview.js";
+import { PREVIEW_SOURCE_CHARS, previewOmitsText, reasoningPreview } from "./reasoning-preview.js";
 
 describe("reasoningPreview", () => {
   it("folds line breaks into single spaces", () => {
@@ -28,6 +28,12 @@ describe("reasoningPreview", () => {
   it("reads only the start of a long thought", () => {
     const long = "word ".repeat(1000);
     expect(reasoningPreview(long).length).toBeLessThanOrEqual(PREVIEW_SOURCE_CHARS);
+  });
+
+  it("says when the preview was made from only a part of the thought", () => {
+    // A wide pane can show all 600 characters within its three lines: the rest must stay openable.
+    expect(previewOmitsText("x".repeat(PREVIEW_SOURCE_CHARS))).toBe(false);
+    expect(previewOmitsText("x".repeat(PREVIEW_SOURCE_CHARS + 1))).toBe(true);
   });
 
   it("is empty for whitespace and markup only", () => {

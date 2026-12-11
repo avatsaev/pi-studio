@@ -1,12 +1,13 @@
 /**
  * Bottom-anchor controller for the chat timeline — the DOM half of `timeline/bottom-anchor.ts`
  * (which owns every decision and is unit-tested on its own). This file only turns browser events
- * into the four anchor events and executes the one side effect they can ask for: scroll the
- * viewport to its very end.
+ * into the anchor events and executes the one side effect they can ask for: scroll the viewport to
+ * its very end.
  *
  * **Gesture window, not a suppression flag.** Detaching requires a user input, but `wheel`/
- * `touchmove` do not carry their resulting `scroll` event with them, so a gesture is recorded as a
- * timestamp and any scroll within `GESTURE_WINDOW_MS` of it counts as user-driven. The alternative
+ * `touchmove` do not carry their resulting `scroll` event with them, so the reader's input is
+ * recorded as a timestamp (`scroll-input.ts`, shared with `deferred-scroll.ts`) and any scroll
+ * within `GESTURE_WINDOW_MS` of it counts as user-driven. The alternative
  * — flagging our own programmatic scrolls and treating everything else as the user's — loses to a
  * genuine race: a `display:none` tab restores its old `scrollTop` (and fires a scroll event) at
  * the same layout tick in which it becomes measurable again, so "not ours" would mean "the user
@@ -27,6 +28,7 @@ import {
   type AnchorEvent,
   type ViewportMetrics,
 } from "../../timeline/bottom-anchor.js";
+import type { ScrollInput } from "./scroll-input.js";
 
 /** How long after a user input a `scroll` event still counts as that input's doing. */
 const GESTURE_WINDOW_MS = 500;
@@ -38,19 +40,19 @@ export interface BottomAnchor {
   followTail: () => void;
   /** Pin and scroll to the end regardless of state (jump-to-latest, the user's own message). */
   pinToBottom: () => void;
-  /** Count the scroll that follows as the reader's own (a key that jumps to a prompt), so it detaches. */
-  markGesture: () => void;
+  /** Stop following the tail: the reader is about to jump away from it (a key that steps to a prompt). */
+  leaveTail: () => void;
 }
 
 export function useBottomAnchor(
   virtualizer: Virtualizer<HTMLDivElement, Element>,
   scrollRef: RefObject<HTMLDivElement | null>,
+  input: ScrollInput,
 ): BottomAnchor {
   // Two copies of one truth on purpose: the ref is what event handlers read (they run outside
   // React and must never see a stale render's value), the state is what renders the button.
   const pinnedRef = useRef(true);
   const [pinned, setPinned] = useState(true);
-  const lastGestureAtRef = useRef(0);
 
   const dispatch = useCallback(
     (event: AnchorEvent) => {
@@ -77,23 +79,10 @@ export function useBottomAnchor(
     const el = scrollRef.current;
     if (!el) return;
 
-    const markGesture = () => {
-      lastGestureAtRef.current = performance.now();
-    };
     const onScroll = () => {
-      dispatch({
-        kind: "scroll",
-        gesture: performance.now() - lastGestureAtRef.current < GESTURE_WINDOW_MS,
-      });
+      dispatch({ kind: "scroll", gesture: input.sinceInput() < GESTURE_WINDOW_MS });
     };
-    // `pointerdown` covers scrollbar drags and click-drag text selection, which produce scroll
-    // events without ever emitting `wheel`/`touchmove`; `keydown` covers PageUp/Home/arrows once
-    // focus sits inside the scroller.
     el.addEventListener("scroll", onScroll, { passive: true });
-    el.addEventListener("wheel", markGesture, { passive: true });
-    el.addEventListener("touchmove", markGesture, { passive: true });
-    el.addEventListener("pointerdown", markGesture, { passive: true });
-    el.addEventListener("keydown", markGesture, { passive: true });
 
     // Fires once on `observe()` with the current box, which is what re-pins a freshly mounted
     // timeline; afterwards only a real box change gets here, never a content change.
@@ -106,19 +95,12 @@ export function useBottomAnchor(
     return () => {
       observer.disconnect();
       el.removeEventListener("scroll", onScroll);
-      el.removeEventListener("wheel", markGesture);
-      el.removeEventListener("touchmove", markGesture);
-      el.removeEventListener("pointerdown", markGesture);
-      el.removeEventListener("keydown", markGesture);
     };
-  }, [dispatch, scrollRef]);
+  }, [dispatch, scrollRef, input]);
 
   const followTail = useCallback(() => dispatch({ kind: "tail" }), [dispatch]);
   const pinToBottom = useCallback(() => dispatch({ kind: "pin" }), [dispatch]);
+  const leaveTail = useCallback(() => dispatch({ kind: "leave" }), [dispatch]);
 
-  const markGesture = useCallback(() => {
-    lastGestureAtRef.current = performance.now();
-  }, []);
-
-  return { pinned, followTail, pinToBottom, markGesture };
+  return { pinned, followTail, pinToBottom, leaveTail };
 }

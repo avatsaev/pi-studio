@@ -10,9 +10,8 @@
  * - code (other XML, JSON arrays): `<root> · N lines`, opening onto the highlighted text.
  *
  * The line of a foldable view is a `role="button"` `div` toggled by click, Enter or Space, like the
- * tool card's header. The timeline passes its applied fold default as `open`
- * (`timeline/row-folding.ts`) and a click overrides it while the row is mounted; a caller that owns
- * the state itself (a stack) passes `onToggle` and `open` is then the whole truth.
+ * tool card's header. Whether it is open is the timeline's fold state (`use-row-folds.ts`): the
+ * applied default of `timeline/row-folding.ts`, and the reader's click over it.
  *
  * `CustomMessageContent` is the row without its rail; `CustomMessageRow` wraps it in `RowShell`.
  */
@@ -39,6 +38,7 @@ import { highlightToHtml } from "../../../timeline/highlight.js";
 import { Markdown } from "../../../timeline/markdown.js";
 import type { CustomRow as CustomRowModel } from "../../../timeline/row-model.js";
 import { argumentPreview } from "../../../timeline/tool-arguments.js";
+import { useRowFold } from "../use-row-folds.js";
 import { AttachedImages } from "./AttachedImages.js";
 import { RowShell } from "./RowShell.js";
 import { CopyArgumentsButton, ToolArguments } from "./ToolArguments.js";
@@ -49,13 +49,6 @@ const LINE_CHIP_LIMIT = 3;
 
 export interface CustomMessageContentProps {
   row: CustomRowModel;
-  /**
-   * Whether a foldable view (a field set or code) is open: the timeline's applied fold default, or,
-   * with `onToggle`, the caller's own state. Ignored for prose, which never folds.
-   */
-  open: boolean;
-  /** Present: the caller owns the open state and a click only reports the wanted value. */
-  onToggle?: (open: boolean) => void;
   assetBase?: string | null;
   owningPaneId?: string | null;
   workspaceCwd?: string | null;
@@ -269,8 +262,6 @@ function PropertyRow({
 
 export function CustomMessageContent({
   row,
-  open,
-  onToggle,
   assetBase = null,
   owningPaneId = null,
   workspaceCwd = null,
@@ -278,12 +269,12 @@ export function CustomMessageContent({
 }: CustomMessageContentProps) {
   const view = useMemo(() => markupViewOf(row), [row]);
   const fields = view.kind === "fields" ? fieldsViewOf(view) : null;
-  const [userOpen, setUserOpen] = useState<boolean | null>(null);
+  const fold = useRowFold(row.id);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [rawOpen, setRawOpen] = useState(false);
 
   const foldable = view.kind !== "prose";
-  const expanded = foldable && (onToggle !== undefined ? open : (userOpen ?? open));
+  const expanded = foldable && fold.open;
   const oneLine = view.kind === "prose" && isOneLineText(row);
   // A bare row (in a stack's log, or the body under a closed stack's line) drops the label and the
   // time; with nothing to put on its line it has no line.
@@ -297,8 +288,7 @@ export function CustomMessageContent({
   );
 
   function toggle() {
-    if (onToggle !== undefined) onToggle(!expanded);
-    else setUserOpen(!expanded);
+    fold.setOpen(!expanded);
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {

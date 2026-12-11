@@ -14,9 +14,12 @@ export interface OlderPages {
   retry: () => void;
 }
 
+/** `readScrollTop`: the scroller's logical offset (`DeferredScroll.scrollTop`), which is not its
+ * `scrollTop` while scroll corrections are held. */
 export function useOlderPages(
   sessionId: string,
   scrollRef: RefObject<HTMLDivElement | null>,
+  readScrollTop: (el: HTMLElement) => number,
 ): OlderPages {
   const client = useClient();
   const [status, setStatus] = useState<OlderPageStatus>("idle");
@@ -40,7 +43,7 @@ export function useOlderPages(
     const onScroll = () => {
       const timeline = useSessionStore.getState().sessions[sessionId]?.timeline;
       const wanted = shouldRequestOlderPage({
-        scrollTop: el.scrollTop,
+        scrollTop: readScrollTop(el),
         clientHeight: el.clientHeight,
         hasOlder: timeline?.hasOlder ?? false,
         status: statusRef.current,
@@ -49,7 +52,7 @@ export function useOlderPages(
     };
     el.addEventListener("scroll", onScroll, { passive: true });
     return () => el.removeEventListener("scroll", onScroll);
-  }, [scrollRef, sessionId, load]);
+  }, [scrollRef, sessionId, load, readScrollTop]);
 
   // A window replaced by a snapshot (reconnect, fork) is a different situation than the failed
   // request was made for: the next scroll may ask again.

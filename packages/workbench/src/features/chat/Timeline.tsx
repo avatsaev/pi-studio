@@ -45,7 +45,7 @@ import {
   stackCustomRows,
   type CustomStackItem,
 } from "../../timeline/custom-stacks.js";
-import { appendedToolRows, applyFolds, type FoldInput } from "../../timeline/row-folding.js";
+import type { FoldInput } from "../../timeline/row-folding.js";
 import type { CustomRow, TimelineRow } from "../../timeline/row-model.js";
 import { AskCard, AskMoreRow } from "../agent-ui/AskCard.js";
 import {
@@ -75,11 +75,12 @@ import { CompactionRow } from "./rows/CompactionRow.js";
 import { CustomMessageRow, markupViewOf } from "./rows/CustomMessageRow.js";
 import { createDeferredScroll } from "./deferred-scroll.js";
 import { registerPromptNavigator } from "./prompt-navigator.js";
-import { FoldOverridesProvider } from "./fold-overrides.js";
+import { createScrollInput } from "./scroll-input.js";
 import { NoticeRow } from "./rows/NoticeRow.js";
 import { emptyTimelineView, type EmptyTimelineView } from "./timeline-empty.js";
 import { useBottomAnchor } from "./use-bottom-anchor.js";
 import { useOlderPages } from "./use-older-pages.js";
+import { RowFoldsProvider, useRowFolds } from "./use-row-folds.js";
 import { type ForkRowWiring, useForkAction } from "./use-fork-action.js";
 import styles from "./Timeline.module.css";
 
@@ -93,9 +94,6 @@ export interface TimelineProps {
  * to be high; rows have their own estimate (`timeline/row-estimate.ts`). The further a guess sits
  * from reality the further a restored conversation's first jump-to-bottom lands from the real bottom. */
 const ESTIMATED_ROW_HEIGHT_PX = 160;
-
-/** How long no new tool call must appear before the ones held to their header open (the dwell). */
-const DWELL_MS = 250;
 
 // Extension-UI dialogs (sprint-068/task-005, extended by task-006 for resolved-collapsed and
 // task-007 for the past-four collapse) are never persisted `TimelineRow`s — they're composed into
@@ -156,8 +154,6 @@ function foldInputs(composed: readonly ComposedItem[]): (FoldInput & { id: strin
   return inputs;
 }
 
-const NO_FOLDS: ReadonlyMap<string, boolean> = new Map();
-const NO_HELD: ReadonlySet<string> = new Set();
 const NO_STACKS_OPEN: ReadonlySet<string> = new Set();
 
 /** The timeline-owned open state of the custom message stacks, and how a click changes it. */
@@ -182,8 +178,6 @@ function renderRow(
   owningPaneId: string | null | undefined,
   workspaceCwd: string | undefined,
   fork: ForkRowWiring,
-  folds: ReadonlyMap<string, boolean>,
-  held: ReadonlySet<string>,
   questionnaire: QuestionnaireWiring,
 ) {
   switch (row.kind) {
@@ -206,7 +200,6 @@ function renderRow(
       return (
         <ReasoningRow
           row={row}
-          defaultExpanded={folds.get(row.id) ?? false}
           owningPaneId={owningPaneId}
           workspaceCwd={workspaceCwd}
           connector={!isLast}
@@ -230,14 +223,7 @@ function renderRow(
         );
       }
       if (form?.kind === "answered" || form?.kind === "declined") {
-        return (
-          <AnsweredGroup
-            row={row}
-            view={form}
-            defaultExpanded={folds.get(row.id) ?? false}
-            connector={!isLast}
-          />
-        );
+        return <AnsweredGroup row={row} view={form} connector={!isLast} />;
       }
       const figure = parseFigure(row);
       if (figure !== null) {
@@ -254,8 +240,6 @@ function renderRow(
       return (
         <ToolCard
           row={row}
-          defaultExpanded={folds.get(row.id) ?? false}
-          holding={held.has(row.id)}
           assetBase={assetBase}
           owningPaneId={owningPaneId}
           workspaceCwd={workspaceCwd}
@@ -271,7 +255,6 @@ function renderRow(
       return (
         <CustomMessageRow
           row={row}
-          open={folds.get(row.id) ?? false}
           assetBase={assetBase}
           owningPaneId={owningPaneId}
           workspaceCwd={workspaceCwd}
@@ -300,8 +283,6 @@ function renderComposedItem(
   autoFocusRequestId: string | null,
   sessionTitle: string,
   fork: ForkRowWiring,
-  folds: ReadonlyMap<string, boolean>,
-  held: ReadonlySet<string>,
   questionnaire: QuestionnaireWiring,
   stacks: StackWiring,
 ) {
@@ -324,24 +305,13 @@ function renderComposedItem(
         members={item.members}
         open={isStackOpen(stacks.open, item.members)}
         onToggle={(open) => stacks.onToggle(item.members, open)}
-        folds={folds}
         assetBase={assetBase}
         owningPaneId={owningPaneId}
         workspaceCwd={workspaceCwd}
         connector={!isLast}
       />
     );
-  return renderRow(
-    item.row,
-    isLast,
-    assetBase,
-    owningPaneId,
-    workspaceCwd,
-    fork,
-    folds,
-    held,
-    questionnaire,
-  );
+  return renderRow(item.row, isLast, assetBase, owningPaneId, workspaceCwd, fork, questionnaire);
 }
 
 function renderEmpty(view: EmptyTimelineView, openSettings: () => void) {
@@ -368,7 +338,7 @@ function renderEmpty(view: EmptyTimelineView, openSettings: () => void) {
   }
 }
 
-function TimelineBody({ session, owningPaneId, workspaceCwd }: TimelineProps) {
+export function Timeline({ session, owningPaneId, workspaceCwd }: TimelineProps) {
   const rows = session.timeline.rows;
   const running = session.status === "running";
   const homeDir = useHomeDir();
@@ -463,25 +433,42 @@ function TimelineBody({ session, owningPaneId, workspaceCwd }: TimelineProps) {
     providersForNudge,
   );
 
-  // Scroll corrections wait for the user's scroll to end (`deferred-scroll.ts`): Safari shows a
-  // `scrollTop` write a frame apart from the moved rows, which flashed the whole timeline.
-  const [deferredScroll] = useState(createDeferredScroll);
-  const virtualizer = useVirtualizer({
-    count: composed.length,
-    getScrollElement: () => scrollRef.current,
-    estimateSize: (index) => {
-      const item = composed[index];
-      return item?.kind === "row"
-        ? estimateRowHeight(item.row, scrollRef.current?.clientWidth ?? 0)
-        : ESTIMATED_ROW_HEIGHT_PX;
-    },
-    overscan: 8,
-    observeElementOffset: deferredScroll.observeElementOffset,
-    scrollToFn: deferredScroll.scrollToFn,
-    getItemKey: (index) => {
+  // The reader's input on the scroller, tracked once (`scroll-input.ts`) for the two that ask whose
+  // scroll a scroll is. Scroll corrections wait for the user's scroll to end (`deferred-scroll.ts`):
+  // Safari shows a `scrollTop` write a frame apart from the moved rows, which flashed the whole timeline.
+  const [scrollInput] = useState(createScrollInput);
+  const [deferredScroll] = useState(() => createDeferredScroll(scrollInput));
+  useEffect(() => {
+    const el = scrollRef.current;
+    return el ? scrollInput.observe(el) : undefined;
+  }, [scrollInput]);
+  // Both stable while the row set is: the virtualizer rebuilds every measurement from the first row
+  // when `getItemKey` changes identity, and asks `estimateSize` for each row nobody measured yet.
+  const getItemKey = useCallback(
+    (index: number) => {
       const item = composed[index];
       return item ? composedItemKey(item) : index;
     },
+    [composed],
+  );
+  const estimateSize = useMemo(() => {
+    // The width is read once per row set, on the first estimate, not once per row.
+    let width: number | undefined;
+    return (index: number): number => {
+      const item = composed[index];
+      if (item?.kind !== "row") return ESTIMATED_ROW_HEIGHT_PX;
+      width ??= scrollRef.current?.clientWidth ?? 0;
+      return estimateRowHeight(item.row, width);
+    };
+  }, [composed]);
+  const virtualizer = useVirtualizer({
+    count: composed.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize,
+    overscan: 8,
+    observeElementOffset: deferredScroll.observeElementOffset,
+    scrollToFn: deferredScroll.scrollToFn,
+    getItemKey,
     // `TabPanelHost` keeps inactive chat tabs mounted under `display:none` rather than
     // unmounting them (so switching tabs preserves scroll position — see its own doc comment).
     // But a `display:none` ancestor collapses every row to a 0×0 border box, and the default
@@ -512,8 +499,12 @@ function TimelineBody({ session, owningPaneId, workspaceCwd }: TimelineProps) {
     directDomUpdates: true,
   });
 
-  const { pinned, followTail, pinToBottom, markGesture } = useBottomAnchor(virtualizer, scrollRef);
-  const olderPages = useOlderPages(session.id, scrollRef);
+  const { pinned, followTail, pinToBottom, leaveTail } = useBottomAnchor(
+    virtualizer,
+    scrollRef,
+    scrollInput,
+  );
+  const olderPages = useOlderPages(session.id, scrollRef, deferredScroll.scrollTop);
   const innerRef = useCallback(
     (node: HTMLDivElement | null) => {
       virtualizer.containerRef(node);
@@ -522,29 +513,13 @@ function TimelineBody({ session, owningPaneId, workspaceCwd }: TimelineProps) {
     [virtualizer, deferredScroll],
   );
 
-  // Fold state of the tool and thinking rows (`timeline/row-folding.ts`), owned here so a
-  // virtualised row that unmounts and mounts again comes back as it was. Applied during render
-  // (React's derive-state pattern, `applyFolds` is idempotent and returns the same map when
-  // nothing changed): rows that stop being newest fold only while the view is pinned to the bottom.
-  const [foldState, setFoldState] = useState<ReadonlyMap<string, boolean>>(NO_FOLDS);
+  // Fold state of the tool, thinking and markup rows (`use-row-folds.ts`), held here so a virtualised
+  // row that unmounts and mounts again comes back as it was: rows that stop being newest fold only
+  // while the view is pinned to the bottom, a tool call that appears at the tail is held to its header
+  // while a burst lasts (never the rows a restored conversation loads with), and the reader's own
+  // click wins over both.
   const foldRows = useMemo(() => foldInputs(composed), [composed]);
-  const folds = applyFolds(foldState, foldRows, pinned);
-  // Dwell: a tool call that appears at the tail is held to its header until no new call has appeared
-  // for `DWELL_MS`, so a burst of quick calls reads as a list of lines and only the call the agent
-  // stops on opens. The rows of the first render (a restored conversation) are never held.
-  const [held, setHeld] = useState<ReadonlySet<string>>(NO_HELD);
-  const [primed, setPrimed] = useState(false);
-  if (folds !== foldState) {
-    const appended = primed ? appendedToolRows(foldState, foldRows) : [];
-    if (appended.length > 0) setHeld((current) => new Set([...current, ...appended]));
-    setFoldState(folds);
-  }
-  if (!primed && composed.length > 0) setPrimed(true);
-  useEffect(() => {
-    if (held.size === 0) return;
-    const timer = setTimeout(() => setHeld(NO_HELD), DWELL_MS);
-    return () => clearTimeout(timer);
-  }, [held]);
+  const rowFolds = useRowFolds(foldRows, pinned, session.timeline.loaded);
   // Stack open state (`timeline/custom-stacks.ts`): member ids, owned here for the same reason. Nothing
   // closes a stack but a click on it, so scrolling up and older pages never change it.
   const [openStacks, setOpenStacks] = useState<ReadonlySet<string>>(NO_STACKS_OPEN);
@@ -563,12 +538,16 @@ function TimelineBody({ session, owningPaneId, workspaceCwd }: TimelineProps) {
   }, [trailingUserRowId, pinToBottom]);
 
   // Alt+↑ / Alt+↓ (`hooks/use-shortcuts.ts`): the view goes to the previous or next message the user
-  // sent, and past the last one to the end. It counts as the reader's own scroll, so it detaches
-  // from the tail like a wheel would.
+  // sent, and past the last one to the end. The reader asked for it, so it leaves the tail like a
+  // wheel would and is written at once. Registered once per chat: the rows are read when a key comes.
+  const composedRef = useRef(composed);
+  useEffect(() => {
+    composedRef.current = composed;
+  }, [composed]);
   useEffect(() => {
     return registerPromptNavigator(session.id, (step: PromptStep) => {
       const promptIndexes: number[] = [];
-      composed.forEach((item, index) => {
+      composedRef.current.forEach((item, index) => {
         if (item.kind === "row" && item.row.kind === "user") promptIndexes.push(index);
       });
       const starts = promptIndexes.map((index) => virtualizer.measurementsCache[index]?.start ?? 0);
@@ -578,10 +557,12 @@ function TimelineBody({ session, owningPaneId, workspaceCwd }: TimelineProps) {
         pinToBottom();
         return;
       }
-      markGesture();
-      virtualizer.scrollToIndex(promptIndexes[target] ?? 0, { align: "start" });
+      leaveTail();
+      deferredScroll.jump(() =>
+        virtualizer.scrollToIndex(promptIndexes[target] ?? 0, { align: "start" }),
+      );
     });
-  }, [session.id, composed, virtualizer, pinToBottom, markGesture]);
+  }, [session.id, virtualizer, pinToBottom, leaveTail, deferredScroll]);
 
   return (
     <div className={styles.root}>
@@ -600,39 +581,39 @@ function TimelineBody({ session, owningPaneId, workspaceCwd }: TimelineProps) {
           )
         ) : (
           <div className={styles.inner} ref={innerRef}>
-            {virtualizer.getVirtualItems().map((virtualRow) => {
-              const item = composed[virtualRow.index];
-              if (!item) return null;
-              return (
-                <div
-                  key={virtualRow.key}
-                  ref={virtualizer.measureElement}
-                  data-index={virtualRow.index}
-                  className={styles.rowWrap}
-                >
-                  {renderComposedItem(
-                    item,
-                    virtualRow.index === composed.length - 1,
-                    assetBase,
-                    owningPaneId,
-                    workspaceCwd,
-                    () => setExpandedAsks(true),
-                    autoFocusRequestId,
-                    session.title,
-                    fork,
-                    folds,
-                    held,
-                    {
-                      agentId: session.agentId,
-                      views: questionnaires.byCallId,
+            <RowFoldsProvider value={rowFolds}>
+              {virtualizer.getVirtualItems().map((virtualRow) => {
+                const item = composed[virtualRow.index];
+                if (!item) return null;
+                return (
+                  <div
+                    key={virtualRow.key}
+                    ref={virtualizer.measureElement}
+                    data-index={virtualRow.index}
+                    className={styles.rowWrap}
+                  >
+                    {renderComposedItem(
+                      item,
+                      virtualRow.index === composed.length - 1,
+                      assetBase,
+                      owningPaneId,
+                      workspaceCwd,
+                      () => setExpandedAsks(true),
                       autoFocusRequestId,
-                      sessionTitle: session.title,
-                    },
-                    { open: openStacks, onToggle: toggleStack },
-                  )}
-                </div>
-              );
-            })}
+                      session.title,
+                      fork,
+                      {
+                        agentId: session.agentId,
+                        views: questionnaires.byCallId,
+                        autoFocusRequestId,
+                        sessionTitle: session.title,
+                      },
+                      { open: openStacks, onToggle: toggleStack },
+                    )}
+                  </div>
+                );
+              })}
+            </RowFoldsProvider>
           </div>
         )}
       </div>
@@ -663,14 +644,5 @@ function TimelineBody({ session, owningPaneId, workspaceCwd }: TimelineProps) {
         </button>
       )}
     </div>
-  );
-}
-
-/** The reader's own folds (`fold-overrides.tsx`) live above the virtualised rows, so they outlast them. */
-export function Timeline(props: TimelineProps) {
-  return (
-    <FoldOverridesProvider>
-      <TimelineBody {...props} />
-    </FoldOverridesProvider>
   );
 }

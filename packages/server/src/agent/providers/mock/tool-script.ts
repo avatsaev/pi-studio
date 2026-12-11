@@ -111,8 +111,18 @@ function gradientPng(width: number, height: number): string {
   ]);
   return png.toString("base64");
 }
+
 /** Calls of the `burst` recipe. */
 const BURST_CALLS = 8;
+/** Spacing of the `burst` recipe's events: a call every other step, as a model reading files. */
+const BURST_STEP_MS = 40;
+
+/** How far apart the provider emits a recipe's events, in ms: `slow` one per `slowStepMs`, `burst`
+ *  a few tens of milliseconds, every other recipe all at once (`0`). */
+export function toolScriptStepMs(recipe: ToolScriptRecipe, slowStepMs: number): number {
+  if (recipe === "slow") return slowStepMs;
+  return recipe === "burst" ? BURST_STEP_MS : 0;
+}
 
 const OUTPUT_LINES = ["> running suite A", "> running suite B", "> running suite C"];
 
@@ -124,7 +134,7 @@ export function toolScriptEvents(
   callId: string,
 ): AgentStreamEvent[] {
   if (recipe === "burst") {
-    return Array.from({ length: BURST_CALLS }, (_, i) => {
+    return Array.from({ length: BURST_CALLS }).flatMap((_, i) => {
       const command = `cat src/file-${i + 1}.ts`;
       const output = Array.from(
         { length: 6 + i },
@@ -144,7 +154,7 @@ export function toolScriptEvents(
           tool: { kind: "shell", command, output: output.join("\n") },
         },
       ] satisfies AgentStreamEvent[];
-    }).flat();
+    });
   }
   if (recipe === "ext") {
     extToolImage ??= gradientPng(96, 64);

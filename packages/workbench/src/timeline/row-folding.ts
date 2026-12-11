@@ -12,6 +12,11 @@
  * applies it with the reader's position in mind: **nothing folds under the reader's eyes** — while the
  * view is not pinned to the bottom a row that stops being newest keeps its state, and the folds land
  * when the view is pinned again.
+ *
+ * `FoldState` is everything the timeline knows about its folds (the applied defaults, the calls its
+ * dwell holds closed and the reader's own choices), `syncFolds` / `releaseHeld` / `setFoldOverride`
+ * are its only transitions and `resolveFold` is what one row shows. `features/chat/use-row-folds.ts`
+ * holds the state and hands it to the rows.
  */
 
 import type { ToolCallStatus } from "./row-model.js";
@@ -80,4 +85,94 @@ export function appendedToolRows(
         (row.status === "running" || (row.status === "completed" && row.isNewest)),
     )
     .map((row) => row.id);
+}
+
+/** How long no new tool call must appear before the ones held to their header open (the dwell). */
+export const DWELL_MS = 250;
+
+/** The fold state of one timeline. Every transition returns the same object when nothing changed. */
+export interface FoldState {
+  /** Row id → applied default (`applyFolds`). */
+  applied: ReadonlyMap<string, boolean>;
+  /** Tool calls held to their header while a burst of calls lasts (the dwell). */
+  held: ReadonlySet<string>;
+  /** Row id → what the reader chose by hand. It wins over the default and the dwell. */
+  overrides: ReadonlyMap<string, boolean>;
+  /** The conversation's loaded rows have been applied. Rows applied before that are never held. */
+  primed: boolean;
+}
+
+const NONE_HELD: ReadonlySet<string> = new Set();
+
+export const EMPTY_FOLD_STATE: FoldState = {
+  applied: new Map(),
+  held: NONE_HELD,
+  overrides: new Map(),
+  primed: false,
+};
+
+/** `overrides` without the rows that are gone; the same map when every row is still there. */
+function keptOverrides(
+  overrides: ReadonlyMap<string, boolean>,
+  applied: ReadonlyMap<string, boolean>,
+): ReadonlyMap<string, boolean> {
+  let kept: Map<string, boolean> | null = null;
+  for (const id of overrides.keys()) {
+    if (!applied.has(id)) (kept ??= new Map(overrides)).delete(id);
+  }
+  return kept ?? overrides;
+}
+
+/**
+ * The state after `rows` changed, `pinned` flipped or the conversation loaded (`loaded`: its window
+ * holds a snapshot). Tool calls that appear at the tail of a loaded conversation join `held`; the
+ * rows of the load itself (a restored conversation) never do. Choices for rows that are gone go.
+ */
+export function syncFolds(
+  state: FoldState,
+  rows: readonly (FoldInput & { id: string })[],
+  pinned: boolean,
+  loaded: boolean,
+): FoldState {
+  const applied = applyFolds(state.applied, rows, pinned);
+  const primed = state.primed || loaded;
+  if (applied === state.applied && primed === state.primed) return state;
+  const appended = state.primed ? appendedToolRows(state.applied, rows) : [];
+  return {
+    applied,
+    held: appended.length > 0 ? new Set([...state.held, ...appended]) : state.held,
+    overrides: keptOverrides(state.overrides, applied),
+    primed,
+  };
+}
+
+/** The dwell ended: every held call takes its default. */
+export function releaseHeld(state: FoldState): FoldState {
+  return state.held.size === 0 ? state : { ...state, held: NONE_HELD };
+}
+
+/** The reader opened or closed row `id` by hand. */
+export function setFoldOverride(state: FoldState, id: string, open: boolean): FoldState {
+  if (state.overrides.get(id) === open) return state;
+  return { ...state, overrides: new Map(state.overrides).set(id, open) };
+}
+
+/** What one row shows. */
+export interface RowFold {
+  /** The reader's choice, else the applied default unless the dwell holds the row. */
+  open: boolean;
+  /** The reader chose `open` by hand. */
+  decidedByUser: boolean;
+  /** The dwell holds the row to its header (a choice by hand still opens it). */
+  held: boolean;
+}
+
+export function resolveFold(state: FoldState, id: string): RowFold {
+  const override = state.overrides.get(id);
+  const held = state.held.has(id);
+  return {
+    open: override ?? ((state.applied.get(id) ?? false) && !held),
+    decidedByUser: override !== undefined,
+    held,
+  };
 }

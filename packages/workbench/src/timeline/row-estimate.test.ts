@@ -54,6 +54,13 @@ describe("estimateRowHeight", () => {
       estimateRowHeight(assistant("x".repeat(300)), 712),
     );
   });
+
+  it("estimates one row again when the timeline's width changes", () => {
+    const row = assistant("word ".repeat(200));
+    const narrow = estimateRowHeight(row, 500);
+    expect(estimateRowHeight(row, 1400)).toBeLessThan(narrow);
+    expect(estimateRowHeight(row, 500)).toBe(narrow);
+  });
 });
 
 describe("estimateTextLines", () => {
@@ -63,5 +70,11 @@ describe("estimateTextLines", () => {
 
   it("stops counting at a bound, so a huge message costs a bounded estimate", () => {
     expect(estimateTextLines("x\n".repeat(100_000), 712)).toBe(200);
+  });
+
+  it("counts the blank line after a trailing line break and lines of spaces as half lines", () => {
+    expect(estimateTextLines("a\n", 712)).toBe(1.5);
+    expect(estimateTextLines("a\n \t\r\nb", 712)).toBe(2.5);
+    expect(estimateTextLines("", 712)).toBe(1);
   });
 });

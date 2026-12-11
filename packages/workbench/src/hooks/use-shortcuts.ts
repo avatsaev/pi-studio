@@ -37,6 +37,15 @@ function promptStep(ev: KeyboardEvent): PromptStep | null {
   return null;
 }
 
+/** A text field with something in it: there Alt+↑ / Alt+↓ move the caret (macOS: to the start / end
+ * of the paragraph), and the reader editing a draft keeps them. */
+function editsText(target: EventTarget | null): boolean {
+  if (target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement) {
+    return target.value !== "";
+  }
+  return target instanceof HTMLElement && target.isContentEditable && target.textContent !== "";
+}
+
 /** The chat session of the focused pane's active tab; `null` for any other kind of tab. */
 function activeChatSessionId(): string | null {
   const { activeTabId, tabs } = useTabStore.getState();
@@ -88,10 +97,15 @@ export function useShortcuts(): void {
 
       const step = promptStep(ev);
       if (step !== null) {
+        // Whoever took the key first keeps it (Settings' Alt+↑/↓ reorder calls `preventDefault`),
+        // and a dialog over the chat keeps every key from reaching the timeline behind it.
+        if (ev.defaultPrevented) return;
+        if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
         // A focused terminal keeps its own Alt+arrows (shells use them for word and history motion).
         if ((ev.target as Element | null)?.closest?.(".xterm")) return;
+        if (editsText(ev.target)) return;
         const sessionId = activeChatSessionId();
-        // Only a chat with a timeline takes the key; anywhere else (Settings' Alt+↑/↓ reorder) it stays.
+        // Only a chat with a timeline takes the key; in any other tab it stays.
         if (sessionId === null || !stepToPrompt(sessionId, step)) return;
         ev.preventDefault();
         return;

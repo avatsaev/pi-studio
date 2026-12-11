@@ -445,11 +445,14 @@ src/
                            `applyLive` — see § Invariants "Timeline window"), compaction.ts (+ test — pure
                            `isCompactionPending(rows)` and `compactionLabel(row)`, sprint-074/task-005),
                            row-folding.ts (+ test — the fold rule for tool and thinking rows:
-                           `defaultOpen`, `applyFolds` (the pinned/unpinned application over the
-                           timeline's fold-state map, sprint-168) and `appendedToolRows` (the calls the
-                           timeline's dwell holds closed); see § Invariants "Row folding"),
+                           `defaultOpen`, `applyFolds` (the pinned/unpinned application, sprint-168),
+                           `appendedToolRows` (the calls the dwell holds closed) and the timeline's
+                           whole fold state as one value: `FoldState` (`applied`, `held`, `overrides`,
+                           `primed`), `syncFolds`, `releaseHeld`, `setFoldOverride`, `resolveFold`,
+                           `DWELL_MS`; see § Invariants "Row folding"),
                            row-estimate.ts (+ test — `estimateRowHeight(row, width)`, the height an
-                           unmeasured row is assumed to have, by kind and text length),
+                           unmeasured row is assumed to have, by kind and text length; cached per row
+                           object and width),
                            prompt-step.ts (+ test — `stepPrompt`: which prompt Alt+↑ / Alt+↓ lands on),
                            live-tail.ts (+ test — `LIVE_TAIL_LINES` = 12 and the pure `liveTail(output)`
                            the running-tool card renders, sprint-058),
@@ -534,7 +537,8 @@ src/
                            `list_agents_request`, nothing else — a mounted tab's stream is
                            subscribed again by the SDK; `runSessionResync` is exported for direct
                            testing) (+ test), use-shortcuts (Esc, Ctrl/Cmd+T/W, zoom, Alt+] / Alt+[ model
-                           cycling, Alt+↑ / Alt+↓ previous/next prompt of the active chat),
+                           cycling, Alt+↑ / Alt+↓ previous/next prompt of the active chat, left alone
+                           in a dialog, a terminal or a text field holding text),
                            use-explorer, use-explorer-tree (one query per expanded tree directory,
                            feeds FileExplorer's flattened row list), use-file-read/-diff/-download
                            (download = host `files.openForView`, URL released when superseded and
@@ -1262,11 +1266,15 @@ src/
                             `sendFailureToast`; sprint-152), composer-path-drop.ts (+ test — pure `refRoot`/
                             `relativeRefPath`/`formatRefToken`/`planInsertion`/`decideComposerDrop`
                             for dropping a Files-tree row onto the composer, sprint-081), use-bottom-anchor (the timeline's bottom-anchor
-                            controller: gesture/scroll/resize listeners over
-                            timeline/bottom-anchor.ts's pure state machine), deferred-scroll.ts (+ test — the
+                            controller: scroll/resize listeners over timeline/bottom-anchor.ts's pure
+                            state machine; `pinToBottom`, `leaveTail`), scroll-input.ts (the reader's
+                            input on the scroller, tracked once for use-bottom-anchor and
+                            deferred-scroll: `createScrollInput`), deferred-scroll.ts (+ test — the
                             virtualizer's `observeElementOffset`/`scrollToFn` that hold scroll corrections
-                            while the reader scrolls), fold-overrides.tsx (the reader's own fold choices,
-                            owned by `Timeline`; `useFoldOverride`), prompt-navigator.ts (the registry
+                            while the reader scrolls; `scrollTop(el)` the logical offset, `jump` a write
+                            that is never held), use-row-folds.ts (the timeline's fold state:
+                            `useRowFolds` in `Timeline`, `RowFoldsProvider`, `useRowFold(row.id)` in the
+                            rows), prompt-navigator.ts (the registry
                             between use-shortcuts and each mounted `Timeline`: `registerPromptNavigator`,
                             `stepToPrompt`), Attachments, ExtensionWidgets.tsx
                             (string `setWidget` blocks: `aboveEditor` between `TodoPanel` and `Composer`,
@@ -1279,7 +1287,7 @@ src/
                             preview text; Collapse.tsx (+ `.module.css`) the animated height of a fold),
                             CustomMessageRow (an extension's `custom_message` as one quiet line: humanised
                             label, content, time; markup text as a folded line or card, code view,
-                            Details / Raw text footer, images; `markupViewOf`, `open`/`onToggle`, `bare`),
+                            Details / Raw text footer, images; `markupViewOf`, `bare`; its fold from `useRowFold`),
                             CustomStack (a run of same-type custom rows: one closed line with the shared
                             text and a count, an open log, last 50 shown), NoticeRow (an extension `notify`: level rail, line breaks
                             kept, cut at 12 lines with "Show all"; notice-text.ts (+ test)),
@@ -2030,9 +2038,10 @@ client`'s `parsePairingUrl` and switches to `createRelayTransport` when the link
   `running`, `mergeToolForStatus` replaces `output` with each non-empty snapshot — and `partial` is
   not copied onto the row, so an old reducer already renders streamed output in the expanded body.
   `ToolCard.tsx` shows streamed output two ways. A card is expanded by default by position, not by
-  status alone: the timeline passes `defaultExpanded` from `timeline/row-folding.ts` (open while
-  running, failed, canceled or the newest item; folded once anything is rendered below it, see §
-  Invariants "Row folding"); a header click sets `userExpanded` and wins from then on. Expanded, the body (`styles.toolBody`, 420 px cap) holds the
+  status alone: its fold comes from `useRowFold(row.id)` (`features/chat/use-row-folds.ts`), whose
+  default is `timeline/row-folding.ts`'s (open while running, failed, canceled or the newest item;
+  folded once anything is rendered below it, see § Invariants "Row folding"); a header click is kept
+  there too and wins from then on. Expanded, the body (`styles.toolBody`, 420 px cap) holds the
   full output and follows the newest line unless the reader scrolled up. Collapsed (by the user)
   while `row.status === "running"` with non-empty `tool.output`, it renders the live tail instead
   (`styles.toolLiveTail`, height-capped) of `liveTail(output)` —
@@ -2051,12 +2060,14 @@ client`'s `parsePairingUrl` and switches to `createRelayTransport` when the link
   tool is open when running, failed, canceled or the newest item; a thinking row when streaming or
   the newest item. "Newest" is the composed list's last item in `Timeline.tsx` — any row kind
   (custom rows included), a dialog card or a notice — so a turn that ends on a tool call leaves it
-  open. The timeline (not the rows) owns the fold-state map (`applyFolds`, applied during render
-  from the composed items and `useBottomAnchor().pinned`), so a virtualised row that unmounts and
-  mounts again comes back in its applied state; the rows take it as the required `defaultExpanded`
-  prop; the reader's own click is kept by the timeline too (`features/chat/fold-overrides.tsx`, one
-  provider per `Timeline`, read with `useFoldOverride(row.id)` by `ToolCard`, `ReasoningRow` and
-  `AnsweredGroup`), so it survives the virtualiser unmounting the row; it wins over the default. **Nothing folds under the
+  open. The timeline (not the rows) owns the fold state: one `FoldState` value in
+  `row-folding.ts` (`applied` from `applyFolds` over the composed items and
+  `useBottomAnchor().pinned`, `held` by the dwell, the reader's `overrides`), held by
+  `features/chat/use-row-folds.ts`'s `useRowFolds` in `Timeline.tsx` and read by `ToolCard`,
+  `ReasoningRow`, `AnsweredGroup` and `CustomMessageRow` with `useRowFold(row.id)` (context; it
+  throws outside the provider). So a virtualised row that unmounts and mounts again comes back as
+  it was, a click included; the click wins over the default and over the dwell. Overrides of rows
+  that left the list are dropped. **Nothing folds under the
   reader's eyes:** while the view is not pinned a row that stops being newest keeps its state (a row
   that newly opens still opens), and pinning again recomputes every value. Never move the rule into
   the rows or key it on anything but status and position: a reload must show the same result as the
@@ -2067,9 +2078,12 @@ client`'s `parsePairingUrl` and switches to `createRelayTransport` when the link
   height with a `grid-template-rows` `0fr` ↔ `1fr` transition (180 ms, ease-out; not
   `interpolate-size`, which WebKit lacks), mounts the children on open and unmounts them when the
   transition ends; mounting already open never animates, and `prefers-reduced-motion` snaps.
-  `ToolCard` wraps its live tail, diff preview and body in it, and `ReasoningRow` its preview and body. `Timeline.tsx` runs the **dwell**: a
-  tool call that appears at the tail (`appendedToolRows`, never on the first render) is passed
-  `holding` and stays at its header until no new call has appeared for `DWELL_MS` = 250 ms, so a burst
+  `ToolCard` wraps its live tail, diff preview and body in it, and `ReasoningRow` its preview and body.
+  A fold whose transition is canceled (a toggle back mid-way) unmounts on `transitioncancel` only
+  when it is closed and no animation is left. `use-row-folds.ts` runs the **dwell**: a tool call that
+  appears at the tail of a loaded conversation (`appendedToolRows`; never the rows a snapshot loads
+  with, keyed by `session.timeline.loaded`) is held to its header until no new call has appeared for
+  `DWELL_MS` = 250 ms, so a burst
   of quick calls reads as a list of header lines and only the call the agent stops on opens. The
   dwell is view state like the click override: the fold rule is unchanged and a reload still shows
   the newest row open. The virtualizer runs with `directDomUpdates: true` (row `transform` and the
@@ -2078,11 +2092,14 @@ client`'s `parsePairingUrl` and switches to `createRelayTransport` when the link
   `virtualizer.containerRef` instead of a `height` style. **Thinking row:** folded, it shows `reasoningPreview(text)` (markdown syntax stripped, line
   breaks folded, first 600 characters) under the header, clamped to three lines with an ellipsis and
   inside the same click target; whether the clamp cuts the thought is measured on the element
-  (`ResizeObserver`), and a thought that fits is shown whole with no chevron unless it is open. An
-  open body nobody opened by hand (`userExpanded === null`: streaming, or the newest row) is capped
+  (`ResizeObserver`, only while the preview is mounted), and a thought that fits is shown whole with
+  no chevron unless it is open or longer than the 600 characters the preview reads
+  (`previewOmitsText`). An
+  open body nobody opened by hand (streaming, or the newest row) is capped
   to `LIVE_TAIL_LINES` = 12 lines (`--tailLines`, CSS `max-height`), follows its end while it streams
   and fades its first line; a click opens the whole thought. The cap is tied to who decided, not to
-  `expanded`, so a body that is folding away keeps its height. Try it with the mock `#tool burst` and
+  `expanded`, so a body that is folding away keeps its height. A running tool card computes
+  `liveTail(output)` only while its live tail is mounted. Try it with the mock `#tool burst` and
   `#stream think`.
 - **Custom messages and notices are timeline items, not tool calls.** A `custom_message` event is a
   `custom` row (`reducer.ts`'s `onCustomMessage`; it closes the streaming prose before it, is never
@@ -2092,7 +2109,7 @@ client`'s `parsePairingUrl` and switches to `createRelayTransport` when the link
   ids last, by value shape only; the only word lists are the status words and acronyms) and `custom-stacks.ts`
   (`stackCustomRows`, `sharedPrefix`, open state as a set of member ids, `STACK_PAGE` 50) are pure; markup rows fold by
   the tool-call rule through the `custom` kind of `row-folding.ts`; `Timeline.tsx` owns the stack open-state set beside
-  `foldState`. No code compares a `customType` or a `details` field name. A `notify` effect is a notice in `stores/notice-store.ts`, composed into the list by
+  the fold state. No code compares a `customType` or a `details` field name. A `notify` effect is a notice in `stores/notice-store.ts`, composed into the list by
   `Timeline.tsx` through `ask-placement.ts`'s `placeTimedItems` (asks and notices merged by
   `mergeTimedLists`); it is client memory only and is not replayed after a reload.
 - **The ui-library's `theme/tokens.ts`'s `baseFontSize` is the ONE lever for the app's text size — no CSS module
@@ -2435,7 +2452,7 @@ string[]}`, no ids — best-effort text correlation) clears `queued` once the ro
   dialogs left over render as ordinary ask cards. Another window's answers show as "Being answered in
   another window" (the form locks; dialogs resolved before this window first saw the form show a "Sent"
   chip instead). A finished call is `AnsweredGroup` (views `answered`/`declined`; `generic`, `unrecognised`
-  and unbound rows stay `ToolCard`): always open, the fold rule (`defaultExpanded` from `folds`) folds only
+  and unbound rows stay `ToolCard`): always open, the fold rule (`useRowFold`) folds only
   its "Arguments & raw output" part, and it keeps owning the call's dialogs so no ASK rows remain under it.
   Enter goes Next (Submit on Review) except on a button or link; Esc arms Decline and a
   second Esc declines (`pressEscape`), both asserted at the card with `stopPropagation`. Checked live against a
@@ -3446,8 +3463,15 @@ typecheck` never covers it; only the full `npm run build` (which runs `vite buil
     itself**: the browser also scrolls when content shrinks under the view or when our own write
     lands, and counting those as the reader's held the corrections that keep the tail followed (a
     translated, half-empty tail while a tool burst streamed). Within two screens of either end the
-    held sum is written at once (empty space, and the older-pages trigger reads raw `scrollTop`).
-    Distance from the end measured on the element already equals the logical one. **A write made
+    held sum is written at once (empty space). Code that reads a distance from the start reads
+    `deferredScroll.scrollTop(el)` (`use-older-pages.ts` does); distance from the end measured on
+    the element already equals the logical one. Input is tracked once, by
+    `features/chat/scroll-input.ts`, for this and the bottom anchor. Relying on virtual-core's
+    internal adjustment contract is why `@tanstack/react-virtual` is pinned to an exact version in
+    `package.json`: re-check `deferred-scroll.ts` (its header lists the contract) on every bump.
+    `Timeline.tsx` keeps `getItemKey` and `estimateSize` stable while the composed list is: a new
+    `getItemKey` makes the virtualizer rebuild every measurement and estimate each unmeasured row
+    again. **A write made
     while nobody scrolls is reported to the virtualizer at once, with its target** (`scrollToFn`
     calls the offset callback itself): the virtualizer only learns the offset from the scroll event
     a frame later, and a row measured in between (a row appended at the tail, measured against its
@@ -3457,19 +3481,22 @@ typecheck` never covers it; only the full `npm run build` (which runs `vite buil
   - **Alt+↑ / Alt+↓ step between prompts** (`hooks/use-shortcuts.ts` → `features/chat/
     prompt-navigator.ts` → the `Timeline` registered for the active chat; pure target choice in
     `timeline/prompt-step.ts`). Previous goes to the nearest user message above the top of the view,
-    next to the nearest below it and, past the last, to the end (`pinToBottom`). A step is marked as
-    the reader's gesture so the view detaches from the tail. The key is left alone (not
-    `preventDefault`ed) when the active tab has no timeline (Settings' Alt+↑/↓ reorder) or focus is
-    in a terminal.
+    next to the nearest below it and, past the last, to the end (`pinToBottom`). A step leaves the
+    tail (`leaveTail`) and is written at once (`deferredScroll.jump`), never held like a correction.
+    The navigator registers once per chat and reads the rows when a key comes. The key is left alone
+    (not `preventDefault`ed) when another handler already took it, a dialog is open (Settings'
+    Alt+↑/↓ reorder), focus is in a terminal or in a text field holding text (the caret moves there;
+    an empty composer still steps), or the active tab has no timeline.
   - **Unmeasured rows are guessed by kind and text length** (`timeline/row-estimate.ts`, pure,
     fitted to measured rows), so scrolling up through unseen history corrects by a line or two per
     row instead of by the gap to a flat 160 px. Dialog cards, notices and stacks keep the flat
     `ESTIMATED_ROW_HEIGHT_PX`.
   - **Deciding whether to follow at all is `timeline/bottom-anchor.ts`** (pure, unit-tested) driven
     by `features/chat/use-bottom-anchor.ts` (listeners + `ResizeObserver`). One boolean, two
-    rules: a **user gesture** (`wheel`/`touchmove`/`pointerdown`/`keydown`, matched to the scroll
-    it causes by a 500ms window) that lands further than `AT_BOTTOM_THRESHOLD_PX` from the bottom
-    detaches; any scroll back within that distance re-attaches. A scroll no gesture produced must
+    rules: a **user gesture** (`wheel`/`touchmove`/`pointerdown`/`keydown` on the scroller, from
+    `scroll-input.ts`, matched to the scroll it causes by a 500ms window) that lands further than
+    `AT_BOTTOM_THRESHOLD_PX` from the bottom detaches, and so does `leaveTail()` (a prompt step);
+    any scroll back within that distance re-attaches. A scroll no gesture produced must
     NEVER detach: the previous controller derived the flag from raw scroll position on every
     event, so a virtualizer correction, a StrictMode re-attach, or the `scrollTop` a
     `display:none` tab restores when it is shown again silently killed following for the rest of

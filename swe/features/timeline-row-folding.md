@@ -44,9 +44,10 @@ function defaultOpen(row: FoldInput): boolean;
 - **Newest item** = the last item the timeline renders: any row kind (user, assistant, thinking, tool,
   error, system, compaction, and the custom-message and notice rows of the extension specs) and dialog
   cards. A `turn_completed` adds no row, so a turn that ends on a tool call leaves that call open.
-- **A click wins**: the reader's own open or close of a tool call, thinking block or answered
-  questionnaire overrides the default. The timeline keeps it (`features/chat/fold-overrides.tsx`),
-  not the row, so it survives the virtualiser unmounting the row when it scrolls far away.
+- **A click wins**: the reader's own open or close of a tool call, thinking block, answered
+  questionnaire or markup custom row overrides the default. The timeline keeps it
+  (`features/chat/use-row-folds.ts`, the `overrides` of `row-folding.ts`'s `FoldState`), not the row,
+  so it survives the virtualiser unmounting the row when it scrolls far away.
 - **No fold under the reader's eyes**: while the reader has scrolled away from the bottom
   (`useBottomAnchor().pinned === false`), a row that stops being newest keeps its current state; the
   fold is applied when the timeline is pinned again (jump to latest, scrolling back down, sending a
@@ -80,14 +81,14 @@ Owner-approved additions on top of rule A; the fold rule above is unchanged.
   (180 ms, ease-out, content fades; `interpolate-size` is not used, WebKit lacks it). A row that mounts
   already open does not animate; `prefers-reduced-motion: reduce` snaps. The virtualiser runs with
   `directDomUpdates` so rows below an animating card follow it frame by frame.
-- **Dwell** (`Timeline.tsx`, `appendedToolRows`): a tool call that appears at the tail is held to its
-  header until no new call has appeared for 250 ms, so a burst of quick calls shows as header lines and
-  only the call the agent stops on opens. The first render (a restored conversation) is never held, and
-  a click still opens a held card.
+- **Dwell** (`row-folding.ts` `syncFolds`, run by `use-row-folds.ts`): a tool call that appears at the
+  tail is held to its header until no new call has appeared for 250 ms, so a burst of quick calls shows
+  as header lines and only the call the agent stops on opens. The rows a conversation loads with (its
+  snapshot) are never held, and a click still opens a held card.
 - **Thinking preview** (`rows/reasoning-preview.ts`): a folded thinking row shows the start of the
-  thought as plain text (markdown syntax stripped, line breaks folded) under the header, clamped to
-  three lines with an ellipsis, inside the same click target. A thought that fits the clamp is shown whole
-  with no chevron.
+  thought as plain text (markdown syntax stripped, line breaks folded, the first 600 characters) under the
+  header, clamped to three lines with an ellipsis, inside the same click target. A thought that fits the
+  clamp is shown whole with no chevron, unless it is longer than those 600 characters.
 - **Streaming cap**: an open thinking body nobody opened by hand (streaming, or the newest row) is capped
   to its last `LIVE_TAIL_LINES` = 12 lines, follows its end while it streams, and fades its first line; a
   click opens the whole thought.
@@ -104,13 +105,14 @@ Timeline render:
         else:      foldState[item.id] = defaultOpen(item, isNewest) if it would OPEN the row,
                                         else keep foldState[item.id] (its last applied value)
     when pinned turns true: recompute every foldState from defaultOpen
-    pass foldState[item.id] to the row as `defaultExpanded`; the row's own click override still wins
+    the dwell holds a tool call appended at the tail to its header (see above)
+    a row shows: the reader's own choice, else closed while held, else foldState[item.id]
 ```
 
-`foldState` lives in the timeline (a per-pane map of row id → applied default), not in the rows, so a
-virtualised row that unmounts and mounts again comes back in the applied state. The virtualiser
-re-measures on toggle as today (`measureElement`); the bottom anchor keeps the view pinned through the
-height change.
+`foldState`, the dwell's held set and the reader's choices are one value (`FoldState` in
+`timeline/row-folding.ts`), held by the timeline (`features/chat/use-row-folds.ts`), not by the rows, so
+a virtualised row that unmounts and mounts again comes back as it was. The virtualiser re-measures on
+toggle as today (`measureElement`); the bottom anchor keeps the view pinned through the height change.
 
 ## Data & persistence touchpoints
 

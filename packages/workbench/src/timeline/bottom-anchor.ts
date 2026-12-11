@@ -6,7 +6,8 @@
  *
  * The whole policy is one boolean and two rules:
  *
- *   **Only a user gesture can detach. Only proximity to the bottom can re-attach.**
+ *   **Only the reader can detach (a gesture, or a jump they asked for). Only proximity to the
+ *   bottom can re-attach.**
  *
  * That asymmetry is the point. The previous controller derived "still following?" from the raw
  * scroll position on every scroll event, so a *programmatic* scroll that momentarily landed far
@@ -45,7 +46,9 @@ export type AnchorEvent =
   /** The viewport became measurable again (hidden tab shown, pane/window resized). */
   | { kind: "shown" }
   /** An explicit request to be at the bottom: jump-to-latest, or the user's own new message. */
-  | { kind: "pin" };
+  | { kind: "pin" }
+  /** The reader asked to go somewhere else (a key that steps to a prompt): stop following. */
+  | { kind: "leave" };
 
 export interface AnchorDecision {
   pinned: boolean;
@@ -85,6 +88,9 @@ export function nextAnchorState(
     case "pin":
       // Pin even while hidden: `shown` re-asserts it the moment the tab can be scrolled again.
       return { pinned: true, stick: isLaidOut(metrics) };
+    case "leave":
+      // A jump that lands within the threshold re-pins through its own `scroll` event.
+      return { pinned: false, stick: false };
   }
 }
 
