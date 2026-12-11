@@ -192,7 +192,7 @@ state is `running` and the connection is `idle`: `connect`.
 (`${PI_STUDIO_HOME:-$HOME/.pi-studio}` of the login shell). When the daemon on the entry's port runs from another
 folder **and** the login shell's folder holds a second daemon on another port, Stop stops that second daemon and
 then reports `stop_failed` (the entry's port still answers); Restart restarts it and reports `running`. The app
-cannot see this beforehand with today's daemon. Recorded for the owner (PLAN.md open question).
+cannot see this beforehand with today's daemon. Recorded for the owner (PLAN.md open question). **Planned as sprint 185** (2026-12-11): the daemon reports its `pid` on `/api/health`, the facts script reads the folder's `pi-studio.pid`, and Stop and Restart answer `foreign_daemon` when both are known and differ; a daemon without `pid` keeps this behaviour.
 
 ## Error handling & edge cases
 
