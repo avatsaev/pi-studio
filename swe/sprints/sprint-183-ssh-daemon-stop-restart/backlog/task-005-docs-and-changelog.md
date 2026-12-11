@@ -22,7 +22,8 @@ carry one line for users.
 
 ## What to build
 - Control protocol: rows for `daemon.remote.stop` and `.restart` (answer, the `checking` → `stopping` / `starting`
-  states, errors), and `stopping`, `foreign_daemon`, `stop_failed` in the state lists.
+  states, errors; the commands never ask, the Daemons screen's buttons do), and `stopping`, `foreign_daemon`,
+  `stop_failed` in the state lists.
 - Architecture: the allow list and the remote queue paragraph name the two actions, the facts read before either,
   the version comparison before a Restart, the port check after a Stop, `mark_down`, the Restart → `started` rule,
   and the known limit (the PID in the host's folder, not the port).

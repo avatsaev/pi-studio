@@ -36,8 +36,10 @@ Stop and the version comparison before a Restart are only as good as what a real
   7. A daemon on the entry's port started with another `PI_STUDIO_HOME` and none in the default folder: Stop →
      "The daemon is still running"; Retry → "Running" and the window connects.
   8. Restart with a damaged `config.json`: the config error, the old daemon still answers.
-  9. `daemon.remote.stop` / `.restart` through the control socket.
+  9. `daemon.remote.stop` / `.restart` through the control socket: they run without a question.
   10. `grep` of the app's log for the host's commands and output: none.
+  11. The question: Stop and Restart each ask with their text; Cancel leaves the PID and the row as they were; it
+      is asked again after the window left (row 7, once Retry shows "Running").
 - Also look at, and record as seen or not seen: the known limit (row 7 with a second daemon in the default folder),
   a transfer in flight during a Stop, how long `daemon stop` takes against the 30 s limit.
 - Record a section "SSH daemon Stop and Restart (Linux, <date>, sprint-183/task-006)" in

@@ -2,8 +2,9 @@
 
 > Part of: [../MAIN-SCOPE.md](../MAIN-SCOPE.md)
 > Status: **specified 2026-12-11, planned as sprint 183, not built.** Owner request: "stop and restart ssh daemon
-> from daemon manager screen". T1–T10 are proposed here and taken as accepted when the plan was asked for; T3–T5,
-> T8 and T9 were revised and T10 added after a review against the code the same day (§ Review findings).
+> from daemon manager screen". T1–T11 are proposed here and taken as accepted when the plan was asked for; T3–T5,
+> T8 and T9 were revised and T10 added after a review against the code the same day, and T11 (a question before
+> Stop and Restart) was added at the owner's request after it (§ Review findings).
 > **Compatibility is not a concern** (owner, 2026-11-22).
 > Dependencies: [desktop-ssh-daemon-install.md](desktop-ssh-daemon-install.md) (the remote supervisor, the host's
 > facts, the binary at `<folder>/bin/current/pi-studio`, R6, D15, P11), [desktop-relay-ssh.md](desktop-relay-ssh.md)
@@ -53,7 +54,8 @@ local ones: Stop leaves the window disconnected on the Daemons screen, Restart r
 - Stopping or restarting a daemon the app's binary is not installed for (an npm daemon on a host without
   `<folder>/bin/current/pi-studio`): never run `pi-studio` from `PATH` (R6), never install without a click (D10).
 - Stop or Restart for an SSH entry that is not the current one (the remote state exists only for the current entry).
-- A question before stopping while file transfers or agents run (the local Stop asks nothing either).
+- Counts in the question (agents, terminals, transfers): T11 asks with a fixed text, as the local Stop does. A question
+  from the control socket or the CLI's `run --cmd`: they never ask, as for the local daemon.
 - Telling for certain which process listens on the entry's port: that needs the daemon's PID in `/api/health`
   (a daemon change). T5's check afterwards is what the app can do with today's daemon (§ Known limit).
 - Changing how the local daemon reads `{"stopped":false,"error":"still_running"}`.
@@ -72,6 +74,7 @@ local ones: Stop leaves the window disconnected on the Daemons screen, Restart r
 | T8 | Workbench: `running` offers [Stop, Restart]; `outdated` offers [Update, Stop, Retry]; `stopping` is "Stopping…" (busy, no actions). `failed(foreign_daemon)`: "This daemon was not started by the app", Retry → refresh. `failed(stop_failed)`: "The daemon is still running", Retry → refresh. Both have a notice (§ Daemons screen). `timeout` reads "The host did not answer in time" | Mirrors the local row; a Stop that failed must not offer a Retry that starts, or say "did not start" |
 | T9 | The window reacts as for the local daemon: the current SSH entry entering `stopping` → `leave`; the SSH entry going `starting` / `installing` / `checking` → `running` while the connection is `idle` → `connect` | After a `leave` no resume signal reconnects. `starting` covers Start after a Stop; `checking` is the way back from `stop_failed` (Retry probes, finds the daemon the app saw up, and the window connects again) |
 | T10 | `RemoteLimits.stop` = 30 s for `daemon stop` (the CLI waits 15 s for the exit; the login shell and the link take the rest); Restart keeps the `start` limit (90 s) | A hung host must not hold "Stopping…" and the queue for 90 s with the window already left |
+| T11 | Stop and Restart ask first, in the workbench, **whenever they are pressed** on the SSH row (that row exists only for the current entry, and the daemon may hold agents whatever the window's connection is). Stop: "Agents running on this daemon will stop." (the local Stop's `STOP_CONFIRM_MESSAGE`); Restart: "Agents running on this daemon will stop while it restarts." No: nothing is asked of the engine and nothing is reported. Yes: the engine command runs as without a question. The question is the page's: the control socket, the CLI and the engine never ask | Both end the agents on the host (they resume at the next prompt). The local Stop asks only when connected to the current entry; here the row is always for the current entry and a window that left after `stop_failed` is still on a daemon that may run agents. The local Restart asks nothing today: left as it is |
 
 ### Review findings (2026-12-11) and what changed
 
@@ -82,6 +85,9 @@ local ones: Stop leaves the window disconnected on the Daemons screen, Restart r
 3. Restart could swap an npm daemon for the app's binary. → T4's version comparison.
 4. Failure wording and Retry were start-specific; no limit was named; two acceptance cases were missing. → T8, T10,
    § Acceptance criteria.
+5. The spec said "the local Stop asks nothing either". It does: `stopNeedsConfirm` shows "Agents running on this
+   daemon will stop." before a local Stop of the current entry while connected (a fixed text, not a count), and the
+   local Restart asks nothing. Owner: both SSH actions ask. → T11, § Daemons screen, § Acceptance criteria.
 
 ## Public contract
 
@@ -120,6 +126,9 @@ RemoteAction (daemon-presentation.ts): kind += "stop" | "restart"; call += "stop
 | `failed(foreign_daemon)` | This daemon was not started by the app | Retry (refresh) | "Pi Studio only stops and restarts the daemon it installed. Run `pi-studio daemon stop` on the host; this row then offers Start or Install." |
 | `failed(stop_failed)` | The daemon is still running | Retry (refresh) | "The daemon on this host still answers after the stop. It may run from another folder or account, or it did not exit: stop it on the host. Retry looks again and reconnects." |
 | `failed(timeout)` | The host did not answer in time | Retry (start), as today | as today |
+
+Before Stop and Restart a confirm dialog (`HostDialogs.confirm`) asks the T11 text. The dialog is the host's own, as
+for the local Stop and the Remove of an entry; Cancel leaves the row as it was.
 
 ## Behavior
 
@@ -177,6 +186,8 @@ cannot see this beforehand with today's daemon. Recorded for the owner (PLAN.md 
 | The user switches entries during a Stop | the outcome is dropped (`apply_remote_outcome` for a non-current entry) |
 | Stop while another remote action runs | `busy` |
 | A Stop asked from the control socket or the CLI's `run --cmd` | the window reacts the same way (T9 watches the state, not the button) |
+| The question is answered no, or the dialog is dismissed | nothing happens: no engine command, no state change, no banner |
+| The question is answered yes and the engine refuses (`busy`, `stop_not_offered`…) | the refusal shows as the banner, as for any action. The state may have moved between the click and the answer |
 | A probe finds `running` while the user had disconnected by hand | the window connects (T9's `checking` rule). Only a new sight of the daemon probes, so this needs the daemon to have gone and come back |
 
 ## Dependencies on other specs
@@ -193,6 +204,9 @@ Proof is on Linux against a real OpenSSH host in a container, in the real webvie
 - [ ] The current SSH entry's row shows Stop and Restart while its daemon runs; no other entry's row does.
 - [ ] Stop: the row shows "Stopping…", then "Stopped" with Start and Update; the window is disconnected and stays
       so; `pi-studio daemon status` on the host says not running.
+- [ ] Pressing Stop or Restart asks first, with the T11 text, while the daemon runs and the window is connected,
+      and also after the window left (`stop_failed`, then Retry shows `running`): Cancel changes nothing on the
+      host (same PID, same row), OK runs the action.
 - [ ] After that Stop, `daemon.remote.refresh` and `daemon.remote.install` do not answer `running` (T6).
 - [ ] Start after a Stop: the daemon runs and the window connects without a reload.
 - [ ] Restart: the row shows "Starting…", then "Running"; the daemon's PID on the host changed; the window
@@ -205,7 +219,7 @@ Proof is on Linux against a real OpenSSH host in a container, in the real webvie
 - [ ] A daemon on the entry's port started with another `PI_STUDIO_HOME`: Stop ends in "The daemon is still
       running"; Retry shows "Running" and the window connects again.
 - [ ] Restart with a damaged `config.json` on the host shows the config error and the old daemon still answers.
-- [ ] `daemon.remote.stop` / `.restart` through the control socket behave as the buttons.
+- [ ] `daemon.remote.stop` / `.restart` through the control socket behave as the buttons, without the question.
 - [ ] The host's commands and output appear in no log (log lines name the action and the state only).
 
 ## TODO(verify)
@@ -214,6 +228,6 @@ Proof is on Linux against a real OpenSSH host in a container, in the real webvie
   reconnects racing (expected harmless: the second finds the socket open).
 - Whether 30 s is enough for `daemon stop` over a slow link with a slow login shell (T10).
 - What the Rust transfer engine does with a transfer in flight when the daemon is stopped (it keeps its own
-  connection and retries; switching daemons asks first, Stop does not).
+  connection and retries; switching daemons asks about transfers, the Stop and Restart question names agents only).
 - The health read right after `daemon stop` returned: that the port is already closed on every run (the CLI waits
   for the process to exit, so it should be).

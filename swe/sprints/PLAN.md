@@ -4415,8 +4415,9 @@ t001 beside t002 and t003; t004; t005.
 
 t001 beside t002; t003.
 
-> **Stop and Restart for an SSH host's daemon** (`features/desktop-ssh-daemon-stop-restart.md` T1–T10; owner request
-> 2026-12-11, revised the same day after a review against the code). The local daemon's row already has both; the
+> **Stop and Restart for an SSH host's daemon** (`features/desktop-ssh-daemon-stop-restart.md` T1–T11; owner request
+> 2026-12-11, revised the same day after a review against the code; both buttons ask first, "Agents running on this
+> daemon will stop", by the owner's decision after it). The local daemon's row already has both; the
 > SSH row gets them through the same remote queue and supervisor as Start and Install. Three rules come from the
 > review: `stopping` is reported only after the host's facts allow the stop (the window leaves on it), the port is
 > asked after `daemon stop` (the CLI stops the PID in the host's folder, whatever the port), and a Restart is refused
@@ -4432,7 +4433,7 @@ t001 beside t002; t003.
 |------|-------|------|------------|--------|
 | task-001 | Engine and remote supervisor: Stop and Restart for the SSH daemon | feature | none | T1–T5, T10, § Public contract (Engine), § Behavior |
 | task-002 | App: a Stop forgets the daemon was seen up; a Restart reconnects the page | feature | task-001 | T6, T7 |
-| task-003 | Workbench: Stop and Restart on the SSH row; the window follows the stop | feature | none | T8, T9, § Public contract (Workbench, Daemons screen) |
+| task-003 | Workbench: Stop and Restart on the SSH row; the window follows the stop | feature | none | T8, T9, T11, § Public contract (Workbench, Daemons screen) |
 | task-004 | Desktop host: `remote.stop` / `remote.restart` and the new states over the bridge | feature | task-003 | § Public contract |
 | task-005 | Documents and changelog fragment | docs | task-001, task-002, task-003, task-004 | § Public contract, § Known limit |
 | task-006 | Live check against a real OpenSSH host; gates; spec close | test | task-005 | § Acceptance criteria, § Known limit, § TODO(verify) |
@@ -4641,7 +4642,7 @@ and is planned by sprints 107–111; see its row at the end of the table.
 | features/model-favourites.md (mockups A + C, per device, 2026-12-08) | s178/t001-005 (store; menu star; Settings → Models; cycle shortcut; live check and close). **Built 2026-12-08 (browser-checked on Chromium with a patched mock catalogue; Firefox, desktop webview, macOS Option, drag and the `F` key not run).** Not turned into tasks, by decision: favourites synced through the daemon, the toolbar chips of mockup B |
 | features/timeline-figures.md (D1–D10, sketch 2026-12-10) | s179/t001-005 (schema; the extension; loading and the binary; cleanup; mock recipes), s180/t001-005 (recognition; cache limits; the figure row; inline refresh; live check and close) — **built 2026-12-10**. Not turned into tasks, by decision: `plt.show()` capture, detection of new image files, interactive figures, a CSV table viewer |
 | features/managed-python.md (D1–D9, 2026-12-10) | s181/t001-005 (wire and config; pinned set; state and retries; probe and installer; daemon integration), s182/t001-003 (UI line; pi-molagent; container live check and close) — **built 2026-12-10**. Not turned into tasks, by decision: RDKit, conda-only tools, Windows and musl hosts, an editable package list |
-| features/desktop-ssh-daemon-stop-restart.md (T1–T10, owner request 2026-12-11, revised after review) | s183/t001-006 (engine and supervisor; app seen-up and reconnect; workbench row and lifecycle; desktop host; documents; live check and close). **Planned 2026-12-11.** Not turned into tasks, by decision: native menu items for the SSH daemon, stopping a daemon the app's binary is not installed for, a question before stopping while transfers run, the daemon's PID in `/api/health` |
+| features/desktop-ssh-daemon-stop-restart.md (T1–T11, owner request 2026-12-11, revised after review) | s183/t001-006 (engine and supervisor; app seen-up and reconnect; workbench row, question and lifecycle; desktop host; documents; live check and close). **Planned 2026-12-11.** Not turned into tasks, by decision: native menu items for the SSH daemon, stopping a daemon the app's binary is not installed for, counts of agents or transfers in the question, the daemon's PID in `/api/health` |
 
 ## Open questions — TODO(verify)
 Carried from the scope; resolve against the live source while implementing the owning task.
@@ -4950,9 +4951,11 @@ Carried from the scope; resolve against the live source while implementing the o
       s182/t003). Still open in the spec: the update paths leaving `python/` alone, pi-molagent's `env-check.ts`
       order, Matplotlib's font cache.
 - [ ] SSH daemon Stop and Restart (`features/desktop-ssh-daemon-stop-restart.md`, 2026-12-11): T1–T10 are proposals taken as
-      accepted with the plan; owner to confirm T2 (no Restart for an `outdated` daemon) and T4 (`foreign_daemon` instead of
+      accepted with the plan (T11, the question before Stop and Restart, is the owner's decision);
+      owner to confirm T2 (no Restart for an `outdated` daemon) and T4 (`foreign_daemon` instead of
       running `pi-studio` from `PATH` on an npm-only host, and for a Restart of a daemon whose version is not the binary's).
       Known limit for the owner: `daemon stop` / `restart` act on the PID in the host's folder, not on the entry's port, so a
       second daemon in that folder can be stopped by mistake when the entry's daemon runs from another folder; closing it
       needs the daemon's PID in `/api/health` (a daemon change, not planned). Finding for the local daemon:
       `{"stopped":false,"error":"still_running"}` is still read as `stopped` there (the SSH row asks the port instead).
+      The local Restart still asks nothing, unlike the SSH one.
