@@ -1,7 +1,7 @@
 # Task 003 — Docs, changelog, live check of the known-limit case; gates; spec close
 
 - **Sprint:** sprints/sprint-185-ssh-daemon-pid-check
-- **Status:** backlog
+- **Status:** done
 - **Type:** test + docs
 - **Area:** desktop docs, swe
 - **Priority:** P1

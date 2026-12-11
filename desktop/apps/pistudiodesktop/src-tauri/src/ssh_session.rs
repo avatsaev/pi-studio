@@ -32,7 +32,7 @@ use pistudiodesktop_engine::SshPlan;
 use pistudiodesktop_model::{EntryId, Secret};
 use pistudiodesktop_net::{DaemonSocket, Wire};
 use pistudiodesktop_shell::owner_access::OwnerAccess;
-use pistudiodesktop_shell::services::{RemoteDaemonVersionHook, RemoteOutput, RemoteRunFailure, RemoteRunHook, RemoteSendFailure, RemoteSendHook};
+use pistudiodesktop_shell::services::{DaemonHealth, RemoteDaemonHealthHook, RemoteOutput, RemoteRunFailure, RemoteRunHook, RemoteSendFailure, RemoteSendHook};
 use pistudiodesktop_shell::shell_env::{ShellEnv, process_env};
 use pistudiodesktop_shell::transports::{SshState, SshView};
 use pistudiodesktop_shell::{Services, dialogs};
@@ -380,10 +380,10 @@ impl SshSessions {
         })
     }
 
-    /// The version the daemon of the current entry reports on its health endpoint, asked over the session that is open.
+    /// What the daemon of the current entry reports on its health endpoint, asked over the session that is open.
     /// It never dials: the read follows a daemon that answered through that session, and a session closed since (the
     /// entry was edited or removed, the window left it) is no reason to open one. Blocks like [`Self::run_blocking`].
-    pub fn daemon_version_blocking(&self, access: &OwnerAccess) -> Option<String> {
+    pub fn daemon_health_blocking(&self, access: &OwnerAccess) -> Option<DaemonHealth> {
         tauri::async_runtime::block_on(async {
             let plan = current_plan(access).await?;
             let lease = self.inner.existing_lease(&plan.entry)?;
@@ -409,10 +409,10 @@ impl SshSessions {
         Arc::new(move |path, source, size, stall, progress| sessions.send_blocking(&access, path, source, size, stall, progress))
     }
 
-    /// The hook the shell's remote supervisor reads a running daemon's version through.
-    pub fn remote_daemon_version_hook(&self, access: OwnerAccess) -> RemoteDaemonVersionHook {
+    /// The hook the shell's remote supervisor reads a running daemon's version and PID through.
+    pub fn remote_daemon_health_hook(&self, access: OwnerAccess) -> RemoteDaemonHealthHook {
         let sessions = self.clone();
-        Arc::new(move || sessions.daemon_version_blocking(&access))
+        Arc::new(move || sessions.daemon_health_blocking(&access))
     }
 
     /// A lease on the session of `plan`'s entry, dialling it when there is none. A session that

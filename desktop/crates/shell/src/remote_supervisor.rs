@@ -1,7 +1,7 @@
 //! The remote daemon's supervisor: carries out what the engine queued for the current SSH entry
 //! (`pistudiodesktop_engine::RemoteRequest`) on the host, through the hooks the app fills
 //! ([`Services::remote_run`], [`Services::remote_send`], [`Services::archives`],
-//! [`Services::remote_daemon_version`]). The shell holds no socket.
+//! [`Services::remote_daemon_health`]). The shell holds no socket.
 //! (`swe/features/desktop-ssh-daemon-install.md`.)
 //!
 //! Like the local [`crate::supervisor`], nothing here touches the session while a command runs:
@@ -26,7 +26,7 @@ use pistudiodesktop_engine::{RemoteAction, RemoteRequest};
 use pistudiodesktop_model::{EntryId, RemoteFailReason, RemoteInstallStage, RemoteState};
 
 use crate::cli_answers::{self, Answer, Command, Failure};
-use crate::services::{ArchiveSource, FetchFailure, RemoteOutput, RemoteRunFailure, RemoteSendFailure, Services};
+use crate::services::{ArchiveSource, DaemonHealth, FetchFailure, RemoteOutput, RemoteRunFailure, RemoteSendFailure, Services};
 
 mod scripts;
 
@@ -106,6 +106,16 @@ pub struct RemoteSupervisor {
     /// Bases (`scripts::temp_base`) of the files of attempts whose removal could not be asked of the host (the
     /// connection was gone): the next install removes them first.
     leftovers: Mutex<Vec<String>>,
+}
+
+/// The version a daemon's health reports, when it is one.
+fn version_of(health: Option<&DaemonHealth>) -> Option<cli_answers::Version> {
+    health.and_then(|health| cli_answers::parse_version(&health.version))
+}
+
+/// Whether the daemon on the port is certainly not the one the host's folder started: both PIDs are known and differ.
+fn other_pid(facts: &scripts::Facts, health: Option<&DaemonHealth>) -> bool {
+    matches!((facts.pid, health.and_then(|health| health.pid)), (Some(folder), Some(port)) if folder != port)
 }
 
 fn failed(reason: RemoteFailReason) -> RemoteState {
@@ -190,15 +200,14 @@ impl RemoteSupervisor {
         }
     }
 
-    /// What the running daemon's health endpoint answers, as it said it: `None` without the hook and when the port
-    /// does not answer.
-    fn daemon_answer(&self) -> Option<String> {
-        self.services.remote_daemon_version.as_ref().and_then(|read| read())
+    /// What the running daemon's health endpoint answers: `None` without the hook and when the port does not answer.
+    fn daemon_health(&self) -> Option<DaemonHealth> {
+        self.services.remote_daemon_health.as_ref().and_then(|read| read())
     }
 
     /// The version the running daemon reports; `None` when it is not known (no hook, no answer, no version in it).
     fn running_version(&self) -> Option<cli_answers::Version> {
-        self.daemon_answer().and_then(|text| cli_answers::parse_version(&text))
+        version_of(self.daemon_health().as_ref())
     }
 
     /// The state of a daemon the app reached: `running`, or `outdated` when it is older than `minDaemonVersion`. Its
@@ -252,13 +261,17 @@ impl RemoteSupervisor {
             Ok(facts) => facts,
             Err(state) => return state,
         };
+        // `daemon stop` acts on the folder's PID: when the port answers with another, that daemon is not the folder's.
+        if facts.pid.is_some() && other_pid(&facts, self.daemon_health().as_ref()) {
+            return failed(RemoteFailReason::ForeignDaemon);
+        }
         // The window leaves at this state: it is told only now that the facts allow the command.
         report(RemoteState::Stopping);
         let out = match self.run(&scripts::daemon_command(&facts.folder, daemon_port, "stop"), self.limits.stop) {
             Ok(out) => out,
             Err(failure) => return failed(fail_of(failure)),
         };
-        if self.daemon_answer().is_some() {
+        if self.daemon_health().is_some() {
             return failed(RemoteFailReason::StopFailed);
         }
         match cli_answers::parse_answer(Command::Stop, &out.stdout) {
@@ -270,13 +283,18 @@ impl RemoteSupervisor {
     /// Restart the daemon with the binary the app installed, as a Start reads the answer. A running daemon whose version
     /// is known and differs from the binary's is not the app's to restart: that would replace it with another version
     /// without a click (D15) and could downgrade it (P11). A version that cannot be read does not turn the Restart
-    /// away. Nothing is pruned: the binary is not changed.
+    /// away. Neither does a daemon on the port whose PID is the folder's, or one of which either PID is not known
+    /// (like a Stop, a different PID is `foreign_daemon`). Nothing is pruned: the binary is not changed.
     fn restart_action(&self, daemon_port: u16, seen_up: bool, report: &dyn Fn(RemoteState)) -> RemoteState {
         let facts = match self.facts_with_binary(seen_up) {
             Ok(facts) => facts,
             Err(state) => return state,
         };
-        if let (Some(running), Some(installed)) = (self.running_version(), facts.version)
+        let health = self.daemon_health();
+        if other_pid(&facts, health.as_ref()) {
+            return failed(RemoteFailReason::ForeignDaemon);
+        }
+        if let (Some(running), Some(installed)) = (version_of(health.as_ref()), facts.version)
             && running != installed
         {
             return failed(RemoteFailReason::ForeignDaemon);

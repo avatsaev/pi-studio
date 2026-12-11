@@ -1,7 +1,7 @@
 # Task 001 — Daemon: `/api/health` reports its PID
 
 - **Sprint:** sprints/sprint-185-ssh-daemon-pid-check
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** server
 - **Priority:** P1

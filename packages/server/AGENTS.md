@@ -3241,7 +3241,7 @@ kill switch every future viewer plugin reads. Invariants:
 
 ### HTTP server (`http/`)
 
-- `GET /api/health` → `{ status: "ok", version: SERVER_VERSION }` (unauthenticated, exempt from the Host check; the version lets a supervisor tell which build answers; the Docker HEALTHCHECK reads the status code only)
+- `GET /api/health` → `{ status: "ok", version: SERVER_VERSION, pid: process.pid }` (unauthenticated, exempt from the Host check; the version lets a supervisor tell which build answers; the pid lets a client check which process holds the port; the Docker HEALTHCHECK reads the status code only)
 - Host-header allowlist (403 on mismatch), then 404 for everything else — the HTTP server has no
   CORS, no bearer auth and no application routes. File downloads happen over the WebSocket via
   binary frames (`files/file-transfer.ts`), not HTTP.

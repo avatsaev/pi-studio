@@ -8,7 +8,7 @@ import { createHostChecker, type HostnamesSetting } from "./host-allowlist.js";
  * Daemon HTTP server (architecture/auth-security.md § Behavior, daemon-bootstrap.md § Entry points).
  *
  * Request pipeline:
- *  1. `GET /api/health` (`{status, version}`) is exempt from the Host check.
+ *  1. `GET /api/health` (`{status, version, pid}`) is exempt from the Host check.
  *  2. Host-header allowlist (403 on mismatch).
  *  3. Everything else is 404.
  */
@@ -35,7 +35,7 @@ export function createRequestListener(
 
     if (method === "GET" && path === healthPath) {
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ status: "ok", version: SERVER_VERSION }));
+      res.end(JSON.stringify({ status: "ok", version: SERVER_VERSION, pid: process.pid }));
       return;
     }
 

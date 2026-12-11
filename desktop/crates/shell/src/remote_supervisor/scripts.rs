@@ -31,7 +31,8 @@ fn sh(script: &str) -> String {
 
 /// The one script that reads the host: the system, the processor, whether the C library is musl (`ldd --version` prints
 /// to standard error and exits non-zero on musl, so its streams are merged and only its text is looked at), the host's
-/// folder (`$PI_STUDIO_HOME`, else `$HOME/.pi-studio`) and the version of the program the app installed there, when it is.
+/// folder (`$PI_STUDIO_HOME`, else `$HOME/.pi-studio`), the version of the program the app installed there, when it is,
+/// and the PID in the folder's `pi-studio.pid`, when there is one.
 const FACTS_SCRIPT: &str = r#"exec 2>/dev/null
 os=$(uname -s)
 cpu=$(uname -m)
@@ -44,11 +45,14 @@ dir=${PI_STUDIO_HOME:-}
 if [ -z "$dir" ] && [ -n "$HOME" ]; then dir=$HOME/.pi-studio; fi
 ver=
 if [ -n "$dir" ] && [ -f "$dir/bin/current/pi-studio" ]; then ver=$("$dir/bin/current/pi-studio" --version </dev/null | tail -n 1); fi
+pid=
+if [ -n "$dir" ] && [ -f "$dir/pi-studio.pid" ]; then pid=$(head -n 1 "$dir/pi-studio.pid" </dev/null); fi
 printf 'pi-studio-fact:os=%s\n' "$os"
 printf 'pi-studio-fact:cpu=%s\n' "$cpu"
 printf 'pi-studio-fact:musl=%s\n' "$musl"
 printf 'pi-studio-fact:dir=%s\n' "$dir"
 printf 'pi-studio-fact:ver=%s\n' "$ver"
+printf 'pi-studio-fact:pid=%s\n' "$pid"
 "#;
 
 pub fn facts_command() -> String {
@@ -62,6 +66,8 @@ pub struct Facts {
     pub folder: String,
     /// The version of `<folder>/bin/current/pi-studio` when it is there and answers one.
     pub version: Option<Version>,
+    /// The PID in the host's `<folder>/pi-studio.pid` when the file holds one: the daemon that folder started.
+    pub pid: Option<u32>,
     /// The target the host's binary is published for, or the system as the screen shows it.
     pub target: Result<&'static str, String>,
 }
@@ -74,6 +80,7 @@ pub fn parse_facts(stdout: &str) -> Option<Facts> {
     let mut musl = false;
     let mut folder = String::new();
     let mut version = None;
+    let mut pid = None;
     for line in stdout.lines() {
         let Some((key, value)) = line.trim_end().strip_prefix(FACT).and_then(|fact| fact.split_once('=')) else { continue };
         match key {
@@ -82,6 +89,7 @@ pub fn parse_facts(stdout: &str) -> Option<Facts> {
             "musl" => musl = value == "1",
             "dir" => folder = value.to_owned(),
             "ver" => version = cli_answers::parse_version(value),
+            "pid" => pid = value.trim().parse().ok(),
             _ => {}
         }
     }
@@ -89,7 +97,7 @@ pub fn parse_facts(stdout: &str) -> Option<Facts> {
     if target.is_ok() && !folder.starts_with('/') {
         return None;
     }
-    Some(Facts { folder: if target.is_ok() { folder } else { String::new() }, version, target })
+    Some(Facts { folder: if target.is_ok() { folder } else { String::new() }, version, pid, target })
 }
 
 /// A word the host printed, kept to what a system's name is made of and cut: it is shown, so it may not be anything.

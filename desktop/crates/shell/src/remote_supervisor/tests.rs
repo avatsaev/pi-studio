@@ -12,7 +12,8 @@ use pistudiodesktop_model::{EntryId, RemoteFailReason, RemoteInstallStage, Remot
 
 use super::{RemoteAccess, RemoteJob, RemoteLimits, RemoteSupervisor};
 use crate::services::{
-    Archive, ArchiveSource, FetchFailure, RemoteDaemonVersionHook, RemoteOutput, RemoteRunFailure, RemoteRunHook, RemoteSendFailure, RemoteSendHook, Services,
+    Archive, ArchiveSource, DaemonHealth, FetchFailure, RemoteDaemonHealthHook, RemoteOutput, RemoteRunFailure, RemoteRunHook, RemoteSendFailure,
+    RemoteSendHook, Services,
 };
 
 type Reply = Result<RemoteOutput, RemoteRunFailure>;
@@ -54,6 +55,11 @@ fn facts_text(os: &str, cpu: &str, musl: bool, dir: &str, version: &str) -> Stri
         "pi-studio-fact:os={os}\npi-studio-fact:cpu={cpu}\npi-studio-fact:musl={}\npi-studio-fact:dir={dir}\npi-studio-fact:ver={version}\n",
         u8::from(musl)
     )
+}
+
+/// A Linux x86_64 host whose installed binary is `version` and whose folder's `pi-studio.pid` holds `pid`.
+fn linux_with_pid(version: &str, pid: u32) -> Reply {
+    out(0, &format!("{}pi-studio-fact:pid={pid}\n", facts_text("Linux", "x86_64", false, FOLDER, version)))
 }
 
 /// A Linux x86_64 host whose installed binary is `version` (none when empty).
@@ -99,11 +105,13 @@ struct Rig {
     archives: Option<Result<(), FetchFailure>>,
     pieces: Vec<(u64, u64)>,
     daemon_version: Option<Option<&'static str>>,
+    /// The PID the daemon on the port reports (with its version).
+    daemon_pid: Option<u32>,
 }
 
 impl Rig {
     fn new(replies: Vec<Reply>) -> Self {
-        Self { replies, send: Some(Ok(())), archives: Some(Ok(())), pieces: Vec::new(), daemon_version: None }
+        Self { replies, send: Some(Ok(())), archives: Some(Ok(())), pieces: Vec::new(), daemon_version: None, daemon_pid: None }
     }
 
     fn build(self) -> (RemoteSupervisor, Log) {
@@ -137,11 +145,12 @@ impl Rig {
         }
         if let Some(version) = self.daemon_version {
             let seen = Arc::clone(&log);
-            let hook: RemoteDaemonVersionHook = Arc::new(move || {
+            let pid = self.daemon_pid;
+            let hook: RemoteDaemonHealthHook = Arc::new(move || {
                 seen.lock().unwrap().push(Event::Version);
-                version.map(str::to_owned)
+                version.map(|version| DaemonHealth { version: version.to_owned(), pid })
             });
-            services.remote_daemon_version = Some(hook);
+            services.remote_daemon_health = Some(hook);
         }
         (RemoteSupervisor::new(services, RemoteLimits::default()), log)
     }
@@ -476,6 +485,25 @@ fn a_restart_of_a_daemon_whose_version_is_not_the_binarys_runs_nothing() {
         let (s, log) = with_hook(vec![linux("0.0.131")], Some(running));
         assert_eq!(carry_out_logged(&s, &log, RemoteAction::Restart, true), failed(RemoteFailReason::ForeignDaemon), "{running}");
         assert_eq!(kinds(&log), ["facts", "version"], "{running}: no daemon command, nothing reported");
+    }
+}
+
+#[test]
+fn stop_and_restart_of_a_daemon_whose_pid_is_not_the_folders_run_nothing() {
+    for action in [RemoteAction::Stop, RemoteAction::Restart] {
+        let mut rig = Rig::new(vec![linux_with_pid("0.0.131", 100)]);
+        (rig.daemon_version, rig.daemon_pid) = (Some(Some("0.0.131")), Some(200));
+        let (s, log) = rig.build();
+        assert_eq!(carry_out_logged(&s, &log, action, true), failed(RemoteFailReason::ForeignDaemon), "{action:?}");
+        assert_eq!(kinds(&log), ["facts", "version"], "{action:?}: no daemon command, nothing reported");
+    }
+    // The same PID runs as before, and so does a port that does not say its PID.
+    for port_pid in [Some(100), None] {
+        let mut rig = Rig::new(vec![linux_with_pid("0.0.131", 100), out(0, UP)]);
+        (rig.daemon_version, rig.daemon_pid) = (Some(Some("0.0.131")), port_pid);
+        let (s, log) = rig.build();
+        assert_eq!(carry_out_logged(&s, &log, RemoteAction::Restart, true), RemoteState::Running, "{port_pid:?}");
+        assert_eq!(kinds(&log), ["facts", "version", "starting", "restart"], "{port_pid:?}");
     }
 }
 

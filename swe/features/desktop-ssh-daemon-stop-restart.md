@@ -189,10 +189,13 @@ state is `running` and the connection is `idle`: `connect`.
 ### Known limit
 
 `daemon stop` and `daemon restart` act on the daemon whose PID is in the host's folder
-(`${PI_STUDIO_HOME:-$HOME/.pi-studio}` of the login shell). When the daemon on the entry's port runs from another
-folder **and** the login shell's folder holds a second daemon on another port, Stop stops that second daemon and
-then reports `stop_failed` (the entry's port still answers); Restart restarts it and reports `running`. The app
-cannot see this beforehand with today's daemon. Recorded for the owner (PLAN.md open question). **Planned as sprint 185** (2026-12-11): the daemon reports its `pid` on `/api/health`, the facts script reads the folder's `pi-studio.pid`, and Stop and Restart answer `foreign_daemon` when both are known and differ; a daemon without `pid` keeps this behaviour.
+(`${PI_STUDIO_HOME:-$HOME/.pi-studio}` of the login shell), whatever port the entry names. **Closed in sprint 185
+(2026-12-11) for daemons that report their PID:** `/api/health` carries `pid`, the facts script reads the folder's
+`pi-studio.pid`, and Stop and Restart end `failed(foreign_daemon)` ("This daemon was not started by the app") before any
+daemon command when both PIDs are known and differ. Seen live against OpenSSH (`docs/platform-checks.md` § SSH daemon
+Stop and Restart, "The known limit"). What remains: a daemon older than this release reports no `pid`, so against it
+the old behaviour stays (Stop stops the folder's other daemon and reports `stop_failed`; Restart restarts it and reports
+`running`); the app cannot tell beforehand.
 
 ## Error handling & edge cases
 

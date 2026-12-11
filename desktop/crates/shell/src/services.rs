@@ -163,9 +163,17 @@ pub enum RemoteSendFailure {
 /// fills it over the entry's SSH session; the shell holds no socket. Neither the path nor the data is logged.
 pub type RemoteSendHook = Arc<dyn Fn(&str, &Path, u64, Duration, &mut dyn FnMut(u64)) -> Result<(), RemoteSendFailure> + Send + Sync>;
 
-/// The version the daemon behind the current SSH entry's session reports on its health endpoint; `None` when it cannot
-/// be read within a few seconds. Blocks like [`RemoteRunHook`].
-pub type RemoteDaemonVersionHook = Arc<dyn Fn() -> Option<String> + Send + Sync>;
+/// What a daemon says about itself on its health endpoint.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DaemonHealth {
+    pub version: String,
+    /// The daemon's process ID; an older daemon does not say it.
+    pub pid: Option<u32>,
+}
+
+/// What the daemon behind the current SSH entry's session reports on its health endpoint; `None` when it cannot be read
+/// within a few seconds. Blocks like [`RemoteRunHook`].
+pub type RemoteDaemonHealthHook = Arc<dyn Fn() -> Option<DaemonHealth> + Send + Sync>;
 
 /// A pinned daemon archive on the app's disk, ready to send.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -219,9 +227,9 @@ pub struct Services {
     /// Sends a file over the current SSH entry's session ([`RemoteSendHook`]). Missing in tests that need no send:
     /// an install over SSH then fails with `send_failed`.
     pub remote_send: Option<RemoteSendHook>,
-    /// The version the daemon of the current SSH entry reports ([`RemoteDaemonVersionHook`]); without it a running
-    /// remote daemon is never `outdated`.
-    pub remote_daemon_version: Option<RemoteDaemonVersionHook>,
+    /// What the daemon of the current SSH entry reports ([`RemoteDaemonHealthHook`]); without it a running remote daemon
+    /// is never `outdated` and a Stop or Restart does not compare PIDs.
+    pub remote_daemon_health: Option<RemoteDaemonHealthHook>,
     /// The pinned daemon archives for any of the four systems (the pin, the archive cache, the download), which an
     /// install over SSH sends. The app fills it with the same object as [`Self::installer`]. Missing in the headless
     /// CLI: an install over SSH is refused.

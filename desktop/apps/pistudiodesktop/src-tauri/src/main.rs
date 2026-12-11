@@ -311,7 +311,7 @@ fn main() {
     services.remote_run = Some(ssh.remote_run_hook(OwnerAccess::new(requests.clone(), Arc::clone(&store))));
     // The daemon's archive goes to an SSH host over this session, and a running remote daemon's version is read over it.
     services.remote_send = Some(ssh.remote_send_hook(OwnerAccess::new(requests.clone(), Arc::clone(&store))));
-    services.remote_daemon_version = Some(ssh.remote_daemon_version_hook(OwnerAccess::new(requests.clone(), Arc::clone(&store))));
+    services.remote_daemon_health = Some(ssh.remote_daemon_health_hook(OwnerAccess::new(requests.clone(), Arc::clone(&store))));
     app.manage(ssh.clone());
     // The file transfer engine takes the current entry from the owner thread and the password from
     // the store, as `transport_open` does; `ui.inspect` reads its snapshot through the hook.

@@ -1,7 +1,7 @@
 # Task 002 — Desktop: Stop and Restart refuse when the port's daemon is not the folder's
 
 - **Sprint:** sprints/sprint-185-ssh-daemon-pid-check
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** desktop (shell crate, app)
 - **Priority:** P1

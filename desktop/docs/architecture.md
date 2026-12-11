@@ -374,8 +374,8 @@ answered is `running`, or `outdated` when its version, read as below, is under t
 the queue one request at a time through `RemoteAccess` (the app's `RemoteOwner`, over `LocalOp::Ssh`) and the hooks of
 `Services`: `remote_run` (a command run over the shared SSH session: `"$SHELL" -lic '<begin marker>; <command>; <end marker
 with the status>'`, fresh random markers, answering what lies between them), `remote_send` (`Session::send` of a file the
-app holds, into `cat > <path>` on the host; the app's `ssh_session.rs`), `remote_daemon_version` (`GET /api/health`
-through a direct-tcpip channel to the daemon's loopback port, `Session::daemon_health`: the page's handshake is not
+app holds, into `cat > <path>` on the host; the app's `ssh_session.rs`), `remote_daemon_health` (`GET /api/health`
+through a direct-tcpip channel to the daemon's loopback port, `Session::daemon_health`; its `version` and `pid`: the page's handshake is not
 visible to Rust) and `Services::archives` (the trait `ArchiveSource`, which the app's `LocalInstaller` implements over the
 same archive cache as the local install). The scripts are in `remote_supervisor/scripts.rs` and run as `/bin/sh -c '<script>'`.
 A probe: a daemon the last open reached is `running`, or `outdated` below 0.0.143; otherwise one facts script (`pi-studio-fact:` lines:
@@ -409,10 +409,7 @@ trusted: after it the entry's port is asked (`/api/health` through the session) 
 nothing. When a Stop ends `stopped` the app's `RemoteOwner` calls `SshSessions::mark_down`: the daemon is no longer
 remembered as seen up (which a probe and an Install would take as a daemon to leave alone) and the host counts as looked at,
 so the refused port does not queue another probe; any other outcome leaves the daemon as it was seen, so Retry finds it up.
-A Restart that ends `running` is a Start for the page: `connection_resume`. Known limit: the PID is the one in the login
-shell's `$PI_STUDIO_HOME` (or `~/.pi-studio`) folder, not the one behind the entry's port. When the daemon on the port runs
-from another folder and that folder holds a second daemon on another port, a Stop stops the second one and reports
-`stop_failed`, and a Restart restarts it and reports `running`; the app cannot tell beforehand.
+A Restart that ends `running` is a Start for the page: `connection_resume`. `daemon stop` and `daemon restart` act on the PID in the login shell's `$PI_STUDIO_HOME` (or `~/.pi-studio`) folder, not on the daemon behind the entry's port. The facts script therefore also reads that folder's `pi-studio.pid`, and the port's `/api/health` reports the daemon's `pid`: when both are known and differ, Stop and Restart end `failed(foreign_daemon)` before any daemon command runs (the other daemon is left alone). Known limit: a daemon older than this release reports no `pid` and keeps the old behaviour: when it runs from another folder and that folder holds a second daemon on another port, a Stop stops the second one and reports `stop_failed`, and a Restart restarts it and reports `running`.
 
 **The native menu.** `menus::daemons_menu` turns the registry view into the "Daemons" menu (one
 check item per entry, "Manage Daemons…", Start, Stop and Restart); `src-tauri/src/menu.rs` draws

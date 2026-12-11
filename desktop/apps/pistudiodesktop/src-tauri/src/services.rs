@@ -198,12 +198,12 @@ pub fn native<R: Runtime>(native: &Arc<Native<R>>) -> Services {
         installer: None,
         archives: None,
         // Filled by `main` once the transport state and the SSH sessions exist (`Transport::inspector`,
-        // `TransferEngine::inspector`, `SshSessions::remote_run_hook`, `remote_send_hook`, `remote_daemon_version_hook`).
+        // `TransferEngine::inspector`, `SshSessions::remote_run_hook`, `remote_send_hook`, `remote_daemon_health_hook`).
         transports: None,
         transfers: None,
         remote_run: None,
         remote_send: None,
-        remote_daemon_version: None,
+        remote_daemon_health: None,
         // Filled by `main` with the updater plug-in's hook (`update.rs`).
         updater: None,
         // Filled by `main` with the usage data's sender when this build has a token (`usage.rs`).
