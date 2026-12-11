@@ -33,7 +33,7 @@ local ones: Stop leaves the window disconnected on the Daemons screen, Restart r
   and answers the version, or nothing when the port does not answer (`ssh_session.rs` `daemon_version_blocking`).
 - App (`desktop/apps/pistudiodesktop/src-tauri/src/daemons.rs` `RemoteOwner`): a Start, Install or Update that ends
   `running` calls `started`, which emits a resume signal so the page connects again. `ssh_session.rs` keeps `seen.up`
-  (the last open of the daemon's channel reached it); a probe with `seen_up` answers `running` without asking the host,
+  (the last open of the daemon's channel reached it); a probe with `seen_up` answers `running` without asking the host (without it, the probe asks the port after the facts script and uses a daemon that answers; sprint 185),
   an Install with `seen_up` does the same (`remote_supervisor.rs` `install_action`), and `seen.up` is cleared only
   when the host refuses the daemon's port.
 - CLI (`packages/cli/src/daemon-control.ts` `stopDaemon`): `daemon stop` signals the PID recorded in

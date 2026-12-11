@@ -126,20 +126,22 @@ pub fn switch_window<R: Runtime>(handle: &AppHandle<R>, window: &WebviewWindow<R
 /// The remote supervisor's way to the session: the requests the engine queued, with the daemon's
 /// port and whether the app saw it up, the stages an install passes through, and where the outcome
 /// goes. A Start, an Install, an Update or a Restart that leaves the daemon running tells the page to connect
-/// again; a Stop that ends `stopped` makes the app forget that it saw the daemon up.
+/// again, and so does a probe that finds a daemon the app had not reached (the page's first connect failed before
+/// the port answered); a Stop that ends `stopped` makes the app forget that it saw the daemon up.
 pub struct RemoteOwner {
     access: OwnerAccess,
     ssh: SshSessions,
     /// The entries whose request is being carried out, by what its outcome means, to tell it from a probe's.
     under_way: Mutex<UnderWay>,
-    /// Called when a Start, an Install, an Update or a Restart left the daemon running.
+    /// Called when a request in `UnderWay::starting` left the daemon running.
     started: Box<dyn Fn() + Send + Sync>,
 }
 
 /// The requests being carried out. The engine takes one per entry at a time, so an entry is in at most one set.
 #[derive(Default)]
 struct UnderWay {
-    /// A Start, an Install, an Update or a Restart: a `running` outcome tells the page to connect again.
+    /// A Start, an Install, an Update, a Restart, or a probe of a daemon the app had not reached: a `running` outcome
+    /// tells the page to connect again.
     starting: HashSet<EntryId>,
     /// A Stop: a `stopped` outcome means the daemon is down, whatever the app saw before.
     stopping: HashSet<EntryId>,
@@ -164,8 +166,12 @@ impl RemoteAccess for RemoteOwner {
             .into_iter()
             .filter(|request| request.entry == plan.entry)
             .map(|request| {
+                let seen_up = self.ssh.seen_up(&request.entry);
                 match request.action {
                     RemoteAction::Start | RemoteAction::Install | RemoteAction::Update | RemoteAction::Restart => {
+                        under_way.starting.insert(request.entry.clone());
+                    }
+                    RemoteAction::Probe if !seen_up => {
                         under_way.starting.insert(request.entry.clone());
                     }
                     RemoteAction::Stop => {
@@ -173,7 +179,7 @@ impl RemoteAccess for RemoteOwner {
                     }
                     RemoteAction::Probe => {}
                 }
-                RemoteJob { daemon_port: plan.fields.daemon_port, seen_up: self.ssh.seen_up(&request.entry), request }
+                RemoteJob { daemon_port: plan.fields.daemon_port, seen_up, request }
             })
             .collect()
     }

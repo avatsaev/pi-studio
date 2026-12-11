@@ -113,6 +113,14 @@ fn version_of(health: Option<&DaemonHealth>) -> Option<cli_answers::Version> {
     health.and_then(|health| cli_answers::parse_version(&health.version))
 }
 
+/// The state of a daemon that answers: `running`, or `outdated` when it reports a version older than `minDaemonVersion`.
+fn state_of_running(health: Option<&DaemonHealth>) -> RemoteState {
+    match version_of(health) {
+        Some(version) if version < cli_answers::MIN_CLI_VERSION => RemoteState::Outdated { version: version.to_string() },
+        _ => RemoteState::Running,
+    }
+}
+
 /// Whether the daemon on the port is certainly not the one the host's folder started: both PIDs are known and differ.
 fn other_pid(facts: &scripts::Facts, health: Option<&DaemonHealth>) -> bool {
     matches!((facts.pid, health.and_then(|health| health.pid)), (Some(folder), Some(port)) if folder != port)
@@ -205,31 +213,28 @@ impl RemoteSupervisor {
         self.services.remote_daemon_health.as_ref().and_then(|read| read())
     }
 
-    /// The version the running daemon reports; `None` when it is not known (no hook, no answer, no version in it).
-    fn running_version(&self) -> Option<cli_answers::Version> {
-        version_of(self.daemon_health().as_ref())
-    }
-
     /// The state of a daemon the app reached: `running`, or `outdated` when it is older than `minDaemonVersion`. Its
     /// version is not known without the hook, and a daemon is not turned away for what is not known.
     fn running_state(&self) -> RemoteState {
-        match self.running_version() {
-            Some(version) if version < cli_answers::MIN_CLI_VERSION => RemoteState::Outdated { version: version.to_string() },
-            _ => RemoteState::Running,
-        }
+        state_of_running(self.daemon_health().as_ref())
     }
 
-    /// D15: a daemon the app reached is used as it is, whatever started it. Otherwise the host's folder says whether
-    /// a binary is there; a system no binary exists for is `unsupported`.
+    /// D15: a daemon the app reached is used as it is, whatever started it. A daemon the app has not reached (the page's
+    /// first connect failed before the port was asked, e.g. on the login) is asked on its port once the host answered:
+    /// one that answers is used the same way. Otherwise the host's folder says whether a binary is there; a system no
+    /// binary exists for is `unsupported`.
     fn probe(&self, seen_up: bool) -> RemoteState {
         if seen_up {
             return self.running_state();
         }
-        match self.supported_facts() {
-            Err(state) => state,
-            Ok((facts, _)) if facts.version.is_none() => RemoteState::NotInstalled,
-            Ok(_) => RemoteState::Stopped,
+        let (facts, _) = match self.supported_facts() {
+            Ok(facts) => facts,
+            Err(state) => return state,
+        };
+        if let Some(health) = self.daemon_health() {
+            return state_of_running(Some(&health));
         }
+        if facts.version.is_none() { RemoteState::NotInstalled } else { RemoteState::Stopped }
     }
 
     /// Start the binary the app installed; there is none to start on a host without it.

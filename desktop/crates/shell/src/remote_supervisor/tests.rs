@@ -237,6 +237,19 @@ fn a_host_with_a_binary_is_stopped_and_one_without_is_not_installed() {
 }
 
 #[test]
+fn a_daemon_the_app_has_not_reached_is_asked_on_its_port_and_used_when_it_answers() {
+    for (said, expected) in
+        [(Some("0.0.143"), RemoteState::Running), (Some("0.0.142"), RemoteState::Outdated { version: "0.0.142".into() }), (None, RemoteState::Stopped)]
+    {
+        let mut rig = Rig::new(vec![linux("0.0.131")]);
+        rig.daemon_version = Some(said);
+        let (s, log) = rig.build();
+        assert_eq!(s.carry_out(RemoteAction::Probe, PORT, false), expected, "{said:?}");
+        assert_eq!(kinds(&log), ["facts", "version"], "{said:?}");
+    }
+}
+
+#[test]
 fn every_system_maps_to_its_target_and_the_others_are_unsupported_with_their_name() {
     for (os, cpu, target) in
         [("Linux", "x86_64", "linux-x64"), ("Linux", "aarch64", "linux-arm64"), ("Darwin", "arm64", "darwin-arm64"), ("Darwin", "x86_64", "darwin-x64")]

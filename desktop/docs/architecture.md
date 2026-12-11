@@ -380,7 +380,10 @@ visible to Rust) and `Services::archives` (the trait `ArchiveSource`, which the 
 same archive cache as the local install). The scripts are in `remote_supervisor/scripts.rs` and run as `/bin/sh -c '<script>'`.
 A probe: a daemon the last open reached is `running`, or `outdated` below 0.0.143; otherwise one facts script (`pi-studio-fact:` lines:
 `uname`, musl, the home folder `$PI_STUDIO_HOME` or `~/.pi-studio`, the installed binary's `--version`) gives `unsupported`
-(Windows, musl, an unknown CPU, no `uname`; the host's words, sanitised, in `system`), `not_installed` or `stopped`. Start runs
+(Windows, musl, an unknown CPU, no `uname`; the host's words, sanitised, in `system`); then the entry's port is asked once
+(`/api/health` over the session), and a daemon that answers is `running` or `outdated` as above, whatever started it (the
+page's first connect may have failed before the port was asked, e.g. on the login); a silent port is `not_installed` or `stopped`.
+Such a probe that ends `running` calls `started` like a Start, so a page whose first connect failed connects again. Start runs
 `<folder>/bin/current/pi-studio --json -H 127.0.0.1:<daemonPort> daemon start` (90 s), read by `cli_answers`
 (`up` is `running`; otherwise `failed` with `unprotected_bind` or `config_unreadable` when the daemon refused to start and said so in its
 `error`, else `not_healthy`, `timeout` or `bad_output`; `exec_failed` or `no_shell` when no
