@@ -89,7 +89,7 @@
   outline: 2px solid var(--pi-color-accentBright);
   outline-offset: -2px;
 }
-/* Background marks only hover and selection; every other state lives in the dot and meta label. */
+/* Background marks hover, selection, and a gentle breathing accent tint while running. */
 .item {
   position: relative;
   display: flex;
@@ -104,9 +104,40 @@
 .item:hover {
   background: var(--pi-color-surface1);
 }
+.itemRunning {
+  background: color-mix(in srgb, var(--pi-color-accent) 7%, transparent);
+  animation: sessionRunningPulse 3.2s ease-in-out infinite;
+}
 .item.active {
   background: color-mix(in srgb, var(--pi-color-accent) 14%, transparent);
   border-color: var(--pi-color-accent);
+}
+.item.active.itemRunning {
+  animation: sessionRunningActivePulse 3.2s ease-in-out infinite;
+}
+@keyframes sessionRunningPulse {
+  0%,
+  100% {
+    background-color: color-mix(in srgb, var(--pi-color-accent) 4%, transparent);
+  }
+  50% {
+    background-color: color-mix(in srgb, var(--pi-color-accent) 13%, transparent);
+  }
+}
+@keyframes sessionRunningActivePulse {
+  0%,
+  100% {
+    background-color: color-mix(in srgb, var(--pi-color-accent) 12%, transparent);
+  }
+  50% {
+    background-color: color-mix(in srgb, var(--pi-color-accent) 24%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .itemRunning,
+  .item.active.itemRunning {
+    animation: none;
+  }
 }
 .body {
   flex: 1 1 auto;
@@ -138,7 +169,8 @@
 .metaDot {
   flex-shrink: 0;
   --status-dot-size: 7px;
-  --status-dot-border-width: 0px;
+  --status-dot-spinner-size: 10px;
+  --status-dot-border-width: 1.5px;
 }
 .metaLabel {
   overflow: hidden;

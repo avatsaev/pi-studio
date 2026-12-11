@@ -40,7 +40,11 @@ export function SessionItem({
 
   return (
     <div
-      className={clsx(styles.item, active && styles.active)}
+      className={clsx(
+        styles.item,
+        active && styles.active,
+        view.state === "running" && styles.itemRunning,
+      )}
       data-session-row={session.id}
       // Not a tab stop — focusable only so closing the rename dialog can return focus here.
       tabIndex={-1}

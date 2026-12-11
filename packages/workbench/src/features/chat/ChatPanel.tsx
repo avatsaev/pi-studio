@@ -12,6 +12,7 @@ import { Timeline } from "./Timeline.js";
 import { Composer } from "./Composer.js";
 import { ExtensionWidgets } from "./ExtensionWidgets.js";
 import { TodoPanel } from "./todos/TodoPanel.js";
+import { TurnProgressBar } from "./TurnProgressBar.js";
 import styles from "./ChatPanel.module.css";
 
 export interface ChatPanelProps {
@@ -36,7 +37,8 @@ export function ChatPanel({ tab, owningPaneId }: ChatPanelProps) {
   }
 
   return (
-    <Panel data-chat-session={session.id}>
+    <Panel className={styles.panel} data-chat-session={session.id}>
+      <TurnProgressBar running={session.status === "running"} />
       <Timeline session={session} owningPaneId={owningPaneId} workspaceCwd={tab.workspaceCwd} />
       <TodoPanel agentId={session.agentId} />
       <ExtensionWidgets agentId={session.agentId} placement="aboveEditor" />

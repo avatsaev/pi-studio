@@ -1,0 +1,51 @@
+/* TurnProgressBar — indeterminate 3px accent sweep pinned to the top of `ChatPanel`'s body,
+   directly under that pane's tab strip.
+   - `position: absolute` + `inset-inline`/`top` so mounting/unmounting the bar never reflows the
+     virtualized timeline beneath it (`ChatPanel` gives it a `position: relative` host).
+   - `z-index: 1` so the bar paints above virtualized timeline rows whose inline `transform:
+     translateY(...)` promotes each row into its own stacking context. */
+
+.track {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  z-index: 1;
+  height: 3px;
+  background: color-mix(in srgb, var(--pi-color-accent) 22%, transparent);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.sweep {
+  position: absolute;
+  inset-block: 0;
+  width: 38%;
+  left: -38%;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--pi-color-accent) 35%,
+    color-mix(in srgb, var(--pi-color-accent) 75%, var(--pi-color-accentBright)) 50%,
+    var(--pi-color-accent) 65%,
+    transparent
+  );
+  animation: sweep 1.5s linear infinite;
+}
+
+@keyframes sweep {
+  from {
+    left: -38%;
+  }
+  to {
+    left: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sweep {
+    animation: none;
+    width: 100%;
+    left: 0;
+    opacity: var(--pi-opacity-50);
+  }
+}

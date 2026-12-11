@@ -3149,10 +3149,11 @@ Infinity`, permanent leak). Do not migrate this cache onto Query — re-implemen
   it or deletes it. Only `closeTab`'s `discardIfEmpty` (above) or an explicit delete ever removes
   one.
 
-- **Agent status line (sprint-175, `swe/features/agent-status-line.md`).** `StatusLine.tsx` is the
-  only busy indicator of a chat: one line directly above the composer card (first child of
-  `.composer`), replacing the 2 px `TurnProgressBar` sweep (deleted, sprint-060) and the line
-  that used to sit under the card during a compaction. `status-line.ts` is pure and Node-tested:
+- **Agent status line (sprint-175, `swe/features/agent-status-line.md`).** `StatusLine.tsx` sits
+  directly above the composer card (first child of `.composer`), replacing the line that used to sit
+  under the card during a compaction; `TurnProgressBar.tsx` remains mounted at the top of
+  `ChatPanel.tsx` as the indeterminate sweep bar while `session.status === "running"`. `status-line.ts`
+  is pure and Node-tested:
   `deriveStatusLine` picks `hidden | working | compacting | waiting` (waiting > compacting >
   working; hidden when the agent is not running, nothing compacts and no dialog is pending), the
   phrase comes from the newest running row after the last user row (shell → `Running <first line>`,
@@ -3576,15 +3577,19 @@ typecheck` never covers it; only the full `npm run build` (which runs `vite buil
   reference → emitted) but must not be reintroduced for headers.
 - **Session-row selection is a 14% `accent` fill + 1px solid `accent` border; the title stays
   `foreground` (never `accentForeground`, which is dark in zinc) and there is no left bar.** State
-  lives only in the `StatusDot` (7px) and the meta label colour (`metaNeedsInput`, `metaFailed`);
-  there is no failed wash and no `.activeBar`. A running-but-unselected row shows only its dot, so
-  "selected" and "running" stay independent signals.
+  lives in the `StatusDot` (7px flat dot / 10px running spinner), the meta label colour
+  (`metaNeedsInput`, `metaFailed`), and a slow, subtle accent-tint background pulse on running rows
+  (`.itemRunning`, suppressed under `prefers-reduced-motion`); there is no failed wash and no
+  `.activeBar`. Selected rows keep their 1px `accent` border so "selected" and "running" stay
+  clearly distinguishable.
 - **`SessionItem`'s `StatusDot` renders in the meta row, immediately before the status text — not
   in the title row.** The row is a `.body` column (title, then
   meta) beside the `⋮` button, vertically centred on the row. `.meta`/`.metaDot`/`.metaLabel`
-  in `SessionList.module.css` lay the dot directly before `view.meta` and shrink it via the
-  `--status-dot-size`/`--status-dot-border-width` custom properties `StatusDot.tsx`/
-  `.module.css` read with their normal 8px/12px fallbacks — every other `StatusDot` call site
+  in `SessionList.module.css` lay the dot directly before `view.meta` and size it via the
+  `--status-dot-size`/`--status-dot-spinner-size`/`--status-dot-border-width` custom properties
+  `StatusDot.tsx`/`.module.css` read with their normal 8px/12px/2px fallbacks (never set
+  `--status-dot-border-width: 0px`, as the running `.spinner` is drawn solely with its border) —
+  every other `StatusDot` call site
   (`TabStrip`'s tab dot, `WorkspaceGroupHeader`'s attention dot) is unaffected since it never sets
   those properties.
 - **`needs input` is sourced from sprint-068's `agent-ui-store.ts`, never from `AgentStatus`.**

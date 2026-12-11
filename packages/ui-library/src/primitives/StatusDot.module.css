@@ -15,8 +15,8 @@
    muted accent color all but disappeared against the dark background. */
 .spinner {
   display: inline-block;
-  width: var(--status-dot-size, 12px);
-  height: var(--status-dot-size, 12px);
+  width: var(--status-dot-spinner-size, var(--status-dot-size, 12px));
+  height: var(--status-dot-spinner-size, var(--status-dot-size, 12px));
   border-radius: var(--pi-radius-full);
   border: var(--status-dot-border-width, 2px) solid var(--pi-color-border);
   flex-shrink: 0;
