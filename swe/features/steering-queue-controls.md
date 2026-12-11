@@ -1,10 +1,11 @@
-# Steering queue controls: Edit and Send now
+# Steering queue controls: Edit, Send now and Send all now
 
 > **Status:** specified 2026-12-11, planned as sprint 184, not built.
 > **Origin:** owner request 2026-12-11 ("ability to edit the steering message by putting it back in the composer;
 > ability to force a steering message: cancel the current agent turn and send the steering message"). The three
 > behaviour decisions (S2, S3, S1's merge) are the owner's, settled in conversation the same day; the rest are
-> proposals taken as accepted with the plan.
+> proposals taken as accepted with the plan. **Send all now** (S16) was added at the owner's request the same day:
+> the oldest queued message becomes the prompt and the rest stay queued, shown as a bar above the composer.
 > **Related:** [agent-sessions.md § Steering & follow-up](agent-sessions.md), [composer-ui.md § Steering](composer-ui.md),
 > [extension-activity-timeline.md](extension-activity-timeline.md), `docs/agent-stream-events.md`.
 
@@ -28,6 +29,9 @@ On a queued message in the timeline, two buttons:
 
 Other queued messages are left in the queue in both cases.
 
+Above the composer, while two or more messages are queued, a bar "N queued" with **Send all now**: it stops the
+current turn and sends the queued messages, oldest first.
+
 ## Decisions
 
 | # | Decision |
@@ -39,14 +43,15 @@ Other queued messages are left in the queue in both cases.
 | S5 | `steer` and `follow_up` go to Pi as **requests**, not notifications, so the daemon learns the `disposition` and the text as Pi stored it (Pi expands `/skill:` commands and prompt templates before queuing). Pi's form is the last entry of the `queue_update` that precedes Pi's answer; when it cannot be learned the typed text stands in. A steer Pi answers `handled` (an input hook consumed it) queued nothing: its row is retracted (S7). |
 | S6 | `queue_update` gains optional parallel arrays **`steeringIds` / `followUpIds`** (`string \| null` per entry; `null` = not queued by Pi Studio). Every window can then tell which timeline rows are queued and offer the buttons. A connection that subscribes to an agent's stream while its queue is not empty gets one `queue_update` right after the subscribe answer. |
 | S7 | A new stream event **`user_message_retracted {messageId}`** removes a user row that never reached the model. It is stored on the timeline like any row (so a late page fetch replays it); Pi's session file never held the message, so hydration after a restart agrees. |
-| S8 | Two requests behind one feature flag, **`steeringControls`**: `steer_retract_request` and `steer_force_request`, each `{agentId, messageId}`. Outcomes are answers with a closed `reason`, not `rpc_error` (§ Public contract). They work for follow-ups too (the daemon knows the kind); the workbench only ever queues steers. |
+| S8 | Two requests behind one feature flag, **`steeringControls`**: `steer_retract_request` `{agentId, messageId}` and `steer_force_request` `{agentId, messageId?}` (without `messageId`: the oldest queued message, S16). Outcomes are answers with a closed `reason`, not `rpc_error` (§ Public contract). They work for follow-ups too (the daemon knows the kind); the workbench only ever queues steers. |
 | S9 | Every change to an agent's queue (steer, follow-up, retract, force) runs **one at a time per agent**. While a retract or a force runs, Pi's `queue_update` events are held and replaced by one final `queue_update` when it ends, so no client ever sees the queue empty for a moment (which would read as "delivered"). |
 | S10 | Force cancels with the existing interrupt and then waits for the agent's turn to settle (its claim released), **at most 30 s**. On timeout everything is put back, the forced message included, and the answer is `cancel_timeout`. |
 | S11 | The forced message's old row is retracted and the prompt adds **a new row at the end**, after "(canceled)", where the agent actually reads it. |
 | S12 | Echo bookkeeping: the daemon expects Pi to echo every message it recorded, but forgets those expectations at a turn's end. Messages **still queued** keep their expectation past a turn end (needed by Force, where queued messages outlive the canceled turn; the same gap may duplicate rows today after Stop then Send, § Review findings). |
-| S13 | **No confirmation** before Send now, like the composer's Stop button. |
-| S14 | Send now is refused while the agent is **compacting** (`compacting`); Edit is allowed then. |
+| S13 | **No confirmation** before Send now or Send all now, like the composer's Stop button. |
+| S14 | Send now and Send all now are refused while the agent is **compacting** (`compacting`); Edit is allowed then. |
 | S15 | The idle-process reaper never closes a Pi process whose queue holds a message Pi Studio queued (after a Stop the agent is idle with a non-empty queue; closing it would lose the queue). |
+| S16 | **Send all now** is Send now on the **oldest** message Pi Studio queued: `steer_force_request` without `messageId`. The turn is canceled, the oldest becomes the prompt, and the rest stay queued (S3), so the agent reads them in the order they were written and nothing is inverted. They are **not joined** into one prompt: each keeps its row, its images and Pi's expansion of `/skill:` commands and templates. Pi hands the remaining ones over one per step, unless the user's Pi settings say `steeringMode: "all"` (the daemon never sets it). *(owner)* |
 
 ## Behavior
 
@@ -76,8 +81,11 @@ Other queued messages are left in the queue in both cases.
 
 ### Send now (`steer_force_request`)
 
-1. Not in the copy → `not_queued`. The agent's claim is held by a compaction → `compacting`.
-2. Hold, `clear_queue`; not in the returned list → put everything back, `not_queued`.
+1. `messageId` given and not in the copy, or none given and the copy is empty → `not_queued`. The agent's claim is
+   held by a compaction → `compacting`.
+2. Hold, `clear_queue`. The target is the given message; without `messageId` it is the copy's oldest entry that is
+   still in the returned lists (one delivered meanwhile is skipped). No target in the returned lists → put
+   everything back, `not_queued`.
 3. A turn is in flight → interrupt, then wait for its claim to be released (≤ 30 s, S10). Timeout → put everything
    back (the forced message first, where it was), `cancel_timeout`.
 4. Accept the message as a prompt through the normal send path (claim, `running`, answer at acceptance). Refused
@@ -103,7 +111,7 @@ No turn in flight (the agent is idle with a leftover queue after a Stop): step 3
 steer_retract_request  { requestId, agentId, messageId }
 steer_retract_response { requestId, agentId, ok: true, text: string, images?: ImageAttachment[] }
                      | { requestId, agentId, ok: false, reason: "not_queued" }
-steer_force_request    { requestId, agentId, messageId }
+steer_force_request    { requestId, agentId, messageId? }   // absent: the oldest queued message (S16)
 steer_force_response   { requestId, agentId, ok: true }
                      | { requestId, agentId, ok: false, reason: "not_queued" | "compacting" | "cancel_timeout" }
                      | { requestId, agentId, ok: false, reason: "busy", text: string, images?: ImageAttachment[] }
@@ -116,21 +124,22 @@ steer_force_response   { requestId, agentId, ok: true }
 
 ### Client SDK (`packages/client`)
 
-`agent(id).retractSteer(messageId)` and `agent(id).forceSteer(messageId)` return the typed answers.
+`agent(id).retractSteer(messageId)` and `agent(id).forceSteer(messageId?)` return the typed answers.
 `forceSteer` uses the Pi-command timeout (`PI_COMMAND_TIMEOUT_MS`): it can wait up to 30 s on the daemon.
 
 ### Workbench
 
 | Where | What |
 |---|---|
-| Queued user row (`queued`, confirmed, not failed, feature flag present) | Two icon buttons beside the "queued" chip: **Edit** (pencil; "Edit: take back into the composer") and **Send now** ("Send now: stop the current turn and send this"). Hidden while the row's request runs; both rows' buttons hidden while one Send now runs for the agent. |
+| Queued user row (`queued`, confirmed, not failed, feature flag present) | Two icon buttons beside the "queued" chip: **Edit** (pencil; "Edit: take back into the composer") and **Send now** ("Send now: stop the current turn and send this"). Hidden while the row's request runs; every row's buttons hidden while a Send now or Send all now runs for the agent. |
+| Bar above the composer (feature flag present, two or more confirmed queued rows) | "N queued" and a **Send all now** button ("Send all now: stop the current turn and send the queued messages, oldest first"). N is the number of confirmed queued rows. The button is disabled while a Send now or Send all now runs for the agent. With one queued message the bar is absent: the row's Send now is the same action. |
 | Edit `ok` | Merge into that session's composer (S1). |
 | Send now `ok` | Nothing more: the rows follow the stream. |
-| `not_queued` | Toast "This message was already sent." |
+| `not_queued` | Toast "This message was already sent." (Send all now: "The queued messages were already sent.") |
 | `compacting` | Toast "Wait for the compaction to finish." |
 | `cancel_timeout` | Toast "Couldn't stop the turn. Try again." |
-| `busy` | Merge the returned message into the composer; toast "Another message started a turn first. Yours is back in the composer." |
-| Request failed (socket closed, timeout) | Toast "Couldn't edit the message. Try again." / "Couldn't send the message now. Try again." The row stays as the stream says. |
+| `busy` | Merge the returned message into the composer (for Send all now: the oldest one; the rest stay queued); toast "Another message started a turn first. Yours is back in the composer." |
+| Request failed (socket closed, timeout) | Toast "Couldn't edit the message. Try again." / "Couldn't send the message now. Try again." / "Couldn't send the messages now. Try again." The rows stay as the stream says. |
 
 - **Queued state from ids:** with `steeringIds` present, a confirmed user row is queued exactly when its
   `clientMessageId` is in `steeringIds ∪ followUpIds`. A row still pending (no `user_message` yet) keeps the flag it
@@ -141,6 +150,32 @@ steer_force_response   { requestId, agentId, ok: true }
 - **Merge helper** (pure): `mergeIntoDraft(draft, pulled)` → `pulled` when `draft` is blank, else
   `pulled + "\n\n" + draft`; images `[...current, ...pulled]`. It reads the draft when the answer arrives, so text
   typed while the request ran is kept.
+
+### Mockups
+
+Static drawings (fixed colors, `assets/steering-queue-controls/`), made 2026-12-11 after the timeline's user row and
+the composer. They show labels, states, buttons and toasts, not the exact layout: the real rows use the ui-library
+`IconButton` and the project's tokens.
+
+**Queued messages with Edit and Send now, in every window, and the Send all now bar above the composer.**
+
+![Queued rows with Edit and Send now](assets/steering-queue-controls/queued-rows.svg)
+
+**Edit: the message leaves the timeline and merges into the composer before the draft (S1).**
+
+![Edit flow](assets/steering-queue-controls/edit-flow.svg)
+
+**Send now: the turn is canceled, the message becomes a new row at the end, the others stay queued (S3, S11).**
+
+![Send now flow](assets/steering-queue-controls/send-now-flow.svg)
+
+**Send all now: the bar above the composer; the oldest becomes the prompt and the rest follow in order (S16).**
+
+![Send all now flow](assets/steering-queue-controls/send-all-now.svg)
+
+**When it cannot be done.**
+
+![Toasts for the refused cases](assets/steering-queue-controls/refusals.svg)
 
 ## Edge cases
 
@@ -157,13 +192,18 @@ steer_force_response   { requestId, agentId, ok: true }
 | Extension note in Pi's lower queue | Dropped by the clear (S2, known limit). |
 | Another window | Sees the row disappear (retraction) and the queued chips follow the ids; the text goes only to the window that asked. |
 | Running tools (a bash command) | Canceled by Send now like by Stop; no question (S13). |
+| Send all now, the oldest delivered just before the clear | The next oldest still queued becomes the prompt. |
+| Send all now with extension-queued messages in Pi's queue | They are never the target; they are put back as text like the rest (S2). |
+| Send all now with one message left (the bar is on screen in another window) | Works: it is Send now on that message. |
 
 ## Known limits
 
 - Extension notes queued at that moment are lost (S2). Extension-queued user messages lose their images and pass
   through extensions' input hooks a second time.
-- Order inversion on Send now (S3); the forced message and the first remaining queued message can reach the model in
-  the same request.
+- Order inversion on Send now (S3), not on Send all now (S16); the forced message and the first remaining queued
+  message can reach the model in the same request.
+- After Send all now the agent still gets the remaining messages one per step (S16), so it may answer the first
+  before it has seen the last.
 - Pi's form of a queued text is learned from event order (S5); if an extension queues at the same instant, the
   match can fail and that message then reads as not ours (no buttons on its row).
 - An old window keeps a retracted row until reload.
@@ -171,7 +211,9 @@ steer_force_response   { requestId, agentId, ok: true }
 ## Non-goals
 
 - Editing a message in place in the timeline (Edit goes through the composer).
-- A Send now action in the composer itself, or for a message not yet queued.
+- Sending a message now that is not queued yet (typing and forcing in one step).
+- "Edit all": taking every queued message back into the composer at once.
+- Joining the queued messages into one prompt (S16).
 - CLI commands for retract or force (the SDK has them).
 - Reordering the queue; follow-up controls in the workbench (the workbench does not queue follow-ups).
 - Any per-device access rules for these requests: no per-request allow-list exists in the daemon today.
@@ -196,6 +238,9 @@ steer_force_response   { requestId, agentId, ok: true }
 - [ ] Send now during a long tool call: the turn is canceled, a new user row appears after "(canceled)", the agent
       answers it; the other queued messages are delivered during that turn, each once.
 - [ ] Send now on an idle agent with a leftover queue (after Stop): no cancel, the message runs as a prompt.
+- [ ] Send all now with three queued messages: the turn is canceled, the oldest appears as a new row after
+      "(canceled)", the other two stay queued and are delivered in the order written, each once. The bar shows
+      "3 queued" before and is absent with one message queued.
 - [ ] A message delivered before the request lands: `not_queued`, toast, nothing lost or duplicated.
 - [ ] A second window sees the queued chips and the buttons, and the rows disappear when the first window acts.
 - [ ] Stop, then Send, with a message still queued: one row for that message, not two (S12).

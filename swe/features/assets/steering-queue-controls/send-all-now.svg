@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 428" width="880" height="428" font-family="system-ui, -apple-system, Segoe UI, sans-serif" role="img" aria-label="Send all now: the bar above the composer">
+<rect width="880" height="428" fill="#ffffff"/>
+  <text x="0" y="14" font-size="12" fill="#667085">Before: Send all now pressed in the bar above the composer</text>
+  <text x="450" y="14" font-size="12" fill="#667085">After</text>
+  <text x="440" y="170" font-size="18" fill="#667085" text-anchor="middle">→</text>
+  <g transform="translate(0,24)">
+    <rect width="430" height="324" rx="8" fill="#f6f7f9" stroke="#cfd4dc"/>
+    <circle cx="22" cy="24" r="4" fill="#3b6cf6"/><text x="36" y="28" font-size="13" fill="#1f2430">bash · sleep 60 &amp;&amp; npm test</text><text x="414" y="28" font-size="12" fill="#667085" text-anchor="end">running</text>
+    <text x="16" y="72" font-size="13" fill="#1f2430">use the v2 endpoint</text><rect x="262" y="58" width="54" height="18" rx="9" fill="none" stroke="#b25e09"/><text x="289" y="71" font-size="11" fill="#b25e09" text-anchor="middle">queued</text><rect x="324" y="54" width="26" height="24" rx="5" fill="none" stroke="#cfd4dc"/><path d="M332 71 L332 69 L339 62 L341 64 L334 71 Z" fill="none" stroke="#667085"/><rect x="354" y="54" width="26" height="24" rx="5" fill="none" stroke="#cfd4dc"/><path d="M362 60 L370 66 L362 72 Z" fill="#667085"/><rect x="372" y="60" width="2" height="12" fill="#667085"/>
+    <text x="16" y="116" font-size="13" fill="#1f2430">also add tests for the retry path</text><rect x="262" y="102" width="54" height="18" rx="9" fill="none" stroke="#b25e09"/><text x="289" y="115" font-size="11" fill="#b25e09" text-anchor="middle">queued</text><rect x="324" y="98" width="26" height="24" rx="5" fill="none" stroke="#cfd4dc"/><path d="M332 115 L332 113 L339 106 L341 108 L334 115 Z" fill="none" stroke="#667085"/><rect x="354" y="98" width="26" height="24" rx="5" fill="none" stroke="#cfd4dc"/><path d="M362 104 L370 110 L362 116 Z" fill="#667085"/><rect x="372" y="104" width="2" height="12" fill="#667085"/>
+    <text x="16" y="160" font-size="13" fill="#1f2430">and keep the changelog short</text><rect x="262" y="146" width="54" height="18" rx="9" fill="none" stroke="#b25e09"/><text x="289" y="159" font-size="11" fill="#b25e09" text-anchor="middle">queued</text><rect x="324" y="142" width="26" height="24" rx="5" fill="none" stroke="#cfd4dc"/><path d="M332 159 L332 157 L339 150 L341 152 L334 159 Z" fill="none" stroke="#667085"/><rect x="354" y="142" width="26" height="24" rx="5" fill="none" stroke="#cfd4dc"/><path d="M362 148 L370 154 L362 160 Z" fill="#667085"/><rect x="372" y="148" width="2" height="12" fill="#667085"/>
+    <rect x="12" y="218" width="406" height="30" rx="6" fill="none" stroke="#cfd4dc"/>
+    <circle cx="28" cy="233" r="6" fill="none" stroke="#b25e09"/><path d="M28 229 L28 233 L31 235" fill="none" stroke="#b25e09"/>
+    <text x="42" y="237" font-size="12" fill="#b25e09">3 queued</text>
+    <rect x="306" y="222" width="100" height="22" rx="5" fill="#f6f7f9" stroke="#3b6cf6" stroke-width="2"/>
+    <text x="356" y="237" font-size="12" fill="#3b6cf6" text-anchor="middle">Send all now</text>
+    <rect x="12" y="256" width="406" height="56" rx="8" fill="none" stroke="#cfd4dc"/>
+    <text x="24" y="278" font-size="13" fill="#667085">Steer the running turn…</text>
+    <rect x="292" y="282" width="54" height="22" rx="5" fill="none" stroke="#cfd4dc"/><text x="319" y="297" font-size="12" fill="#1f2430" text-anchor="middle">Stop</text>
+    <rect x="352" y="282" width="54" height="22" rx="5" fill="#3b6cf6"/><text x="379" y="297" font-size="12" fill="#f6f7f9" text-anchor="middle">Steer</text>
+  </g>
+  <g transform="translate(450,24)">
+    <rect width="430" height="324" rx="8" fill="#f6f7f9" stroke="#cfd4dc"/>
+    <circle cx="22" cy="24" r="4" fill="#667085"/><text x="36" y="28" font-size="13" fill="#1f2430">bash · sleep 60 &amp;&amp; npm test</text><text x="414" y="28" font-size="12" fill="#667085" text-anchor="end">canceled</text>
+    <text x="16" y="72" font-size="13" fill="#1f2430">also add tests for the retry path</text><rect x="262" y="58" width="54" height="18" rx="9" fill="none" stroke="#b25e09"/><text x="289" y="71" font-size="11" fill="#b25e09" text-anchor="middle">queued</text><rect x="324" y="54" width="26" height="24" rx="5" fill="none" stroke="#cfd4dc"/><path d="M332 71 L332 69 L339 62 L341 64 L334 71 Z" fill="none" stroke="#667085"/><rect x="354" y="54" width="26" height="24" rx="5" fill="none" stroke="#cfd4dc"/><path d="M362 60 L370 66 L362 72 Z" fill="#667085"/><rect x="372" y="60" width="2" height="12" fill="#667085"/>
+    <text x="16" y="104" font-size="13" fill="#1f2430">and keep the changelog short</text><rect x="262" y="90" width="54" height="18" rx="9" fill="none" stroke="#b25e09"/><text x="289" y="103" font-size="11" fill="#b25e09" text-anchor="middle">queued</text><rect x="324" y="86" width="26" height="24" rx="5" fill="none" stroke="#cfd4dc"/><path d="M332 103 L332 101 L339 94 L341 96 L334 103 Z" fill="none" stroke="#667085"/><rect x="354" y="86" width="26" height="24" rx="5" fill="none" stroke="#cfd4dc"/><path d="M362 92 L370 98 L362 104 Z" fill="#667085"/><rect x="372" y="92" width="2" height="12" fill="#667085"/>
+    <text x="16" y="134" font-size="12" fill="#667085" font-style="italic">(canceled)</text>
+    <text x="16" y="164" font-size="13" fill="#1f2430">use the v2 endpoint</text>
+    <text x="16" y="180" font-size="11" fill="#667085">new row · no chip</text>
+    <circle cx="22" cy="198" r="4" fill="#3b6cf6"/><text x="36" y="202" font-size="13" fill="#1f2430">Switching to the v2 endpoint…</text>
+    <rect x="12" y="218" width="406" height="30" rx="6" fill="none" stroke="#cfd4dc"/>
+    <circle cx="28" cy="233" r="6" fill="none" stroke="#b25e09"/><path d="M28 229 L28 233 L31 235" fill="none" stroke="#b25e09"/>
+    <text x="42" y="237" font-size="12" fill="#b25e09">2 queued</text>
+    <rect x="306" y="222" width="100" height="22" rx="5" fill="none" stroke="#cfd4dc"/>
+    <text x="356" y="237" font-size="12" fill="#1f2430" text-anchor="middle">Send all now</text>
+    <rect x="12" y="256" width="406" height="56" rx="8" fill="none" stroke="#cfd4dc"/>
+    <text x="24" y="278" font-size="13" fill="#667085">Steer the running turn…</text>
+    <rect x="292" y="282" width="54" height="22" rx="5" fill="none" stroke="#cfd4dc"/><text x="319" y="297" font-size="12" fill="#1f2430" text-anchor="middle">Stop</text>
+    <rect x="352" y="282" width="54" height="22" rx="5" fill="#3b6cf6"/><text x="379" y="297" font-size="12" fill="#f6f7f9" text-anchor="middle">Steer</text>
+  </g>
+  <text x="0" y="376" font-size="12" fill="#1f2430">The oldest queued message becomes the prompt. The other two stay queued and are read next, in the order they were written.</text>
+  <text x="0" y="396" font-size="12" fill="#667085">Nothing is inverted, and each message keeps its own row and images. The bar shows while two or more messages are queued.</text>
+  <text x="0" y="416" font-size="12" fill="#667085">The agent gets the remaining ones one per step, so it may answer the first before it has seen the last.</text>
+</svg>

@@ -1,4 +1,4 @@
-# Task 005 — Workbench: Edit and Send now on a queued row; queued state by id; composer images in the store
+# Task 005 — Workbench: Edit and Send now on a queued row; the Send all now bar; queued state by id; composer images in the store
 
 - **Sprint:** sprints/sprint-184-steering-queue-controls
 - **Status:** backlog
@@ -9,15 +9,15 @@
 - **Depends on:** task-001
 
 ## Goal
-Every window shows which messages are queued and offers Edit and Send now on them; Edit and a `busy` Send now merge
-the message back into the composer, text and images.
+Every window shows which messages are queued and offers Edit and Send now on them, and Send all now in a bar above
+the composer; Edit and a `busy` Send now merge the message back into the composer, text and images.
 
 ## Context / why
-S1, S6, S7, S13 and § Public contract (Workbench). The contract is fixed by task 001, so this runs beside the daemon
+S1, S6, S7, S13, S16 and § Public contract (Workbench). The contract is fixed by task 001, so this runs beside the daemon
 tasks; the mock dev daemon gets the requests only after task 004.
 
 ## Scope references
-- `swe/features/steering-queue-controls.md` § Public contract (Workbench), S1, S6, S7, S13
+- `swe/features/steering-queue-controls.md` § Public contract (Workbench), § Mockups, S1, S6, S7, S13, S16
 - `packages/workbench/src/timeline/reducer.ts` (`onQueueUpdate` ~385, `onUserMessage` ~312, `applyStreamEvent`)
 - `packages/workbench/src/features/chat/rows/UserRow.tsx` (queued chip ~73), `Timeline.tsx` (~186, how `onFork`
   reaches the row)
@@ -34,15 +34,21 @@ tasks; the mock dev daemon gets the requests only after task 004.
   state.
 - Pure `mergeIntoDraft(draft, images, pulled)` per the spec, with a unit test (blank draft, non-blank draft, images
   order).
-- Row actions (pure module + hook, like `use-fork-action.ts`): `retract` / `force` through the SDK, the outcome table
-  of the spec (toasts, merges), in-flight state per row, Send now blocks the agent's other rows while it runs.
+- Row actions (pure module + hook, like `use-fork-action.ts`): `retract` / `force` / `forceAll` through the SDK, the
+  outcome table of the spec (toasts, merges), in-flight state per row and per agent: a Send now or Send all now in
+  flight hides every row's buttons and disables the bar's.
 - `UserRow`: two `IconButton`s beside the chip when `queued && !pending && !failed` and the flag is present; titles
   and aria labels from the spec; hidden while their request runs.
+- The bar (`QueueBar`, above the composer's input area): "N queued" and the **Send all now** button; rendered when
+  the flag is present and a pure selector counts two or more confirmed queued rows; absent otherwise.
 
 ## Acceptance criteria
 - [ ] Reducer tests: ids mark and unmark confirmed rows; a pending row keeps its flag; retraction removes a pending or
       confirmed row; no ids → today's behavior.
-- [ ] Merge tests as above. Outcome tests against a fake client: every `reason` maps to the spec's toast / merge.
+- [ ] Merge tests as above. Outcome tests against a fake client: every `reason` maps to the spec's toast / merge, for
+      Send now and for Send all now (its own `not_queued` and failure texts; `busy` merges the returned message).
+- [ ] Selector tests: 0 or 1 confirmed queued rows → no bar; 2 or more → the count; pending and failed rows are not
+      counted.
 - [ ] Composer still attaches, shows and sends images after the move to the store (existing composer tests).
 
 ## Test / verification plan

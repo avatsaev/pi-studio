@@ -23,7 +23,8 @@ The queue sequences depend on Pi's event order and cancel timing, which the mock
 - A throwaway daemon (`PI_STUDIO_HOME` and `PI_STUDIO_PI_HOME` in a temp dir, own port; copy only `api_key` entries
   into the throwaway Pi home, never OAuth), a turn held in a long bash tool call (`sleep 60`), two windows.
 - Run every acceptance criterion, including: images on a queued message; the Stop-then-Send duplicate (finding 3)
-  before and after; a `/skill:` steer (Pi's expanded form); Send now inside the bash call (time to cancel, S10).
+  before and after; a `/skill:` steer (Pi's expanded form); Send now inside the bash call (time to cancel, S10);
+  Send all now with three queued messages (the order the model receives them, and how many steps apart).
 - Record results in `packages/server/docs/steering-controls-live-results.md` (what ran, what was seen, timings,
   what was not run).
 - Gates: `npm run typecheck`, `npm run lint`, `npm run fmt:check`, `npm test`;

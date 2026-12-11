@@ -209,7 +209,7 @@ Each sprint ends in a buildable, testable state. Tests run per-file with Vitest
 | 181 | `sprint-181-managed-python-daemon` | protocol + server: **Managed Python, part 1 — the daemon.** Prerequisites on the wire and the off switch; the pinned set (uv, Python 3.13, hash lock for four targets); state, lock and retry policy (pure); the probe and the uv installer under the load limits; the sync pass, `PI_STUDIO_PYTHON`, the `prerequisite` broadcast and shutdown. | 5 |
 | 182 | `sprint-182-managed-python-close` | workbench + pi-molagent + scripts: **Managed Python, part 2 — UI, pack and close.** The "Python for plots" line in Settings and onboarding; pi-molagent uses `PI_STUDIO_PYTHON` and shows figures; container live check of every failure path; documents. | 3 |
 | 183 | `sprint-183-ssh-daemon-stop-restart` | desktop + workbench: **Stop and Restart for an SSH host's daemon.** `daemon.remote.stop` / `.restart`, `stopping`, `foreign_daemon`, `stop_failed`; the remote supervisor reads the host first, runs `daemon stop` / `restart` with the app's binary, and asks the port after a stop; the app forgets a stopped daemon and reconnects after a restart; the SSH row's buttons and the window's reaction; live check against a real OpenSSH host. | 6 |
-| 184 | `sprint-184-steering-queue-controls` | protocol + client + server + workbench: **Edit and Send now for a queued steering message.** `queue_update` ids, `user_message_retracted`, `steer_retract_*` / `steer_force_*` behind `steeringControls`; steer and follow-up become Pi requests; the daemon keeps a copy of each agent's queue, puts the rest back after a clear, cancels and sends for Send now; queued rows in every window get Edit and Send now, and the message merges back into the composer with its images; live check with real Pi. | 7 |
+| 184 | `sprint-184-steering-queue-controls` | protocol + client + server + workbench: **Edit, Send now and Send all now for queued steering messages.** `queue_update` ids, `user_message_retracted`, `steer_retract_*` / `steer_force_*` behind `steeringControls`; steer and follow-up become Pi requests; the daemon keeps a copy of each agent's queue, puts the rest back after a clear, cancels and sends for Send now (without a message id: the oldest one); queued rows in every window get Edit and Send now, a bar above the composer offers Send all now, and an edited message merges back into the composer with its images; live check with real Pi. | 7 |
 
 Total: **178 sprints, 901 tasks** (by 184, +1/+7, 2026-12-11; by 183, +1/+6, 2026-12-11, recomputed from the table; recomputed from the table on 2026-12-10 when 179–182 were added, +4/+18; the previous figure, 172/856, had drifted from the table's 172/870; by 175–178, +4/+19, 2026-12-08; by 174, +1/+7, 2026-12-08; by 173, +1/+4, 2026-12-08; by 172, +1/+7, 2026-12-08; recomputed from the table on 2026-12-08 when 168–171 were added, +4/+19; the previous figure, 161/814, had drifted from the table's 161/800; earlier bumps: by 165–167, +3/+17, 2026-12-07; by 164, +1/+5, 2026-12-06; by 159–163, +5/+24, 2026-11-30; by 157–158, +2/+9, 2026-11-25; by 151–156, +6/+30, 2026-11-25), recomputed from the table above when sprints 082–087 were added
 (2026-11-13), bumped by 088–090 (+3/+15, 2026-11-14), by 091–096 (+6/+30, 2026-11-14), by 097–098 (+2/+11, 2026-11-15), by 099–101 (+3/+15, 2026-11-15), by 102–106 (+5/+25, 2026-11-20), by 107–111 (+5/+26, 2026-11-20), by two CI tasks in 106 and 111 (+0/+2, 2026-11-20), by 112–117 (+6/+32, 2026-11-21), by the design task 112/t008 (+0/+1, 2026-11-22), by 118–123 (+6/+27, 2026-11-22), by dropping 123/t002–t003 (+0/−2, 2026-11-22), by adding 123/t005 (+0/+1, 2026-11-22), by 124–130 (+7/+27, 2026-11-22), by 131–134 (+4/+14, 2026-11-23), by 135–138 (+4/+19, 2026-11-23), by 139–145 (+7/+29, 2026-11-24) and by 146–150 (+5/+27, 2026-11-24), less 140/t002 (dropped: pi-background-tasks left the baseline, +0/−1, 2026-11-24; the table sums to 144/729). The previous hand-maintained figure (79/420) had drifted. Numbers 028, 031, 033 and
@@ -4441,9 +4441,11 @@ t001 beside t002; t003.
 
 t001 beside t003; t002 beside t004; t005; t006.
 
-> **Edit and Send now for a queued steering message** (`features/steering-queue-controls.md` S1–S15; owner request
-> 2026-12-11; S1's merge, S2's put-back of extension-queued messages with the lost-notes limit, and S3's stay-queued
-> rule with its order inversion are the owner's decisions). Pi's queue has no ids and can only be emptied whole, so
+> **Edit, Send now and Send all now for queued steering messages** (`features/steering-queue-controls.md` S1–S16; owner
+> request 2026-12-11; S1's merge, S2's put-back of extension-queued messages with the lost-notes limit, S3's stay-queued
+> rule with its order inversion, and S16's Send all now — the oldest becomes the prompt, the rest stay queued, a bar
+> above the composer — are the owner's decisions). Send all now is `steer_force_request` without a message id: no new
+> request, no new task. Pi's queue has no ids and can only be emptied whole, so
 > the daemon keeps its own copy of each agent's queue and puts the rest back after every clear, one queue change at a
 > time per agent, holding Pi's `queue_update`s meanwhile. The review against the code found three gaps fixed on the way:
 > the queued chip shows only in the window that steered, a steer an input hook handled leaves a row, and (inferred)
@@ -4451,15 +4453,15 @@ t001 beside t003; t002 beside t004; t005; t006.
 > work; t002 (providers) has no dependency on t001.
 
 ### sprint-184-steering-queue-controls
-> **What it ships.** A queued steering message can be taken back into the composer, or sent at once by stopping the current turn.
+> **What it ships.** A queued steering message can be taken back into the composer, or sent at once by stopping the current turn; all queued messages can be sent at once, oldest first.
 
 | Task | Title | Type | Depends on | Covers |
 |------|-------|------|------------|--------|
-| task-001 | Protocol and client SDK: queue ids, retraction event, retract and force requests | feature | none | S6–S8, § Public contract (Wire, Client SDK) |
+| task-001 | Protocol and client SDK: queue ids, retraction event, retract and force requests | feature | none | S6–S8, S16, § Public contract (Wire, Client SDK) |
 | task-002 | Providers: steer and follow-up as requests, `clearQueue` | feature | none | S2, S5 |
 | task-003 | Daemon: the agent queue copy, queue ids, echo carry-over, handled steers | feature | task-001, task-002 | S4–S6, S12, S15, § Review findings |
-| task-004 | Daemon: `steer_retract_request` and `steer_force_request` | feature | task-003 | S1–S3, S8–S11, S14, § Behavior, § Edge cases |
-| task-005 | Workbench: Edit and Send now on a queued row; queued state by id; composer images in the store | feature | task-001 | S1, S6, S7, S13, § Public contract (Workbench) |
+| task-004 | Daemon: `steer_retract_request` and `steer_force_request` | feature | task-003 | S1–S3, S8–S11, S14, S16, § Behavior, § Edge cases |
+| task-005 | Workbench: Edit and Send now on a queued row; the Send all now bar; queued state by id; composer images in the store | feature | task-001 | S1, S6, S7, S13, S16, § Public contract (Workbench), § Mockups |
 | task-006 | Documents and changelog fragment | docs | task-004, task-005 | § Public contract, § Known limits |
 | task-007 | Live check with real Pi in a browser and the desktop app; gates; spec close | test | task-006 | § Acceptance criteria, § TODO(verify) |
 
@@ -4668,7 +4670,7 @@ and is planned by sprints 107–111; see its row at the end of the table.
 | features/timeline-figures.md (D1–D10, sketch 2026-12-10) | s179/t001-005 (schema; the extension; loading and the binary; cleanup; mock recipes), s180/t001-005 (recognition; cache limits; the figure row; inline refresh; live check and close) — **built 2026-12-10**. Not turned into tasks, by decision: `plt.show()` capture, detection of new image files, interactive figures, a CSV table viewer |
 | features/managed-python.md (D1–D9, 2026-12-10) | s181/t001-005 (wire and config; pinned set; state and retries; probe and installer; daemon integration), s182/t001-003 (UI line; pi-molagent; container live check and close) — **built 2026-12-10**. Not turned into tasks, by decision: RDKit, conda-only tools, Windows and musl hosts, an editable package list |
 | features/desktop-ssh-daemon-stop-restart.md (T1–T11, owner request 2026-12-11, revised after review) | s183/t001-006 (engine and supervisor; app seen-up and reconnect; workbench row, question and lifecycle; desktop host; documents; live check and close). **Planned 2026-12-11.** Not turned into tasks, by decision: native menu items for the SSH daemon, stopping a daemon the app's binary is not installed for, counts of agents or transfers in the question, the daemon's PID in `/api/health` |
-| features/steering-queue-controls.md (S1–S15, owner request 2026-12-11) | s184/t001-007 (wire and SDK; providers; daemon queue copy; retract and force; workbench row actions and composer merge; documents; live check and close). **Planned 2026-12-11.** Not turned into tasks, by decision: editing in place in the timeline, Send now from the composer, CLI commands, reordering the queue, follow-up controls in the workbench, per-device access rules |
+| features/steering-queue-controls.md (S1–S16, owner request 2026-12-11; Send all now added the same day) | s184/t001-007 (wire and SDK; providers; daemon queue copy; retract and force, with the oldest-message target; workbench row actions, the Send all now bar and composer merge; documents; live check and close). **Planned 2026-12-11.** Not turned into tasks, by decision: editing in place in the timeline, sending a not-yet-queued message now, "Edit all", joining the queued messages into one prompt, CLI commands, reordering the queue, follow-up controls in the workbench, per-device access rules |
 
 ## Open questions — TODO(verify)
 Carried from the scope; resolve against the live source while implementing the owning task.
@@ -4985,8 +4987,9 @@ Carried from the scope; resolve against the live source while implementing the o
       needs the daemon's PID in `/api/health` (a daemon change, not planned). Finding for the local daemon:
       `{"stopped":false,"error":"still_running"}` is still read as `stopped` there (the SSH row asks the port instead).
       The local Restart still asks nothing, unlike the SSH one.
-- [ ] Steering queue controls (`features/steering-queue-controls.md`, 2026-12-11): S1–S3 are the owner's decisions; the
-      rest are proposals taken as accepted with the plan. Owner to confirm S13 (no question before Send now, like the
-      composer's Stop). Known limits: extension notes queued at that moment are lost; extension-queued messages come
-      back as text only; the forced message is read before older queued ones. Unverified: Pi's `queue_update` reaching
+- [ ] Steering queue controls (`features/steering-queue-controls.md`, 2026-12-11): S1–S3 and S16 are the owner's decisions;
+      the rest are proposals taken as accepted with the plan. Owner to confirm S13 (no question before Send now or Send
+      all now, like the composer's Stop). Known limits: extension notes queued at that moment are lost; extension-queued
+      messages come back as text only; Send now reads the forced message before older queued ones (Send all now does
+      not); after Send all now Pi still hands the rest over one per step. Unverified: Pi's `queue_update` reaching
       the daemon before Pi's answer to the same steer (S5), and finding 3 (duplicate row after Stop then Send).

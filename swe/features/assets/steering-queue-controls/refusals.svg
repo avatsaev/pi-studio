@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 220" width="880" height="220" font-family="system-ui, -apple-system, Segoe UI, sans-serif" role="img" aria-label="Toasts for the refused cases">
+<rect width="880" height="220" fill="#ffffff"/>
+  <text x="0" y="14" font-size="12" fill="#667085">Edit or Send now answered "not_queued": the agent took the message before the click</text>
+  <g transform="translate(0,22)"><rect width="430" height="36" rx="8" fill="#f6f7f9" stroke="#cfd4dc"/><rect width="4" height="36" rx="2" fill="#b25e09"/><text x="18" y="23" font-size="13" fill="#1f2430">This message was already sent.</text></g>
+
+  <text x="450" y="14" font-size="12" fill="#667085">Send now while the agent compacts its context (Edit still works)</text>
+  <g transform="translate(450,22)"><rect width="430" height="36" rx="8" fill="#f6f7f9" stroke="#cfd4dc"/><rect width="4" height="36" rx="2" fill="#b25e09"/><text x="18" y="23" font-size="13" fill="#1f2430">Wait for the compaction to finish.</text></g>
+
+  <text x="0" y="104" font-size="12" fill="#667085">The turn did not stop within 30 s; everything was put back in the queue, the message first</text>
+  <g transform="translate(0,112)"><rect width="430" height="36" rx="8" fill="#f6f7f9" stroke="#cfd4dc"/><rect width="4" height="36" rx="2" fill="#c0352b"/><text x="18" y="23" font-size="13" fill="#1f2430">Couldn't stop the turn. Try again.</text></g>
+
+  <text x="450" y="104" font-size="12" fill="#667085">Another window's prompt started a turn first; the message goes back into the composer</text>
+  <g transform="translate(450,112)"><rect width="430" height="36" rx="8" fill="#f6f7f9" stroke="#cfd4dc"/><rect width="4" height="36" rx="2" fill="#b25e09"/><text x="18" y="23" font-size="12" fill="#1f2430">Another message started a turn first. Yours is back in the composer.</text></g>
+
+  <text x="0" y="186" font-size="12" fill="#667085">A failed request (socket closed, timeout) shows "Couldn't edit the message. Try again." or</text>
+  <text x="0" y="204" font-size="12" fill="#667085">"Couldn't send the message now. Try again." and leaves the row as the stream says.</text>
+</svg>

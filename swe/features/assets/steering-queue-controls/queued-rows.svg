@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 366" width="880" height="366" font-family="system-ui, -apple-system, Segoe UI, sans-serif" role="img" aria-label="Queued rows with Edit and Send now, and the Send all now bar">
+<rect width="880" height="366" fill="#ffffff"/>
+  <text x="0" y="14" font-size="12" fill="#667085">Three messages queued behind a running tool call. Hovering Send now on the middle one.</text>
+  <g transform="translate(0,24)">
+    <rect width="880" height="214" rx="8" fill="#f6f7f9" stroke="#cfd4dc"/>
+    <circle cx="26" cy="22" r="4" fill="#3b6cf6"/>
+    <text x="40" y="26" font-size="13" fill="#1f2430">bash · sleep 60 &amp;&amp; npm test</text>
+    <text x="864" y="26" font-size="12" fill="#667085" text-anchor="end">running</text>
+
+    <!-- row A -->
+    <circle cx="26" cy="56" r="9" fill="none" stroke="#cfd4dc"/>
+    <text x="44" y="60" font-size="12" fill="#667085">You · 14:02</text>
+    <rect x="132" y="47" width="60" height="18" rx="9" fill="none" stroke="#b25e09"/>
+    <text x="162" y="60" font-size="11" fill="#b25e09" text-anchor="middle">queued</text>
+    <rect x="806" y="44" width="26" height="24" rx="5" fill="none" stroke="#cfd4dc"/>
+    <path d="M814 61 L814 59 L821 52 L823 54 L816 61 Z" fill="none" stroke="#667085"/>
+    <rect x="838" y="44" width="26" height="24" rx="5" fill="none" stroke="#cfd4dc"/>
+    <path d="M846 50 L854 56 L846 62 Z" fill="#667085"/><rect x="856" y="50" width="2" height="12" fill="#667085"/>
+    <text x="44" y="82" font-size="13" fill="#1f2430">use the v2 endpoint</text>
+
+    <!-- row B -->
+    <circle cx="26" cy="112" r="9" fill="none" stroke="#cfd4dc"/>
+    <text x="44" y="116" font-size="12" fill="#667085">You · 14:02</text>
+    <rect x="132" y="103" width="60" height="18" rx="9" fill="none" stroke="#b25e09"/>
+    <text x="162" y="116" font-size="11" fill="#b25e09" text-anchor="middle">queued</text>
+    <rect x="806" y="100" width="26" height="24" rx="5" fill="none" stroke="#cfd4dc"/>
+    <path d="M814 117 L814 115 L821 108 L823 110 L816 117 Z" fill="none" stroke="#667085"/>
+    <rect x="838" y="100" width="26" height="24" rx="5" fill="#f6f7f9" stroke="#3b6cf6" stroke-width="2"/>
+    <path d="M846 106 L854 112 L846 118 Z" fill="#3b6cf6"/><rect x="856" y="106" width="2" height="12" fill="#3b6cf6"/>
+    <text x="44" y="138" font-size="13" fill="#1f2430">also add tests for the retry path</text>
+    <rect x="290" y="127" width="22" height="14" rx="3" fill="none" stroke="#667085"/>
+    <text x="301" y="138" font-size="9" fill="#667085" text-anchor="middle">img</text>
+    <rect x="588" y="128" width="276" height="22" rx="5" fill="#f6f7f9" stroke="#3b6cf6"/>
+    <text x="726" y="143" font-size="11" fill="#1f2430" text-anchor="middle">Send now: stop the current turn and send this</text>
+
+    <!-- row C -->
+    <circle cx="26" cy="176" r="9" fill="none" stroke="#cfd4dc"/>
+    <text x="44" y="180" font-size="12" fill="#667085">You · 14:03</text>
+    <rect x="132" y="167" width="60" height="18" rx="9" fill="none" stroke="#b25e09"/>
+    <text x="162" y="180" font-size="11" fill="#b25e09" text-anchor="middle">queued</text>
+    <rect x="806" y="164" width="26" height="24" rx="5" fill="none" stroke="#cfd4dc"/>
+    <path d="M814 181 L814 179 L821 172 L823 174 L816 181 Z" fill="none" stroke="#667085"/>
+    <rect x="838" y="164" width="26" height="24" rx="5" fill="none" stroke="#cfd4dc"/>
+    <path d="M846 170 L854 176 L846 182 Z" fill="#667085"/><rect x="856" y="170" width="2" height="12" fill="#667085"/>
+    <text x="44" y="202" font-size="13" fill="#1f2430">and keep the changelog short</text>
+  </g>
+  <g transform="translate(0,250)">
+    <rect width="880" height="30" rx="6" fill="none" stroke="#cfd4dc"/>
+    <circle cx="16" cy="15" r="6" fill="none" stroke="#b25e09"/><path d="M16 11 L16 15 L19 17" fill="none" stroke="#b25e09"/>
+    <text x="30" y="19" font-size="12" fill="#b25e09">3 queued</text>
+    <rect x="764" y="4" width="100" height="22" rx="5" fill="none" stroke="#cfd4dc"/>
+    <text x="814" y="19" font-size="12" fill="#1f2430" text-anchor="middle">Send all now</text>
+  </g>
+  <g transform="translate(0,286)">
+    <rect width="880" height="70" rx="10" fill="#f6f7f9" stroke="#cfd4dc"/>
+    <text x="16" y="28" font-size="13" fill="#667085">Steer the running turn…  ⏎ steer · ⇧⏎ newline</text>
+    <rect x="736" y="34" width="64" height="26" rx="6" fill="none" stroke="#cfd4dc"/>
+    <text x="768" y="51" font-size="12" fill="#1f2430" text-anchor="middle">Stop</text>
+    <rect x="808" y="34" width="56" height="26" rx="6" fill="#3b6cf6"/>
+    <text x="836" y="51" font-size="12" fill="#f6f7f9" text-anchor="middle">Steer</text>
+  </g>
+</svg>

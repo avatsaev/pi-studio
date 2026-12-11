@@ -17,7 +17,7 @@ S1–S3, S8–S11, S14. Both sequences clear Pi's whole queue and put the rest b
 sends through the normal prompt path.
 
 ## Scope references
-- `swe/features/steering-queue-controls.md` § Behavior (Edit, Send now), § Public contract (Wire), § Edge cases
+- `swe/features/steering-queue-controls.md` § Behavior (Edit, Send now), § Public contract (Wire), § Edge cases, S16
 - `packages/server/src/agent/session-operations.ts` (`handleInterrupt` ~72, handler registration ~40)
 - `packages/server/src/agent/agent-service.ts` (`handleSendPrompt` ~634, `acceptPrompt`, `claimTurn`, `hasTurn`,
   `turnSettled`)
@@ -32,7 +32,9 @@ sends through the normal prompt path.
   own entries from the copy (images, same `messageId`, echo re-armed, no row); others as text. A rejected put-back of
   an own entry retracts its row; every rejection is logged.
 - `steer_retract_request`: § Behavior Edit steps 1–5; answer `{ok:true, text, images}` with the typed text.
-- `steer_force_request`: § Behavior Send now steps 1–5. Cancel = the existing interrupt path, then
+- `steer_force_request`: § Behavior Send now steps 1–5. The target is resolved after the clear: the given
+  `messageId`, or without one the copy's oldest entry still in the returned lists (S16; an extension's string is
+  never the target). Cancel = the existing interrupt path, then
   `whenUnclaimed` raced against 30 s. Accept with the same code as `send_agent_prompt` (a new `messageId`; the old
   row retracted before the turn's rows). `busy` from the claim → answer with the message's text and images.
   `compacting`: the agent's claim kind is a compaction.
@@ -50,6 +52,9 @@ sends through the normal prompt path.
 - [ ] Force while compacting: `compacting`, nothing changed. A turn that does not settle in 30 s (fake timers):
       `cancel_timeout`, everything put back with the forced message first.
 - [ ] A steer sent during a force waits and lands after the put-back.
+- [ ] Force without `messageId`, three queued (mock): the oldest becomes the prompt, the other two are re-queued in
+      order. With the oldest already delivered, the next one is the prompt. With an empty copy: `not_queued`. An
+      extension's string ahead of the copy's entries is put back, not sent.
 
 ## Test / verification plan
 - `session-ops.test.ts` (or a new `steering-controls.test.ts`) against the mock provider; fake timers for S10.

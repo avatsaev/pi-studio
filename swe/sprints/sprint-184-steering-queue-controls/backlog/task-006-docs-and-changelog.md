@@ -22,10 +22,12 @@ Every document that describes steering says what the code now does.
 
 ## What to build
 - A root `AGENTS.md` RPC family row for `steer_retract_*` / `steer_force_*` (`steeringControls`; gotchas: one queue
-  change at a time per agent, `queue_update` held during a sequence, extension notes dropped, 30 s cancel bound).
+  change at a time per agent, `queue_update` held during a sequence, extension notes dropped, 30 s cancel bound,
+  a force without `messageId` takes the oldest queued message).
 - Package docs: new schemas, SDK methods, the queue copy module, the stored retraction event, the reaper rule.
 - `docs/agent-stream-events.md`: `queue_update` ids, `user_message_retracted`.
-- `changes/steering-edit-and-send-now.md`: `type: added`, `products: desktop, daemon`, one or two sentences for users.
+- `changes/steering-edit-and-send-now.md`: `type: added`, `products: desktop, daemon`, one or two sentences for users
+  (Edit, Send now, Send all now).
 
 ## Acceptance criteria
 - [ ] No document still says steering is fire-and-forget, or that the chip follows texts only.
