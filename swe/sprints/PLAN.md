@@ -208,8 +208,9 @@ Each sprint ends in a buildable, testable state. Tests run per-file with Vitest
 | 180 | `sprint-180-figure-row` | workbench + host + server: **Figures in the timeline, part 2 — the row.** `parseFigure` and link groups (pure); inline image cache limits (two downloads, cancel, no automatic retry); the figure card; inline images refresh on change without downloads; live check against a real Pi and close. | 5 |
 | 181 | `sprint-181-managed-python-daemon` | protocol + server: **Managed Python, part 1 — the daemon.** Prerequisites on the wire and the off switch; the pinned set (uv, Python 3.13, hash lock for four targets); state, lock and retry policy (pure); the probe and the uv installer under the load limits; the sync pass, `PI_STUDIO_PYTHON`, the `prerequisite` broadcast and shutdown. | 5 |
 | 182 | `sprint-182-managed-python-close` | workbench + pi-molagent + scripts: **Managed Python, part 2 — UI, pack and close.** The "Python for plots" line in Settings and onboarding; pi-molagent uses `PI_STUDIO_PYTHON` and shows figures; container live check of every failure path; documents. | 3 |
+| 183 | `sprint-183-ssh-daemon-stop-restart` | desktop + workbench: **Stop and Restart for an SSH host's daemon.** `daemon.remote.stop` / `.restart`, `stopping`, `foreign_daemon`; the remote supervisor runs `daemon stop` / `restart` with the app's binary; the app forgets a stopped daemon and reconnects after a restart; the SSH row's buttons and the window's reaction; live check against a real OpenSSH host. | 6 |
 
-Total: **176 sprints, 888 tasks** (recomputed from the table on 2026-12-10 when 179–182 were added, +4/+18; the previous figure, 172/856, had drifted from the table's 172/870; by 175–178, +4/+19, 2026-12-08; by 174, +1/+7, 2026-12-08; by 173, +1/+4, 2026-12-08; by 172, +1/+7, 2026-12-08; recomputed from the table on 2026-12-08 when 168–171 were added, +4/+19; the previous figure, 161/814, had drifted from the table's 161/800; earlier bumps: by 165–167, +3/+17, 2026-12-07; by 164, +1/+5, 2026-12-06; by 159–163, +5/+24, 2026-11-30; by 157–158, +2/+9, 2026-11-25; by 151–156, +6/+30, 2026-11-25), recomputed from the table above when sprints 082–087 were added
+Total: **177 sprints, 894 tasks** (by 183, +1/+6, 2026-12-11, recomputed from the table; recomputed from the table on 2026-12-10 when 179–182 were added, +4/+18; the previous figure, 172/856, had drifted from the table's 172/870; by 175–178, +4/+19, 2026-12-08; by 174, +1/+7, 2026-12-08; by 173, +1/+4, 2026-12-08; by 172, +1/+7, 2026-12-08; recomputed from the table on 2026-12-08 when 168–171 were added, +4/+19; the previous figure, 161/814, had drifted from the table's 161/800; earlier bumps: by 165–167, +3/+17, 2026-12-07; by 164, +1/+5, 2026-12-06; by 159–163, +5/+24, 2026-11-30; by 157–158, +2/+9, 2026-11-25; by 151–156, +6/+30, 2026-11-25), recomputed from the table above when sprints 082–087 were added
 (2026-11-13), bumped by 088–090 (+3/+15, 2026-11-14), by 091–096 (+6/+30, 2026-11-14), by 097–098 (+2/+11, 2026-11-15), by 099–101 (+3/+15, 2026-11-15), by 102–106 (+5/+25, 2026-11-20), by 107–111 (+5/+26, 2026-11-20), by two CI tasks in 106 and 111 (+0/+2, 2026-11-20), by 112–117 (+6/+32, 2026-11-21), by the design task 112/t008 (+0/+1, 2026-11-22), by 118–123 (+6/+27, 2026-11-22), by dropping 123/t002–t003 (+0/−2, 2026-11-22), by adding 123/t005 (+0/+1, 2026-11-22), by 124–130 (+7/+27, 2026-11-22), by 131–134 (+4/+14, 2026-11-23), by 135–138 (+4/+19, 2026-11-23), by 139–145 (+7/+29, 2026-11-24) and by 146–150 (+5/+27, 2026-11-24), less 140/t002 (dropped: pi-background-tasks left the baseline, +0/−1, 2026-11-24; the table sums to 144/729). The previous hand-maintained figure (79/420) had drifted. Numbers 028, 031, 033 and
 034 were never used (no folder exists), and 048/049 exist on disk but have no rows (gap below).
 Recompute from the table rather than trusting a hand-maintained figure.
@@ -4414,6 +4415,27 @@ t001 beside t002 and t003; t004; t005.
 
 t001 beside t002; t003.
 
+> **Stop and Restart for an SSH host's daemon** (`features/desktop-ssh-daemon-stop-restart.md` T1–T9; owner request
+> 2026-12-11). The local daemon's row already has both; the SSH row gets them through the same remote queue and
+> supervisor as Start and Install. t001 holds model, engine and supervisor together because the new enum variants
+> break the supervisor's exhaustive matches. t003 needs nothing from Rust: the host contract is fixed by the spec.
+> `desktop/AGENTS.md` is edited by t001 and t002 in sequence. The live check uses a container host and a throwaway
+> config dir, never the owner's daemon.
+
+### sprint-183-ssh-daemon-stop-restart
+> **What it ships.** The Daemons screen can stop and restart the daemon on an SSH host; the window disconnects on a stop and reconnects after a restart or a start.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Engine and remote supervisor: Stop and Restart for the SSH daemon | feature | none | T1–T5, § Public contract (Engine), § Behavior |
+| task-002 | App: a Stop forgets the daemon was seen up; a Restart reconnects the page | feature | task-001 | T6, T7 |
+| task-003 | Workbench: Stop and Restart on the SSH row; the window follows the stop | feature | none | T8, T9, § Public contract (Workbench) |
+| task-004 | Desktop host: `remote.stop` / `remote.restart` and the new states over the bridge | feature | task-003 | § Public contract |
+| task-005 | Documents and changelog fragment | docs | task-001, task-002, task-003, task-004 | § Public contract |
+| task-006 | Live check against a real OpenSSH host; gates; spec close | test | task-005 | § Acceptance criteria, § TODO(verify) |
+
+t001 beside t003; t002 beside t004; t005; t006.
+
 ## Coverage check
 
 Every feature and architecture scope is covered by at least one task, with **two deliberate
@@ -4616,6 +4638,7 @@ and is planned by sprints 107–111; see its row at the end of the table.
 | features/model-favourites.md (mockups A + C, per device, 2026-12-08) | s178/t001-005 (store; menu star; Settings → Models; cycle shortcut; live check and close). **Built 2026-12-08 (browser-checked on Chromium with a patched mock catalogue; Firefox, desktop webview, macOS Option, drag and the `F` key not run).** Not turned into tasks, by decision: favourites synced through the daemon, the toolbar chips of mockup B |
 | features/timeline-figures.md (D1–D10, sketch 2026-12-10) | s179/t001-005 (schema; the extension; loading and the binary; cleanup; mock recipes), s180/t001-005 (recognition; cache limits; the figure row; inline refresh; live check and close) — **built 2026-12-10**. Not turned into tasks, by decision: `plt.show()` capture, detection of new image files, interactive figures, a CSV table viewer |
 | features/managed-python.md (D1–D9, 2026-12-10) | s181/t001-005 (wire and config; pinned set; state and retries; probe and installer; daemon integration), s182/t001-003 (UI line; pi-molagent; container live check and close) — **built 2026-12-10**. Not turned into tasks, by decision: RDKit, conda-only tools, Windows and musl hosts, an editable package list |
+| features/desktop-ssh-daemon-stop-restart.md (T1–T9, owner request 2026-12-11) | s183/t001-006 (engine and supervisor; app seen-up and reconnect; workbench row and lifecycle; desktop host; documents; live check and close). **Planned 2026-12-11.** Not turned into tasks, by decision: native menu items for the SSH daemon, stopping a daemon the app's binary is not installed for, a question before stopping while transfers run |
 
 ## Open questions — TODO(verify)
 Carried from the scope; resolve against the live source while implementing the owning task.
@@ -4923,3 +4946,7 @@ Carried from the scope; resolve against the live source while implementing the o
       niceness inherited, 106 MiB download, ~310 MiB / 9,594 files on disk, uv 53 MiB on 1 CPU (s181/t004,
       s182/t003). Still open in the spec: the update paths leaving `python/` alone, pi-molagent's `env-check.ts`
       order, Matplotlib's font cache.
+- [ ] SSH daemon Stop and Restart (`features/desktop-ssh-daemon-stop-restart.md`, 2026-12-11): T1–T9 are proposals taken as
+      accepted with the plan; owner to confirm T2 (no Restart for an `outdated` daemon) and T4 (`foreign_daemon` instead of
+      running `pi-studio` from `PATH` on an npm-only host). Finding for both daemons: `daemon stop`'s
+      `{"stopped":false,"error":"still_running"}` is read as `stopped` (s183/t006 records whether it is seen).
