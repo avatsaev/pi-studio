@@ -20,6 +20,7 @@ import {
 import { shouldShowProviderOnboardingNudge } from "../chat/onboarding-nudge.js";
 import {
   type DaemonFailure,
+  type RemoteAction,
   daemonErrorView,
   localStateView,
   remoteStateView,
@@ -72,10 +73,13 @@ export type DaemonOutcome =
   | { status: "failed"; reason: string; detail?: string; retry: DaemonAction | null }
   | { status: "connected" };
 
+/** The remote calls the daemon step runs: Stop and Restart are the Daemons screen's, asked first there. */
+type DaemonRemoteCall = Exclude<RemoteAction["call"], "stop" | "restart">;
+
 /** The action behind Retry and the SSH auto-actions. */
 export type DaemonAction =
   | { target: "local"; call: "start" | "refresh" | "update" }
-  | { target: "remote"; call: "start" | "refresh" | "install" | "update" }
+  | { target: "remote"; call: DaemonRemoteCall }
   /** `connectCurrent()`. */
   | { target: "connect" };
 
@@ -415,13 +419,22 @@ const REMOTE_WAIT_TEXTS = {
   stopped: "Starting the daemon",
 } as const;
 
+function runsInOnboarding(call: RemoteAction["call"] | undefined): call is DaemonRemoteCall {
+  return call !== undefined && call !== "stop" && call !== "restart";
+}
+
 function remoteOutcome(input: DaemonOutcomeInput): DaemonOutcome {
   const { remote } = input;
   const view = remoteStateView(remote);
   switch (remote.state) {
     case "failed": {
+      // A failed state's first action is a retry (start, refresh or install), never a Stop or a Restart.
       const call = view.actions[0]?.call;
-      return failed(view.label, call ? { target: "remote", call } : null, remote.output);
+      return failed(
+        view.label,
+        runsInOnboarding(call) ? { target: "remote", call } : null,
+        remote.output,
+      );
     }
     case "unsupported":
       return failed(view.label, null);

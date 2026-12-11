@@ -121,10 +121,10 @@ export function localStateView(state: LocalDaemonState): LocalStateView {
 
 /** What the user can ask of the current SSH entry's daemon. */
 export interface RemoteAction {
-  kind: "start" | "retry" | "install" | "update";
+  kind: "start" | "retry" | "install" | "update" | "stop" | "restart";
   label: string;
   /** The `HostDaemons.remote` member to call: Retry after a failed install installs again, a failed start starts again. */
-  call: "start" | "refresh" | "install" | "update";
+  call: "start" | "refresh" | "install" | "update" | "stop" | "restart";
 }
 
 export interface RemoteStateView {
@@ -142,7 +142,7 @@ type RemoteInstallFailReason =
   | "install_failed";
 
 const REMOTE_START: RemoteAction = { kind: "start", label: "Start", call: "start" };
-/** For an unknown state: look at the host. */
+/** For an unknown state, or a daemon the app did not stop: look at the host. */
 const REMOTE_PROBE: RemoteAction = { kind: "retry", label: "Retry", call: "refresh" };
 /** For a failed start: start the daemon again. */
 const REMOTE_RETRY_START: RemoteAction = { kind: "retry", label: "Retry", call: "start" };
@@ -152,10 +152,14 @@ const REMOTE_RETRY_INSTALL: RemoteAction = { kind: "retry", label: "Retry", call
 const REMOTE_INSTALL: RemoteAction = { kind: "install", label: "Install", call: "install" };
 /** Installs the app's daemon on the host and restarts the daemon on it. */
 const REMOTE_UPDATE: RemoteAction = { kind: "update", label: "Update", call: "update" };
+/** Stops the daemon on the host; asked first, since it ends the agents running there. */
+const REMOTE_STOP: RemoteAction = { kind: "stop", label: "Stop", call: "stop" };
+/** Restarts the daemon on the host; asked first, since it ends the agents running there. */
+const REMOTE_RESTART: RemoteAction = { kind: "restart", label: "Restart", call: "restart" };
 
 const REMOTE_FAILED_LABELS: Record<RemoteFailReason, string> = {
   not_healthy: "Started, but not answering",
-  timeout: "Did not start in time",
+  timeout: "The host did not answer in time",
   bad_output: "The pi-studio daemon printed something unexpected",
   exec_failed: "Could not run a command on the host",
   no_shell: "The host's login shell could not be used",
@@ -165,6 +169,8 @@ const REMOTE_FAILED_LABELS: Record<RemoteFailReason, string> = {
   install_failed: "Installing the daemon on the host failed",
   unprotected_bind: UNPROTECTED_BIND_LABEL,
   config_unreadable: CONFIG_UNREADABLE_LABEL,
+  foreign_daemon: "This daemon was not started by the app",
+  stop_failed: "The daemon is still running",
 };
 
 /** The failures of getting the daemon onto the host; Retry runs the install again. */
@@ -204,11 +210,13 @@ export function remoteStateView(state: RemoteDaemonState): RemoteStateView {
     case "checking":
       return { label: "Checking…", tone: "busy", actions: [] };
     case "running":
-      return { label: "Running", tone: "ok", actions: [] };
+      return { label: "Running", tone: "ok", actions: [REMOTE_STOP, REMOTE_RESTART] };
     case "stopped":
       return { label: "Stopped", tone: "neutral", actions: [REMOTE_START, REMOTE_UPDATE] };
     case "starting":
       return { label: "Starting…", tone: "busy", actions: [] };
+    case "stopping":
+      return { label: "Stopping…", tone: "busy", actions: [] };
     case "not_installed":
       return {
         label: "pi-studio is not installed on this host",
@@ -219,7 +227,7 @@ export function remoteStateView(state: RemoteDaemonState): RemoteStateView {
       return {
         label: `The pi-studio daemon ${state.version} on this host is too old`,
         tone: "error",
-        actions: [REMOTE_UPDATE, REMOTE_PROBE],
+        actions: [REMOTE_UPDATE, REMOTE_STOP, REMOTE_PROBE],
       };
     case "unsupported":
       return {
@@ -233,9 +241,18 @@ export function remoteStateView(state: RemoteDaemonState): RemoteStateView {
       return {
         label: REMOTE_FAILED_LABELS[state.reason],
         tone: "error",
-        actions: [isRemoteInstallFailure(state.reason) ? REMOTE_RETRY_INSTALL : REMOTE_RETRY_START],
+        actions: [remoteRetry(state.reason)],
       };
   }
+}
+
+/**
+ * What Retry runs after a failure: a stop that did not stop, or a daemon the app did not start, is looked at
+ * again; a failed install is run again; the rest start again.
+ */
+function remoteRetry(reason: RemoteFailReason): RemoteAction {
+  if (reason === "foreign_daemon" || reason === "stop_failed") return REMOTE_PROBE;
+  return isRemoteInstallFailure(reason) ? REMOTE_RETRY_INSTALL : REMOTE_RETRY_START;
 }
 
 /** The states in which the Daemons screen opens by itself (S8): the user has something to do. */
@@ -324,6 +341,14 @@ const ERROR_VIEWS: Record<DaemonFailure, Omit<DaemonErrorView, "isError"> & { is
   invalid_path: { message: "This is not a valid file path." },
   invalid_jump: { message: "This is not a valid jump host." },
   not_installed: { message: "pi-studio is not installed on this host." },
+  stop_not_offered: {
+    message: "The daemon cannot be stopped now.",
+    detail: "Stop is offered while the daemon is running.",
+  },
+  restart_not_offered: {
+    message: "The daemon cannot be restarted now.",
+    detail: "Restart is offered while the daemon is running.",
+  },
   ssh_config: {
     message: "~/.ssh/config could not be read.",
     detail: "Fix the file (a ProxyCommand is not supported), then try again.",

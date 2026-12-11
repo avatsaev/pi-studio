@@ -363,6 +363,21 @@ describe("remote daemon and ssh hosts", () => {
     expect(h.engineCalls().map((c) => c.args)).toEqual([{ id: "daemon.remote.start" }, { id: "daemon.remote.refresh" }]);
   });
 
+  it("stop and restart go through engine_command", async () => {
+    const h = harness(() => ({ accepted: true }));
+    await h.daemons.remote.stop();
+    await h.daemons.remote.restart();
+    expect(h.engineCalls().map((c) => c.args)).toEqual([{ id: "daemon.remote.stop" }, { id: "daemon.remote.restart" }]);
+  });
+
+  it.each([
+    ["stop", "stop_not_offered"],
+    ["restart", "restart_not_offered"],
+  ] as const)("a refused remote %s rejects with the engine's code %s", async (action, code) => {
+    const refused = await rejection(harness(() => Promise.reject(code)).daemons.remote[action]());
+    expect(refused).toMatchObject({ code });
+  });
+
   it("install and update go through engine_command, update for the local entry and the current ssh entry", async () => {
     const h = harness(() => ({ accepted: true }));
     await h.daemons.remote.install();

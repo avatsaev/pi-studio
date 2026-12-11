@@ -148,7 +148,8 @@ pub fn temp_base(folder: &str, name: &str) -> String {
     format!("{folder}/bin/tmp/{name}")
 }
 
-/// `daemon <verb>` (`start` or `restart`) of the host's program on the entry's daemon port.
+/// `daemon <verb>` (`start`, `restart` or `stop`) of the host's program on the entry's daemon port. (`daemon stop` acts on
+/// the PID in the host's folder and ignores the port.)
 pub fn daemon_command(folder: &str, daemon_port: u16, verb: &str) -> String {
     format!("{} --json -H 127.0.0.1:{daemon_port} daemon {verb}", quote(&program(folder)))
 }

@@ -100,11 +100,54 @@ describe("the SSH row", () => {
     expect(JSON.stringify(remote)).not.toMatch(/npm|Node\.js/);
   });
 
-  it("offers Update and Retry for an outdated daemon and names the version it found", () => {
+  it("offers Update, Stop and Retry for an outdated daemon and names the version it found", () => {
     const remote = rowOf({ state: "outdated", version: "0.0.100" })?.remote;
-    expect(remote?.actions.map((a) => a.call)).toEqual(["update", "refresh"]);
+    expect(remote?.actions.map((a) => a.call)).toEqual(["update", "stop", "refresh"]);
     expect(remote?.label).toContain("0.0.100");
     expect(remote?.notice?.text).toContain("Found version 0.0.100");
+  });
+
+  it("offers Stop and Restart, with no notice, for a running daemon", () => {
+    const remote = rowOf({ state: "running" })?.remote;
+    expect(remote?.actions.map((a) => `${a.kind}:${a.call}`)).toEqual([
+      "stop:stop",
+      "restart:restart",
+    ]);
+    expect(remote?.notice).toBeNull();
+  });
+
+  it("shows Stopping… with no buttons and no notice while the daemon is being stopped", () => {
+    expect(rowOf({ state: "stopping" })?.remote).toMatchObject({
+      label: "Stopping…",
+      tone: "busy",
+      actions: [],
+      notice: null,
+    });
+  });
+
+  it("says a daemon the app did not install is left alone, with Retry that looks again", () => {
+    const remote = rowOf({ state: "failed", reason: "foreign_daemon" })?.remote;
+    expect(remote?.label).toBe("This daemon was not started by the app");
+    expect(remote?.notice).toEqual({
+      text: "Pi Studio only stops and restarts the daemon it installed. Run `pi-studio daemon stop` on the host; this row then offers Start or Install.",
+    });
+    expect(remote?.actions.map((a) => `${a.kind}:${a.call}`)).toEqual(["retry:refresh"]);
+  });
+
+  it("says a stop that did not stop left the daemon running, with Retry that looks again", () => {
+    const remote = rowOf({ state: "failed", reason: "stop_failed" })?.remote;
+    expect(remote?.label).toBe("The daemon is still running");
+    expect(remote?.notice).toEqual({
+      text: "The daemon on this host still answers after the stop. It may run from another folder or account, or it did not exit: stop it on the host. Retry looks again and reconnects.",
+    });
+    expect(remote?.actions.map((a) => `${a.kind}:${a.call}`)).toEqual(["retry:refresh"]);
+  });
+
+  it("says the host did not answer, with Retry that starts as before and no notice", () => {
+    const remote = rowOf({ state: "failed", reason: "timeout" })?.remote;
+    expect(remote?.label).toBe("The host did not answer in time");
+    expect(remote?.actions.map((a) => `${a.kind}:${a.call}`)).toEqual(["retry:start"]);
+    expect(remote?.notice).toBeNull();
   });
 
   it("shows the stage and the percentage while installing, with no buttons and no notice", () => {

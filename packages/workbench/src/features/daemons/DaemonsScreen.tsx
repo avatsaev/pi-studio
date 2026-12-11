@@ -30,7 +30,7 @@ import {
   removeEntry,
   runLocalAction,
   runLocalActionAsking,
-  runRemoteAction,
+  runRemoteActionAsking,
   stopNeedsConfirm,
   saveAutoStart,
   type ActionOutcome,
@@ -179,7 +179,9 @@ function DaemonsDialog({ daemons }: { daemons: HostDaemons }) {
                       ),
                     )
                   }
-                  onRemoteAction={(call) => void run(() => runRemoteAction(daemons, call))}
+                  onRemoteAction={(call) =>
+                    void run(() => runRemoteActionAsking(daemons, getHost().dialogs, call))
+                  }
                 />
               ))}
             </ul>

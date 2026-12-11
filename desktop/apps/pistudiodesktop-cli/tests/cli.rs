@@ -85,6 +85,8 @@ fn commands_lists_the_registry() {
             "daemon.remote.refresh",
             "daemon.remote.install",
             "daemon.remote.update",
+            "daemon.remote.stop",
+            "daemon.remote.restart",
             "command.list",
             "settings.get",
             "settings.set",

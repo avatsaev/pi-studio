@@ -70,6 +70,8 @@ struct Options {
     bare: bool,
     /// The version the daemon reports on `/api/health` (what the app reads over the session), when it can be read.
     daemon_version: Option<&'static str>,
+    /// Whether the host's `daemon stop` answers that it stopped and leaves the daemon running (one that would not exit).
+    stop_keeps_daemon: bool,
 }
 
 impl Default for Options {
@@ -86,6 +88,7 @@ impl Default for Options {
             answer: None,
             bare: false,
             daemon_version: None,
+            stop_keeps_daemon: false,
         }
     }
 }
@@ -129,6 +132,8 @@ struct Fixture {
     questions: Arc<Mutex<Vec<String>>>,
     /// How often the page was told to connect again after a host key was trusted.
     resumed: Arc<AtomicUsize>,
+    /// The Daemons screen's remote state as the page was told it, one entry per change: its name, with `:reason` for a failure.
+    states: Arc<Mutex<Vec<String>>>,
 }
 
 impl Fixture {
@@ -145,7 +150,8 @@ impl Fixture {
         let mut behavior = Behavior::new(host_key.clone(), USER);
         behavior.keys = vec![ed25519(GOOD_SEED).public_key().clone()];
         behavior.password = options.server_password.map(str::to_owned);
-        let bare = options.bare;
+        let (bare, keeps_daemon, stand_in) = (options.bare, options.stop_keeps_daemon, daemon.clone());
+        let up = format!("{{\"up\":true,\"host\":\"127.0.0.1\",\"port\":{daemon_port}}}\n");
         let marked = shell(move |command| match command {
             // The facts script: Linux on x86_64 with glibc, the app's binary installed at `CLI_VERSION` (or not at all).
             facts if facts.contains("pi-studio-fact:os") => {
@@ -155,8 +161,14 @@ impl Fixture {
                 );
                 (text.into_bytes(), 0)
             }
-            start if start == format!("'{HOST_FOLDER}/bin/current/pi-studio' --json -H 127.0.0.1:{daemon_port} daemon start") => {
-                (format!("{{\"up\":true,\"host\":\"127.0.0.1\",\"port\":{daemon_port}}}\n").into_bytes(), 0)
+            // The daemon is up already (or comes up) after either: the stand-in listens throughout.
+            start if start == host_command(daemon_port, "start") || start == host_command(daemon_port, "restart") => (up.clone().into_bytes(), 0),
+            // The stand-in exits with the daemon, unless this host's daemon would not exit.
+            stop if stop == host_command(daemon_port, "stop") => {
+                if !keeps_daemon {
+                    stand_in.stop();
+                }
+                (b"{\"stopped\":true}\n".to_vec(), 0)
             }
             // The install's own steps (the folder, the check, the unpack, the prune) succeed on this host.
             step if step.contains("-mmin") || step.contains("wc -c") || step.contains("tar -xzf") || step.contains("readlink") => (Vec::new(), 0),
@@ -206,6 +218,8 @@ impl Fixture {
             ..Services::default()
         };
         let (for_launch, for_started, for_store) = (ssh.clone(), Arc::clone(&started), Arc::clone(&as_store));
+        let states = Arc::new(Mutex::new(Vec::new()));
+        let for_states = Arc::clone(&states);
         let app = built_app_ssh(
             config.path(),
             services,
@@ -219,7 +233,7 @@ impl Fixture {
                 });
                 let wake = start_runner(requests.clone(), Arc::clone(&for_store), supervisor, remote, owner);
                 Launch {
-                    notify: Box::new(Events::new(|_| {}, wake).closing(for_launch)),
+                    notify: Box::new(Events::new(move |view| record_remote(&for_states, view), wake).closing(for_launch)),
                     local_supported: false,
                     notices: Vec::new(),
                     resume: Arc::new(ResumeSignals::new()),
@@ -244,7 +258,8 @@ impl Fixture {
         let entry = added["id"].as_str().unwrap().to_owned();
         let origin = origin_of(&window.url().unwrap()).unwrap();
         let url = format!("ws://127.0.0.1:{daemon_port}");
-        let fixture = Fixture { config, work, app, window, server, wire, daemon, ssh, entry: entry.clone(), origin, url, started, picks, questions, resumed };
+        let fixture =
+            Fixture { config, work, app, window, server, wire, daemon, ssh, entry: entry.clone(), origin, url, started, picks, questions, resumed, states };
         fixture.make_current(&entry);
         fixture
     }
@@ -304,11 +319,36 @@ fn code_of<T: std::fmt::Debug>(refused: &Result<T, Value>) -> String {
 
 /// Wait for the Daemons screen's remote state to be `state`; a miss says what it was and what the app logged last.
 fn wait_remote(f: &Fixture, state: &str) {
+    wait_remote_is(f, json!({ "state": state }));
+}
+
+/// [`wait_remote`] for a state with more in it (`{"state": "failed", "reason": …}`).
+fn wait_remote_is(f: &Fixture, expected: Value) {
     let deadline = Instant::now() + Duration::from_secs(10);
-    while f.remote() != json!({ "state": state }) {
+    while f.remote() != expected {
         let tail: Vec<String> = logged().lines().rev().take(30).map(str::to_owned).collect();
-        assert!(Instant::now() < deadline, "the remote state is {} and not {state}; the log ends:\n{}", f.remote(), tail.join("\n"));
+        assert!(Instant::now() < deadline, "the remote state is {} and not {expected}; the log ends:\n{}", f.remote(), tail.join("\n"));
         std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// What the stand-in host is asked to run for `daemon <verb>`: the installed binary by its absolute path.
+fn host_command(daemon_port: u16, verb: &str) -> String {
+    format!("'{HOST_FOLDER}/bin/current/pi-studio' --json -H 127.0.0.1:{daemon_port} daemon {verb}")
+}
+
+/// The remote state's name in [`Fixture::states`]: `failed:<reason>` for a failure.
+fn state_name(remote: &Value) -> String {
+    let state = remote["state"].as_str().unwrap_or("?");
+    remote["reason"].as_str().map_or_else(|| state.to_owned(), |reason| format!("{state}:{reason}"))
+}
+
+/// What the page is told when the registry changes: the remote state, when it differs from the last one told.
+fn record_remote(states: &Mutex<Vec<String>>, view: &Value) {
+    let name = state_name(&view["remote"]);
+    let mut told = states.lock().unwrap();
+    if told.last() != Some(&name) {
+        told.push(name);
     }
 }
 
@@ -563,6 +603,140 @@ fn a_start_that_leaves_the_daemon_running_tells_the_page_to_connect_again() {
         )
     );
     assert_eq!(f.connections(), 1, "the commands ran over one session");
+    assert_nothing_leaked(&f);
+}
+
+// ---- stopping and restarting the daemon over the same session
+
+/// The marker of the host's facts script in the commands the server saw.
+const FACTS: &str = "pi-studio-fact:os";
+
+/// How many of the commands the host was asked to run contain `part`.
+fn ran(f: &Fixture, part: &str) -> usize {
+    f.server.seen().commands.iter().filter(|line| line.contains(part)).count()
+}
+
+/// The last `n` remote states the page was told.
+fn last_states(f: &Fixture, n: usize) -> Vec<String> {
+    let told = f.states.lock().unwrap();
+    told[told.len().saturating_sub(n)..].to_vec()
+}
+
+/// The page reached the daemon: the Daemons screen says `running`, and the app has seen it up.
+fn reach_daemon(f: &Fixture) {
+    f.open().unwrap();
+    wait_remote(f, "running");
+    assert!(f.ssh.seen_up(&EntryId::parse(&f.entry).unwrap()));
+}
+
+/// Ask the engine for a remote command, as the page does.
+fn ask(f: &Fixture, id: &str) {
+    invoke(&f.window, "engine_command", json!({"id": id, "params": {}})).unwrap();
+}
+
+/// After a Stop that ended `stopped`: the app forgets that it saw the daemon up. It does so right after the state is
+/// stored, on the runner's thread, so a test that looks at once waits for it.
+fn wait_forgotten(f: &Fixture) {
+    let entry = EntryId::parse(&f.entry).unwrap();
+    wait_until("the app forgot that the daemon was up", || !f.ssh.seen_up(&entry));
+}
+
+/// A daemon that reports a version the app accepts, so that its answer on the health endpoint shows it is up.
+const DAEMON_VERSION: &str = "0.0.150";
+
+#[test]
+fn a_stop_that_stops_the_daemon_ends_stopped_and_the_app_no_longer_remembers_it_up() {
+    let f = Fixture::new(&Options { daemon_version: Some(DAEMON_VERSION), ..Options::default() });
+    reach_daemon(&f);
+    // The probe that follows the open answered from what the app saw: the host was not asked.
+    assert_eq!(ran(&f, FACTS), 0);
+
+    ask(&f, "daemon.remote.stop");
+    wait_remote(&f, "stopped");
+    assert_eq!(last_states(&f, 3), ["checking", "stopping", "stopped"]);
+    assert_eq!(ran(&f, &format!("-H 127.0.0.1:{} daemon stop", f.daemon.port)), 1);
+    wait_forgotten(&f);
+    assert_eq!(f.started.load(Ordering::SeqCst), 0, "a Stop tells nobody to connect");
+
+    // A refresh asks the host (its facts) instead of answering from memory.
+    ask(&f, "daemon.remote.refresh");
+    wait_remote(&f, "stopped");
+    assert_eq!(ran(&f, FACTS), 2, "the Stop read the host's facts, and so did the refresh");
+
+    // An Install does not leave the daemon alone as one the app saw up: it ran on the host and started the daemon.
+    assert_eq!(ran(&f, "daemon start"), 0);
+    ask(&f, "daemon.remote.install");
+    wait_remote(&f, "running");
+    wait_until("the page was told", || f.started.load(Ordering::SeqCst) == 1);
+    assert_eq!(ran(&f, "daemon start"), 1, "an Install on a stopped daemon starts it on the host");
+    assert_nothing_leaked(&f);
+}
+
+#[test]
+fn after_a_stop_a_refused_port_does_not_ask_the_host_again() {
+    let f = Fixture::new(&Options { daemon_version: Some(DAEMON_VERSION), ..Options::default() });
+    reach_daemon(&f);
+    ask(&f, "daemon.remote.stop");
+    wait_remote(&f, "stopped");
+    wait_forgotten(&f);
+    let facts = ran(&f, FACTS);
+    f.daemon.wait_stopped();
+
+    // The stand-in no longer listens: the host refuses the port, and the app already knows why.
+    assert_eq!(code_of(&f.open()), "daemon_not_running");
+    // A probe asked for would show at once: it is accepted before the open answers, as `checking`.
+    assert_eq!(f.remote(), json!({ "state": "stopped" }));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(ran(&f, FACTS), facts);
+    assert_eq!(f.remote(), json!({ "state": "stopped" }));
+}
+
+#[test]
+fn a_stop_whose_daemon_keeps_answering_is_stop_failed_and_the_app_still_remembers_it_up() {
+    let f = Fixture::new(&Options { daemon_version: Some(DAEMON_VERSION), stop_keeps_daemon: true, ..Options::default() });
+    reach_daemon(&f);
+
+    ask(&f, "daemon.remote.stop");
+    wait_remote_is(&f, json!({ "state": "failed", "reason": "stop_failed" }));
+    assert_eq!(last_states(&f, 3), ["checking", "stopping", "failed:stop_failed"]);
+    assert_eq!(ran(&f, "daemon stop"), 1);
+    assert!(f.ssh.seen_up(&EntryId::parse(&f.entry).unwrap()), "the daemon is still up: the app keeps what it saw");
+
+    // Retry's probe finds it up, from what the app saw: the host's facts were read for the Stop only.
+    ask(&f, "daemon.remote.refresh");
+    wait_remote(&f, "running");
+    assert_eq!(ran(&f, FACTS), 1);
+    assert_eq!(f.started.load(Ordering::SeqCst), 0);
+    assert_nothing_leaked(&f);
+}
+
+#[test]
+fn a_restart_that_ends_running_tells_the_page_to_connect_again() {
+    let f = Fixture::new(&Options::default());
+    reach_daemon(&f);
+    assert_eq!(f.started.load(Ordering::SeqCst), 0, "a probe tells nobody to connect");
+
+    ask(&f, "daemon.remote.restart");
+    wait_until("the page was told", || f.started.load(Ordering::SeqCst) == 1);
+    wait_remote(&f, "running");
+    assert_eq!(last_states(&f, 3), ["checking", "starting", "running"]);
+    assert_eq!(ran(&f, &format!("-H 127.0.0.1:{} daemon restart", f.daemon.port)), 1);
+    assert_eq!(ran(&f, "daemon stop"), 0);
+    assert!(f.ssh.seen_up(&EntryId::parse(&f.entry).unwrap()), "a Restart does not make the app forget the daemon");
+    assert_nothing_leaked(&f);
+}
+
+#[test]
+fn a_restart_of_a_daemon_that_is_not_the_hosts_binarys_is_foreign_daemon_and_runs_nothing() {
+    // The daemon reports a version other than the 0.0.130 the host's binary reports.
+    let f = Fixture::new(&Options { daemon_version: Some(DAEMON_VERSION), ..Options::default() });
+    reach_daemon(&f);
+
+    ask(&f, "daemon.remote.restart");
+    wait_remote_is(&f, json!({ "state": "failed", "reason": "foreign_daemon" }));
+    assert_eq!(last_states(&f, 2), ["checking", "failed:foreign_daemon"], "nothing was reported, the window would have left");
+    assert_eq!(ran(&f, "daemon restart"), 0);
+    assert_eq!(f.started.load(Ordering::SeqCst), 0);
     assert_nothing_leaked(&f);
 }
 

@@ -1,7 +1,7 @@
 # Task 006 — Live check against a real OpenSSH host; gates; spec close
 
 - **Sprint:** sprints/sprint-183-ssh-daemon-stop-restart
-- **Status:** backlog
+- **Status:** done
 - **Type:** test
 - **Area:** desktop (real webview), swe
 - **Priority:** P1

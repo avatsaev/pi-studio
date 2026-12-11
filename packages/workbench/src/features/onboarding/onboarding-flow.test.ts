@@ -682,6 +682,22 @@ describe("daemonOutcome: SSH host", () => {
     });
   });
 
+  it("waits with Stopping… while the daemon is being stopped, and fails a foreign daemon or a stop that did not stop with Retry looking again", () => {
+    expect(daemonOutcome(input(remote({ state: "stopping" })))).toEqual(
+      waitingOutcome("Stopping…"),
+    );
+    expect(daemonOutcome(input(remote({ state: "failed", reason: "foreign_daemon" })))).toEqual({
+      status: "failed",
+      reason: "This daemon was not started by the app",
+      retry: { target: "remote", call: "refresh" },
+    });
+    expect(daemonOutcome(input(remote({ state: "failed", reason: "stop_failed" })))).toEqual({
+      status: "failed",
+      reason: "The daemon is still running",
+      retry: { target: "remote", call: "refresh" },
+    });
+  });
+
   it("fails an unsupported host naming its system, with only Choose another", () => {
     expect(
       daemonOutcome(input(remote({ state: "unsupported", system: "Linux x86_64 (musl)" }))),

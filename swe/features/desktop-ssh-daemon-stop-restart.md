@@ -1,7 +1,7 @@
 # Feature — Stop and restart an SSH host's daemon from the Daemons screen
 
 > Part of: [../MAIN-SCOPE.md](../MAIN-SCOPE.md)
-> Status: **specified 2026-12-11, planned as sprint 183, not built.** Owner request: "stop and restart ssh daemon
+> Status: **built and closed 2026-12-11, sprint 183; proven live on Linux against a real OpenSSH host (`desktop/docs/platform-checks.md` § SSH daemon Stop and Restart); macOS and Windows hosts not run.** Owner request: "stop and restart ssh daemon
 > from daemon manager screen". T1–T11 are proposed here and taken as accepted when the plan was asked for; T3–T5,
 > T8 and T9 were revised and T10 added after a review against the code the same day, and T11 (a question before
 > Stop and Restart) was added at the owner's request after it (§ Review findings).
@@ -225,33 +225,34 @@ cannot see this beforehand with today's daemon. Recorded for the owner (PLAN.md 
 Proof is on Linux against a real OpenSSH host in a container, in the real webview (`desktop/docs/development.md`
 § The SSH entry in the real webview).
 
-- [ ] The current SSH entry's row shows Stop and Restart while its daemon runs; no other entry's row does.
-- [ ] Stop: the row shows "Stopping…", then "Stopped" with Start and Update; the window is disconnected and stays
+- [x] The current SSH entry's row shows Stop and Restart while its daemon runs; no other entry's row does.
+- [x] Stop: the row shows "Stopping…", then "Stopped" with Start and Update; the window is disconnected and stays
       so; `pi-studio daemon status` on the host says not running.
-- [ ] Pressing Stop or Restart asks first, with the T11 text, while the daemon runs and the window is connected,
+- [x] Pressing Stop or Restart asks first, with the T11 text, while the daemon runs and the window is connected,
       and also after the window left (`stop_failed`, then Retry shows `running`): Cancel changes nothing on the
       host (same PID, same row), OK runs the action.
-- [ ] After that Stop, `daemon.remote.refresh` and `daemon.remote.install` do not answer `running` (T6).
-- [ ] Start after a Stop: the daemon runs and the window connects without a reload.
-- [ ] Restart: the row shows "Starting…", then "Running"; the daemon's PID on the host changed; the window
+- [x] After that Stop, `daemon.remote.refresh` and `daemon.remote.install` do not answer `running` (T6).
+- [x] Start after a Stop: the daemon runs and the window connects without a reload.
+- [x] Restart: the row shows "Starting…", then "Running"; the daemon's PID on the host changed; the window
       reconnects by itself and an open chat keeps its history.
-- [ ] A host whose daemon was started by the npm CLI with no app binary shows "This daemon was not started by the
+- [x] A host whose daemon was started by the npm CLI with no app binary shows "This daemon was not started by the
       app" after Stop, with the notice; nothing ran on the host but the facts script; **the window is still
       connected**.
-- [ ] A host with the app's binary and an npm daemon of another version: Restart shows the same failure, the npm
+- [x] A host with the app's binary and an npm daemon of another version: Restart shows the same failure, the npm
       daemon keeps its PID and the window stays connected; Stop stops it.
-- [ ] A daemon on the entry's port started with another `PI_STUDIO_HOME`: Stop ends in "The daemon is still
+- [x] A daemon on the entry's port started with another `PI_STUDIO_HOME`: Stop ends in "The daemon is still
       running"; Retry shows "Running" and the window connects again.
-- [ ] Restart with a damaged `config.json` on the host shows the config error and the old daemon still answers.
-- [ ] `daemon.remote.stop` / `.restart` through the control socket behave as the buttons, without the question.
-- [ ] The host's commands and output appear in no log (log lines name the action and the state only).
+- [x] Restart with a damaged `config.json` on the host shows the config error and the old daemon still answers.
+- [x] `daemon.remote.stop` / `.restart` through the control socket behave as the buttons, without the question.
+- [x] The host's commands and output appear in no log (log lines name the action and the state only).
 
-## TODO(verify)
+## TODO(verify) — answered 2026-12-11 (sprint-183/task-006)
 
-- Whether the transport's retry during a Restart can dial the new daemon before `started` fires and leave two
-  reconnects racing (expected harmless: the second finds the socket open).
-- Whether 30 s is enough for `daemon stop` over a slow link with a slow login shell (T10).
-- What the Rust transfer engine does with a transfer in flight when the daemon is stopped (it keeps its own
-  connection and retries; switching daemons asks about transfers, the Stop and Restart question names agents only).
-- The health read right after `daemon stop` returned: that the port is already closed on every run (the CLI waits
-  for the process to exit, so it should be).
+- Transport retry racing `started` during a Restart: seen once in two clean restarts as a 0.25 s "No daemon is running
+  on port …" between `running` and `connected`; the connection then opened by itself, one transport, no second
+  connection. Harmless.
+- 30 s for `daemon stop` over a slow link with a slow login shell: **not tried**. Normal stop 0.3–0.5 s; a frozen
+  daemon (`SIGSTOP`) held "Stopping…" 30.4 s and ended `stopped` (the CLI's 15 s wait plus the health read).
+- A transfer in flight at a Stop: the engine's transfer goes `waiting` while the daemon is down and restarts from 0
+  after Start, then completes (1.5 GiB). The Stop question names agents only, as specified.
+- The health read after `daemon stop` returned: the port did not answer after any Stop that ended `stopped`.

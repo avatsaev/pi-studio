@@ -13,10 +13,14 @@ import {
   copyCommand,
   openEntry,
   refreshesOnOpen,
+  remoteConfirmMessage,
+  remoteNeedsConfirm,
   removeConfirmMessage,
   removeEntry,
+  RESTART_CONFIRM_MESSAGE,
   runLocalAction,
   runRemoteAction,
+  runRemoteActionAsking,
   runLocalActionAsking,
   saveAutoStart,
   STOP_CONFIRM_MESSAGE,
@@ -347,6 +351,123 @@ describe("runRemoteAction", () => {
 
   it("reports wrong_kind when the current entry is not ssh", async () => {
     expect(await runRemoteAction(registry(), "refresh")).toBe("wrong_kind");
+  });
+});
+
+/** The host's remote members, each noting that it was called. */
+function recorded(daemons: HostDaemons): { daemons: HostDaemons; called: string[] } {
+  const called: string[] = [];
+  const track = (member: keyof HostDaemons["remote"]) => () => {
+    called.push(member);
+    return daemons.remote[member]();
+  };
+  return {
+    called,
+    daemons: {
+      ...daemons,
+      remote: {
+        start: track("start"),
+        refresh: track("refresh"),
+        install: track("install"),
+        update: track("update"),
+        stop: track("stop"),
+        restart: track("restart"),
+      },
+    },
+  };
+}
+
+describe("remoteNeedsConfirm", () => {
+  it("asks for Stop and Restart only, whatever the connection is", () => {
+    expect(remoteNeedsConfirm("stop")).toBe(true);
+    expect(remoteNeedsConfirm("restart")).toBe(true);
+    for (const call of ["start", "refresh", "install", "update"] as const) {
+      expect(remoteNeedsConfirm(call), call).toBe(false);
+    }
+  });
+
+  it("says the same words as the local Stop for Stop, and that Restart stops the agents while it restarts", () => {
+    expect(remoteConfirmMessage("stop")).toBe(STOP_CONFIRM_MESSAGE);
+    expect(remoteConfirmMessage("stop")).toBe("Agents running on this daemon will stop.");
+    expect(remoteConfirmMessage("restart")).toBe(RESTART_CONFIRM_MESSAGE);
+    expect(RESTART_CONFIRM_MESSAGE).toBe(
+      "Agents running on this daemon will stop while it restarts.",
+    );
+  });
+});
+
+describe("runRemoteActionAsking", () => {
+  it("asks with the Stop text, then stops the daemon on a yes", async () => {
+    const { daemons, called } = recorded(sshRegistry({ state: "running" }));
+    const asked: string[] = [];
+
+    expect(await runRemoteActionAsking(daemons, dialogs(true, asked), "stop")).toBeNull();
+
+    expect(asked).toEqual([STOP_CONFIRM_MESSAGE]);
+    expect(called).toEqual(["stop"]);
+    expect(daemons.snapshot().remote?.state).toBe("stopping");
+  });
+
+  it("asks with the Restart text, then restarts the daemon on a yes", async () => {
+    const { daemons, called } = recorded(sshRegistry({ state: "running" }));
+    const asked: string[] = [];
+
+    expect(await runRemoteActionAsking(daemons, dialogs(true, asked), "restart")).toBeNull();
+
+    expect(asked).toEqual([RESTART_CONFIRM_MESSAGE]);
+    expect(called).toEqual(["restart"]);
+    expect(daemons.snapshot().remote?.state).toBe("starting");
+  });
+
+  it("maps a refusal after a yes to its failure code", async () => {
+    const asked: string[] = [];
+    const yes = dialogs(true, asked);
+
+    expect(await runRemoteActionAsking(sshRegistry({ state: "stopped" }), yes, "stop")).toBe(
+      "stop_not_offered",
+    );
+    expect(
+      await runRemoteActionAsking(
+        sshRegistry({ state: "outdated", version: "0.0.1" }),
+        yes,
+        "restart",
+      ),
+    ).toBe("restart_not_offered");
+    expect(await runRemoteActionAsking(sshRegistry({ state: "checking" }), yes, "stop")).toBe(
+      "busy",
+    );
+    expect(await runRemoteActionAsking(registry(), yes, "restart")).toBe("wrong_kind");
+    expect(asked).toHaveLength(4);
+  });
+
+  it("calls no host member and answers null after a no", async () => {
+    const { daemons, called } = recorded(sshRegistry({ state: "running" }));
+    const asked: string[] = [];
+
+    expect(await runRemoteActionAsking(daemons, dialogs(false, asked), "stop")).toBeNull();
+    expect(await runRemoteActionAsking(daemons, dialogs(false, asked), "restart")).toBeNull();
+
+    expect(asked).toEqual([STOP_CONFIRM_MESSAGE, RESTART_CONFIRM_MESSAGE]);
+    expect(called).toEqual([]);
+    expect(daemons.snapshot().remote?.state).toBe("running");
+  });
+
+  it("never asks for Start, Retry's probe, Install or Update", async () => {
+    const states: Array<[Parameters<typeof runRemoteActionAsking>[2], RemoteDaemonState]> = [
+      ["start", { state: "stopped" }],
+      ["refresh", { state: "failed", reason: "stop_failed" }],
+      ["install", { state: "not_installed" }],
+      ["update", { state: "outdated", version: "0.0.1" }],
+    ];
+    for (const [call, remote] of states) {
+      const { daemons, called } = recorded(sshRegistry(remote));
+      const asked: string[] = [];
+
+      expect(await runRemoteActionAsking(daemons, dialogs(false, asked), call), call).toBeNull();
+
+      expect(asked, call).toEqual([]);
+      expect(called, call).toEqual([call]);
+    }
   });
 });
 

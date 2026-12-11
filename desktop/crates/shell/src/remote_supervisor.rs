@@ -12,7 +12,9 @@
 //! What runs on the host is the binary the app installed, by its absolute path (R6): `<folder>/bin/current/pi-studio`,
 //! where the folder is `$PI_STUDIO_HOME` or `~/.pi-studio` as the host's login shell sees them, read by one facts
 //! script ([`scripts`]). A host with only the npm CLI is `not_installed` once its daemon stops (D15). An install
-//! happens only for an Install or an Update, which only a click begins (D10).
+//! happens only for an Install or an Update, which only a click begins (D10). A Stop or a Restart runs only that
+//! binary (R6): a daemon the host has no binary for is `foreign_daemon`, and after a Stop the entry's port is asked
+//! whether it still answers, because `daemon stop` acts on the PID in the host's folder and ignores the port.
 //!
 //! Nothing the host prints is logged or kept but, for `install_failed` and `send_failed`, its last lines in the
 //! state: a log line names the action and the code of its outcome. A `pairingUrl` never leaves [`crate::cli_answers`].
@@ -38,6 +40,9 @@ pub const REMOTE_CHECK_TIMEOUT: Duration = Duration::from_secs(60);
 pub const REMOTE_UNPACK_TIMEOUT: Duration = Duration::from_secs(120);
 /// Time limit of `daemon start` and `daemon restart` on the host.
 pub const REMOTE_START_TIMEOUT: Duration = cli_answers::START_TIMEOUT;
+/// Time limit of `daemon stop` on the host: the CLI waits 15 s for the daemon to exit, the login shell and the link take
+/// the rest. A hung host must not hold `stopping` and the queue for the length of a start.
+pub const REMOTE_STOP_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long the send may go without the host taking a byte (R3); there is no total limit.
 pub const REMOTE_SEND_STALL: Duration = Duration::from_secs(60);
 /// The most often progress is stored in the session: the page redraws on every change.
@@ -53,6 +58,7 @@ pub struct RemoteLimits {
     pub check: Duration,
     pub unpack: Duration,
     pub start: Duration,
+    pub stop: Duration,
     pub stall: Duration,
 }
 
@@ -64,6 +70,7 @@ impl Default for RemoteLimits {
             check: REMOTE_CHECK_TIMEOUT,
             unpack: REMOTE_UNPACK_TIMEOUT,
             start: REMOTE_START_TIMEOUT,
+            stop: REMOTE_STOP_TIMEOUT,
             stall: REMOTE_SEND_STALL,
         }
     }
@@ -152,14 +159,17 @@ impl RemoteSupervisor {
         self.carry_out_reporting(action, daemon_port, seen_up, &|_| {})
     }
 
-    /// [`Self::carry_out`], telling `report` the states an install passes through: `installing` with its stage
-    /// (the download's and the send's counts at most every 250 ms).
+    /// [`Self::carry_out`], telling `report` the states a request passes through: `installing` with its stage (the
+    /// download's and the send's counts at most every 250 ms), `stopping` for a Stop and `starting` for a Restart. The
+    /// last two are told only once the host's facts allow the command: the window leaves on `stopping`.
     pub fn carry_out_reporting(&self, action: RemoteAction, daemon_port: u16, seen_up: bool, report: &dyn Fn(RemoteState)) -> RemoteState {
         let _one_at_a_time = self.gate.lock().unwrap_or_else(|e| e.into_inner());
         let state = match action {
             RemoteAction::Probe => self.probe(seen_up),
             RemoteAction::Start => self.start_action(daemon_port),
             RemoteAction::Install | RemoteAction::Update => self.install_action(action, daemon_port, seen_up, report),
+            RemoteAction::Stop => self.stop_action(daemon_port, seen_up, report),
+            RemoteAction::Restart => self.restart_action(daemon_port, seen_up, report),
         };
         log::info!("remote daemon: {action:?} gave {}", state_name(&state));
         state
@@ -180,11 +190,21 @@ impl RemoteSupervisor {
         }
     }
 
+    /// What the running daemon's health endpoint answers, as it said it: `None` without the hook and when the port
+    /// does not answer.
+    fn daemon_answer(&self) -> Option<String> {
+        self.services.remote_daemon_version.as_ref().and_then(|read| read())
+    }
+
+    /// The version the running daemon reports; `None` when it is not known (no hook, no answer, no version in it).
+    fn running_version(&self) -> Option<cli_answers::Version> {
+        self.daemon_answer().and_then(|text| cli_answers::parse_version(&text))
+    }
+
     /// The state of a daemon the app reached: `running`, or `outdated` when it is older than `minDaemonVersion`. Its
     /// version is not known without the hook, and a daemon is not turned away for what is not known.
     fn running_state(&self) -> RemoteState {
-        let version = self.services.remote_daemon_version.as_ref().and_then(|read| read()).and_then(|text| cli_answers::parse_version(&text));
-        match version {
+        match self.running_version() {
             Some(version) if version < cli_answers::MIN_CLI_VERSION => RemoteState::Outdated { version: version.to_string() },
             _ => RemoteState::Running,
         }
@@ -208,8 +228,61 @@ impl RemoteSupervisor {
         match self.supported_facts() {
             Err(state) => state,
             Ok((facts, _)) if facts.version.is_none() => RemoteState::NotInstalled,
-            Ok((facts, _)) => self.daemon_command(&facts.folder, daemon_port, "start"),
+            Ok((facts, _)) => self.daemon_command(&facts.folder, daemon_port, "start", Command::Start, self.limits.start),
         }
+    }
+
+    /// The facts of a host whose binary a Stop or a Restart may run (R6), or the state that ends the request before any
+    /// daemon command: `unsupported`, a failed read, or no binary on the host. With no binary, a daemon the app saw up
+    /// was not started from one the app installed (`foreign_daemon`); otherwise there is nothing to stop or restart.
+    fn facts_with_binary(&self, seen_up: bool) -> Result<scripts::Facts, RemoteState> {
+        let (facts, _) = self.supported_facts()?;
+        if facts.version.is_none() {
+            return Err(if seen_up { failed(RemoteFailReason::ForeignDaemon) } else { RemoteState::NotInstalled });
+        }
+        Ok(facts)
+    }
+
+    /// Stop the daemon with the binary the app installed. `daemon stop` acts on the PID in the host's folder and ignores
+    /// the port, so its answer says nothing certain about the daemon this entry talks to: the port is asked afterwards.
+    /// It still answering is `stop_failed`, whatever the CLI said (a daemon of another folder, one that would not exit).
+    /// A host that did not answer the command is not asked either: the session that ran it is the one that asks.
+    fn stop_action(&self, daemon_port: u16, seen_up: bool, report: &dyn Fn(RemoteState)) -> RemoteState {
+        let facts = match self.facts_with_binary(seen_up) {
+            Ok(facts) => facts,
+            Err(state) => return state,
+        };
+        // The window leaves at this state: it is told only now that the facts allow the command.
+        report(RemoteState::Stopping);
+        let out = match self.run(&scripts::daemon_command(&facts.folder, daemon_port, "stop"), self.limits.stop) {
+            Ok(out) => out,
+            Err(failure) => return failed(fail_of(failure)),
+        };
+        if self.daemon_answer().is_some() {
+            return failed(RemoteFailReason::StopFailed);
+        }
+        match cli_answers::parse_answer(Command::Stop, &out.stdout) {
+            Answer::Stopped => RemoteState::Stopped,
+            Answer::Running { .. } | Answer::Failed(_) => failed(RemoteFailReason::BadOutput),
+        }
+    }
+
+    /// Restart the daemon with the binary the app installed, as a Start reads the answer. A running daemon whose version
+    /// is known and differs from the binary's is not the app's to restart: that would replace it with another version
+    /// without a click (D15) and could downgrade it (P11). A version that cannot be read does not turn the Restart
+    /// away. Nothing is pruned: the binary is not changed.
+    fn restart_action(&self, daemon_port: u16, seen_up: bool, report: &dyn Fn(RemoteState)) -> RemoteState {
+        let facts = match self.facts_with_binary(seen_up) {
+            Ok(facts) => facts,
+            Err(state) => return state,
+        };
+        if let (Some(running), Some(installed)) = (self.running_version(), facts.version)
+            && running != installed
+        {
+            return failed(RemoteFailReason::ForeignDaemon);
+        }
+        report(RemoteState::Starting);
+        self.daemon_command(&facts.folder, daemon_port, "restart", Command::Restart, self.limits.start)
     }
 
     /// Install: make sure the pinned binary (or a newer one) is on the host, then start the daemon from it; Update does
@@ -228,7 +301,7 @@ impl RemoteSupervisor {
         }
         report(installing(RemoteInstallStage::Starting, None, None));
         let verb = if action == RemoteAction::Update { "restart" } else { "start" };
-        let state = self.daemon_command(&facts.folder, daemon_port, verb);
+        let state = self.daemon_command(&facts.folder, daemon_port, verb, Command::Start, self.limits.start);
         // Only a start that reached `running` makes the old versions removable: until the daemon of the current one
         // answers, the previous one is the way back.
         if state == RemoteState::Running {
@@ -356,14 +429,15 @@ impl RemoteSupervisor {
         }
     }
 
-    /// `daemon <verb>` with the binary the app installed. The answer is read whatever the exit status (`daemon start`
-    /// exits non-zero while healthy).
-    fn daemon_command(&self, folder: &str, daemon_port: u16, verb: &str) -> RemoteState {
-        let out = match self.run(&scripts::daemon_command(folder, daemon_port, verb), self.limits.start) {
+    /// `daemon <verb>` (`start` or `restart`) with the binary the app installed: `command` is how its answer is read and
+    /// `limit` how long it may take. The answer is read whatever the exit status (`daemon start` exits non-zero while
+    /// healthy).
+    fn daemon_command(&self, folder: &str, daemon_port: u16, verb: &str, command: Command, limit: Duration) -> RemoteState {
+        let out = match self.run(&scripts::daemon_command(folder, daemon_port, verb), limit) {
             Ok(out) => out,
             Err(failure) => return failed(fail_of(failure)),
         };
-        match cli_answers::parse_answer(Command::Start, &out.stdout) {
+        match cli_answers::parse_answer(command, &out.stdout) {
             Answer::Running { .. } => RemoteState::Running,
             Answer::Stopped | Answer::Failed(Failure::BadOutput) => failed(RemoteFailReason::BadOutput),
             Answer::Failed(Failure::NotHealthy) => failed(RemoteFailReason::NotHealthy),
@@ -412,6 +486,7 @@ fn state_name(state: &RemoteState) -> &'static str {
         RemoteState::Stopped => "stopped",
         RemoteState::NotInstalled => "not_installed",
         RemoteState::Starting => "starting",
+        RemoteState::Stopping => "stopping",
         RemoteState::Outdated { .. } => "outdated",
         RemoteState::Unsupported { .. } => "unsupported",
         RemoteState::Installing { .. } => "installing",

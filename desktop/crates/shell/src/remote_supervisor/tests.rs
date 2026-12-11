@@ -30,8 +30,16 @@ const UP: &str = r#"{"up":true,"host":"127.0.0.1","port":7878}"#;
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Event {
     Run(String, Duration),
-    Send { path: String, size: u64, stall: Duration },
+    Send {
+        path: String,
+        size: u64,
+        stall: Duration,
+    },
     Fetch(String),
+    /// The health hook was asked for the running daemon's version.
+    Version,
+    /// What the supervisor told `report`, in its place among the commands.
+    Reported(RemoteState),
 }
 
 type Log = Arc<Mutex<Vec<Event>>>;
@@ -128,7 +136,11 @@ impl Rig {
             services.archives = Some(Arc::new(archives));
         }
         if let Some(version) = self.daemon_version {
-            let hook: RemoteDaemonVersionHook = Arc::new(move || version.map(str::to_owned));
+            let seen = Arc::clone(&log);
+            let hook: RemoteDaemonVersionHook = Arc::new(move || {
+                seen.lock().unwrap().push(Event::Version);
+                version.map(str::to_owned)
+            });
             services.remote_daemon_version = Some(hook);
         }
         (RemoteSupervisor::new(services, RemoteLimits::default()), log)
@@ -147,6 +159,10 @@ fn kinds(log: &Log) -> Vec<&'static str> {
         .map(|event| match event {
             Event::Fetch(_) => "fetch",
             Event::Send { .. } => "send",
+            Event::Version => "version",
+            Event::Reported(RemoteState::Stopping) => "stopping",
+            Event::Reported(RemoteState::Starting) => "starting",
+            Event::Reported(_) => "reported",
             Event::Run(command, _) if command.contains("pi-studio-fact:os") => "facts",
             Event::Run(command, _) if command.contains("-mmin") => "prepare",
             Event::Run(command, _) if command.contains("df -Pk") => "diagnose",
@@ -156,6 +172,7 @@ fn kinds(log: &Log) -> Vec<&'static str> {
             Event::Run(command, _) if command.starts_with("/bin/sh -c 'rm -rf") => "remove",
             Event::Run(command, _) if command.ends_with("daemon start") => "start",
             Event::Run(command, _) if command.ends_with("daemon restart") => "restart",
+            Event::Run(command, _) if command.ends_with("daemon stop") => "stop",
             Event::Run(..) => "other",
         })
         .collect()
@@ -165,7 +182,7 @@ fn run_commands(log: &Log) -> Vec<String> {
     log.lock().unwrap().iter().filter_map(|event| if let Event::Run(command, _) = event { Some(command.clone()) } else { None }).collect()
 }
 
-/// The states an install reported, one after another.
+/// The states a request reported, one after another (an install's stages, `stopping`, `starting`).
 fn carry_out_install(s: &RemoteSupervisor, action: RemoteAction, seen_up: bool) -> (RemoteState, Vec<RemoteState>) {
     let seen = Mutex::new(Vec::new());
     let state = s.carry_out_reporting(action, PORT, seen_up, &|passing| seen.lock().unwrap().push(passing));
@@ -338,6 +355,204 @@ fn a_pairing_url_is_not_kept_or_shown() {
     assert_eq!(state, RemoteState::Running);
     assert!(!format!("{state:?}").contains("SECRET"));
     assert!(!format!("{:?}", RemoteOutput { status: 0, stdout: answer }).contains("SECRET"));
+}
+
+// --- Stop and Restart ---------------------------------------------------------------------------------------------
+
+const STOP_COMMAND: &str = "'/home/me/.pi-studio/bin/current/pi-studio' --json -H 127.0.0.1:7878 daemon stop";
+const RESTART_COMMAND: &str = "'/home/me/.pi-studio/bin/current/pi-studio' --json -H 127.0.0.1:7878 daemon restart";
+const STOPPED: &str = r#"{"stopped":true}"#;
+
+/// A supervisor whose host answers `replies` and whose health hook answers `version` (`None`: the port is silent).
+fn with_hook(replies: Vec<Reply>, version: Option<&'static str>) -> (RemoteSupervisor, Log) {
+    let mut rig = Rig::new(replies);
+    rig.daemon_version = Some(version);
+    rig.build()
+}
+
+/// A request with what it told `report` put in the host's log among the commands, in the order it happened.
+fn carry_out_logged(s: &RemoteSupervisor, log: &Log, action: RemoteAction, seen_up: bool) -> RemoteState {
+    s.carry_out_reporting(action, PORT, seen_up, &|passing| log.lock().unwrap().push(Event::Reported(passing)))
+}
+
+/// Every command the supervisor ran, with its time limit.
+fn runs(log: &Log) -> Vec<(String, Duration)> {
+    log.lock().unwrap().iter().filter_map(|event| if let Event::Run(command, limit) = event { Some((command.clone(), *limit)) } else { None }).collect()
+}
+
+#[test]
+fn stop_runs_the_installed_binary_on_the_entry_port_with_the_stop_limit_then_asks_the_port_once() {
+    let (s, log) = with_hook(vec![linux("0.0.131"), out(0, STOPPED)], None);
+    assert_eq!(carry_out_logged(&s, &log, RemoteAction::Stop, true), RemoteState::Stopped);
+    // `stopping` is told once the facts allowed the command and before it ran; the port is asked after it, once.
+    assert_eq!(kinds(&log), ["facts", "stopping", "stop", "version"]);
+    assert_eq!(runs(&log)[1], (STOP_COMMAND.to_owned(), Duration::from_secs(30)));
+}
+
+#[test]
+fn a_stop_whose_port_is_silent_is_stopped_whatever_the_cli_said() {
+    for (status, said) in [(0, STOPPED), (0, r#"{"stopped":false}"#), (0, "noise\n{\"stopped\":false,\"error\":\"still_running\"}\n"), (1, STOPPED)] {
+        let (s, log) = with_hook(vec![linux("0.0.131"), out(status, said)], None);
+        assert_eq!(carry_out_logged(&s, &log, RemoteAction::Stop, true), RemoteState::Stopped, "{said}");
+        assert_eq!(kinds(&log), ["facts", "stopping", "stop", "version"], "{said}");
+    }
+}
+
+#[test]
+fn a_stop_whose_port_still_answers_is_stop_failed_whatever_the_cli_said() {
+    for said in [STOPPED, r#"{"stopped":false}"#, r#"{"stopped":false,"error":"still_running"}"#, "garbage", ""] {
+        // A daemon that answers without a version that can be read is answering all the same.
+        for answer in ["0.0.131", "0.0.200", "banana"] {
+            let (s, log) = with_hook(vec![linux("0.0.131"), out(0, said)], Some(answer));
+            assert_eq!(carry_out_logged(&s, &log, RemoteAction::Stop, true), failed(RemoteFailReason::StopFailed), "{said} / {answer}");
+            assert_eq!(kinds(&log), ["facts", "stopping", "stop", "version"], "{said} / {answer}: the port is asked once");
+        }
+    }
+}
+
+#[test]
+fn a_stop_the_host_did_not_run_gives_its_reason_and_the_port_is_not_asked() {
+    for (failure, reason) in [
+        (RemoteRunFailure::TimedOut, RemoteFailReason::Timeout),
+        (RemoteRunFailure::ExecFailed, RemoteFailReason::ExecFailed),
+        (RemoteRunFailure::NoShell, RemoteFailReason::NoShell),
+    ] {
+        let (s, log) = with_hook(vec![linux("0.0.131"), Err(failure)], Some("0.0.131"));
+        assert_eq!(carry_out_logged(&s, &log, RemoteAction::Stop, true), failed(reason), "{failure:?}");
+        assert_eq!(kinds(&log), ["facts", "stopping", "stop"], "{failure:?}: the hook is not called");
+    }
+}
+
+#[test]
+fn a_stop_with_an_answer_that_is_no_stop_answer_and_a_silent_port_is_bad_output() {
+    for said in ["garbage", "", UP, r#"{"stopped":"yes"}"#] {
+        let (s, _) = with_hook(vec![linux("0.0.131"), out(0, said)], None);
+        assert_eq!(s.carry_out(RemoteAction::Stop, PORT, true), failed(RemoteFailReason::BadOutput), "{said}");
+    }
+}
+
+#[test]
+fn without_a_health_hook_the_port_of_a_stop_counts_as_silent() {
+    let (s, log) = supervisor(vec![linux("0.0.131"), out(0, STOPPED)]);
+    assert_eq!(carry_out_logged(&s, &log, RemoteAction::Stop, true), RemoteState::Stopped);
+    assert_eq!(kinds(&log), ["facts", "stopping", "stop"]);
+}
+
+#[test]
+fn restart_runs_the_installed_binary_on_the_entry_port_with_the_start_limit_and_prunes_nothing() {
+    let (s, log) = with_hook(vec![linux("0.0.131"), out(0, &format!("log line\n{UP}\n"))], Some("0.0.131"));
+    assert_eq!(carry_out_logged(&s, &log, RemoteAction::Restart, true), RemoteState::Running);
+    // The running version is read first; `starting` is told once the facts and that read allowed the command.
+    assert_eq!(kinds(&log), ["facts", "version", "starting", "restart"]);
+    assert_eq!(runs(&log)[1], (RESTART_COMMAND.to_owned(), Duration::from_secs(90)));
+}
+
+#[test]
+fn a_restart_reads_the_answer_as_a_start_does() {
+    let cases = vec![
+        (out(0, UP), RemoteState::Running),
+        (out(1, r#"{"up":true,"host":"h","port":1,"error":"no_keypair"}"#), RemoteState::Running),
+        (out(1, r#"{"up":false}"#), failed(RemoteFailReason::NotHealthy)),
+        (out(1, r#"{"up":false,"error":"still_running"}"#), failed(RemoteFailReason::NotHealthy)),
+        (out(0, "garbage"), failed(RemoteFailReason::BadOutput)),
+        (out(0, STOPPED), failed(RemoteFailReason::BadOutput)),
+        (out(1, r#"{"up":false,"host":"127.0.0.1","port":1,"error":"unprotected_bind"}"#), failed(RemoteFailReason::UnprotectedBind)),
+        (
+            out(1, r#"{"up":false,"host":"127.0.0.1","port":1,"error":"config_unreadable"}"#),
+            failed_with(RemoteFailReason::ConfigUnreadable, &format!("{FOLDER}/config.json")),
+        ),
+        (Err(RemoteRunFailure::TimedOut), failed(RemoteFailReason::Timeout)),
+        (Err(RemoteRunFailure::ExecFailed), failed(RemoteFailReason::ExecFailed)),
+    ];
+    for (reply, expected) in cases {
+        let (s, _) = with_hook(vec![linux("0.0.131"), reply], Some("0.0.131"));
+        assert_eq!(s.carry_out(RemoteAction::Restart, PORT, true), expected);
+    }
+}
+
+#[test]
+fn a_restart_of_a_daemon_whose_version_is_not_the_binarys_runs_nothing() {
+    for running in ["0.0.130", "0.0.132", "1.0.0"] {
+        let (s, log) = with_hook(vec![linux("0.0.131")], Some(running));
+        assert_eq!(carry_out_logged(&s, &log, RemoteAction::Restart, true), failed(RemoteFailReason::ForeignDaemon), "{running}");
+        assert_eq!(kinds(&log), ["facts", "version"], "{running}: no daemon command, nothing reported");
+    }
+}
+
+#[test]
+fn a_restart_of_a_daemon_of_the_binarys_version_or_one_whose_version_cannot_be_read_runs() {
+    for running in [Some("0.0.131"), Some("v0.0.131"), Some("0.0.131-beta.1"), Some("banana"), None] {
+        let (s, log) = with_hook(vec![linux("0.0.131"), out(0, UP)], running);
+        assert_eq!(carry_out_logged(&s, &log, RemoteAction::Restart, true), RemoteState::Running, "{running:?}");
+        assert_eq!(kinds(&log), ["facts", "version", "starting", "restart"], "{running:?}");
+    }
+    // Without the hook the version is not known either.
+    let (s, log) = supervisor(vec![linux("0.0.131"), out(0, UP)]);
+    assert_eq!(carry_out_logged(&s, &log, RemoteAction::Restart, true), RemoteState::Running);
+    assert_eq!(kinds(&log), ["facts", "starting", "restart"]);
+}
+
+#[test]
+fn stop_and_restart_without_a_binary_run_and_tell_nothing() {
+    for action in [RemoteAction::Stop, RemoteAction::Restart] {
+        // A daemon the app saw up runs from something else; with none seen there is nothing to stop or restart.
+        for (seen_up, expected) in [(true, failed(RemoteFailReason::ForeignDaemon)), (false, RemoteState::NotInstalled)] {
+            let (s, log) = with_hook(vec![linux("")], Some("0.0.131"));
+            assert_eq!(carry_out_logged(&s, &log, action, seen_up), expected, "{action:?} seen_up {seen_up}");
+            assert_eq!(kinds(&log), ["facts"], "{action:?} seen_up {seen_up}: no daemon command, no health read, nothing reported");
+        }
+    }
+}
+
+#[test]
+fn stop_and_restart_on_a_host_that_is_unsupported_or_cannot_be_read_run_and_tell_nothing() {
+    for action in [RemoteAction::Stop, RemoteAction::Restart] {
+        let musl = out(0, &facts_text("Linux", "x86_64", true, FOLDER, "0.0.131"));
+        let cases = vec![
+            (musl, RemoteState::Unsupported { system: "Linux x86_64 (musl)".into() }),
+            (out(0, &facts_text("Linux", "x86_64", false, "", "0.0.131")), failed(RemoteFailReason::BadOutput)),
+            (Err(RemoteRunFailure::ExecFailed), failed(RemoteFailReason::ExecFailed)),
+            (Err(RemoteRunFailure::TimedOut), failed(RemoteFailReason::Timeout)),
+        ];
+        for (facts, expected) in cases {
+            let (s, log) = with_hook(vec![facts], Some("0.0.131"));
+            assert_eq!(carry_out_logged(&s, &log, action, true), expected, "{action:?}");
+            assert_eq!(kinds(&log), ["facts"], "{action:?}: no daemon command, no health read, nothing reported");
+        }
+    }
+}
+
+#[test]
+fn stop_tells_stopping_and_restart_tells_starting_exactly_once_before_the_command() {
+    for (action, told, verb, said) in
+        [(RemoteAction::Stop, RemoteState::Stopping, "stop", STOPPED), (RemoteAction::Restart, RemoteState::Starting, "restart", UP)]
+    {
+        // The daemon is up and is the binary's: both are allowed, whatever the app saw.
+        for seen_up in [true, false] {
+            let (s, log) = with_hook(vec![linux("0.0.131"), out(0, said)], if action == RemoteAction::Stop { None } else { Some("0.0.131") });
+            carry_out_logged(&s, &log, action, seen_up);
+            let events = log.lock().unwrap().clone();
+            assert_eq!(events.iter().filter(|event| matches!(event, Event::Reported(_))).count(), 1, "{action:?} reported once");
+            let told_at = events.iter().position(|event| event == &Event::Reported(told.clone())).unwrap();
+            let ran_at = events.iter().position(|event| matches!(event, Event::Run(command, _) if command.ends_with(&format!("daemon {verb}")))).unwrap();
+            assert!(told_at < ran_at, "{action:?} seen_up {seen_up}: told before the command ran");
+        }
+    }
+}
+
+#[test]
+fn pump_stores_stopping_as_progress_and_applies_the_outcome_of_a_stop() {
+    let entry = EntryId::parse(ENTRY).unwrap();
+    let job = |action| RemoteJob { request: RemoteRequest { entry: entry.clone(), action }, daemon_port: PORT, seen_up: true };
+    let access = Access {
+        batches: Mutex::new(VecDeque::from(vec![vec![job(RemoteAction::Stop)], vec![job(RemoteAction::Restart)]])),
+        progress: Mutex::default(),
+        applied: Mutex::default(),
+    };
+    let (s, _) = with_hook(vec![linux("0.0.131"), out(0, STOPPED), linux("0.0.131"), out(0, UP)], None);
+    assert_eq!(s.pump(&access), 2);
+    assert_eq!(*access.progress.lock().unwrap(), [(entry.clone(), RemoteState::Stopping), (entry.clone(), RemoteState::Starting)]);
+    assert_eq!(*access.applied.lock().unwrap(), [(entry.clone(), RemoteState::Stopped), (entry, RemoteState::Running)]);
 }
 
 // --- Install -----------------------------------------------------------------------------------------------------
@@ -628,6 +843,7 @@ fn the_limits_are_the_specified_ones() {
     assert_eq!(limits.unpack, Duration::from_secs(120));
     assert_eq!(limits.stall, Duration::from_secs(60));
     assert_eq!(limits.start, Duration::from_secs(90));
+    assert_eq!(limits.stop, Duration::from_secs(30));
 }
 
 #[test]

@@ -1,16 +1,16 @@
 /**
  * How the window reacts to what happens to the daemon it is connected to
  * (`swe/features/desktop-daemon-registry.md` § Local daemon state, § Adding, editing, removing,
- * § Error handling): the local daemon stopping, the current entry being removed, a relay link that
- * no longer matches its daemon, a dropped connection to the local daemon, the native menu's
+ * § Error handling): the local or the current SSH daemon stopping, the current entry being removed, a relay
+ * link that no longer matches its daemon, a dropped connection to the local daemon, the native menu's
  * "Manage daemons…".
  *
  * `lifecycleReactions` is the decision, pure over two looks at the facts. `watchDaemonLifecycle`
  * reads the facts from the registry and the connection store, applies the decision through
  * injected effects and returns the unsubscribe. A restart changes nothing here: the connection is
  * kept and the SDK's reconnection covers the gap. The workbench never starts a daemon by itself;
- * when one that was started or updated (from the screen or the native menu) comes up while the
- * window is connected to nothing, it connects.
+ * when one that was started, installed or updated (from the screen or the native menu) comes up while
+ * the window is connected to nothing, it connects.
  */
 
 import { type ConnectionState, type RelayConnectReason } from "@av-pi-studio/client";
@@ -56,9 +56,11 @@ export function lifecycleReactions(
   const reactions: LifecycleReaction[] = [];
 
   // Whoever asked for the stop (this screen, the native menu, the control socket), the window
-  // ends up the same way.
+  // ends up the same way. The SSH daemon's `stopping` is only reported once the host's facts allow
+  // the stop, so a Stop that is refused or still being checked (`checking`) keeps the window.
   const stopping =
-    next.currentKind === "local" && prev.local !== "stopping" && next.local === "stopping";
+    (next.currentKind === "local" && prev.local !== "stopping" && next.local === "stopping") ||
+    (next.currentKind === "ssh" && prev.remote !== "stopping" && next.remote === "stopping");
   const removed = prev.currentId !== null && next.currentId === null;
   if (stopping || removed) reactions.push({ kind: "leave" });
 
@@ -99,6 +101,18 @@ export function lifecycleReactions(
       prev.local === "downloading" ||
       prev.local === "installing") &&
     next.local === "running" &&
+    next.status === "idle"
+  ) {
+    reactions.push({ kind: "connect" });
+  }
+
+  // The same for the SSH daemon, after the install, the start or the restart that began it. `checking` is
+  // the way back from a `stop_failed` (Retry looks at the host, finds the daemon the app saw up, and the
+  // window left by the stop connects again) and from a daemon that came back while the window was left.
+  if (
+    next.currentKind === "ssh" &&
+    (prev.remote === "starting" || prev.remote === "installing" || prev.remote === "checking") &&
+    next.remote === "running" &&
     next.status === "idle"
   ) {
     reactions.push({ kind: "connect" });

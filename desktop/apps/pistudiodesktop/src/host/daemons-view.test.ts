@@ -62,7 +62,7 @@ describe("parseDaemonsView ssh", () => {
 });
 
 describe("parseDaemonsView remote", () => {
-  it.each(["unknown", "checking", "running", "stopped", "not_installed", "starting"])("keeps %s", (state) => {
+  it.each(["unknown", "checking", "running", "stopped", "not_installed", "starting", "stopping"])("keeps %s", (state) => {
     expect(parseDaemonsView({ ...VIEW, remote: { state } })?.remote).toEqual({ state });
   });
 
@@ -103,6 +103,8 @@ describe("parseDaemonsView remote", () => {
     "install_failed",
     "unprotected_bind",
     "config_unreadable",
+    "foreign_daemon",
+    "stop_failed",
   ])("keeps failed %s", (reason) => {
     expect(parseDaemonsView({ ...VIEW, remote: { state: "failed", reason } })?.remote).toEqual({ state: "failed", reason });
   });

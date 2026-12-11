@@ -26,6 +26,10 @@ pub enum RemoteAction {
     Install,
     /// The same, then a restart of the daemon on it (an outdated daemon is replaced).
     Update,
+    /// Stop the daemon on the host (the binary's `daemon stop`), then ask whether the entry's port still answers.
+    Stop,
+    /// Restart the daemon on the host with the binary the app installed.
+    Restart,
 }
 
 /// One request: what to do, and for which entry.
@@ -61,8 +65,8 @@ impl Session {
         self.remote_queue = RemoteQueue::default();
     }
 
-    /// Record `start`, an install, an update or a refresh for the current entry. `Err` is the code the
-    /// command answers with.
+    /// Record `start`, an install, an update, a stop, a restart or a refresh for the current entry. `Err` is the code
+    /// the command answers with.
     fn request_remote(&mut self, action: RemoteAction) -> std::result::Result<(), &'static str> {
         let entry = self.current_entry_id().ok_or("no_current")?.clone();
         if self.registry().get(entry.as_str()).map(|e| e.kind) != Some(Kind::Ssh) {
@@ -81,8 +85,9 @@ impl Session {
         self.remote_queue.requests.push(RemoteRequest { entry, action });
         self.set_remote_state(match action {
             RemoteAction::Start => RemoteState::Starting,
-            // An install and an update begin by reading the host; the stages follow from the host.
-            RemoteAction::Probe | RemoteAction::Install | RemoteAction::Update => RemoteState::Checking,
+            // These begin by reading the host: the stages follow from the host, and a stop or a restart is
+            // reported (`stopping`, `starting`) only once the host's facts allow it.
+            RemoteAction::Probe | RemoteAction::Install | RemoteAction::Update | RemoteAction::Stop | RemoteAction::Restart => RemoteState::Checking,
         });
         Ok(())
     }
@@ -207,6 +212,16 @@ pub fn specs() -> Vec<CommandSpec> {
             enabled: update_enabled,
             run: update,
         },
+        CommandSpec { id: "daemon.remote.stop", label: "Stop Remote Daemon", menu: &[], shortcut: None, params: "{}", enabled: stop_enabled, run: stop },
+        CommandSpec {
+            id: "daemon.remote.restart",
+            label: "Restart Remote Daemon",
+            menu: &[],
+            shortcut: None,
+            params: "{}",
+            enabled: restart_enabled,
+            run: restart,
+        },
     ]
 }
 
@@ -215,9 +230,10 @@ pub fn specs() -> Vec<CommandSpec> {
 ///
 /// Install is for a host with no binary (or a stopped daemon, where the host's binary may be older than the pin) and
 /// for the retry of a failed install; Update is for a running daemon older than the app's minimum, or a stopped one.
-/// No action but a refresh is offered for a system no binary is published for.
+/// Stop is for a running daemon (an outdated one too: it can be stopped, though only Update moves it forward) and
+/// Restart for a running one. No action but a refresh is offered for a system no binary is published for.
 fn refusal(state: &RemoteState, action: RemoteAction) -> Option<&'static str> {
-    use RemoteAction::{Install, Probe, Start, Update};
+    use RemoteAction::{Install, Probe, Restart, Start, Stop, Update};
     match (action, state) {
         (Probe, _) => None,
         (_, RemoteState::Unsupported { .. }) => Some("unsupported"),
@@ -230,6 +246,11 @@ fn refusal(state: &RemoteState, action: RemoteAction) -> Option<&'static str> {
         (Update, RemoteState::Outdated { .. } | RemoteState::Stopped) => None,
         (Update, RemoteState::NotInstalled) => Some("not_installed"),
         (Update, _) => Some("update_not_offered"),
+        (Stop, RemoteState::Running | RemoteState::Outdated { .. }) => None,
+        (Stop | Restart, RemoteState::NotInstalled) => Some("not_installed"),
+        (Stop, _) => Some("stop_not_offered"),
+        (Restart, RemoteState::Running) => None,
+        (Restart, _) => Some("restart_not_offered"),
     }
 }
 
@@ -250,6 +271,14 @@ fn update_enabled(s: &Session) -> std::result::Result<(), String> {
     offered(s, RemoteAction::Update)
 }
 
+fn stop_enabled(s: &Session) -> std::result::Result<(), String> {
+    offered(s, RemoteAction::Stop)
+}
+
+fn restart_enabled(s: &Session) -> std::result::Result<(), String> {
+    offered(s, RemoteAction::Restart)
+}
+
 fn accept(s: &mut Session, action: RemoteAction) -> Result<Value> {
     s.request_remote(action).map_err(|code| EngineError::Other(code.to_owned()))?;
     Ok(json!({"accepted": true}))
@@ -265,6 +294,14 @@ fn install(s: &mut Session, _: &Value) -> Result<Value> {
 
 fn update(s: &mut Session, _: &Value) -> Result<Value> {
     accept(s, RemoteAction::Update)
+}
+
+fn stop(s: &mut Session, _: &Value) -> Result<Value> {
+    accept(s, RemoteAction::Stop)
+}
+
+fn restart(s: &mut Session, _: &Value) -> Result<Value> {
+    accept(s, RemoteAction::Restart)
 }
 
 fn refresh(s: &mut Session, _: &Value) -> Result<Value> {

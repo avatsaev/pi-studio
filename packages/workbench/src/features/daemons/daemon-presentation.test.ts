@@ -62,9 +62,10 @@ describe("remoteStateView", () => {
     });
   });
 
-  it("offers Update and a new probe for an outdated daemon", () => {
+  it("offers Update, Stop and a new probe for an outdated daemon", () => {
     expect(actions({ state: "outdated", version: "0.0.100" })).toEqual([
       "update:update",
+      "stop:stop",
       "retry:refresh",
     ]);
     expect(remoteStateView({ state: "outdated", version: "0.0.100" }).label).toContain("0.0.100");
@@ -81,10 +82,29 @@ describe("remoteStateView", () => {
     expect(view.actions).toEqual([]);
   });
 
-  it("offers nothing while checking, starting or running", () => {
+  it("offers Stop and Restart for a running daemon", () => {
+    expect(remoteStateView({ state: "running" })).toMatchObject({
+      label: "Running",
+      tone: "ok",
+      actions: [
+        { kind: "stop", label: "Stop", call: "stop" },
+        { kind: "restart", label: "Restart", call: "restart" },
+      ],
+    });
+  });
+
+  it("offers nothing while checking, starting or stopping", () => {
     expect(actions({ state: "checking" })).toEqual([]);
     expect(actions({ state: "starting" })).toEqual([]);
-    expect(actions({ state: "running" })).toEqual([]);
+    expect(actions({ state: "stopping" })).toEqual([]);
+  });
+
+  it("says Stopping… while the daemon is being stopped, busy", () => {
+    expect(remoteStateView({ state: "stopping" })).toMatchObject({
+      label: "Stopping…",
+      tone: "busy",
+      actions: [],
+    });
   });
 
   it("shows the stage, with a percentage while bytes move, and no buttons while installing", () => {
@@ -127,6 +147,26 @@ describe("remoteStateView", () => {
     }
   });
 
+  it("offers Retry that looks again, never one that starts, after a foreign daemon or a stop that did not stop", () => {
+    for (const reason of ["foreign_daemon", "stop_failed"] as const) {
+      expect(actions({ state: "failed", reason }), reason).toEqual(["retry:refresh"]);
+    }
+  });
+
+  it("words the foreign daemon, the stop that did not stop and the host that did not answer", () => {
+    expect(remoteStateView({ state: "failed", reason: "foreign_daemon" })).toMatchObject({
+      label: "This daemon was not started by the app",
+      tone: "error",
+    });
+    expect(remoteStateView({ state: "failed", reason: "stop_failed" })).toMatchObject({
+      label: "The daemon is still running",
+      tone: "error",
+    });
+    expect(remoteStateView({ state: "failed", reason: "timeout" }).label).toBe(
+      "The host did not answer in time",
+    );
+  });
+
   it("words every failure and flags it as an error", () => {
     for (const reason of [
       "not_healthy",
@@ -140,6 +180,8 @@ describe("remoteStateView", () => {
       "install_failed",
       "unprotected_bind",
       "config_unreadable",
+      "foreign_daemon",
+      "stop_failed",
     ] as const) {
       const view = remoteStateView({ state: "failed", reason });
       expect(view.label.length, reason).toBeGreaterThan(0);
@@ -169,6 +211,8 @@ describe("remoteStateView", () => {
       "install_failed",
       "unprotected_bind",
       "config_unreadable",
+      "foreign_daemon",
+      "stop_failed",
     ] as const;
     const labels = reasons.map((reason) => remoteStateView({ state: "failed", reason }).label);
     expect(new Set(labels).size).toBe(reasons.length);
@@ -198,6 +242,7 @@ describe("remoteNeedsScreen", () => {
       "checking",
       "running",
       "starting",
+      "stopping",
       "installing",
       null,
     ] as const) {
@@ -402,6 +447,8 @@ describe("daemonErrorView", () => {
         "invalid_jump",
         "not_installed",
         "ssh_config",
+        "stop_not_offered",
+        "restart_not_offered",
       ].toSorted(),
     );
   });

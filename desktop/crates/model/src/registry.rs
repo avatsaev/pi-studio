@@ -882,6 +882,11 @@ pub enum RemoteFailReason {
     UnprotectedBind,
     /// The host's daemon refused to start: its `config.json` is damaged; the state carries the file's path on the host.
     ConfigUnreadable,
+    /// The daemon on the entry's port is not one the app can stop or restart: no binary of the app is installed on
+    /// the host (a daemon started by the npm CLI), or the running daemon's version differs from the binary's.
+    ForeignDaemon,
+    /// A stop ran but the entry's port still answers (the daemon runs from another folder or account, or did not exit).
+    StopFailed,
 }
 
 impl RemoteFailReason {
@@ -898,6 +903,8 @@ impl RemoteFailReason {
             RemoteFailReason::InstallFailed => "install_failed",
             RemoteFailReason::UnprotectedBind => "unprotected_bind",
             RemoteFailReason::ConfigUnreadable => "config_unreadable",
+            RemoteFailReason::ForeignDaemon => "foreign_daemon",
+            RemoteFailReason::StopFailed => "stop_failed",
         }
     }
 
@@ -932,6 +939,8 @@ pub enum RemoteState {
     Stopped,
     NotInstalled,
     Starting,
+    /// The daemon is being stopped on the host (the window leaves at this state).
+    Stopping,
     /// The running daemon is older than the app's minimum version.
     Outdated {
         version: String,
@@ -1201,6 +1210,7 @@ mod tests {
             (RemoteState::Outdated { version: "0.0.100".into() }, json!({"state":"outdated","version":"0.0.100"})),
             (RemoteState::Unsupported { system: "Linux x86_64 (musl)".into() }, json!({"state":"unsupported","system":"Linux x86_64 (musl)"})),
             (RemoteState::Starting, json!({"state":"starting"})),
+            (RemoteState::Stopping, json!({"state":"stopping"})),
             (installing(RemoteInstallStage::Downloading, None, None), json!({"state":"installing","stage":"downloading"})),
             (installing(RemoteInstallStage::Downloading, Some(5), Some(10)), json!({"state":"installing","stage":"downloading","done":5,"total":10})),
             (installing(RemoteInstallStage::Sending, Some(0), Some(40)), json!({"state":"installing","stage":"sending","done":0,"total":40})),
@@ -1227,6 +1237,8 @@ mod tests {
                 RemoteState::Failed { reason: RemoteFailReason::ConfigUnreadable, output: Some("/home/me/.pi-studio/config.json".into()) },
                 json!({"state":"failed","reason":"config_unreadable","output":"/home/me/.pi-studio/config.json"}),
             ),
+            (failed(RemoteFailReason::ForeignDaemon), json!({"state":"failed","reason":"foreign_daemon"})),
+            (failed(RemoteFailReason::StopFailed), json!({"state":"failed","reason":"stop_failed"})),
         ];
         for (state, value) in cases {
             assert_eq!(serde_json::to_value(&state).unwrap(), value);
@@ -1239,6 +1251,8 @@ mod tests {
         assert_eq!(RemoteFailReason::ExecFailed.code(), "exec_failed");
         assert_eq!(RemoteFailReason::NoShell.code(), "no_shell");
         assert_eq!(RemoteFailReason::SendFailed.code(), "send_failed");
+        assert_eq!(RemoteFailReason::ForeignDaemon.code(), "foreign_daemon");
+        assert_eq!(RemoteFailReason::StopFailed.code(), "stop_failed");
         for (reason, install) in [
             (RemoteFailReason::DownloadFailed, true),
             (RemoteFailReason::ChecksumMismatch, true),
@@ -1251,6 +1265,8 @@ mod tests {
             (RemoteFailReason::NoShell, false),
             (RemoteFailReason::UnprotectedBind, false),
             (RemoteFailReason::ConfigUnreadable, false),
+            (RemoteFailReason::ForeignDaemon, false),
+            (RemoteFailReason::StopFailed, false),
         ] {
             assert_eq!(reason.is_install(), install, "{reason:?}");
         }

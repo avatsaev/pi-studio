@@ -147,8 +147,8 @@ impl SshEnv {
     }
 }
 
-/// What the SSH side learned about the entry it serves: whether the daemon answered the last open,
-/// and whether the refusal that followed was already looked into (one probe per outage).
+/// What the SSH side learned about the entry it serves: whether the daemon answered the last open, and whether the
+/// host was looked at since the daemon was found down (one probe per outage; a Stop that ended `stopped` is a look).
 #[derive(Default)]
 struct Seen {
     up: Option<EntryId>,
@@ -296,7 +296,7 @@ impl SshSessions {
     /// The host refused the daemon's port: the app has not seen it up, and the host is looked at
     /// once (a probe), then not again until a daemon has answered.
     async fn daemon_refused(&self, access: &OwnerAccess, plan: &SshPlan) {
-        if !self.inner.mark_refused(&plan.entry) {
+        if !self.inner.mark_down(&plan.entry) {
             return;
         }
         let access = access.clone();
@@ -434,6 +434,13 @@ impl SshSessions {
         locked(&self.inner.seen).up.as_ref() == Some(entry)
     }
 
+    /// The daemon of `entry` is down and the app knows it (a Stop ended `stopped`): it is no longer remembered as seen
+    /// up, which a probe and an Install would take as a daemon to leave alone, and the host counts as looked at, so a
+    /// refused port does not ask it again.
+    pub fn mark_down(&self, entry: &EntryId) {
+        self.inner.mark_down(entry);
+    }
+
     /// Whether a session is open or being opened.
     #[cfg(test)]
     pub fn is_open(&self) -> bool {
@@ -553,8 +560,9 @@ impl Inner {
         news
     }
 
-    /// The host refused the daemon's port. `true` when nobody has looked at the host since.
-    fn mark_refused(&self, entry: &EntryId) -> bool {
+    /// The daemon is down: not seen up, and the host counts as looked at (the port was refused, or a Stop ended).
+    /// `true` when nobody has looked at the host since.
+    fn mark_down(&self, entry: &EntryId) -> bool {
         let mut seen = locked(&self.seen);
         if seen.up.as_ref() == Some(entry) {
             seen.up = None;

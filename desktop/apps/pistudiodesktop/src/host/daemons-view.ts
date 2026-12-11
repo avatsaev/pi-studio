@@ -45,6 +45,8 @@ const REMOTE_FAIL_REASONS = [
   "install_failed",
   "unprotected_bind",
   "config_unreadable",
+  "foreign_daemon",
+  "stop_failed",
 ] as const;
 const REMOTE_STAGES = ["downloading", "sending", "unpacking", "starting"] as const;
 const ENTRY_KINDS = ["local", "direct", "relay", "ssh"] as const;
@@ -104,6 +106,7 @@ function parseRemoteState(value: unknown): RemoteDaemonState | null {
     case "stopped":
     case "not_installed":
     case "starting":
+    case "stopping":
       return { state: value.state };
     case "outdated":
       return typeof value.version === "string" ? { state: "outdated", version: value.version } : null;
