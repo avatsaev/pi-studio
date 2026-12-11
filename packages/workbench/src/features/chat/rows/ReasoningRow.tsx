@@ -2,15 +2,17 @@
  * Reasoning row (design spec § 04, sprint-059/task-003; sprint-168/task-003) — a muted disclosure
  * line (chevron, `Thinking`/`Thinking…`, line count, time) that opens onto the markdown on a faint
  * `surface2` tint, on the shared `RowShell` rail with the muted `Brain` disc. It folds by the same
- * rule as a tool call (`timeline/row-folding.ts`): the timeline passes the applied default as
- * `defaultExpanded`, and a click overrides it for as long as the row is mounted. Renders live
- * markdown while streaming, same split-by-block path and rationale as `AssistantRow`.
+ * rule as a tool call (`timeline/row-folding.ts`): the timeline holds the applied default and the
+ * reader's click over it (`use-row-folds.ts`), so both outlast the row being unmounted by the
+ * virtualiser. Renders live markdown while streaming, same split-by-block path and rationale as
+ * `AssistantRow`.
  *
  * **Folded, the row keeps the start of the thought** under the header: `reasoningPreview` plain
  * text clamped to three lines with an ellipsis, part of the same click target. The body and the
  * preview open and close through `Collapse`, so a fold moves the rows below by the difference, not
- * by the whole body. A thought that fits the three lines is shown whole and has nothing to open
- * (no chevron, not focusable) unless it is open already.
+ * by the whole body. A thought the preview shows whole has nothing to open (no chevron, not
+ * focusable) unless it is open already: the clamp did not cut it and the preview was made from all
+ * of its text (`previewOmitsText`).
  *
  * **An open body nobody opened by hand is capped to its last `LIVE_TAIL_LINES` lines** (streaming,
  * or the newest row): the text keeps scrolling to its end while it streams, like a running tool's
@@ -21,7 +23,6 @@
  */
 
 import {
-  useCallback,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -38,18 +39,16 @@ import { LIVE_TAIL_LINES } from "../../../timeline/live-tail.js";
 import type { ReasoningRow as ReasoningRowModel } from "../../../timeline/row-model.js";
 import { Markdown, StreamingMarkdown } from "../../../timeline/markdown.js";
 import { toolOutputLineCount } from "../../../timeline/tool-mapping.js";
-import { useFoldOverride } from "../fold-overrides.js";
+import { useRowFold } from "../use-row-folds.js";
 import { Collapse } from "./Collapse.js";
 import { reasoningHeaderLabel } from "./reasoning-header.js";
-import { reasoningPreview } from "./reasoning-preview.js";
+import { previewOmitsText, reasoningPreview } from "./reasoning-preview.js";
 import { RowShell } from "./RowShell.js";
 import shellStyles from "./RowShell.module.css";
 import styles from "./rows.module.css";
 
 export interface ReasoningRowProps {
   row: ReasoningRowModel;
-  /** The timeline's applied fold default for this row (`timeline/row-folding.ts`). */
-  defaultExpanded: boolean;
   owningPaneId?: string | null;
   workspaceCwd?: string | null;
   /** Draw the rail connector below this row. `false` on the timeline's last row. */
@@ -58,43 +57,57 @@ export interface ReasoningRowProps {
 
 const TAIL_STYLE = { "--tailLines": LIVE_TAIL_LINES } as CSSProperties & { "--tailLines": number };
 
+/**
+ * The folded row's preview. A component so the text is only stripped while the preview shows
+ * (`Collapse` mounts it). `onCutOff` reports whether the three-line clamp cuts the text off,
+ * measured on the element itself (the pane's width decides it) on mount, on a new text and on a
+ * resize; a `ResizeObserver` reports once when it starts observing, before paint.
+ */
+function ThoughtPreview({ text, onCutOff }: { text: string; onCutOff: (cutOff: boolean) => void }) {
+  const preview = useMemo(() => reasoningPreview(text), [text]);
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el === null) return;
+    const observer = new ResizeObserver(() => onCutOff(el.scrollHeight > el.clientHeight + 1));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [preview, onCutOff]);
+  return (
+    <div ref={ref} className={styles.reasoningPreview}>
+      {preview}
+    </div>
+  );
+}
+
 export function ReasoningRow({
   row,
-  defaultExpanded,
   owningPaneId = null,
   workspaceCwd = null,
   connector,
 }: ReasoningRowProps) {
-  const [userExpanded, setUserExpanded] = useFoldOverride(row.id);
+  const fold = useRowFold(row.id);
   const hasBody = row.text.trim() !== "";
-  const expanded = hasBody && (userExpanded ?? defaultExpanded);
+  const expanded = hasBody && fold.open;
   const time = formatMetaTime(row.timestamp);
-  const lineCount = toolOutputLineCount(row.text);
   // Tied to who decided, not to `expanded`, so a body that is folding away keeps its height.
-  const capped = userExpanded === null;
-  const preview = useMemo(() => reasoningPreview(row.text), [row.text]);
+  const capped = !fold.decidedByUser;
 
-  // Whether the clamped preview cuts the thought off, measured on the element itself (the pane's
-  // width decides it). `null` until the preview has mounted: a row that mounts open has no preview.
+  // Whether the clamped preview cuts the thought off. `null` until the preview has mounted: a row
+  // that mounts open has no preview.
   const [cutOff, setCutOff] = useState<boolean | null>(null);
-  const observer = useRef<ResizeObserver | null>(null);
-  const previewRef = useCallback((el: HTMLDivElement | null) => {
-    observer.current?.disconnect();
-    observer.current = null;
-    if (el === null) return;
-    const measure = () => setCutOff(el.scrollHeight > el.clientHeight + 1);
-    measure();
-    observer.current = new ResizeObserver(measure);
-    observer.current.observe(el);
-  }, []);
-  const toggleable = hasBody && (expanded || cutOff !== false);
+  const toggleable = hasBody && (expanded || cutOff !== false || previewOmitsText(row.text));
 
   // Follow the end of a capped body while the text streams, unless the reader scrolled up in it.
+  // `aboveFold`: lines have scrolled out above the cap, so the first one shown is a cut one.
   const bodyRef = useRef<HTMLDivElement>(null);
   const pinnedToEnd = useRef(true);
+  const [aboveFold, setAboveFold] = useState(false);
   useLayoutEffect(() => {
     const el = bodyRef.current;
-    if (el && capped && pinnedToEnd.current) el.scrollTop = el.scrollHeight;
+    if (el === null || !capped) return;
+    if (pinnedToEnd.current) el.scrollTop = el.scrollHeight;
+    setAboveFold(el.scrollTop > 0);
   }, [row.text, capped]);
 
   function handleBodyScroll(event: UIEvent<HTMLDivElement>) {
@@ -103,7 +116,7 @@ export function ReasoningRow({
   }
 
   function toggle() {
-    if (toggleable) setUserExpanded(!expanded);
+    if (toggleable) fold.setOpen(!expanded);
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
@@ -135,13 +148,11 @@ export function ReasoningRow({
               className={clsx(styles.reasoningChevron, expanded && styles.reasoningChevronOpen)}
             />
           )}
-          <span>{reasoningHeaderLabel(row.streaming, lineCount)}</span>
+          <span>{reasoningHeaderLabel(row.streaming, toolOutputLineCount(row.text))}</span>
           {time && <span className={shellStyles.metaTime}> · {time}</span>}
         </div>
         <Collapse open={hasBody && !expanded}>
-          <div ref={previewRef} className={styles.reasoningPreview}>
-            {preview}
-          </div>
+          <ThoughtPreview text={row.text} onCutOff={setCutOff} />
         </Collapse>
       </div>
       <Collapse open={expanded}>
@@ -151,7 +162,7 @@ export function ReasoningRow({
           style={TAIL_STYLE}
           data-capped={capped}
           data-streaming={row.streaming}
-          data-cut={capped && row.streaming && lineCount > LIVE_TAIL_LINES}
+          data-cut={capped && row.streaming && aboveFold}
           onScroll={handleBodyScroll}
         >
           {row.streaming ? (

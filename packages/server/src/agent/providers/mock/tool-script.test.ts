@@ -5,6 +5,7 @@ import {
   parseToolScript,
   TOOL_SCRIPT_RECIPES,
   toolScriptEvents,
+  toolScriptStepMs,
 } from "./tool-script.js";
 
 describe("parseToolScript", () => {
@@ -68,6 +69,18 @@ describe("toolScriptEvents: burst", () => {
     expect(events.map((e) => (e.kind === "tool_call" ? e.status : null))).toEqual(
       Array.from({ length: 8 }, () => ["running", "completed"]).flat(),
     );
+  });
+});
+
+describe("toolScriptStepMs", () => {
+  it("spaces slow by the given step, burst by a short one, and nothing else", () => {
+    expect(toolScriptStepMs("slow", 1500)).toBe(1500);
+    const burst = toolScriptStepMs("burst", 1500);
+    expect(burst).toBeGreaterThan(0);
+    expect(burst).toBeLessThan(250);
+    for (const recipe of ["shell", "empty", "fail", "ext", "help"] as const) {
+      expect(toolScriptStepMs(recipe, 1500)).toBe(0);
+    }
   });
 });
 

@@ -45,8 +45,6 @@ export interface CustomStackProps {
   /** Whether the log is shown: the timeline's open-state set (`isStackOpen`). */
   open: boolean;
   onToggle: (open: boolean) => void;
-  /** The timeline's applied fold defaults, by member id: what a markup member shows in the log. */
-  folds: ReadonlyMap<string, boolean>;
   assetBase?: string | null;
   owningPaneId?: string | null;
   workspaceCwd?: string | null;
@@ -62,7 +60,6 @@ export function CustomStack({
   members,
   open,
   onToggle,
-  folds,
   assetBase = null,
   owningPaneId = null,
   workspaceCwd = null,
@@ -149,7 +146,7 @@ export function CustomStack({
         {time && <span className={styles.customTime}>{time}</span>}
       </div>
       {!open && newestView.kind === "prose" && !isOneLineText(newest) && (
-        <CustomMessageContent bare row={newest} open={false} {...markdownProps} />
+        <CustomMessageContent bare row={newest} {...markdownProps} />
       )}
       {open && (
         <div className={styles.stackLog}>
@@ -177,12 +174,7 @@ export function CustomStack({
               <div key={member.id} className={styles.stackEntry}>
                 <span className={styles.stackEntryTime}>{entryTime}</span>
                 <div className={styles.stackEntryBody}>
-                  <CustomMessageContent
-                    bare
-                    row={entry}
-                    open={folds.get(member.id) ?? false}
-                    {...markdownProps}
-                  />
+                  <CustomMessageContent bare row={entry} {...markdownProps} />
                 </div>
               </div>
             );

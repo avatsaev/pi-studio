@@ -39,6 +39,9 @@ export type StreamScriptRecipe = (typeof STREAM_SCRIPT_RECIPES)[number];
 
 const RECIPE_SET: ReadonlySet<string> = new Set(STREAM_SCRIPT_RECIPES);
 
+/** The recipes the provider emits one event per step, so the text grows as a model writes it. */
+export const STEPPED_STREAM_RECIPES: ReadonlySet<StreamScriptRecipe> = new Set(["svg", "think"]);
+
 const HELP_TEXT = `#stream script recipes:
   #stream reasoning   a reasoning block, then the echo and turn_completed
   #stream think       a long reasoning block written one line per step, then the echo and turn_completed

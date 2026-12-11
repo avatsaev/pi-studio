@@ -117,6 +117,22 @@ describe("nextAnchorState — explicit pin requests", () => {
   });
 });
 
+describe("nextAnchorState — leaving the tail", () => {
+  it("detaches a pinned reader who asked to jump away, and the jump's own scroll keeps it so", () => {
+    const left = nextAnchorState(true, { kind: "leave" }, viewport(0));
+    expect(left).toEqual({ pinned: false, stick: false });
+    // The scroll the jump makes is no gesture: it does not pin again far from the bottom,
+    expect(
+      nextAnchorState(left.pinned, { kind: "scroll", gesture: false }, viewport(4000)),
+    ).toEqual({ pinned: false, stick: false });
+    // and does when the jump lands at the bottom after all.
+    expect(nextAnchorState(left.pinned, { kind: "scroll", gesture: false }, viewport(0))).toEqual({
+      pinned: true,
+      stick: false,
+    });
+  });
+});
+
 describe("isLaidOut", () => {
   it("is false for a collapsed viewport and true for a real one", () => {
     expect(isLaidOut(HIDDEN)).toBe(false);

@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { appendedToolRows, applyFolds, defaultOpen, type FoldInput } from "./row-folding.js";
+import {
+  appendedToolRows,
+  applyFolds,
+  defaultOpen,
+  EMPTY_FOLD_STATE,
+  releaseHeld,
+  resolveFold,
+  setFoldOverride,
+  syncFolds,
+  type FoldInput,
+} from "./row-folding.js";
 
 type Row = FoldInput & { id: string };
 
@@ -166,5 +176,114 @@ describe("appendedToolRows", () => {
       thinking("t", true, true),
     ];
     expect(appendedToolRows(prev, rows)).toEqual([]);
+  });
+});
+
+/** A conversation that loaded with `rows`, view pinned. */
+function loadedWith(rows: Row[]) {
+  return syncFolds(EMPTY_FOLD_STATE, rows, true, true);
+}
+
+describe("syncFolds — the dwell", () => {
+  it("never holds the rows a conversation loads with", () => {
+    const state = loadedWith([tool("a", "running"), tool("b", "completed", true)]);
+    expect(state.held.size).toBe(0);
+    expect(resolveFold(state, "b")).toEqual({ open: true, decidedByUser: false, held: false });
+  });
+
+  it("does not hold the loaded rows when something was shown before the load", () => {
+    // A notice or a pending dialog composed the list before the history page arrived.
+    const before = syncFolds(EMPTY_FOLD_STATE, [markup("n", true)], true, false);
+    const state = syncFolds(before, [markup("n"), tool("a", "running", true)], true, true);
+    expect(state.held.size).toBe(0);
+  });
+
+  it("holds a call that appears at the tail of a loaded conversation until released", () => {
+    const loaded = loadedWith([tool("a", "completed", true)]);
+    const state = syncFolds(
+      loaded,
+      [tool("a", "completed"), tool("b", "running", true)],
+      true,
+      true,
+    );
+    expect([...state.held]).toEqual(["b"]);
+    expect(resolveFold(state, "b")).toEqual({ open: false, decidedByUser: false, held: true });
+    expect(resolveFold(releaseHeld(state), "b").open).toBe(true);
+  });
+
+  it("keeps holding the earlier calls of a burst when the next one appears", () => {
+    const loaded = loadedWith([tool("a", "completed", true)]);
+    const first = syncFolds(
+      loaded,
+      [tool("a", "completed"), tool("b", "running", true)],
+      true,
+      true,
+    );
+    const second = syncFolds(
+      first,
+      [tool("a", "completed"), tool("b", "completed"), tool("c", "running", true)],
+      true,
+      true,
+    );
+    expect([...second.held]).toEqual(["b", "c"]);
+  });
+
+  it("returns the same state when nothing changed", () => {
+    const rows = [tool("a", "completed"), tool("b", "running", true)];
+    const state = loadedWith(rows);
+    expect(syncFolds(state, rows, true, true)).toBe(state);
+    expect(releaseHeld(state)).toBe(state);
+  });
+});
+
+describe("the reader's own fold", () => {
+  it("wins over the applied default in both directions", () => {
+    const loaded = loadedWith([tool("a", "completed"), tool("b", "completed", true)]);
+    const state = setFoldOverride(setFoldOverride(loaded, "a", true), "b", false);
+    expect(resolveFold(state, "a")).toEqual({ open: true, decidedByUser: true, held: false });
+    expect(resolveFold(state, "b")).toEqual({ open: false, decidedByUser: true, held: false });
+  });
+
+  it("opens a call the dwell holds", () => {
+    const loaded = loadedWith([tool("a", "completed", true)]);
+    const held = syncFolds(
+      loaded,
+      [tool("a", "completed"), tool("b", "running", true)],
+      true,
+      true,
+    );
+    expect(resolveFold(setFoldOverride(held, "b", true), "b")).toEqual({
+      open: true,
+      decidedByUser: true,
+      held: true,
+    });
+  });
+
+  it("survives the folds that land when rows are appended, and goes with its row", () => {
+    const chosen = setFoldOverride(loadedWith([tool("a", "completed", true)]), "a", true);
+    const appended = syncFolds(
+      chosen,
+      [tool("a", "completed"), thinking("t", false, true)],
+      true,
+      true,
+    );
+    expect(appended.overrides).toBe(chosen.overrides);
+    expect(resolveFold(appended, "a").open).toBe(true);
+
+    const replaced = syncFolds(appended, [thinking("t", false, true)], true, true);
+    expect(replaced.overrides.size).toBe(0);
+  });
+
+  it("changes nothing when the same choice is made again", () => {
+    const chosen = setFoldOverride(loadedWith([tool("a", "completed", true)]), "a", false);
+    expect(setFoldOverride(chosen, "a", false)).toBe(chosen);
+  });
+
+  it("a row the fold state does not know is closed", () => {
+    expect(resolveFold(EMPTY_FOLD_STATE, "x")).toEqual({
+      open: false,
+      decidedByUser: false,
+      held: false,
+    });
   });
 });

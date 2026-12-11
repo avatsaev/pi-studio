@@ -1,10 +1,11 @@
 /**
  * Tool call card (design spec § 04, sprint-059/task-004) — a kind badge + full primary field +
  * status in the header, on the shared `RowShell` rail. Open or folded by position, not by status
- * alone (sprint-168): the timeline passes `defaultExpanded` from `timeline/row-folding.ts` (open
- * while running, failed, canceled or the newest item, folded once something lands below), and
- * clicking the header overrides it for the card's lifetime; the body follows the newest output
- * while it streams. The expanded body is an ordered list of
+ * alone (sprint-168): the timeline's fold state (`use-row-folds.ts`) holds the default of
+ * `timeline/row-folding.ts` (open while running, failed, canceled or the newest item, folded once
+ * something lands below; a call that just appeared at the tail is held to its header until the agent
+ * pauses, the dwell), and clicking the header overrides it, also after the card unmounted and came
+ * back; the body follows the newest output while it streams. The expanded body is an ordered list of
  * labelled sections (`COMMAND`/`PATH`/`DIFF`/`QUERY`, or `ARGUMENTS` as a field list for an
  * extension `tool`; then `OUTPUT`; then `IMAGES` thumbnails). `edit` diffs render through the shared
  * `<DiffView>`; the rest in a monospace block. Cards with
@@ -51,7 +52,7 @@ import {
 } from "../../../timeline/tool-mapping.js";
 import type { ToolRow } from "../../../timeline/row-model.js";
 import { liveTail } from "../../../timeline/live-tail.js";
-import { useFoldOverride } from "../fold-overrides.js";
+import { useRowFold } from "../use-row-folds.js";
 import { Collapse } from "./Collapse.js";
 import { RowShell } from "./RowShell.js";
 import { CopyArgumentsButton, ToolArguments } from "./ToolArguments.js";
@@ -59,11 +60,6 @@ import styles from "./rows.module.css";
 
 export interface ToolCardProps {
   row: ToolRow;
-  /** The timeline's applied fold default for this row (`timeline/row-folding.ts`). */
-  defaultExpanded: boolean;
-  /** The call just appeared at the tail and the timeline holds it to its header until the agent
-   * pauses (`Timeline`'s dwell); a click still opens it. */
-  holding?: boolean;
   assetBase?: string | null;
   owningPaneId?: string | null;
   workspaceCwd?: string | null;
@@ -162,17 +158,21 @@ export function ToolBodySections({
   );
 }
 
+/** The last lines of a running call's output. A component so the output is only cut while the
+ * tail shows (`Collapse` mounts it), not on every render of a finished card. */
+function LiveTail({ output }: { output: string }) {
+  return <pre className={clsx(styles.toolCode, styles.toolLiveTail)}>{liveTail(output)}</pre>;
+}
+
 export function ToolCard({
   row,
-  defaultExpanded,
-  holding = false,
   assetBase = null,
   owningPaneId = null,
   workspaceCwd = null,
   connector,
 }: ToolCardProps) {
-  const [userExpanded, setUserExpanded] = useFoldOverride(row.id);
-  const expanded = userExpanded ?? (defaultExpanded && !holding);
+  const fold = useRowFold(row.id);
+  const expanded = fold.open;
   const bodyRef = useRef<HTMLDivElement>(null);
   const pinnedToEnd = useRef(true);
   const badge = toolBadge(row.tool);
@@ -200,7 +200,7 @@ export function ToolCard({
   }
 
   function toggle() {
-    if (hasBody) setUserExpanded(!expanded);
+    if (hasBody) fold.setOpen(!expanded);
   }
 
   function handleHeaderKeyDown(event: KeyboardEvent<HTMLDivElement>) {
@@ -280,11 +280,11 @@ export function ToolCard({
           </span>
         </div>
         <Collapse
-          open={row.status === "running" && !!row.tool.output && !(expanded && hasBody) && !holding}
+          open={
+            row.status === "running" && !!row.tool.output && !(expanded && hasBody) && !fold.held
+          }
         >
-          <pre className={clsx(styles.toolCode, styles.toolLiveTail)}>
-            {liveTail(row.tool.output ?? "")}
-          </pre>
+          <LiveTail output={row.tool.output ?? ""} />
         </Collapse>
         {strip && <div className={styles.toolOutputStrip}>{strip}</div>}
         <Collapse open={preview !== null && !expanded}>

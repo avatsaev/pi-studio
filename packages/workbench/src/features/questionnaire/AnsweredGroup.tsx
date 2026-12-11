@@ -4,8 +4,8 @@
  * answered" or "Declined", one row per question, a chosen option's preview opening inline, and the
  * generic tool body (arguments and raw output) behind "Arguments & raw output".
  *
- * The group is always open: the timeline's fold rule (`timeline/row-folding.ts`) only decides whether
- * the "Arguments & raw output" part starts open, through `defaultExpanded`. The group renders no ASK
+ * The group is always open: the timeline's fold state (`features/chat/use-row-folds.ts`) only decides
+ * whether the "Arguments & raw output" part is open. The group renders no ASK
  * rows: the dialogs of the call are owned by the binding and dropped from the ask layout.
  */
 
@@ -15,7 +15,7 @@ import { clsx } from "clsx";
 import { Icon } from "@av-pi-studio/ui-library";
 import { toolBadge, toolBody } from "../../timeline/tool-mapping.js";
 import type { ToolRow } from "../../timeline/row-model.js";
-import { useFoldOverride } from "../chat/fold-overrides.js";
+import { useRowFold } from "../chat/use-row-folds.js";
 import { RowShell } from "../chat/rows/RowShell.js";
 import { ToolBodySections } from "../chat/rows/ToolCard.js";
 import askStyles from "../agent-ui/AskCard.module.css";
@@ -32,18 +32,16 @@ export type FinishedQuestionnaire = Extract<QuestionnaireView, { kind: "answered
 export interface AnsweredGroupProps {
   row: ToolRow;
   view: FinishedQuestionnaire;
-  /** The timeline's applied fold default for the "Arguments & raw output" part. */
-  defaultExpanded: boolean;
   /** Draw the rail connector below this row. `false` on the timeline's last row. */
   connector: boolean;
 }
 
 function noop(): void {}
 
-export function AnsweredGroup({ row, view, defaultExpanded, connector }: AnsweredGroupProps) {
-  const [userExpanded, setUserExpanded] = useFoldOverride(row.id);
+export function AnsweredGroup({ row, view, connector }: AnsweredGroupProps) {
+  const fold = useRowFold(row.id);
   const [openPreviews, setOpenPreviews] = useState<ReadonlySet<number>>(new Set());
-  const rawOpen = userExpanded ?? defaultExpanded;
+  const rawOpen = fold.open;
   const answered = view.kind === "answered" ? view.answers.filter((a) => a !== null).length : 0;
   const sections = toolBody(row.tool);
   const badge = toolBadge(row.tool);
@@ -101,7 +99,7 @@ export function AnsweredGroup({ row, view, defaultExpanded, connector }: Answere
               type="button"
               className={styles.rawToggle}
               aria-expanded={rawOpen}
-              onClick={() => setUserExpanded(!rawOpen)}
+              onClick={() => fold.setOpen(!rawOpen)}
             >
               <ChevronRight
                 size={12}

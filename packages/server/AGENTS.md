@@ -2190,7 +2190,8 @@ daemon derives an agent's todo list itself and serves it as the `agent_todos_*` 
   `#tool fail` ends in an `error` row with a failing output; `#tool slow` emits the `shell` events one
   per `toolStepMs` (`MockSessionOptions`, 1.5 s by default) so the call can be seen `running`, and an
   interrupt stops the rest; `#tool burst` emits eight quick shell calls (a running and a completed row
-  each, 40 ms apart) to exercise the timeline's fold animation and dwell;
+  each, 40 ms apart) to exercise the timeline's fold animation and dwell (each recipe's spacing:
+  `toolScriptStepMs`);
   `#tool ext` emits a non-built-in tool (the generic `tool` kind, `probe_lookup`: nested arguments on
   the running row, then a completed row with its output and one generated PNG);
   `#tool help` answers the recipe list with no tool events. Mock partials bypass the Pi coalescer

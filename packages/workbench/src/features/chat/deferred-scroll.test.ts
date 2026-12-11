@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Virtualizer } from "@tanstack/react-virtual";
 import { createDeferredScroll } from "./deferred-scroll.js";
+import { createScrollInput } from "./scroll-input.js";
 
 /** Just enough of a scroll container: `scrollTo` moves `scrollTop` and fires `scroll` like a browser. */
 class FakeScroller {
@@ -43,7 +44,9 @@ function setup(scrollTop: number) {
   const inner = { style: { transform: "" } };
   const instance = { scrollElement: el } as unknown as Virtualizer<HTMLDivElement, Element>;
   const reports: Array<[number, boolean]> = [];
-  const deferred = createDeferredScroll();
+  const input = createScrollInput();
+  input.observe(el as unknown as HTMLElement);
+  const deferred = createDeferredScroll(input);
   deferred.setInner(inner as unknown as HTMLElement);
   const stop = deferred.observeElementOffset(instance, (offset, isScrolling) =>
     reports.push([offset, isScrolling]),
@@ -53,7 +56,7 @@ function setup(scrollTop: number) {
     const last = reports.at(-1)?.[0] ?? el.scrollTop;
     deferred.scrollToFn(last, { adjustments: delta }, instance);
   };
-  return { el, inner, reports, correct, stop };
+  return { el, inner, instance, deferred, reports, correct, stop };
 }
 
 beforeEach(() => {
@@ -127,7 +130,7 @@ describe("createDeferredScroll", () => {
       el.writes.push(top);
       el.scrollTop = Math.min(top, 8010);
     };
-    const deferred = createDeferredScroll();
+    const deferred = createDeferredScroll(createScrollInput());
     const seen: Array<[number, boolean]> = [];
     deferred.observeElementOffset(instance, (offset, isScrolling) =>
       seen.push([offset, isScrolling]),
@@ -153,5 +156,31 @@ describe("createDeferredScroll", () => {
     vi.advanceTimersByTime(400);
     expect(el.writes).toEqual([8040]);
     expect(inner.style.transform).toBe("");
+  });
+
+  it("reads the logical offset while a correction is held", () => {
+    const { el, deferred, correct } = setup(8000);
+    el.userScroll(-100);
+    correct(40);
+    expect(el.scrollTop).toBe(7900);
+    expect(deferred.scrollTop(el as unknown as HTMLElement)).toBe(7940);
+  });
+
+  it("writes a jump at once, even right after the reader's input on the scroller", () => {
+    const { el, inner, instance, deferred, reports, correct } = setup(8000);
+    // Focus sits in the timeline: the key that asks for the jump is input on the scroller too.
+    el.userScroll(-100);
+    correct(40);
+    el.fire("keydown");
+    deferred.jump(() => deferred.scrollToFn(2000, {}, instance));
+
+    expect(el.writes).toEqual([2000]);
+    expect(inner.style.transform).toBe("");
+    expect(reports.at(-1)).toEqual([2000, false]);
+
+    // The corrections that follow the jump are held again while the input is recent.
+    correct(30);
+    expect(el.writes).toEqual([2000]);
+    expect(inner.style.transform).toBe("translateY(-30px)");
   });
 });

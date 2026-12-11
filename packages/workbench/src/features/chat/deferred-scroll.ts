@@ -1,6 +1,7 @@
 import type { Virtualizer } from "@tanstack/react-virtual";
+import type { ScrollInput } from "./scroll-input.js";
 
-/** How long after the last scroll event (or wheel/touch input) a scroll counts as still in motion. */
+/** How long after the reader's last input a scroll counts as still in motion. */
 const SETTLE_MS = 150;
 
 type TimelineVirtualizer = Virtualizer<HTMLDivElement, Element>;
@@ -17,8 +18,16 @@ type TimelineVirtualizer = Virtualizer<HTMLDivElement, Element>;
  *
  * The virtualizer sees the logical offset, `scrollTop + pending`. A translated inner element also
  * shrinks or grows the scroll height by `pending`, so a distance from the end measured on the
- * element (`scrollHeight - scrollTop - clientHeight`) already equals the logical one. Cost: during
- * a scroll, the first `pending` pixels of loaded history are out of reach until it settles.
+ * element (`scrollHeight - scrollTop - clientHeight`) already equals the logical one; a distance
+ * from the start does not, and is read with `scrollTop(el)`. Cost: during a scroll, the first
+ * `pending` pixels of loaded history are out of reach until it settles.
+ *
+ * **This is the virtualizer's own contract, not its public surface** (`@tanstack/react-virtual` is
+ * pinned to an exact version for it; re-check on a bump): `observeElementOffset`'s callback resets
+ * the virtualizer's accumulated adjustment and sets its offset, `scrollToFn` gets `offset` and the
+ * accumulated `adjustments` separately, and `applyScrollAdjustment` adds the adjustment to its own
+ * offset after `scrollToFn` returns. virtual-core holds corrections during a scroll by itself, but
+ * only on iOS WebKit (`_iosDeferredAdjustment`) and without moving the rows meanwhile.
  */
 export interface DeferredScroll {
   setInner: (el: HTMLElement | null) => void;
@@ -31,18 +40,26 @@ export interface DeferredScroll {
     options: { adjustments?: number; behavior?: ScrollBehavior },
     instance: TimelineVirtualizer,
   ) => void;
+  /** The logical scroll offset of the scroller `el`: its `scrollTop` once what is held is written. */
+  scrollTop: (el: HTMLElement) => number;
+  /** Runs a deliberate jump (a key that steps to a prompt): what it scrolls is written at once,
+   * never held, whatever the reader's last input was. */
+  jump: (run: () => void) => void;
 }
 
-export function createDeferredScroll(): DeferredScroll {
+export function createDeferredScroll(input: ScrollInput): DeferredScroll {
   let inner: HTMLElement | null = null;
   let pending = 0;
-  let lastInputAt = Number.NEGATIVE_INFINITY;
-  // A pointer is held down on the scroller: a scrollbar drag scrolls with no input events at all.
-  let pointerHeld = false;
+  let jumping = false;
   // Set while an element is observed: (re)starts the wait for the scroll to settle.
   let armSettle: (() => void) | null = null;
   // The virtualizer's offset callback, set while an element is observed.
   let report: ((offset: number, isScrolling: boolean) => void) | null = null;
+
+  // What the reader did decides whether a scroll is theirs, never the scroll event itself: the
+  // browser also scrolls when content shrinks under the view or when our own write lands, and
+  // treating those as the reader's would hold the very corrections that keep the tail followed.
+  const inMotion = (): boolean => input.pointerHeld() || input.sinceInput() < SETTLE_MS;
 
   const setPending = (next: number): void => {
     pending = next;
@@ -64,25 +81,11 @@ export function createDeferredScroll(): DeferredScroll {
     observeElementOffset: (instance, cb) => {
       const el = instance.scrollElement;
       if (!el) return () => {};
-      const doc = el.ownerDocument;
       let settleTimer: ReturnType<typeof setTimeout> | undefined;
 
-      // What the reader did decides whether a scroll is theirs, never the scroll event itself: the
-      // browser also scrolls when content shrinks under the view or when our own write lands, and
-      // treating those as the reader's would hold the very corrections that keep the tail followed.
-      const markInput = (): void => {
-        lastInputAt = performance.now();
-      };
-      const onPointerDown = (): void => {
-        pointerHeld = true;
-        markInput();
-      };
-      const onPointerUp = (): void => {
-        pointerHeld = false;
-      };
       const settle = (): void => {
         settleTimer = undefined;
-        if (performance.now() - lastInputAt < SETTLE_MS || pointerHeld) {
+        if (inMotion()) {
           settleTimer = setTimeout(settle, SETTLE_MS);
           return;
         }
@@ -94,8 +97,8 @@ export function createDeferredScroll(): DeferredScroll {
         settleTimer = setTimeout(settle, SETTLE_MS);
       };
       const onScroll = (): void => {
-        // Near either end the held offset would show empty space (or hide the first rows) and keep
-        // the older-pages trigger, which reads `scrollTop`, from firing on time: write it now.
+        // Near either end the held offset would show empty space (or hide the first rows): write
+        // it now.
         const logical = el.scrollTop + pending;
         const edge = 2 * el.clientHeight;
         const max = el.scrollHeight + pending - el.clientHeight;
@@ -106,26 +109,11 @@ export function createDeferredScroll(): DeferredScroll {
 
       report = cb;
       el.addEventListener("scroll", onScroll, { passive: true });
-      el.addEventListener("wheel", markInput, { passive: true });
-      el.addEventListener("touchstart", markInput, { passive: true });
-      el.addEventListener("touchmove", markInput, { passive: true });
-      el.addEventListener("keydown", markInput, { passive: true });
-      el.addEventListener("pointerdown", onPointerDown, { passive: true });
-      doc.addEventListener("pointerup", onPointerUp, { passive: true });
-      doc.addEventListener("pointercancel", onPointerUp, { passive: true });
       return () => {
         clearTimeout(settleTimer);
         armSettle = null;
         report = null;
-        pointerHeld = false;
         el.removeEventListener("scroll", onScroll);
-        el.removeEventListener("wheel", markInput);
-        el.removeEventListener("touchstart", markInput);
-        el.removeEventListener("touchmove", markInput);
-        el.removeEventListener("keydown", markInput);
-        el.removeEventListener("pointerdown", onPointerDown);
-        doc.removeEventListener("pointerup", onPointerUp);
-        doc.removeEventListener("pointercancel", onPointerUp);
       };
     },
 
@@ -133,8 +121,7 @@ export function createDeferredScroll(): DeferredScroll {
       const el = instance.scrollElement;
       if (!el) return;
       const target = offset + adjustments;
-      const inMotion = pointerHeld || performance.now() - lastInputAt < SETTLE_MS;
-      if (inMotion && behavior !== "smooth") {
+      if (inMotion() && !jumping && behavior !== "smooth") {
         setPending(target - el.scrollTop);
         armSettle?.();
       } else {
@@ -144,6 +131,17 @@ export function createDeferredScroll(): DeferredScroll {
         // beyond the scroll height (a row appended, its height not in the DOM yet) is clamped by the
         // browser, so what is reported is the target, not what `scrollTop` reads now.
         if (behavior !== "smooth") report?.(target, false);
+      }
+    },
+
+    scrollTop: (el) => el.scrollTop + pending,
+
+    jump: (run) => {
+      jumping = true;
+      try {
+        run();
+      } finally {
+        jumping = false;
       }
     },
   };

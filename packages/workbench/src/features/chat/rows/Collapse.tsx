@@ -2,7 +2,7 @@
  * Animated disclosure region of a timeline row: grows from and shrinks to zero height when `open`
  * changes, by transitioning a one-row grid between `0fr` and `1fr` (every engine the app ships on
  * animates that; `interpolate-size` is Chromium-only). The children mount when it opens and unmount
- * once it has closed.
+ * once it has closed, so content passed as an element is only rendered while it shows.
  *
  * Mounting already open does not animate, so a row the virtualiser mounts by scrolling, or a
  * restored conversation, shows as it is. `prefers-reduced-motion: reduce` snaps (no transition runs,
@@ -42,6 +42,13 @@ export function Collapse({ open, children }: CollapseProps) {
     if (event.target === event.currentTarget && !open) setMounted(false);
   }
 
+  // A closing transition that is cancelled never ends: the tab went `display:none` under it. One
+  // that was only replaced (an opening region closed again halfway) has its successor running.
+  function handleTransitionCancel(event: TransitionEvent<HTMLDivElement>) {
+    if (event.target !== event.currentTarget || open) return;
+    if (event.currentTarget.getAnimations().length === 0) setMounted(false);
+  }
+
   if (!mounted) return null;
   return (
     <div
@@ -49,6 +56,7 @@ export function Collapse({ open, children }: CollapseProps) {
       className={styles.collapse}
       data-open={shown}
       onTransitionEnd={handleTransitionEnd}
+      onTransitionCancel={handleTransitionCancel}
     >
       <div className={styles.content}>{children}</div>
     </div>

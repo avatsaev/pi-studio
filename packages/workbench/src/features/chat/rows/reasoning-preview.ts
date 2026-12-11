@@ -4,11 +4,18 @@
  * fills with words rather than `**`, `#` or a code fence. Pure so it is tested without a DOM.
  *
  * Only the first `PREVIEW_SOURCE_CHARS` of the text are read: the clamp shows far less, and a
- * folded row costs one slice, not a markdown render.
+ * folded row costs one slice, not a markdown render. `previewOmitsText` says when that left some of
+ * the thought out, whatever the clamp shows.
  */
 
-/** How much of the thought's start the preview is made from; more than three lines ever show. */
+/** How much of the thought's start the preview is made from; more than three lines usually show. */
 export const PREVIEW_SOURCE_CHARS = 600;
+
+/** Whether `reasoningPreview(text)` was made from only a part of `text`: in a pane wide enough to
+ * show all of the preview there is still more of the thought to open. */
+export function previewOmitsText(text: string): boolean {
+  return text.length > PREVIEW_SOURCE_CHARS;
+}
 
 export function reasoningPreview(text: string): string {
   return text
