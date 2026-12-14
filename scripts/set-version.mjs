@@ -5,13 +5,15 @@
 //   npm run version:set -- next         # what release.yml runs on its runner: see below
 //
 // The version committed in packages/*/package.json is only a FLOOR. A release takes the patch after
-// the highest version npm has for any published package, unless the floor is higher (then the floor
+// the highest version npm has for any published package or a `daemon-v*` release has, unless the floor is higher (then the floor
 // is released as is). So a normal merge needs no version change and nothing is committed back;
 // raise the floor (`minor`, `major` or an explicit version, which must be higher than the committed
 // one) in a pull request for a minor or major release. The rules live in release/version.mjs.
 //
-// `next` asks the npm registry and FAILS when it cannot answer: guessing "nothing published" could
-// reuse a version that exists.
+// `next` asks the npm registry and `origin`'s `daemon-v*` tags and FAILS when either cannot answer: guessing
+// "nothing published" could reuse a version that exists. A version with only a daemon release (its npm publish
+// failed) counts as taken: the desktop app pins that release's archive checksums, so its files must never be
+// replaced by a later release of the same number.
 //
 // It rewrites, and leaves uncommitted:
 //   - `version` of every lockstep package (the published five plus the private ui-library,
@@ -24,7 +26,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { highest, nextRelease, resolveTarget } from "./release/version.mjs";
+import { daemonTagVersions, highest, nextRelease, resolveTarget } from "./release/version.mjs";
 
 // Same sets as ALL_PACKAGES and PUBLISH_ORDER in publish.sh, which checks the lockstep before publishing.
 const LOCKSTEP = [
@@ -55,6 +57,16 @@ const publishedVersions = () =>
     return Array.isArray(versions) ? versions : [versions];
   });
 
+/** The versions of the `daemon-v*` releases on `origin`; throws when it cannot answer. */
+const daemonReleaseVersions = () =>
+  daemonTagVersions(
+    execFileSync("git", ["ls-remote", "--tags", "origin", "refs/tags/daemon-v*"], {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).split("\n"),
+  );
+
 const arg = process.argv[2];
 if (!arg || process.argv.length > 3) {
   console.error("Usage: set-version.mjs <patch|minor|major|MAJOR.MINOR.PATCH|next>");
@@ -65,9 +77,11 @@ try {
   const current = readManifest("protocol").version;
   let next;
   if (arg === "next") {
-    const published = publishedVersions();
+    const published = [...publishedVersions(), ...daemonReleaseVersions()];
     next = nextRelease({ floor: current, published });
-    console.log(`floor ${current}, highest on npm ${highest(published) ?? "none"}`);
+    console.log(
+      `floor ${current}, highest on npm or in a daemon release ${highest(published) ?? "none"}`,
+    );
   } else {
     next = resolveTarget(arg, current);
   }

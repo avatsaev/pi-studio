@@ -101,7 +101,9 @@ releases nothing. Desktop CI does not run on a push to `main` by itself.
   `daemon-pin.mjs` (`--manifest <url> (--min <v> | --min-from cli_answers.rs) --out <file> [--wait-minutes 30]`:
   reads `daemon-updates/latest.json`, retries every 60 s while its version is below `MIN_CLI_VERSION`,
   fails with `no daemon binary ≥ <min> is published`, and writes `{version, assets}` for the four
-  targets; a developer runs it without `--wait-minutes` to refresh the committed `desktop/daemon-pin.json`).
+  targets; a developer runs it without `--wait-minutes` to refresh the committed `desktop/daemon-pin.json`;
+  `--verify-github`, which the release run passes, also fails when the release of the archives' addresses
+  serves other sizes or SHA-256 digests than the pin states).
   In a release run the job `version` runs it (every publishing run, before the build), and
   `bundle-release` writes the result into its checkout before the build, which compiles it in
   (`model::pin::BUILT_IN_JSON`; the gate parses the committed file, so an invalid pin fails a build and a test).

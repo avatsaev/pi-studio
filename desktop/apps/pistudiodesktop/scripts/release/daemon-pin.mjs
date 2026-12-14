@@ -1,7 +1,7 @@
 // Writes the pin of the daemon binary the desktop app installs (spec `swe/features/single-binary-daemon.md` § The pin):
 //
 //   node daemon-pin.mjs --manifest <url> (--min <version> | --min-from <cli_answers.rs>) --out <file> \
-//        [--wait-minutes 30]
+//        [--wait-minutes 30] [--verify-github]
 //
 // Reads the manifest `daemon-updates/latest.json` and writes `{ version, assets }` (the four targets,
 // each `{ url, sha256, size }`) to `<file>` (`desktop/daemon-pin.json`) when its version is at or above
@@ -9,6 +9,11 @@
 // `--wait-minutes` (default 0: one attempt, which is how a developer refreshes the committed file),
 // then fails with `no daemon binary ≥ <min> is published`. A manifest that is malformed fails at once:
 // waiting does not mend it.
+//
+// `--verify-github` checks, before the file is written, that each archive the pin names is what the GitHub release
+// of that archive's address serves now (name, size and SHA-256 `digest` of the release's assets, through the API;
+// `GITHUB_TOKEN` is used when set). A pin that differs fails at once: the app would compile in checksums that no
+// install can match.
 //
 // The minimum is the app's oldest supported CLI, `MIN_CLI_VERSION` in `desktop/crates/shell/src/cli_answers.rs`
 // (what `daemons::min_daemon_version()` returns). `--min-from` reads it from that source so that the
@@ -60,6 +65,47 @@ export function pinOf(manifest) {
   return { version, assets: pinned };
 }
 
+const RELEASE_DOWNLOAD = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/releases\/download\/([^/]+)\/([^/]+)$/;
+
+/**
+ * The problems of `pin` against the assets each release serves: one line per archive that is missing or differs.
+ * `releases` maps `<owner>/<repo>@<tag>` to the release's `assets` list (`{name, size, digest?}`).
+ */
+export function mismatches(pin, releases) {
+  const problems = [];
+  for (const target of TARGETS) {
+    const { url, sha256, size } = pin.assets[target];
+    const match = RELEASE_DOWNLOAD.exec(url);
+    if (match === null) {
+      problems.push(`${target}: the address is not a GitHub release download`);
+      continue;
+    }
+    const [, repo, tag, name] = match;
+    const served = releases[`${repo}@${tag}`]?.find((asset) => asset.name === name);
+    if (served === undefined) problems.push(`${target}: ${name} is not in release ${tag}`);
+    else if (served.size !== size) problems.push(`${target}: the pin says ${size} bytes, the release serves ${served.size}`);
+    else if (typeof served.digest === "string" && served.digest !== `sha256:${sha256}`) problems.push(`${target}: the pin's SHA-256 is not the release's (${served.digest})`);
+  }
+  return problems;
+}
+
+/** The assets of each release the pin's archives are in, from the GitHub API. */
+async function fetchReleases(pin) {
+  const releases = {};
+  const headers = { Accept: "application/vnd.github+json" };
+  if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+  for (const target of TARGETS) {
+    const match = RELEASE_DOWNLOAD.exec(pin.assets[target].url);
+    if (match === null) continue;
+    const key = `${match[1]}@${match[2]}`;
+    if (key in releases) continue;
+    const response = await fetch(`https://api.github.com/repos/${match[1]}/releases/tags/${encodeURIComponent(match[2])}`, { headers });
+    if (!response.ok) throw new Error(`the GitHub API answered ${response.status} for release ${match[2]}`);
+    releases[key] = (await response.json()).assets ?? [];
+  }
+  return releases;
+}
+
 /** A manifest that is not valid, as opposed to one that is not there (yet): not worth retrying. */
 class MalformedManifest extends Error {}
 
@@ -106,11 +152,15 @@ export async function waitForPin({ manifest, min, waitMinutes = 0, retrySeconds 
 
 const VALUE_OPTIONS = ["manifest", "min", "min-from", "out", "wait-minutes", "retry-seconds"];
 
-/** The options of a command line (`--name value`); `retry-seconds` is for the tests. */
+/** The options of a command line (`--name value`, and the flag `--verify-github`); `retry-seconds` is for the tests. */
 export function parseArgs(argv) {
   const options = {};
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
+    if (arg === "--verify-github") {
+      options.verifyGithub = true;
+      continue;
+    }
     if (!arg.startsWith("--") || !VALUE_OPTIONS.includes(arg.slice(2))) throw new Error(`unknown argument "${arg}"`);
     const value = argv[++i];
     if (value === undefined) throw new Error(`${arg} needs a value`);
@@ -130,9 +180,13 @@ export function parseArgs(argv) {
 
 /** Runs a command line: writes the pin file; returns its path and the pin. */
 export async function run(argv, log = () => {}) {
-  const { manifest, min, minFrom, out, waitMinutes, retrySeconds } = parseArgs(argv);
+  const { manifest, min, minFrom, out, waitMinutes, retrySeconds, verifyGithub } = parseArgs(argv);
   const minimum = min ?? readMinVersion(readFileSync(minFrom, "utf8"));
   const pin = await waitForPin({ manifest, min: minimum, waitMinutes, retrySeconds, log });
+  if (verifyGithub) {
+    const problems = mismatches(pin, await fetchReleases(pin));
+    if (problems.length > 0) throw new Error(`the pin of daemon ${pin.version} is not what GitHub serves: ${problems.join("; ")}`);
+  }
   writeFileSync(out, `${JSON.stringify(pin, null, 2)}\n`);
   return { path: out, pin };
 }
