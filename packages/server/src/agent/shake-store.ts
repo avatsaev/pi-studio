@@ -6,7 +6,8 @@ import type { Logger } from "../logging/logger.js";
 /**
  * Where context shake keeps the originals it replaced (swe/features/context-shake.md D5, § Limits): the daemon
  * writes them (manual shake) and names the folder for the built-in extension (automatic shake, through
- * `PI_STUDIO_SHAKE_DIR`), so launch code, deletion and the start-up sweep agree on one layout:
+ * `PI_STUDIO_SHAKE_DIR`, the folder of every agent's spill files; the extension adds `PI_STUDIO_AGENT_ID`), so
+ * launch code, deletion and the start-up sweep agree on one layout:
  *
  *   `<home>/shake/<agentId>/<shakeId>.log`   one text file per shake, one section per region
  *
@@ -14,7 +15,7 @@ import type { Logger } from "../logging/logger.js";
  * record lists the agent as a source (`figureSources`, see `AgentManager.keepsFigures`).
  */
 
-/** Environment variable of one session's Pi process: that agent's shake folder (`agentShakeDir`). */
+/** Environment variable of every Pi process: the folder holding every agent's spill files (`shakeDir(home)`). */
 export const SHAKE_DIR_ENV = "PI_STUDIO_SHAKE_DIR";
 
 /** Most bytes one agent's shake folder may hold; a shake that would pass it is refused. */

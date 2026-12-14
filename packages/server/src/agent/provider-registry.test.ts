@@ -82,6 +82,30 @@ describe("resolveProviderClient", () => {
     expect(spawns[0]?.env.PI_STUDIO_FIGURES_DIR).toBe("/home/figures");
   });
 
+  it("gives every Pi process the shake folder and the Context settings file, which a provider env override cannot change", async () => {
+    const config = persistedConfigSchema.parse({
+      agents: {
+        providers: {
+          pi: {
+            env: {
+              PI_STUDIO_SHAKE_DIR: "/elsewhere",
+              PI_STUDIO_CONTEXT_SETTINGS: "/elsewhere.json",
+            },
+          },
+        },
+      },
+    });
+    const { deps, spawns } = fakeDeps();
+    const client = resolveProviderClient("pi", config, {
+      ...deps,
+      shakeDir: "/home/shake",
+      contextSettingsPath: "/home/context-settings.json",
+    });
+    await client.createSession({ provider: "pi", cwd: "/w" });
+    expect(spawns[0]?.env.PI_STUDIO_SHAKE_DIR).toBe("/home/shake");
+    expect(spawns[0]?.env.PI_STUDIO_CONTEXT_SETTINGS).toBe("/home/context-settings.json");
+  });
+
   it("gives every Pi process PI_STUDIO_PYTHON (a session, a resumed one, both sessionless lookups), which a provider env override cannot change", async () => {
     const config = persistedConfigSchema.parse({
       agents: { providers: { pi: { env: { PI_STUDIO_PYTHON: "/elsewhere/python" } } } },

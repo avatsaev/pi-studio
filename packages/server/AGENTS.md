@@ -475,9 +475,11 @@ src/
                                    PARTIAL_MIN_INTERVAL_MS (200) and PARTIAL_OUTPUT_CAP_BYTES
                                    (65536); injected clock/timers for tests.
         builtin-extensions/       The daemon's own Pi extensions, loaded into every session with `-e`
-                                   (see "Timeline figures"): `figures.ts` (`show_figure`), `paths.ts`
-                                   (`builtinExtensionPaths`: beside the module on Node, in the version folder in
-                                   the binary), tests beside them. `shake/text.ts`: pure context-shake text helpers
+                                   (see "Timeline figures"): `figures.ts` (`show_figure`), `maintenance.ts`
+                                   (automatic shake / summary / threshold governance, see "Automatic maintenance"),
+                                   `paths.ts` (`builtinExtensionPaths`: both files, beside the module on Node, in the
+                                   version folder in the binary), tests beside them (`maintenance.pi.test.ts` runs
+                                   the real Pi against a local scripted provider). `shake/text.ts`: pure context-shake text helpers
                                    (block ranges, structural compaction, placeholder formatters; omp port, imports
                                    only `node:` and relative files). `shake/regions.ts`: pure region collection and
                                    scoring over a Pi branch (`projectBranch` applies the latest compaction boundary and
@@ -2418,9 +2420,10 @@ loads itself; the workbench renders its result as a figure row (sprint 180).
 - **Loading** (`agent.ts`): `PiClientDeps.builtinExtensions` (the daemon passes `builtinExtensionPaths()`,
   `builtin-extensions/paths.ts`) becomes `-e <path>` in `buildPiArgs` for `createSession` and `resumeSession`, before
   `--append-system-prompt`; never for a sessionless process (model list, default model). A missing file is left out and
-  logged once per daemon. On Node the file is the compiled one beside `paths.js`; in the single binary it is
-  `builtin-extensions/figures.js` in the version folder beside the executable (`scripts/build-binary.mjs`'s
-  `BUILTIN_EXTENSIONS` copies it; `scripts/binary-smoke.mjs` checks it is there). `-e` loading, `typebox` and the Pi
+  logged once per daemon. On Node the files are the compiled ones beside `paths.js` (`figures.js`, `maintenance.js`);
+  in the single binary they are `builtin-extensions/{figures,maintenance}.js` (and `shake/*.js`, which
+  `maintenance.js` imports) in the version folder beside the executable (`scripts/build-binary.mjs`'s
+  `BUILTIN_EXTENSIONS` copies them; `scripts/binary-smoke.mjs` checks they are there). `-e` loading, `typebox` and the Pi
   package resolving inside the compiled binary were seen live (Pi 1.8.0, linux-x64; `show_figure` was in the session's
   tools).
 - **Environment:** every Pi process gets `PI_STUDIO_FIGURES_DIR=<home>/figures` (`resolveProviderClient`, after the
@@ -2428,6 +2431,9 @@ loads itself; the workbench renders its result as a figure row (sprint 180).
   `LaunchContext.env` on all four routes: first spawn and resume (`spawnSession`), the eager spawn at creation
   (`createEagerSession`) and import (`ImportSessionArgs.env`, the id minted before the import). Names and folder
   helpers: `figure-store.ts` (`FIGURES_DIR_ENV`, `FIGURES_AGENT_ID_ENV`, `figuresDir`, `agentFiguresDir`).
+- **Maintenance:** every Pi process also gets `PI_STUDIO_SHAKE_DIR=<home>/shake` (`shakeDir`; the extension adds
+  `PI_STUDIO_AGENT_ID`) and `PI_STUDIO_CONTEXT_SETTINGS=<home>/context-settings.json` (`contextSettingsPath`), through
+  `resolveProviderClient`'s `shakeDir` / `contextSettingsPath` deps, with the same precedence as the figures folder.
 - **Python:** every Pi process also gets `PI_STUDIO_PYTHON=<home>/python/current/bin/python` (`resolveProviderClient`'s
   `pythonPath` dep: same place and precedence as the figures folder; `python/python-path.ts`), whether or not the
   install exists yet.
@@ -2440,9 +2446,34 @@ loads itself; the workbench renders its result as a figure row (sprint 180).
 - **Shake spill store** (`agent/shake-store.ts`): `<home>/shake/<agentId>/<shakeId>.log`, one `region N — label` section per
   elided region. `writeSpill(home, agentId, shakeId, items)` writes a temp name then renames (complete or absent) and throws
   `ShakeCapExceededError` (`code: "cap_exceeded"`, nothing written) past 500 MiB per agent; `SHAKE_DIR_ENV` is
-  `PI_STUDIO_SHAKE_DIR`. `deleteAgent` removes the folder with the figures (`removeAgentShake`) and the start-up sweep
+  `PI_STUDIO_SHAKE_DIR`, the folder of every agent's spill files (`shakeDir(home)`). `deleteAgent` removes the folder with the figures (`removeAgentShake`) and the start-up sweep
   (`sweepShake`) uses the same `keepsFigures` test, so a fork's `figureSources` also keeps the source's spill folder.
   Test: `shake-store.test.ts`.
+- **Automatic maintenance** (`providers/pi/builtin-extensions/maintenance.ts`; spec `swe/features/context-shake.md`
+  § Automatic maintenance): loaded with `-e` beside `figures.js`; imports only `node:`, Pi and `./shake/*`. Settings come
+  from `PI_STUDIO_CONTEXT_SETTINGS`, re-read when the file's mtime/size/inode changes (so a change applies at the next
+  turn of a running process); a missing file is the defaults, an unreadable one keeps the last good values and is logged
+  once. Trigger = token limit, else percent × window, else window − Pi's `compaction.reserveTokens` (read with Pi's
+  `SettingsManager`); a token limit above the window never triggers; recovery band = 0.8 × trigger.
+  - `turn_end` (completed turns only, mid-run too): at or above the trigger with "Shake, then summarize", it plans
+    `planShake(branch, AUTO_PRESET, {targetTokens: band − overhead})` (overhead = Pi's usage figure − the planner's own
+    estimate, so the target is on the model's scale); a saving ≥ 4,000 writes `<PI_STUDIO_SHAKE_DIR>/<agentId>/<shakeId>.log`
+    (temp + rename, 500 MiB cap, a full or unwritable folder skips the shake and logs once) and returns the `context_edit`
+    drafts plus a last `pi-studio-shake` custom entry `{shakeId, auto: true, tokensBefore, tokensAfter, regions, spill}`
+    (Pi emits each as `entry_appended`, P3). Still at or above the band afterwards (or "Summarize only"): a summary is
+    pending.
+  - `agent_settled`: with a summary pending, not aborted, usage known (`tokens !== null`) and at or above the band,
+    `ctx.compact()` (idle, nothing to abort; it runs as a `manual` compaction, P5); `null` usage means Pi just compacted: skip.
+  - `session_before_compact` (`reason: "threshold"` only): Auto-Compact off, or both thresholds set and context under
+    the trigger → `{cancel: true}`; each decision is announced in-band with `ctx.ui.setStatus("pi-studio-maintenance",
+    "cancel" | "proceed")` for the daemon (P4). With both thresholds on Default the trigger is Pi's own point, so Pi's
+    decision stands (never cancelled). `overflow` and `manual` are never touched.
+  - The spill text format and the 500 MiB cap duplicate `agent/shake-store.ts` (the extension cannot import it);
+    `maintenance.test.ts` pins both against the daemon's `formatSpill`/`writeSpill`, the env names and the marker type.
+  - Tests: `maintenance.test.ts` (trigger math, cancel decision, settings reader, handlers on a fake Pi),
+    `maintenance.pi.test.ts` (real Pi, isolated /tmp home, scripted OpenAI-compatible provider: shake below Pi's point,
+    exactly one summary, Summarize only, Auto-Compact off with overflow recovery, trigger above Pi's point, Default
+    trigger, Default with nothing to shake, a settings change in a running process).
 - **The look never reaches a client:** `mapToolCall` carries neither `images` nor `imagesOmitted` for `show_figure`
   (`NO_IMAGE_TOOLS`), live and hydrated alike; the text and `details` stay.
 - **Mock:** `#figure [live | png | many | wide | missing | bad | help]` (`providers/mock/figure-script.ts`) writes its

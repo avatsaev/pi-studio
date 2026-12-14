@@ -8,7 +8,8 @@
 //     bun                                             `#!/bin/sh` script: the same executable as Bun
 //     package.json README.md CHANGELOG.md docs/ theme/ assets/ export-html/ photon_rs_bg.wasm
 //                                                     what Pi reads from the executable's folder
-//     builtin-extensions/figures.js                   the daemon's own Pi extension, loaded with `-e`
+//     builtin-extensions/figures.js maintenance.js    the daemon's own Pi extensions, loaded with `-e`
+//     builtin-extensions/shake/*.js                   the context-shake engine `maintenance.js` imports
 //     python-set/requirements.lock                    the managed Python's hash-locked requirements
 //   dist-binary/pi-studio-<version>-<target>.tar.gz
 //
@@ -73,8 +74,9 @@ function compiledModules(folder) {
 
 export const BUILTIN_EXTENSIONS = [
   { from: `${EXTENSIONS_DIST}/figures.js`, to: "builtin-extensions/figures.js" },
-  // The context-shake engine: figures-style extensions import it by relative path (`./shake/...`), so the whole
-  // folder sits beside `figures.js`.
+  { from: `${EXTENSIONS_DIST}/maintenance.js`, to: "builtin-extensions/maintenance.js" },
+  // The context-shake engine: `maintenance.js` imports it by relative path (`./shake/...`), so the whole
+  // folder sits beside it.
   ...compiledModules("shake").map((file) => ({
     from: `${EXTENSIONS_DIST}/${file}`,
     to: `builtin-extensions/${file}`,

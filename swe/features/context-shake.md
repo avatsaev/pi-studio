@@ -248,7 +248,8 @@ placeholders resolve, and no divider for an incomplete shake.
 
 A second built-in extension, `maintenance.ts`, loaded with `-e` beside `figures.ts` in every
 agent session (not the model-list process). The daemon passes `PI_STUDIO_SHAKE_DIR`
-(`$PI_STUDIO_HOME/shake/<agentId>`) and `PI_STUDIO_CONTEXT_SETTINGS` (the settings file path).
+(the shake root `$PI_STUDIO_HOME/shake`; the extension adds `PI_STUDIO_AGENT_ID`, as figures does) and
+`PI_STUDIO_CONTEXT_SETTINGS` (the settings file path).
 Settings are re-read only when the file's mtime changes; a missing file means defaults, an
 unreadable one keeps the last good values and is logged once.
 

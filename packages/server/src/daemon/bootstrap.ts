@@ -53,7 +53,7 @@ import { registerSteeringControlHandlers } from "../agent/steering-controls.js";
 import { SlashCommandOperationsService } from "../agent/slash-command-operations.js";
 import { registerTimelineHandler } from "../agent/timeline-rpc.js";
 import { figuresDir, sweepFigures } from "../agent/figure-store.js";
-import { sweepShake } from "../agent/shake-store.js";
+import { shakeDir, sweepShake } from "../agent/shake-store.js";
 import { ProviderRegistry, resolveProviderClient } from "../agent/provider-registry.js";
 import { builtinExtensionPaths } from "../agent/providers/pi/builtin-extensions/paths.js";
 import { SessionFileReader } from "../agent/providers/pi/session-file-reader.js";
@@ -101,6 +101,7 @@ import { registerDaemonStatusHandlers } from "../observability/daemon-status-rpc
 import { DaemonStatusService } from "../observability/daemon-status-service.js";
 import { registerViewerSettingsHandlers } from "../viewers/viewer-settings-rpc.js";
 import { registerContextSettingsHandlers } from "../context/context-settings-rpc.js";
+import { contextSettingsPath } from "../context/context-settings-state.js";
 import { registerPiPackagesHandlers } from "../resources/pi-packages-rpc.js";
 import { ResourceService } from "../resources/resource-service.js";
 import { registerSkillsHandlers } from "../resources/skills-rpc.js";
@@ -329,6 +330,8 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
       sessionFiles,
       builtinExtensions: builtinExtensionPaths(),
       figuresDir: figuresDir(home),
+      shakeDir: shakeDir(home),
+      contextSettingsPath: contextSettingsPath(home),
       pythonPath: managedPythonPath(home),
     });
   // Model list and default model, answered once per input-file state (agent/model-catalogue.ts).

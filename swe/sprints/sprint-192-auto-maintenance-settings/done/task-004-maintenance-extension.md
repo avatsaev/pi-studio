@@ -1,7 +1,7 @@
 # Task 004 — Built-in Pi extension `maintenance.ts`: auto shake, summary, threshold governance
 
 - **Sprint:** sprints/sprint-192-auto-maintenance-settings
-- **Status:** backlog
+- **Status:** done            # backlog | in_progress | blocked | done — MUST match the folder the file is in
 - **Type:** feature
 - **Area:** server / Pi built-in extensions
 - **Priority:** P1

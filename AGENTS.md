@@ -243,7 +243,7 @@ the rest of the daemon touches. Providers: **`pi`** (spawns `pi --mode rpc`, map
 any other key fails config load. `pi` needs a model credential: `pi-studio auth login` (local) or the `provider_auth_*` RPCs (remote).
 
 **Built-in extension `show_figure`** (`providers/pi/builtin-extensions/figures.ts`, loaded with `-e` by every Pi session, not by the model-list
-process; the binary ships `builtin-extensions/figures.js`): copies an image (PNG, JPEG, WebP, GIF, SVG) to `figures/<agentId>/<sha256>.<ext>`
+process; the binary ships `builtin-extensions/figures.js`; a second built-in, `maintenance.ts`, runs automatic shake/summary per the Context settings, see `packages/server/AGENTS.md`): copies an image (PNG, JPEG, WebP, GIF, SVG) to `figures/<agentId>/<sha256>.<ext>`
 plus a ≤ 1 MiB script, returns `details.figure` (`figureDetailsSchema`), gives a vision model a ≤ 1024 px / ≤ 128 KiB look (≤ 3 per assistant
 message, never in client frames); folder capped at 500 MiB per agent. Env: `PI_STUDIO_FIGURES_DIR`, `PI_STUDIO_AGENT_ID`. `swe/features/timeline-figures.md`.
 

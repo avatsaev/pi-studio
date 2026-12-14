@@ -1,7 +1,7 @@
 # Task 003 — Mock provider: scripted shake
 
 - **Sprint:** sprints/sprint-191-manual-shake
-- **Status:** backlog
+- **Status:** done            # backlog | in_progress | blocked | done — MUST match the folder the file is in
 - **Type:** feature
 - **Area:** server / mock provider
 - **Priority:** P2

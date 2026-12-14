@@ -1,0 +1,3 @@
+# Summary — task-003-mock-shake
+
+`mock-provider.ts` `shakeSession`: a session with tool calls (e.g. after `#stream long`) returns `shaken` with a fresh `shakeId`, one region per tool call and `tokensAfter < tokensBefore` (fixed per-call and per-message estimates); a fresh agent or an already shaken one returns `nothing_to_shake`; an unknown handle throws `ShakeError("not_shakeable")`; transcript history is unchanged. 2 new tests (196 mock tests pass). No doc change (dev/test only). Wave gate on the combined tree: `npm run build`, `npm run typecheck`, `npm run lint` (0 errors), `fmt` on changed files, `node --test scripts/release/*-test.mjs scripts/build-binary.test.mjs`, `npm test` (482 files / 7312 tests) and `build:binary` + `test:binary` (linux-x64) green.

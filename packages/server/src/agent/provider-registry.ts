@@ -1,11 +1,13 @@
 import type { ProviderDefinition } from "@av-pi-studio/protocol";
 
 import type { PersistedConfig } from "../config/daemon-config.js";
+import { CONTEXT_SETTINGS_ENV } from "../context/context-settings-state.js";
 import { PYTHON_ENV } from "../python/python-path.js";
 import type { AgentClient } from "./provider-contract.js";
 import { FIGURES_DIR_ENV } from "./figure-store.js";
 import { PROVIDER_MANIFEST } from "./manifest.js";
 import { resolvePiAgentDir, piHomeEnv } from "./pi-home.js";
+import { SHAKE_DIR_ENV } from "./shake-store.js";
 import { MockAgentClient } from "./providers/mock/mock-provider.js";
 import { PiAgentClient } from "./providers/pi/agent.js";
 import type { PiTransportFactory } from "./providers/pi/rpc-transport.js";
@@ -31,6 +33,10 @@ export interface ProviderClientDeps {
   builtinExtensions?: readonly string[];
   /** Value of `PI_STUDIO_FIGURES_DIR` for every Pi process (`figuresDir(home)`); unset when absent. */
   figuresDir?: string;
+  /** Value of `PI_STUDIO_SHAKE_DIR` for every Pi process (`shakeDir(home)`; the extension adds the agent's id); unset when absent. */
+  shakeDir?: string;
+  /** Value of `PI_STUDIO_CONTEXT_SETTINGS` for every Pi process (`contextSettingsPath(home)`); unset when absent. */
+  contextSettingsPath?: string;
   /** Value of `PI_STUDIO_PYTHON` for every Pi process (`managedPythonPath(home)`), set whether or not the environment
    *  exists yet (managed-python.md P5); unset when absent. */
   pythonPath?: string;
@@ -68,6 +74,8 @@ export function resolveProviderClient(
       ...piHomeEnv(config),
       ...override?.env,
       ...(deps?.figuresDir ? { [FIGURES_DIR_ENV]: deps.figuresDir } : {}),
+      ...(deps?.shakeDir ? { [SHAKE_DIR_ENV]: deps.shakeDir } : {}),
+      ...(deps?.contextSettingsPath ? { [CONTEXT_SETTINGS_ENV]: deps.contextSettingsPath } : {}),
       ...(deps?.pythonPath ? { [PYTHON_ENV]: deps.pythonPath } : {}),
     },
     transportFactory: deps?.transportFactory,
