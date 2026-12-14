@@ -66,7 +66,6 @@ pub(super) fn status(features: Features) -> String {
     let mut flags = json!({
         "extensionUi": true,
         "thinkingLevels": true,
-        "forkTimelineSync": true,
         "compactionEvents": true,
         "agentTodos": true,
     });
