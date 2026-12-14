@@ -59,23 +59,24 @@ export type FontSizeKey =
   | "4xl";
 
 // Tuning history, so nobody re-walks it: the original ladder (9/10/11/12/13/14/16) read too small,
-// a ~1.25x pass overshot, ~1.125x still ran slightly large. This is ~1.06x — the micro rungs stay
-// where 1.125x put them (below `4xs`=10 the badges stop being legible at all), and everything from
-// `xs` up steps back down by 1px. Retuning the app's text size means editing THIS TABLE ONLY.
+// a ~1.25x pass overshot, ~1.125x still ran slightly large, ~1.06x (xs=13 … base=17) read too big
+// at 100% on a MacBook. Now every rung from `2xs` up is 1px under that, which puts `sm` (primary UI
+// text) at macOS's own 13px; `4xs`/`3xs` stay put (below 10 the badges stop being legible at all).
+// Retuning the app's text size means editing THIS TABLE ONLY.
 export const baseFontSize: Readonly<Record<FontSizeKey, number>> = {
   "4xs": 10, // micro badges (queued, command-kind)
   "3xs": 11, // micro meta (author label, git status badge)
-  "2xs": 12, // secondary meta (versions, counts, line numbers, hunk headers)
-  xs: 13, // dense UI text — the most common rung
-  code: 13, // code/diff surfaces; tracks its own base, not the prose one
-  sm: 14, // primary UI text, row titles, tab labels
-  md: 15, // prose and form controls
-  base: 17, // document base — inputs, screen titles, composer (FONT_SIZE_BASE anchor)
-  lg: 19,
-  xl: 21,
-  "2xl": 23,
-  "3xl": 28,
-  "4xl": 36,
+  "2xs": 11, // secondary meta (versions, counts, line numbers, hunk headers)
+  xs: 12, // dense UI text — the most common rung
+  code: 12, // code/diff surfaces; tracks its own base, not the prose one
+  sm: 13, // primary UI text, row titles, tab labels
+  md: 14, // prose and form controls
+  base: 16, // document base — inputs, screen titles, composer (FONT_SIZE_BASE anchor)
+  lg: 18,
+  xl: 20,
+  "2xl": 22,
+  "3xl": 27,
+  "4xl": 35,
 };
 
 // fontWeight — RN-style string weights.

@@ -2271,7 +2271,9 @@ css-bridge.ts`'s `pxToRem()` emits each rung as `rem` against the untouched 16px
   derives its key list from `Object.keys(baseFontSize)`, so adding a rung needs no edit there.
   History worth not repeating: the original scale read too small; a fix converted px→rem _and_
   enlarged everything ~1.25x in one commit, which overshot; that enlargement was rolled back, and
-  the scale then settled at ~1.06x over the original (`4xs`=10 … `base`=17) via ~1.125x. Each of
+  the scale then settled at ~1.06x over the original (`4xs`=10 … `base`=17) via ~1.125x, and was
+  later taken 1px down from `2xs` up (`sm`=13 as macOS's own UI size, `base`=16) because 1.06x read
+  too big at 100% on a MacBook. Each of
   those passes before the rewiring was a 77-line shotgun edit purely because the literals were
   unwired; retuning now means editing the one table. An even earlier attempt used
   `html { font-size: 125% }`; don't reintroduce a root-percentage override, since px paddings /
