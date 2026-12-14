@@ -156,17 +156,20 @@ jobs:
       # The newest daemon binary the app installs (spec `swe/features/single-binary-daemon.md` § The pin):
       # a release run refreshes the committed `desktop/daemon-pin.json` from `daemon-updates/latest.json`,
       # waiting up to 30 minutes for a version at or above the app's minimum (`MIN_CLI_VERSION`, read from
-      # the Rust source), and hands it to `bundle-release` as the output `pin`, which compiles it in.
+      # the Rust source), checks that GitHub serves the archives it names (`--verify-github`: a version whose
+      # files were replaced fails here, not in a user's install), and hands it to `bundle-release` as the
+      # output `pin`, which compiles it in.
       - name: Pin the daemon binary
         id: pin
         if: steps.version.outputs.publish == 'true'
         env:
           REPO: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           node "$APP/scripts/release/daemon-pin.mjs" \
             --manifest "https://github.com/$REPO/releases/download/daemon-updates/latest.json" \
             --min-from desktop/crates/shell/src/cli_answers.rs \
-            --out desktop/daemon-pin.json --wait-minutes 30
+            --out desktop/daemon-pin.json --wait-minutes 30 --verify-github
           echo "pin=$(node -e 'process.stdout.write(JSON.stringify(JSON.parse(require("node:fs").readFileSync("desktop/daemon-pin.json", "utf8"))))')" >> "$GITHUB_OUTPUT"
 
   # A manual run builds the installers as they are released, without the updater's files. A pull

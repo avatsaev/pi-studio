@@ -27,6 +27,18 @@ export function highest(versions) {
   return versions.filter((v) => PLAIN_VERSION.test(v)).toSorted((a, b) => compare(b, a))[0];
 }
 
+/**
+ * The versions of the `daemon-v<M.m.p>` release tags in `lines` (`git ls-remote --tags` output, or bare tag names).
+ * A daemon version is published to GitHub whether or not npm got it (the binaries job runs after a release that may
+ * have failed), and the desktop app pins its archives' checksums, so a version that has a release is taken.
+ */
+export function daemonTagVersions(lines) {
+  return lines.flatMap((line) => {
+    const match = /(?:^|\/)daemon-v(\d+\.\d+\.\d+)(?:\^\{\})?$/.exec(line.trim());
+    return match ? [match[1]] : [];
+  });
+}
+
 /** `current` with one component raised: `patch`, `minor` or `major`. */
 export function bump(current, kind) {
   const [major, minor, patch] = parse(current);
@@ -39,7 +51,8 @@ export function bump(current, kind) {
 /**
  * The version of the next release: the patch after the highest published version, unless the
  * committed `floor` is higher (used as is). `published` is every version of every published
- * package, so a release that stopped half way (some packages published, `cli` not) is skipped over
+ * package plus every `daemon-v*` release tag, so a release that stopped half way (some packages
+ * published, `cli` not, or a daemon binary published for a release npm never got) is skipped over
  * rather than finished with a different commit's code.
  */
 export function nextRelease({ floor, published }) {

@@ -126,9 +126,9 @@ independently runnable. **CI (`release.yml`) runs step 1 only** (`--skip-docker 
 
 **npm/daemon version.** `packages/*/package.json` (8 lockstep packages, also the daemon's `PACKAGE_VERSION`) holds only a
 **floor**. Every push to `main` outside `desktop/` runs `release.yml`, whose `scripts/set-version.mjs next` picks the patch after
-the highest npm version of any published package (or the floor if higher; `scripts/release/version.mjs`). It is written into the
-runner's copy only: no version-bump commit, no git tags for npm versions. It **fails when npm cannot answer**; a version some
-packages reached and `cli` did not is skipped. A checkout does not know the released version (a source daemon is never offered
+the highest npm version of any published package or `daemon-v*` release tag on origin (or the floor if higher; `scripts/release/version.mjs`). It is written into the
+runner's copy only: no version-bump commit, no git tags for npm versions. It **fails when npm or origin cannot answer**; a version some
+packages reached and `cli` did not, or that only has a `daemon-v*` release, is skipped. A checkout does not know the released version (a source daemon is never offered
 an update). For a minor/major release, or when `MIN_CLI_VERSION` in `desktop/crates/shell/src/cli_answers.rs` passes the floor,
 raise the floor in a PR: `npm run version:set -- minor|major|x.y.z`. No manual trigger; retry by pushing again.
 
@@ -144,7 +144,9 @@ request builds test builds and publishes nothing. Runbook (incl. updater key): `
 **Daemon binary** is released by the `binaries` job of `release.yml` (calls `daemon-binaries.yml` with `publish: true`): four targets
 built and smoke-tested, then GitHub release `daemon-v<version>` (tarballs + `SHA256SUMS`, never "latest") and `latest.json` in the
 release `daemon-updates` (`scripts/release/daemon-manifest.mjs`). The desktop release's `version` job pins the binary into
-`desktop/daemon-pin.json` (waits up to 30 min for a published daemon ≥ the app's minimum).
+`desktop/daemon-pin.json` (waits up to 30 min for a published daemon ≥ the app's minimum, and checks that the release serves the pinned
+sizes and digests). **A published `daemon-v<version>` is immutable**: its archives' SHA-256 are compiled into desktop builds, so a re-run of
+the binaries job only adds missing files and fails on one whose bytes differ (`scripts/release/daemon-assets.mjs`); never `--clobber` an archive.
 
 **Publishing rules** (`scripts/publish.sh`, `npm run publish [-- --dry-run]`):
 - Refuses mismatched lockstep versions or internal `@av-pi-studio/*` ranges (`^<version>`); private packages use `"*"`. Aborts on a dirty tree.

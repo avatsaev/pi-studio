@@ -195,6 +195,8 @@ binaries (matrix of the four targets, each on its own runner, S3):
 publish (needs all four):
     write SHA256SUMS and latest.json
     gh release create daemon-v<version> --latest=false  (assets)
+        # a release that exists is never overwritten: a re-run adds missing files and fails on one whose
+        # bytes differ (the app pins each archive's SHA-256); `scripts/release/daemon-assets.mjs`
     gh release create daemon-updates --latest=false if missing; upload latest.json --clobber
 ```
 

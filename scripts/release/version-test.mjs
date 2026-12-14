@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bump, compare, highest, nextRelease, parse, resolveTarget } from "./version.mjs";
+import {
+  bump,
+  compare,
+  daemonTagVersions,
+  highest,
+  nextRelease,
+  parse,
+  resolveTarget,
+} from "./version.mjs";
 
 test("compare orders numerically, not as text", () => {
   assert.ok(compare("0.0.10", "0.0.9") > 0);
@@ -33,6 +41,27 @@ test("a floor equal to the highest published version does not repeat it", () => 
 
 test("a version only some packages reached is skipped over, never completed", () => {
   assert.equal(nextRelease({ floor: "0.0.134", published: ["0.0.134", "0.0.135"] }), "0.0.136");
+});
+
+test("a version that only has a daemon release tag is skipped over", () => {
+  const tags = daemonTagVersions([
+    "abc123\trefs/tags/daemon-v0.3.28",
+    "def\trefs/tags/daemon-v0.3.28^{}",
+  ]);
+  assert.deepEqual(tags, ["0.3.28", "0.3.28"]);
+  assert.equal(nextRelease({ floor: "0.3.0", published: ["0.3.27", ...tags] }), "0.3.29");
+});
+
+test("daemonTagVersions takes only daemon-v<M.m.p> tags", () => {
+  const lines = [
+    "a\trefs/tags/desktop-v0.3.30",
+    "b\trefs/tags/daemon-updates",
+    "c\trefs/tags/daemon-v0.3.1-rc.1",
+    "d\trefs/tags/daemon-v0.0.9",
+    "daemon-v1.2.3",
+    "",
+  ];
+  assert.deepEqual(daemonTagVersions(lines), ["0.0.9", "1.2.3"]);
 });
 
 test("with nothing published the floor is the release", () => {

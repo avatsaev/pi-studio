@@ -148,8 +148,16 @@ jobs:
         run: |
           set -euo pipefail
           if gh release view "daemon-v${VERSION}" >/dev/null 2>&1; then
-            echo "daemon-v${VERSION} already exists: replacing its assets"
-            gh release upload "daemon-v${VERSION}" archives/*.tar.gz archives/SHA256SUMS --clobber
+            # A published version is never replaced: the desktop app pins each archive's SHA-256, so new bytes under an
+            # old version break its installs. A re-run adds the files that are missing and fails on one that differs.
+            gh api "repos/${GITHUB_REPOSITORY}/releases/tags/daemon-v${VERSION}" > release.json
+            # Not `mapfile < <(node …)`: a failure inside a process substitution does not stop the step.
+            node scripts/release/daemon-assets.mjs --dir archives --remote release.json > missing.txt
+            mapfile -t missing < missing.txt
+            echo "daemon-v${VERSION} already exists: ${#missing[@]} file(s) to add"
+            for name in "${missing[@]}"; do
+              gh release upload "daemon-v${VERSION}" "archives/${name}"
+            done
           else
             node scripts/release/changelog.mjs notes --product daemon --version "$VERSION" --to "$SHA" > notes.md
             cat >> notes.md <<EOF

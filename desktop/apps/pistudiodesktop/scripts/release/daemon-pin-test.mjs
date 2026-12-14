@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { compareVersions, pinOf, readMinVersion, run, TARGETS, waitForPin } from "./daemon-pin.mjs";
+import { compareVersions, mismatches, parseArgs, pinOf, readMinVersion, run, TARGETS, waitForPin } from "./daemon-pin.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HERE, "daemon-pin.mjs");
@@ -92,6 +92,49 @@ describe("pinOf", () => {
     ]) {
       assert.throws(() => pinOf(bad), message);
     }
+  });
+});
+
+describe("mismatches", () => {
+  const REPO = "https://github.com/o/r/releases/download/daemon-v0.0.131";
+  const pinOfGithub = () => {
+    const manifest = manifestOf("0.0.131");
+    for (const target of TARGETS) manifest.assets[target].url = `${REPO}/pi-studio-0.0.131-${target}.tar.gz`;
+    return pinOf(manifest);
+  };
+  /** The release's assets as GitHub serves them: what the pin says, unless changed by `change`. */
+  const served = (pin, change = () => {}) => ({
+    "o/r@daemon-v0.0.131": TARGETS.map((target) => {
+      const asset = { name: `pi-studio-0.0.131-${target}.tar.gz`, size: pin.assets[target].size, digest: `sha256:${pin.assets[target].sha256}` };
+      change(target, asset);
+      return asset;
+    }),
+  });
+
+  it("is empty when every archive is as served", () => {
+    const pin = pinOfGithub();
+    assert.deepEqual(mismatches(pin, served(pin)), []);
+  });
+
+  it("names an archive that was replaced after the pin was read (a different size, or the same size and another digest)", () => {
+    const pin = pinOfGithub();
+    const resized = mismatches(pin, served(pin, (target, asset) => target === "darwin-arm64" && (asset.size += 1)));
+    assert.equal(resized.length, 1);
+    assert.match(resized[0], /darwin-arm64: the pin says 1002 bytes, the release serves 1003/);
+    const rehashed = mismatches(pin, served(pin, (target, asset) => target === "linux-x64" && (asset.digest = `sha256:${"f".repeat(64)}`)));
+    assert.match(rehashed.join(), /linux-x64: the pin's SHA-256 is not the release's/);
+  });
+
+  it("names a missing archive and an address that is not a GitHub release", () => {
+    const pin = pinOfGithub();
+    assert.match(mismatches(pin, { "o/r@daemon-v0.0.131": [] }).join(), /not in release daemon-v0\.0\.131/);
+    assert.match(mismatches(pinOf(manifestOf("0.0.131")), {}).join(), /not a GitHub release download/);
+  });
+
+  it("takes --verify-github as a flag, without a value", () => {
+    const base = ["--manifest", "http://x/latest.json", "--min", "0.0.1", "--out", "pin.json"];
+    assert.equal(parseArgs([...base, "--verify-github"]).verifyGithub, true);
+    assert.equal(parseArgs(base).verifyGithub, undefined);
   });
 });
 
