@@ -2,10 +2,12 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import {
   CustomProviderService,
+  ENDPOINT_SYNC_INTERVAL_MS,
+  ENDPOINT_SYNC_MAX_PAUSE_MS,
   fetchEndpointModels,
   NO_KEY_PLACEHOLDER,
   providerIdFromName,
@@ -309,6 +311,158 @@ describe("CustomProviderService", () => {
     expect(a.ok && b.ok).toBe(true);
     const providers = (await readJson()).providers as Record<string, unknown>;
     expect(Object.keys(providers).toSorted()).toEqual(["alpha", "beta"]);
+  });
+});
+
+/** A keyless custom provider entry listing `models`. */
+function lab(models: unknown[]): Record<string, unknown> {
+  return {
+    name: "Lab",
+    baseUrl: "https://lab.example/v1",
+    api: "openai-completions",
+    apiKey: NO_KEY_PLACEHOLDER,
+    models,
+  };
+}
+
+describe("CustomProviderService.syncEndpoints", () => {
+  let dir: string;
+  let modelsPath: string;
+  let clock: { now: number };
+  /** What the fake endpoint lists now; `null` answers HTTP 503. */
+  let served: string[] | null;
+  let fetchImpl: Mock<(url: string, init: RequestInit) => Promise<Response>>;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "custom-providers-sync-"));
+    modelsPath = join(dir, "agent", "models.json");
+    clock = { now: 1_000_000 };
+    served = ["m1", "m2"];
+    fetchImpl = vi.fn(async (_url: string, _init: RequestInit) =>
+      served === null
+        ? jsonResponse({}, 503)
+        : jsonResponse({ data: served.map((id) => ({ id })) }),
+    );
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  async function writeModels(providers: Record<string, unknown>): Promise<void> {
+    await mkdirp(dir);
+    await writeFile(modelsPath, JSON.stringify({ providers }));
+  }
+
+  async function listed(): Promise<Record<string, Record<string, unknown>>> {
+    const doc = JSON.parse(await readFile(modelsPath, "utf8")) as Record<string, unknown>;
+    return doc.providers as Record<string, Record<string, unknown>>;
+  }
+
+  function service(runtime: Partial<PiAuthRuntime> = {}): CustomProviderService {
+    return new CustomProviderService({
+      runtime: fakeRuntime(runtime),
+      modelsPath,
+      fetch: fetchImpl as never,
+      now: () => clock.now,
+    });
+  }
+
+  it("adds a model the endpoint now lists, keeps hand-tuned definitions, and reloads the provider", async () => {
+    await writeModels({ lab: lab([{ id: "m1", contextWindow: 8192, reasoning: true }]) });
+    const reloadProvider = vi.fn(async () => {});
+    await service({ reloadProvider }).syncEndpoints();
+
+    expect((await listed()).lab?.models).toEqual([
+      { id: "m1", contextWindow: 8192, reasoning: true },
+      { id: "m2" },
+    ]);
+    expect(reloadProvider).toHaveBeenCalledWith("lab");
+    // The placeholder key of a keyless endpoint is never sent.
+    expect(new Headers(fetchImpl.mock.calls[0]?.[1].headers).has("authorization")).toBe(false);
+  });
+
+  it("sends the stored key and leaves models.json alone while the endpoint's ids are unchanged", async () => {
+    await writeModels({ lab: lab([{ id: "m2" }, { id: "m1" }]) });
+    const before = await stat(modelsPath);
+    const reloadProvider = vi.fn(async () => {});
+    await service({ reloadProvider, resolveApiKey: async () => "sk-1" }).syncEndpoints();
+
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(new Headers(fetchImpl.mock.calls[0]?.[1].headers).get("authorization")).toBe(
+      "Bearer sk-1",
+    );
+    expect((await stat(modelsPath)).mtimeMs).toBe(before.mtimeMs);
+    expect(reloadProvider).not.toHaveBeenCalled();
+  });
+
+  it("asks an endpoint at most once per interval, and concurrent callers share one pass", async () => {
+    await writeModels({ lab: lab([{ id: "m1" }, { id: "m2" }]) });
+    const svc = service();
+    await Promise.all([svc.syncEndpoints(), svc.syncEndpoints(), svc.syncEndpoints()]);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+
+    clock.now += ENDPOINT_SYNC_INTERVAL_MS - 1;
+    await svc.syncEndpoints();
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+
+    clock.now += 1;
+    served = ["m1", "m2", "m3"];
+    await svc.syncEndpoints();
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect((await listed()).lab?.models).toEqual([{ id: "m1" }, { id: "m2" }, { id: "m3" }]);
+  });
+
+  it("keeps the list when the endpoint fails and pauses longer after each failure, up to the cap", async () => {
+    await writeModels({ lab: lab([{ id: "m1" }]) });
+    served = null;
+    const svc = service();
+    const pauses: number[] = [];
+    await svc.syncEndpoints();
+    for (let failure = 0; failure < 5; failure += 1) {
+      // Advance in interval steps until the next pass asks the endpoint again.
+      const seen = fetchImpl.mock.calls.length;
+      let waited = 0;
+      while (fetchImpl.mock.calls.length === seen) {
+        waited += ENDPOINT_SYNC_INTERVAL_MS;
+        clock.now += ENDPOINT_SYNC_INTERVAL_MS;
+        await svc.syncEndpoints();
+      }
+      pauses.push(waited);
+    }
+    expect(pauses).toEqual([30_000, 60_000, 120_000, 240_000, ENDPOINT_SYNC_MAX_PAUSE_MS]);
+    expect((await listed()).lab?.models).toEqual([{ id: "m1" }]);
+
+    // A success resets the pause.
+    served = ["m1"];
+    clock.now += ENDPOINT_SYNC_MAX_PAUSE_MS;
+    await svc.syncEndpoints();
+    served = null;
+    clock.now += ENDPOINT_SYNC_INTERVAL_MS;
+    await svc.syncEndpoints();
+    const afterReset = fetchImpl.mock.calls.length;
+    clock.now += ENDPOINT_SYNC_INTERVAL_MS;
+    await svc.syncEndpoints();
+    expect(fetchImpl.mock.calls.length).toBe(afterReset + 1);
+  });
+
+  it("syncs only custom endpoints, and an endpoint listing nothing changes nothing", async () => {
+    await writeModels({
+      lab: lab([{ id: "m1" }]),
+      openai: { ...lab([{ id: "x" }]), name: "OpenAI" },
+      anthropic: { baseUrl: "https://proxy.example/v1", api: "anthropic-messages", models: [] },
+    });
+    served = [];
+    await service().syncEndpoints();
+    expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual(["https://lab.example/v1/models"]);
+    expect((await listed()).lab?.models).toEqual([{ id: "m1" }]);
+  });
+
+  it("does not load Pi's runtime when models.json has no custom endpoint", async () => {
+    await writeModels({ anthropic: { baseUrl: "https://proxy.example/v1" } });
+    const builtinProviderIds = vi.fn(async () => new Set<string>());
+    await service({ builtinProviderIds }).syncEndpoints();
+    expect(builtinProviderIds).not.toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 });
 

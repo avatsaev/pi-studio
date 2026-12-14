@@ -25,12 +25,24 @@ import type { PiAuthRuntime } from "./pi-auth-runtime.js";
  * Every other entry and field of `models.json` is kept; a model already listed keeps its own
  * definition (hand-tuned `contextWindow`, `reasoning`, …). Comments are not kept: the file is
  * parsed like Pi parses it ({@link stripJsonComments}) and written back as plain JSON.
+ *
+ * {@link CustomProviderService.syncEndpoints} keeps the lists current after that (the model picker asks for it
+ * when it opens, swe/features/model-list-refresh.md): each endpoint is asked again at most once per
+ * {@link ENDPOINT_SYNC_INTERVAL_MS}, one pass at a time, and the file is written only when the endpoint's ids
+ * differ from the listed ones, so an unchanged endpoint costs no Pi process. An endpoint that fails keeps its
+ * list and is asked again after a pause that doubles up to {@link ENDPOINT_SYNC_MAX_PAUSE_MS}.
  */
 
 export const CUSTOM_PROVIDER_API = "openai-completions";
 /** The key of a custom provider created without one (local servers: Ollama, LM Studio, vLLM). */
 export const NO_KEY_PLACEHOLDER = "none";
 export const DEFAULT_MODELS_FETCH_TIMEOUT_MS = 15_000;
+/** Shortest time between two syncs of one endpoint, and the first pause after a failed one. */
+export const ENDPOINT_SYNC_INTERVAL_MS = 30_000;
+/** Longest pause after repeated failures. */
+export const ENDPOINT_SYNC_MAX_PAUSE_MS = 5 * 60_000;
+/** A sync holds up the picker's list, so it waits less than a save. */
+export const DEFAULT_ENDPOINT_SYNC_TIMEOUT_MS = 5_000;
 const MAX_NAME_LENGTH = 80;
 const MAX_ID_LENGTH = 48;
 
@@ -54,6 +66,12 @@ type ReadResult =
 interface CustomProviderEntry extends JsonObject {
   baseUrl: string;
   models: unknown[];
+}
+
+/** When an endpoint (provider id and base URL) may be asked again, and its failures in a row. */
+interface SyncState {
+  nextAt: number;
+  failures: number;
 }
 
 function isObject(value: unknown): value is JsonObject {
@@ -248,6 +266,13 @@ export function mergeModelDefinitions(existing: unknown, fetched: FetchedModel[]
   return fetched.map((model) => known.get(model.id) ?? { ...model });
 }
 
+/** Whether `fetched` lists exactly the ids `existing` defines, in any order. */
+function sameModelIds(existing: unknown[], fetched: FetchedModel[]): boolean {
+  const ids = new Set<string>();
+  for (const def of existing) if (isObject(def) && typeof def.id === "string") ids.add(def.id);
+  return ids.size === fetched.length && fetched.every((model) => ids.has(model.id));
+}
+
 export interface CustomProviderSaveInput {
   provider?: string;
   name: string;
@@ -261,7 +286,10 @@ export interface CustomProviderServiceDeps {
   modelsPath: string;
   fetch?: typeof fetch;
   fetchTimeoutMs?: number;
+  /** Timeout of one endpoint's fetch in {@link CustomProviderService.syncEndpoints}. */
+  syncTimeoutMs?: number;
   logger?: Logger;
+  now?: () => number;
 }
 
 export class CustomProviderService {
@@ -269,16 +297,114 @@ export class CustomProviderService {
   private readonly modelsPath: string;
   private readonly fetchImpl: typeof fetch;
   private readonly fetchTimeoutMs: number;
+  private readonly syncTimeoutMs: number;
   private readonly logger: Logger | undefined;
-  /** Saves and removals run one at a time: each is a read-modify-write of `models.json`. */
+  private readonly now: () => number;
+  /** Saves, removals and sync writes run one at a time: each is a read-modify-write of `models.json`. */
   private queue: Promise<unknown> = Promise.resolve();
+  /** The sync pass running now; every caller meanwhile waits for it. */
+  private syncing: Promise<void> | undefined;
+  /** Keyed by `<id>\0<baseUrl>`: a changed URL is a new endpoint. */
+  private readonly syncStates = new Map<string, SyncState>();
 
   constructor(deps: CustomProviderServiceDeps) {
     this.runtime = deps.runtime;
     this.modelsPath = deps.modelsPath;
     this.fetchImpl = deps.fetch ?? fetch;
     this.fetchTimeoutMs = deps.fetchTimeoutMs ?? DEFAULT_MODELS_FETCH_TIMEOUT_MS;
+    this.syncTimeoutMs = deps.syncTimeoutMs ?? DEFAULT_ENDPOINT_SYNC_TIMEOUT_MS;
     this.logger = deps.logger;
+    this.now = deps.now ?? Date.now;
+  }
+
+  /**
+   * Brings every custom provider's model list up to date with its endpoint (see the module comment for the
+   * throttle). Resolves once the pass is over, with any changed `models.json` written; never rejects.
+   */
+  syncEndpoints(): Promise<void> {
+    this.syncing ??= this.syncPass()
+      .catch((err: unknown) => {
+        this.logger?.warn({ err: errorMessage(err) }, "provider-auth: endpoint sync failed");
+      })
+      .finally(() => {
+        this.syncing = undefined;
+      });
+    return this.syncing;
+  }
+
+  private async syncPass(): Promise<void> {
+    const read = await readModelsJson(this.modelsPath);
+    if (!read.ok) return;
+    const now = this.now();
+    // The shape first: a file with no endpoint never loads Pi's auth runtime for the built-in ids.
+    const due = Object.entries(read.providers).filter(
+      ([id, entry]) =>
+        isCustomProviderEntry(id, entry, new Set()) &&
+        (this.syncStates.get(`${id}\0${entry.baseUrl}`)?.nextAt ?? 0) <= now,
+    ) as Array<[string, CustomProviderEntry]>;
+    if (due.length === 0) return;
+    const builtinIds = await this.runtime.builtinProviderIds();
+    await Promise.all(
+      due
+        .filter(([id]) => !builtinIds.has(id))
+        .map(([id, entry]) => this.syncEndpoint(id, entry, builtinIds)),
+    );
+  }
+
+  private async syncEndpoint(
+    id: string,
+    entry: CustomProviderEntry,
+    builtinIds: ReadonlySet<string>,
+  ): Promise<void> {
+    const key = `${id}\0${entry.baseUrl}`;
+    const failures = this.syncStates.get(key)?.failures ?? 0;
+    const stored = await this.runtime.resolveApiKey(id).catch(() => undefined);
+    const fetched = await fetchEndpointModels(
+      entry.baseUrl,
+      stored === NO_KEY_PLACEHOLDER ? undefined : stored,
+      this.fetchImpl,
+      this.syncTimeoutMs,
+    );
+    if (!fetched.ok) {
+      const pauseMs = Math.min(
+        ENDPOINT_SYNC_INTERVAL_MS * 2 ** failures,
+        ENDPOINT_SYNC_MAX_PAUSE_MS,
+      );
+      this.syncStates.set(key, { nextAt: this.now() + pauseMs, failures: failures + 1 });
+      this.logger?.warn(
+        { provider: id, retryInMs: pauseMs, err: fetched.message },
+        "provider-auth: endpoint sync failed, keeping the listed models",
+      );
+      return;
+    }
+    this.syncStates.set(key, { nextAt: this.now() + ENDPOINT_SYNC_INTERVAL_MS, failures: 0 });
+    if (sameModelIds(entry.models, fetched.models)) return;
+    await this.enqueue(() => this.applySync(id, entry.baseUrl, fetched.models, builtinIds));
+  }
+
+  /** Writes a synced list, unless the entry changed meanwhile (another URL, removed, already current). */
+  private async applySync(
+    id: string,
+    baseUrl: string,
+    models: FetchedModel[],
+    builtinIds: ReadonlySet<string>,
+  ): Promise<void> {
+    const read = await readModelsJson(this.modelsPath);
+    if (!read.ok) return;
+    const entry = read.providers[id];
+    if (!isCustomProviderEntry(id, entry, builtinIds) || entry.baseUrl !== baseUrl) return;
+    if (sameModelIds(entry.models, models)) return;
+    await writeModelsJson(this.modelsPath, {
+      ...read.doc,
+      providers: {
+        ...read.providers,
+        [id]: { ...entry, models: mergeModelDefinitions(entry.models, models) },
+      },
+    });
+    this.logger?.info({ provider: id, models: models.length }, "provider-auth: endpoint synced");
+    await this.runtime.reloadProvider(id).catch((err: unknown) => {
+      this.logger?.warn({ provider: id, err: errorMessage(err) }, "provider-auth: reload");
+    });
   }
 
   /** Adds `customEndpoint` to the rows that are custom providers. A `models.json` that cannot be

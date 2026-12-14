@@ -384,7 +384,8 @@ src/
                                    pass-through onto the services.
       custom-providers.ts         CustomProviderService — custom OpenAI-compatible providers:
                                    fetches <baseUrl>/models, read-modify-writes Pi's models.json,
-                                   stores the key through Pi's own API-key login (see below).
+                                   stores the key through Pi's own API-key login, and
+                                   syncEndpoints() for the picker's refresh (see below).
     provider-registry.ts          ProviderRegistry — register/lookup AgentClient by provider id;
                                    re-exports pi-home.ts's resolvePiAgentDir for its existing
                                    import surface (provider-registry.test.ts's path-parity tests).
@@ -1591,17 +1592,27 @@ process, so the daemon never turns requests into processes one for one:
   the last good answer is served, or the stored error when there is none (one `warn` per failure).
 - `PiAgentClient.topLevel` (both lookups) runs at most one sessionless Pi process at a time in the
   daemon (`sessionlessPi`, module-level `createLimiter(1)`), the rest queue.
+- **A live session re-reads its files in place** (`swe/features/model-list-refresh.md`): before
+  answering from a session, the catalogue fingerprints `inputFiles(provider, <agent cwd>)` and calls
+  `AgentSession.reloadModels?()` when they changed since that session's last reload (always on its
+  first list: what it read at spawn is unknown); one reload per session at a time, a failure counts as
+  read. Pi: the built-in `maintenance.ts` registers the hidden `pi-studio-refresh-models` command
+  (`ctx.modelRegistry.refresh({allowNetwork:false})`); `PiAgentSession.reloadModels` sends it as a
+  correlated `prompt` only when `get_commands` lists it (asked once per session; an unknown `/command`
+  would reach the model), and `listCommands` hides it. Pi acks after the handler ran, emits nothing
+  and records nothing in the session.
+- **`refresh: true`** on `list_provider_models` (the picker's open) first awaits the bootstrap's
+  `syncEndpoints` (`CustomProviderService.syncEndpoints`, provider `pi`; production only).
 
 **`list_provider_models`** (sprint-043) returns
 `{ type: "list_provider_models_response", requestId, provider, models: AgentModelDefinition[] }`
 — no agent session is spawned. **An optional `agentId` scopes the list to that agent**: when the
 agent has a live session belonging to `provider`, it is passed as `session` and the Pi client
-answers from that process's own `get_available_models`, uncached. Pi loads `models.json` once
-per process and never reloads it (verified against 1.1.0: a live process's list and `set_model`
-both ignore a later edit), so a fresh discovery can offer a model the running agent's `set_model`
-rejects with `Model not found` — the picker showed it, the pick failed, and the UI silently fell
-back. No `agentId`, an unknown one, no live process, or another provider's session all go to the
-catalogue. `AgentSession.listModels?()` is
+answers from that process's own `get_available_models`, uncached, after the reload above. Pi
+loads `models.json` once per process and has no RPC to reload it (a live process's list and
+`set_model` both ignore a later edit until it is told to refresh), so a fresh discovery can offer a
+model the running agent's `set_model` rejects with `Model not found`. No `agentId`, an unknown one,
+no live process, or another provider's session all go to the catalogue. `AgentSession.listModels?()` is
 the per-process primitive (Pi: `get_available_models` on the session transport; mock: absent).
 Since sprint-070/task-001 each entry additionally carries `reasoning?: boolean` and
 `thinkingLevels?: string[]` (Pi adapter derives them from the raw `Model` object; the mock marks
@@ -2105,8 +2116,14 @@ no code, only the same underlying `auth.json`/`models.json` files via `resolvePi
   an unreadable file is never rewritten (`models_json_unreadable`); the write is atomic (temp file +
   rename, 0600). Saves and removals run one at a time. After a write `PiAuthRuntime.reloadProvider`
   (`ModelRuntime.refresh({providers:[id], allowNetwork:false})`) makes the provider appear in the list
-  at once, no daemon restart; **an agent's running Pi process still has its old model list** (Pi reads
-  `models.json` at spawn), a new or resumed one sees it. `ProviderAuthService.listProviders` adds
+  at once, no daemon restart; an agent's running Pi process re-reads `models.json` when its picker next
+  lists (see "Model discovery"). **`syncEndpoints()`** keeps the lists current after the save: the
+  picker's `refresh` runs one pass at a time over the custom providers, each endpoint at most once per
+  30 s (`ENDPOINT_SYNC_INTERVAL_MS`) with a 5 s timeout, a failure (incl. an empty list) keeps the listed
+  models and pauses that endpoint 30 s doubling to 5 min (in memory); the stored key is the bearer, the
+  `none` placeholder is not sent; `models.json` is written (save queue, re-read, merge keeping
+  definitions, then `reloadProvider`) only when the ids differ, so an unchanged endpoint costs no Pi
+  process. A file with no custom provider never loads the auth runtime. `ProviderAuthService.listProviders` adds
   `customEndpoint {baseUrl, modelCount}` to custom rows through `CustomProviderService.annotate`.
   Domain failures are `{ok:false, error, message?}` (`invalid_name`, `invalid_base_url`,
   `provider_exists`, `unknown_provider`, `models_json_unreadable`, `models_fetch_failed`, `no_models`,

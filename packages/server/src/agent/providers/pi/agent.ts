@@ -72,6 +72,12 @@ const sessionlessPi = createLimiter(1);
 /** Built-in extension files already reported missing (`PiAgentClient.usableExtensions`). */
 const missingBuiltinExtensions = new Set<string>();
 
+/** The built-in maintenance extension's hidden command that re-reads `models.json` and the credentials
+ *  (`builtin-extensions/maintenance.ts` `REFRESH_MODELS_COMMAND`; a test keeps the two equal). */
+export const REFRESH_MODELS_COMMAND = "pi-studio-refresh-models";
+
+type PiCommandList = { commands?: Array<{ name?: unknown }> } | undefined;
+
 export const PI_CAPABILITIES: AgentCapabilityFlags = {
   supportsStreaming: true,
   supportsSessionPersistence: true,
@@ -265,6 +271,8 @@ class PiAgentSession implements AgentSession {
   /** Set by `close()`: the exit that follows is requested, so it reports nothing. */
   private closed = false;
   private readonly exitListeners = new Set<(reason: string) => void>();
+  /** Whether the process lists {@link REFRESH_MODELS_COMMAND}; asked once (`reloadModels`). */
+  private hasRefreshCommand: Promise<boolean> | undefined;
   private readonly childProcessCheck: (pid: number | undefined) => Promise<boolean>;
   private readonly sessionFiles: SessionFileReader;
 
@@ -699,6 +707,33 @@ class PiAgentSession implements AgentSession {
     return toModelDefinitions(await this.transport.request("get_available_models"));
   }
 
+  /**
+   * Re-read `models.json` and the credentials in this process through {@link REFRESH_MODELS_COMMAND}. The command
+   * is sent only when the process lists it: an unknown `/command` would reach the model as a prompt. Pi acks a
+   * handled extension command after its handler ran, even during a turn, and records nothing in the session.
+   */
+  async reloadModels(): Promise<boolean> {
+    this.hasRefreshCommand ??= this.transport
+      .request("get_commands")
+      .then(
+        (data) =>
+          (data as PiCommandList)?.commands?.some((cmd) => cmd.name === REFRESH_MODELS_COMMAND) ===
+          true,
+      );
+    let available: boolean;
+    try {
+      available = await this.hasRefreshCommand;
+    } catch (err) {
+      this.hasRefreshCommand = undefined;
+      throw err;
+    }
+    if (!available) return false;
+    const ack = (await this.transport.request("prompt", {
+      message: `/${REFRESH_MODELS_COMMAND}`,
+    })) as { disposition?: string } | undefined;
+    return ack?.disposition === "handled";
+  }
+
   async setProviderModel(provider: string, modelId: string): Promise<unknown> {
     const data = await this.transport.request("set_model", { provider, modelId });
     const resolved = modelIdFrom(data);
@@ -769,7 +804,9 @@ class PiAgentSession implements AgentSession {
       }>;
     };
     if (!Array.isArray(data?.commands)) return [];
-    return data.commands.map((cmd) => ({
+    // The daemon's own command is not the user's to run.
+    const visible = data.commands.filter((cmd) => cmd.name !== REFRESH_MODELS_COMMAND);
+    return visible.map((cmd) => ({
       id: cmd.name,
       name: cmd.name,
       description: cmd.description,

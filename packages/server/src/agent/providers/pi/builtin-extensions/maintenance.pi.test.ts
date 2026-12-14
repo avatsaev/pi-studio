@@ -531,6 +531,42 @@ describe("maintenance extension in a real Pi", () => {
     expect(session.markers()).toEqual(["proceed"]);
   }, 120_000);
 
+  it("reloads models.json in the running process with the hidden refresh command", async () => {
+    const session = start({ settings: {}, reserve: 8_000 });
+    const ask = async (command: Record<string, unknown>): Promise<Record<string, unknown>> => {
+      const id = `q${session.events.length}`;
+      session.send({ ...command, id });
+      const isAnswer = (e: PiEvent) => e.type === "response" && e["id"] === id;
+      await session.until(() => session.events.some(isAnswer), String(command.type));
+      return session.events.find(isAnswer) as Record<string, unknown>;
+    };
+    const fakeModels = async (): Promise<string[]> => {
+      const answer = await ask({ type: "get_available_models" });
+      const models = (answer.data as { models: Array<{ provider: string; id: string }> }).models;
+      return models.filter((m) => m.provider === "fake").map((m) => m.id);
+    };
+    expect(await fakeModels()).toEqual(["fake-model"]);
+
+    const modelsPath = join(root, "agent", "models.json");
+    const doc = JSON.parse(readFileSync(modelsPath, "utf8")) as {
+      providers: { fake: { models: Array<Record<string, unknown>> } };
+    };
+    doc.providers.fake.models.push({ ...doc.providers.fake.models[0], id: "added-model" });
+    writeFileSync(modelsPath, JSON.stringify(doc));
+    // Pi read the file at start: without the command, the process keeps its list.
+    expect(await fakeModels()).toEqual(["fake-model"]);
+
+    const ack = await ask({ type: "prompt", message: "/pi-studio-refresh-models" });
+    expect(ack).toMatchObject({ success: true, data: { disposition: "handled" } });
+    expect((await fakeModels()).toSorted()).toEqual(["added-model", "fake-model"]);
+    expect(
+      await ask({ type: "set_model", provider: "fake", modelId: "added-model" }),
+    ).toMatchObject({ success: true });
+    // Nothing reached the model, and nothing was recorded in the session.
+    expect(provider.requests).toHaveLength(0);
+    expect(session.of("entry_appended")).toHaveLength(0);
+  }, 60_000);
+
   it("applies a settings change at the next turn of the running process", async () => {
     const session = start({
       settings: { enabled: false, thresholdTokens: 30_000 },

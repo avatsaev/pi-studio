@@ -375,6 +375,9 @@ export interface AgentSession {
   /** The models THIS process can switch to — mirrors Pi RPC `get_available_models`. Pi loads
    *  `models.json` once at spawn, so after an edit a fresh process's list can differ from this one. */
   listModels?(): Promise<AgentModelDefinition[]>;
+  /** Re-read the model configuration (Pi: `models.json`, credentials) in this process, so `listModels` and
+   *  `setProviderModel` see later edits without a restart. Resolves `false` when the runtime cannot. */
+  reloadModels?(): Promise<boolean>;
   /** `/model` (cycle) — mirrors Pi RPC `cycle_model`. */
   cycleModel?(): Promise<AgentCycleModelResult>;
   /** `/copy` — mirrors Pi RPC `get_last_assistant_text`. */

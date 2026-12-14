@@ -515,7 +515,6 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
   });
 
   registerTimelineHandler(registry, { manager, resolveClient, logger });
-  registerModelHandlers(registry, { manager, catalogue: modelCatalogue });
   registerAgentStreamHandlers(registry, { manager, resolveClient, streams: streamSubscriptions });
 
   registerAgentUiHandlers(registry, { service: agentUiService, logger });
@@ -771,6 +770,13 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
     providerAuthService,
     customProviders,
     logger: providerAuthLogger,
+  });
+  // The picker's refresh syncs custom providers' endpoints first (swe/features/model-list-refresh.md).
+  registerModelHandlers(registry, {
+    manager,
+    catalogue: modelCatalogue,
+    syncEndpoints: (provider) =>
+      provider === "pi" ? customProviders.syncEndpoints() : Promise.resolve(),
   });
 
   // Simple file diff RPC for the POC UI (returns unified diff for a single file). Untracked

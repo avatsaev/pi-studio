@@ -406,8 +406,13 @@ export interface PiStudioProviderActions {
   /** List available providers. */
   listProviders(): Promise<unknown>;
   /** List models for a provider. `agentId`: answer from that agent's live process when it has
-   *  one — the list its `setModel` accepts (Pi reads `models.json` once per process). */
-  listModels(provider: string, opts?: { agentId?: string }): Promise<ListProviderModelsResponse>;
+   *  one — the list its `setModel` accepts (the daemon has it re-read `models.json` when the file
+   *  changed). `refresh`: first ask custom providers' endpoints for their current models (throttled
+   *  daemon-side, up to a few seconds); for a user opening a model picker, not for polling. */
+  listModels(
+    provider: string,
+    opts?: { agentId?: string; refresh?: boolean },
+  ): Promise<ListProviderModelsResponse>;
   /** Resolve the model a brand-new session would run on with no override — backs the
    * web-client's "preselect the default model on a new chat" before anything is spawned. */
   resolveDefaultModel(provider: string, cwd?: string): Promise<ResolveDefaultModelResponse>;
@@ -1684,10 +1689,14 @@ class ProviderHandle implements PiStudioProviderActions {
   listProviders(): Promise<unknown> {
     return this.daemon.request("list_providers", {});
   }
-  listModels(provider: string, opts?: { agentId?: string }): Promise<ListProviderModelsResponse> {
+  listModels(
+    provider: string,
+    opts?: { agentId?: string; refresh?: boolean },
+  ): Promise<ListProviderModelsResponse> {
     return this.daemon.request<ListProviderModelsResponse>("list_provider_models", {
       provider,
       ...(opts?.agentId ? { agentId: opts.agentId } : {}),
+      ...(opts?.refresh ? { refresh: true } : {}),
     });
   }
   resolveDefaultModel(provider: string, cwd?: string): Promise<ResolveDefaultModelResponse> {

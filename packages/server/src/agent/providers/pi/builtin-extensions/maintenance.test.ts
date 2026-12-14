@@ -28,6 +28,7 @@ import {
   MAINTENANCE_STATUS_KEY,
   parseSettings,
   recoveryBand,
+  REFRESH_MODELS_COMMAND,
   SHAKE_DIR_ENV,
   SHAKE_MARKER_TYPE,
   shouldCancelThreshold,
@@ -36,6 +37,7 @@ import {
   writeSpill,
   type CompactionSettings,
 } from "./maintenance.js";
+import { REFRESH_MODELS_COMMAND as DAEMON_REFRESH_MODELS_COMMAND } from "../agent.js";
 import { SHAKE_MARKER_TYPE as DAEMON_SHAKE_MARKER_TYPE } from "../session-shake.js";
 
 const settings = (patch: Partial<CompactionSettings> = {}): CompactionSettings => ({
@@ -154,6 +156,7 @@ describe("the daemon and the extension agree", () => {
     expect(SHAKE_DIR_ENV).toBe(DAEMON_SHAKE_DIR_ENV);
     expect(SHAKE_MARKER_TYPE).toBe(DAEMON_SHAKE_MARKER_TYPE);
     expect(SPILL_FOLDER_CAP_BYTES).toBe(SHAKE_FOLDER_CAP_BYTES);
+    expect(REFRESH_MODELS_COMMAND).toBe(DAEMON_REFRESH_MODELS_COMMAND);
   });
 
   it("on the spill file: same text, same place", async () => {
@@ -268,6 +271,7 @@ describe("maintenance extension", () => {
     const found: Record<string, unknown> = {};
     createMaintenanceExtension({ piReserveTokens: () => 16_384 })({
       on: (event: string, handler: unknown) => void (found[event] = handler),
+      registerCommand: () => {},
     } as never);
     handlers = found as unknown as Handlers;
   };

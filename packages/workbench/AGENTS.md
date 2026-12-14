@@ -3207,13 +3207,14 @@ Infinity`, permanent leak). Do not migrate this cache onto Query — re-implemen
   what that agent's own Pi process can switch to (Pi reads `models.json` once per process — see
   `packages/server/AGENTS.md` § ProviderRegistry); panes on the same agent share one fetch, and the
   composer's thinking-level catalogue reads the same key. **Every open also refreshes the list in
-  the background** (`refetch({ cancelRefetch: false })` in an `open` effect — joins a fetch already
-  in flight rather than restarting it): the cached rows stay on screen with a small spinner inside
+  the background** (`refreshProviderModels` in an `open` effect: a `fetchQuery` into the same key with
+  `refresh: true`, so the daemon first syncs custom providers' endpoints, throttled daemon-side,
+  `swe/features/model-list-refresh.md`; a fetch already in flight is joined, without `refresh`): the cached rows stay on screen with a small spinner inside
   the search field's right edge, and a failed refresh keeps the last good list (the error state
   replaces the list only when there is no `data` at all). That catches what the query's own
   refetches don't — it is fresh for 5 minutes (`PROVIDER_MODELS_STALE_MS`), never refetches on focus
   and never retries a failure, because every chat mounts it and the daemon pays a Pi process for a
-  list it has not cached — a `models.json` edit in pi-studio's own editor, or a provider login. A successful login
+  list it has not cached — a model added on a custom endpoint, a `models.json` edit, or a provider login. A successful login
   (`LoginDialog`), logout, or a custom-provider save/remove (`ModelProvidersPanel`) additionally invalidates
   `rpcKeys.providerModelsAll()` alongside `providerAuthList()`, since credentials change which
   models every provider offers. When a provider reports no display name
