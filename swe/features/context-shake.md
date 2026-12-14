@@ -5,7 +5,7 @@
 > `conversation-fork.md` (process-less session-file work), `daemon-performance.md` (idle process
 > close, session file worker), `timeline-figures.md` (per-agent files removed with the agent),
 > `agent-sessions.md` (agent records, lazy resume), `websocket-protocol` architecture
-> Status: **scoped 2026-12-14, not planned.** Resume risk proven (§ Ground truth, P1). D1-D7
+> Status: **planned 2026-12-14** in sprints 190–192 (`swe/sprints/PLAN.md`). Resume risk proven (§ Ground truth, P1). D1-D7
 > confirmed by the owner 2026-12-14; automatic maintenance and the Context settings category added
 > the same day at the owner's request, modelled on oh-my-pi's Context settings (D8-D11).
 
