@@ -211,8 +211,12 @@ Each sprint ends in a buildable, testable state. Tests run per-file with Vitest
 | 183 | `sprint-183-ssh-daemon-stop-restart` | desktop + workbench: **Stop and Restart for an SSH host's daemon.** `daemon.remote.stop` / `.restart`, `stopping`, `foreign_daemon`, `stop_failed`; the remote supervisor reads the host first, runs `daemon stop` / `restart` with the app's binary, and asks the port after a stop; the app forgets a stopped daemon and reconnects after a restart; the SSH row's buttons and the window's reaction; live check against a real OpenSSH host. | 6 |
 | 184 | `sprint-184-steering-queue-controls` | protocol + client + server + workbench: **Edit, Send now and Send all now for queued steering messages.** `queue_update` ids, `user_message_retracted`, `steer_retract_*` / `steer_force_*` behind `steeringControls`; steer and follow-up become Pi requests; the daemon keeps a copy of each agent's queue, puts the rest back after a clear, cancels and sends for Send now (without a message id: the oldest one); queued rows in every window get Edit and Send now, a bar above the composer offers Send all now, and an edited message merges back into the composer with its images; live check with real Pi. | 7 |
 | 185 | `sprint-185-ssh-daemon-pid-check` | server + desktop: **SSH Stop/Restart refuse a daemon from another folder.** `/api/health` reports `pid`; the facts script reads the folder's `pi-studio.pid`; Stop and Restart answer `foreign_daemon` when the two differ (closes sprint 183's known limit); minimal tests by owner request; live check of the known-limit case only. | 4 |
+| 186 | `sprint-186-open-workspace-dialog` | workbench: **Stable Open Workspace dialog.** Pure picker state (listing states, readable messages, parent path); fixed 640 × min(560px, 80vh) card with a scrolling listing area, previous rows under a spinner while loading, New-folder editor inside the list, Open disabled for bad paths, resolved path in the field, seed once per open; browser check. | 3 |
+| 187 | `sprint-187-cancel-prompt-restore` | workbench: **Stop puts the prompt back.** Pure own-sends record and restore intent; the composer arms on Stop / Esc Esc and merges the cancelled prompt (text and images) before the draft when `turn_canceled` arrives, only in the window that sent and stopped it; failed interrupts toast; live check. | 3 |
+| 188 | `sprint-188-fork-new-session` | protocol + client + server + workbench: **Fork to a new session.** Fork answer carries the new agent and the message's images (`forkNewSession`); providers branch the session file without a process; figure folders kept while a fork references them; the daemon creates an idle agent with `<title> (Fork N)` and the source's settings; the workbench opens it with a prefilled composer, no confirm; the in-place fork, `agent_timeline_reset` (fixtures formatVersion 5) and `forkTimelineSync` removed; live check with real Pi, direct and relay. | 8 |
+| 189 | `sprint-189-explorer-multi-select` | server + workbench: **Multi-select in the Project panel.** `file_copy_request` (VS Code copy names) and `file_move_request.overwrite` behind `fileCopy`; pure selection model and batch planner; sequential batch runner with one failure report; Ctrl/Cmd+click, Shift+click, multi-item drag (Alt copies), explorer shortcuts; context menu, Replace/Skip/Cancel conflict dialog, one delete confirm; live check local and SSH. | 6 |
 
-Total: **179 sprints, 905 tasks** (by 185, +1/+4, 2026-12-11; by 184, +1/+7, 2026-12-11; by 183, +1/+6, 2026-12-11, recomputed from the table; recomputed from the table on 2026-12-10 when 179–182 were added, +4/+18; the previous figure, 172/856, had drifted from the table's 172/870; by 175–178, +4/+19, 2026-12-08; by 174, +1/+7, 2026-12-08; by 173, +1/+4, 2026-12-08; by 172, +1/+7, 2026-12-08; recomputed from the table on 2026-12-08 when 168–171 were added, +4/+19; the previous figure, 161/814, had drifted from the table's 161/800; earlier bumps: by 165–167, +3/+17, 2026-12-07; by 164, +1/+5, 2026-12-06; by 159–163, +5/+24, 2026-11-30; by 157–158, +2/+9, 2026-11-25; by 151–156, +6/+30, 2026-11-25), recomputed from the table above when sprints 082–087 were added
+Total: **183 sprints, 925 tasks** (by 186–189, +4/+20, 2026-12-14; by 185, +1/+4, 2026-12-11; by 184, +1/+7, 2026-12-11; by 183, +1/+6, 2026-12-11, recomputed from the table; recomputed from the table on 2026-12-10 when 179–182 were added, +4/+18; the previous figure, 172/856, had drifted from the table's 172/870; by 175–178, +4/+19, 2026-12-08; by 174, +1/+7, 2026-12-08; by 173, +1/+4, 2026-12-08; by 172, +1/+7, 2026-12-08; recomputed from the table on 2026-12-08 when 168–171 were added, +4/+19; the previous figure, 161/814, had drifted from the table's 161/800; earlier bumps: by 165–167, +3/+17, 2026-12-07; by 164, +1/+5, 2026-12-06; by 159–163, +5/+24, 2026-11-30; by 157–158, +2/+9, 2026-11-25; by 151–156, +6/+30, 2026-11-25), recomputed from the table above when sprints 082–087 were added
 (2026-11-13), bumped by 088–090 (+3/+15, 2026-11-14), by 091–096 (+6/+30, 2026-11-14), by 097–098 (+2/+11, 2026-11-15), by 099–101 (+3/+15, 2026-11-15), by 102–106 (+5/+25, 2026-11-20), by 107–111 (+5/+26, 2026-11-20), by two CI tasks in 106 and 111 (+0/+2, 2026-11-20), by 112–117 (+6/+32, 2026-11-21), by the design task 112/t008 (+0/+1, 2026-11-22), by 118–123 (+6/+27, 2026-11-22), by dropping 123/t002–t003 (+0/−2, 2026-11-22), by adding 123/t005 (+0/+1, 2026-11-22), by 124–130 (+7/+27, 2026-11-22), by 131–134 (+4/+14, 2026-11-23), by 135–138 (+4/+19, 2026-11-23), by 139–145 (+7/+29, 2026-11-24) and by 146–150 (+5/+27, 2026-11-24), less 140/t002 (dropped: pi-background-tasks left the baseline, +0/−1, 2026-11-24; the table sums to 144/729). The previous hand-maintained figure (79/420) had drifted. Numbers 028, 031, 033 and
 034 were never used (no folder exists), and 048/049 exist on disk but have no rows (gap below).
 Recompute from the table rather than trusting a hand-maintained figure.
@@ -4491,6 +4495,63 @@ t001 beside t002; t003 beside t005; t004; t006; t007.
 
 t001 beside t002; t003.
 
+> **Four small improvements** (owner request 2026-12-14, scoped the same day; decisions recorded in each spec): a
+> stable Open Workspace dialog, the prompt put back after Stop, fork to a new session, and multi-select in the
+> Project panel. The four sprints are independent of each other; 188 and 189 both edit
+> `packages/protocol/src/client-capabilities.ts`, so run them one after the other.
+
+### sprint-186-open-workspace-dialog
+> **What it ships.** The Open Workspace dialog keeps one size while browsing, keeps the previous listing under a spinner while the next loads, and explains bad paths.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Pure picker state: listing states, messages, parent path | feature | none | § States inside the listing area, § Path field, § Seed and navigation fixes |
+| task-002 | Fixed-size dialog, loading overlay, readable errors | bugfix | task-001 | § Public contract, § Loading without resizing, § Create folder, § Seed and navigation fixes |
+| task-003 | Docs, changelog, browser check, gates, spec close | test + docs | task-002 | § Acceptance criteria |
+
+t001; t002; t003.
+
+### sprint-187-cancel-prompt-restore
+> **What it ships.** Stop or Esc Esc puts the cancelled prompt, text and images, back in the composer of the window that sent and stopped it.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Pure restore model: own sends, current turn prompt, restore intent | feature | none | § Public contract, § Behavior & algorithms, § TODO(verify) (turn markers) |
+| task-002 | Composer: record sends, arm on Stop, restore on cancel | feature | task-001 | D1–D5, § Error handling & edge cases |
+| task-003 | Docs, changelog, live check, gates, spec close | test + docs | task-002 | § Acceptance criteria, § TODO(verify) (mock `#stream`) |
+
+t001; t002; t003.
+
+### sprint-188-fork-new-session
+> **What it ships.** "Fork from here" opens a new session holding the conversation before that message, with the message in its composer; the original session is not changed.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Protocol and SDK: new fork answer, `forkNewSession` flag (additive) | feature | none | § Public contract (`agent_fork_request`) |
+| task-002 | Providers: `forkSession` and `forkMessages` from the session file | feature | none | § Provider contract, § Pi provider, § TODO(verify) (SDK) |
+| task-003 | Keep figure folders a fork still shows (`figureSources`) | feature | none | § Data & persistence touchpoints, § TODO(verify) (figures) |
+| task-004 | Daemon: fork creates a new agent; numbered titles; in-place path and reset fixture removed | feature | task-001, task-002, task-003 | D1, D2, D4, § Daemon: `handleFork`, § Title, § Error handling, § Removed (server) |
+| task-005 | Workbench: fork opens a new session with a prefilled composer | feature | task-001 | D3–D5, § Workbench |
+| task-006 | Remove the in-place fork's wire and client surface | refactor | task-004, task-005 | § Removed |
+| task-007 | Documents and changelog fragment | docs | task-006 | § Public contract, § Removed |
+| task-008 | Live check with real Pi (direct and relay); gates; spec close | test | task-007 | § Acceptance criteria |
+
+t001 beside t002 and t003; t004 beside t005; t006; t007; t008.
+
+### sprint-189-explorer-multi-select
+> **What it ships.** The Project panel selects several files and folders (Ctrl/Cmd+click, Shift+click) and moves, copies, cuts and pastes, or deletes them together, on local and remote daemons.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Daemon: `file_copy_request`, `file_move_request.overwrite`, `fileCopy` flag | feature | none | § Public contract (daemon), D2 (copy naming) |
+| task-002 | Pure selection model and batch planner | feature | none | § Selection model, § Running a batch (plan), § Drag and drop (legality) |
+| task-003 | Wire helpers, shared move reconciliation, batch runner | feature | task-001, task-002 | § Running a batch, § Delete (cleanup) |
+| task-004 | Explorer: multi-select clicks, highlight, multi-item drag, keyboard | feature | task-002, task-003 | D1, § Keyboard, § Clipboard, § Drag and drop |
+| task-005 | Context menu for selections, conflict dialog, multi-delete confirm | feature | task-004 | D2, D3, § Context menu, § Delete |
+| task-006 | Docs, changelog, live check (local and SSH), gates, spec close | test + docs | task-005 | § Acceptance criteria |
+
+t001 beside t002; t003; t004; t005; t006.
+
 ## Coverage check
 
 Every feature and architecture scope is covered by at least one task, with **two deliberate
@@ -4592,7 +4653,10 @@ and is planned by sprints 107–111; see its row at the end of the table.
 | features/agent-sessions.md | s002/t003, s005/t001-002, s006/t002,t004, s011/t002, s045/t006 (capability-gated create-time system-prompt composition), s051/t005 (generalized N-capability composition) |
 | features/agent-providers.md | s002/t005, s005/t001-003, s006/t005, s010/t001, s015/t007 (capability-flag extension for rewind), s045/t005 (resume honors per-session systemPrompt), s058/t002-003 (mapper stops dropping `tool_execution_update`; per-`callId` coalescing lives with the adapter because chattiness is a provider trait), s066/t002 (the UI channel is two optional `AgentSession` members and **every** Pi UI semantic — blocking set, namespaced surface keys, clear forms, response envelope — stays inside the adapter, so the service above it never compares a `method` string; also the strongest test of the isolation invariant so far, since a future provider with a different interactive protocol implements the same two members and the whole stack works untouched) |
 | features/timeline-streaming.md | s002/t003, s006/t001,t003, s015/t001, s058/t004 (second member of the ephemeral no-`seq` family, and the task that finally makes `queue_update`'s specified never-persisted status true in code), s058/t007 (live-vs-authoritative convergence exercised for a streamed tool call) |
-| features/conversation-fork.md | s071/t001-004 (daemon: rewind-surface removal, `resetTimeline` + `forkTimelineSync`, `handleFork` resync + `agent_timeline_reset` broadcast, close), s072/t001-006 (web-client: reset receipt, affordance + ordinal correlation, dialog + picker, completion/prefill/errors, compact + keyboard, live E2E). The fork RPCs themselves shipped in s037/t004 — this pair adds the resync and the UI those RPCs never had a consumer for |
+| features/open-workspace-dialog.md (owner request 2026-12-14) | s186/t001-003 (pure picker state; fixed dialog; docs, browser check and close). Not turned into tasks, by decision: path autocomplete |
+| features/cancel-prompt-restore.md (D1–D5, owner request 2026-12-14) | s187/t001-003 (pure restore model; composer wiring; docs, live check and close). Not turned into tasks, by decision: removing the cancelled message from the agent's history (D5), pulling queued steers back on Stop |
+| features/file-explorer-multi-select.md (D1–D3, owner request 2026-12-14) | s189/t001-006 (daemon copy and move overwrite; pure selection and batch plan; batch runner; explorer clicks, drag and keys; menu and dialogs; docs, live check and close). Not turned into tasks, by decision: arrow-key navigation, OS clipboard, undo, trash |
+| features/conversation-fork.md (rewritten 2026-12-14: fork to a new session) | s188/t001-008 (new behaviour; replaces the in-place design below). Earlier, in-place design: s071/t001-004 (daemon: rewind-surface removal, `resetTimeline` + `forkTimelineSync`, `handleFork` resync + `agent_timeline_reset` broadcast, close), s072/t001-006 (web-client: reset receipt, affordance + ordinal correlation, dialog + picker, completion/prefill/errors, compact + keyboard, live E2E). The fork RPCs themselves shipped in s037/t004 — this pair adds the resync and the UI those RPCs never had a consumer for |
 | features/tool-output-streaming.md | s058/t001-007 (optional `partial` field; mapper + `partialResult` reader; coalescer with terminal-cancellation; ephemeral broadcast + mock partials; `ToolCard` live tail + turn-terminal row closing + terminal-output authority; CLI watch suppression; cross-layer E2E + docs) |
 | features/tool-permissions.md | s002/t003, s006/t005, s010/t001 (MCP mirror), s011/t004 (permit), s015/t003-004. **§ Question-permission bridge is SUPERSEDED** by features/extension-ui-rpc.md (s066) — Pi's dialogs are bridged by the generic `agent_ui_*` family instead. **The whole channel is retired by s086/t001-003** (daemon service, contract members, MCP tools, CLI `permit` removed; wire schemas kept unread) |
 | features/projects-workspaces.md | s008/t001-002, s013/t003 |
@@ -5018,4 +5082,12 @@ Carried from the scope; resolve against the live source while implementing the o
       messages come back as text only; Send now reads the forced message before older queued ones (Send all now does
       not); after Send all now Pi still hands the rest over one per step. Answered live (s184/t007): Pi's `queue_update`
       reaches the daemon before its answer to the same steer (S5); finding 3 was real and is fixed. Still open: a steer
-      Pi rejects (an extension command typed during a turn) answers `rpc_error` and keeps a user row the model never got.
+      Pi rejects (an extension command typed during a turn) answers `rpc_error` and keeps a user row the model never got.- [ ] Four improvements (2026-12-14), owner decisions in each spec; the rest are proposals taken as accepted with the
+      plan. Open: Open Workspace — whether `useExplorer` can take `placeholderData` per call, the file result shape
+      (s186/t001-002); cancel restore — how turn ends appear in the workbench rows, whether the mock `#stream` honours
+      `interrupt` (s187/t001, t003); fork — `SessionManager.open` rewriting an old-format source, `appendSessionInfo`
+      on the branch file (s188/t002), a never-spawned record resuming with `config`'s model and thinking (s188/t004);
+      explorer — `overwrite` replacing a non-empty folder (VS Code behaviour kept), Alt-drag in WebKitGTK (s189/t001,
+      t006). Resolved while planning: fork figure rows hold absolute paths into the source's `figures/` folder, so
+      s188/t003 keeps a folder while a fork references it; `MIN_CLI_VERSION` needs no bump (the `forkNewSession` flag
+      gates the UI).
