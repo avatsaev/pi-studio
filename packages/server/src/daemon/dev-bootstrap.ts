@@ -48,6 +48,7 @@ import { DaemonStatusService } from "../observability/daemon-status-service.js";
 import { TerminalManager } from "../terminal/terminal-manager.js";
 import { makeTerminalBinaryHandler, registerTerminalHandlers } from "../terminal/terminal-rpc.js";
 import { registerViewerSettingsHandlers } from "../viewers/viewer-settings-rpc.js";
+import { registerContextSettingsHandlers } from "../context/context-settings-rpc.js";
 import { SERVER_VERSION } from "../version.js";
 import { broadcast, wrapSessionEnvelope } from "./bootstrap.js";
 import { registerDaemonUpdateHandlers } from "../update/update-rpc.js";
@@ -319,6 +320,12 @@ export function startDevDaemon(opts: DevBootstrapOptions): DevBootstrapHandle {
     broadcast,
     getActiveSessions,
     logger: logger.child({ component: "viewer-settings" }),
+  });
+  registerContextSettingsHandlers(registry, {
+    home: "/tmp/pi-studio-dev",
+    broadcast,
+    getActiveSessions,
+    logger: logger.child({ component: "context-settings" }),
   });
 
   // ── list_agents_request: minimal directory listing (not in scope elsewhere) ─

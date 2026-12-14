@@ -100,6 +100,7 @@ import { DaemonLogsService } from "../observability/daemon-logs-service.js";
 import { registerDaemonStatusHandlers } from "../observability/daemon-status-rpc.js";
 import { DaemonStatusService } from "../observability/daemon-status-service.js";
 import { registerViewerSettingsHandlers } from "../viewers/viewer-settings-rpc.js";
+import { registerContextSettingsHandlers } from "../context/context-settings-rpc.js";
 import { registerPiPackagesHandlers } from "../resources/pi-packages-rpc.js";
 import { ResourceService } from "../resources/resource-service.js";
 import { registerSkillsHandlers } from "../resources/skills-rpc.js";
@@ -715,6 +716,12 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
     broadcast,
     getActiveSessions,
     logger: logger.child({ component: "viewer-settings" }),
+  });
+  registerContextSettingsHandlers(registry, {
+    home,
+    broadcast,
+    getActiveSessions,
+    logger: logger.child({ component: "context-settings" }),
   });
 
   // ── Pi resource management: skills + Pi packages (sprint-075/077) ────────────

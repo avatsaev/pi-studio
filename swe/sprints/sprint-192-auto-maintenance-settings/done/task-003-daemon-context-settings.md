@@ -1,7 +1,7 @@
 # Task 003 — Daemon: Context settings file, RPC, broadcast
 
 - **Sprint:** sprints/sprint-192-auto-maintenance-settings
-- **Status:** backlog
+- **Status:** done            # backlog | in_progress | blocked | done — MUST match the folder the file is in
 - **Type:** feature
 - **Area:** server
 - **Priority:** P1

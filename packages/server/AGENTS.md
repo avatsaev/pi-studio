@@ -480,7 +480,13 @@ src/
                                    scoring over a Pi branch (`projectBranch` applies the latest compaction boundary and
                                    latest `context_edit` per entry, `collectRegions` yields tool-result / tool-exchange /
                                    block regions with `deadWeight` `useless` (empty or failed result) or `superseded`,
-                                   `scoreRegions` ranks them in [0, 1]; imports Pi types only).
+                                   `scoreRegions` ranks them in [0, 1]; imports Pi types only). `shake/presets.ts`:
+                                   `MANUAL_PRESET` (omp aggressive), `AUTO_PRESET` (omp default).
+                                   `shake/plan.ts`: `planShake(entries, preset, estimate, {spillPath, targetTokens?})`
+                                   returns `{items, drafts, tokensBefore, tokensAfter, savedTokens}` — items are the
+                                   regions for the spill file (numbered from 1), drafts one cumulative `context_edit`
+                                   per entry (an exchange collapse yields two); empty when nothing qualifies or the
+                                   saving is under `minSavings`. `shake/index.ts` re-exports the public surface.
         rpc-transport.ts          Spawn + JSONL RPC transport (stdin/stdout): per-request timeouts,
                                    `close()` SIGTERM→SIGKILL, UTF-8 decoding across chunks;
                                    `pid` of the spawned process. A spawn `ENOENT` names the
@@ -874,6 +880,16 @@ src/
                                     serialized read-modify-write, broadcasts viewer_settings_update
                                     to every active session (including the caller) before
                                     answering.
+
+  context/                        Context settings — daemon-wide automatic-compaction policy.
+    context-settings-state.ts      context-settings.json (0600, temp+rename): contextSettingsPath/
+                                    loadContextSettings (defaults under the file; damaged file set aside)/
+                                    saveContextSettings + the pure applyContextSettingsPatch merge;
+                                    CONTEXT_SETTINGS_ENV ("PI_STUDIO_CONTEXT_SETTINGS").
+    context-settings-rpc.ts        registerContextSettingsHandlers — context_settings_request/_set_request
+                                    (partial merge; out-of-range → rpc_error invalid, nothing written),
+                                    broadcasts context_settings_update to every active session before
+                                    answering. Registered in bootstrap.ts and dev-bootstrap.ts.
 
   terminal/
     terminal-manager.ts           TerminalManager — PTY lifecycle, slot assignment, binary broadcast.

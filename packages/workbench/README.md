@@ -89,6 +89,9 @@ a folder, or a pasted `pi install …`). Every installed package appears once, w
 not and a menu to uninstall it; Update all updates the installed Pi packages, and the panel follows
 changes another client makes. Settings → Skills manages skills only: its Update all updates the Agent
 Skills skills, and it does not install or remove Pi packages.
+Settings → Context (`features/settings/`, shown when the daemon reports the `contextSettings` feature) holds the
+daemon-wide compaction settings: Auto-Compact, the method order, the threshold percentage and the token limit.
+Each change saves at once and shows in other open windows.
 
 `Workbench` is exactly `WorkbenchProvider` + `WorkbenchBoot` + `WorkspaceShell`. To lay the app out
 yourself, compose the provider, the boot component (mount exactly one) and the regions you want:

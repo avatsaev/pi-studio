@@ -66,6 +66,20 @@ describe("SETTINGS_CATEGORIES", () => {
     expect(ids.indexOf("extensions")).toBe(ids.indexOf("skills") + 1);
   });
 
+  it("Context is capability-gated and sits right after Extensions", () => {
+    const context = SETTINGS_CATEGORIES.find((c) => c.id === "context")!;
+    expect(context.label).toBe("Context");
+    expect(context.available(buildSettingsCategoryCapabilities({}, NO_HOST))).toBe(false);
+    expect(context.available(buildSettingsCategoryCapabilities(undefined, NO_HOST))).toBe(false);
+    const caps = buildSettingsCategoryCapabilities(
+      { contextSettings: true, extensionPacks: true },
+      NO_HOST,
+    );
+    expect(context.available(caps)).toBe(true);
+    const ids = SETTINGS_CATEGORIES.filter((c) => c.available(caps)).map((c) => c.id);
+    expect(ids.indexOf("context")).toBe(ids.indexOf("extensions") + 1);
+  });
+
   it("Daemon is capability-gated: absent without daemonUpdate, present with it", () => {
     const withoutUpdate = buildSettingsCategoryCapabilities(
       { providerAuth: true, skills: true },

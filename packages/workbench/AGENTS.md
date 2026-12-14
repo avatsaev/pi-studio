@@ -932,7 +932,25 @@ src/
                             (`available: (caps) => caps.skills`, capability-gated — sprint-075/
                             task-006; `skills/` below), Extensions (`available: (caps) =>
                             caps.extensionPacks` = `server_info.features.extensionPacks`, right after
-                            Skills — sprint-160/task-003; `extensions/` below), Viewers (`available: () => true`,
+                            Skills — sprint-160/task-003; `extensions/` below), Context (`available: (caps) =>
+                            caps.contextSettings` = `server_info.features.contextSettings`, right after
+                            Extensions — sprint-192/task-006: ContextSettingsPanel.tsx (+ module.css, lazy)
+                            draws context-settings-view.ts's `contextSettingsView(settings, pending)`
+                            (+ test) — omp's four Compaction controls: Auto-Compact switch and the Method
+                            Order / Threshold (Default + 10–95 %) / Token Limit (Default + 25K–500K)
+                            selects, each with the chosen option's description, the three selects
+                            disabled while Auto-Compact is off, a daemon value outside the offered
+                            choices kept as an extra option, and `triggerText` — "On a 200K window,
+                            compaction starts at N tokens" following the daemon's precedence (token
+                            limit, then percentage, then window less Pi's 16,384 reserve), naming an
+                            overridden percentage and a limit at or above the window that never
+                            triggers. context-settings-actions.ts (+ test): `saveContextSettings(client,
+                            patch, {applyResult, begin, end})` saves on every change, the `pending`
+                            patch shows it meanwhile, a failure resolves the toast text and ends the
+                            patch (the revert); `withoutPatch` ends only that save's keys. The panel
+                            loads with `getContextSettings()` and follows `onContextSettingsUpdate`
+                            (a broadcast that beats the first answer wins), so another window's change
+                            shows in an open dialog), Viewers (`available: () => true`,
                             capability-INDEPENDENT — ViewersPanel (+ module.css) degrades its
                             Molecule Viewer and PDF Viewer toggle rows (a constant `VIEWER_ROWS`
                             table, one `ViewerRow` each) to disabled-reading-on with a "Requires a

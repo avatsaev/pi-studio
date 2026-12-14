@@ -94,6 +94,8 @@ export function variantKey(frame: WireFrame): string | undefined {
       // The page fixture shows an item: an empty page (a draft's subscription) is not it.
       return (m.items as unknown[]).length > 0 ? type : undefined;
     case "pong":
+    case "context_settings_response":
+    case "context_settings_update":
     case "daemon_status_response":
     case "daemon_status_subscribe_response":
     case "daemon_status_unsubscribe_response":
@@ -401,6 +403,19 @@ export async function runExternalFixtureScenario(
   dev.logger.info("external fixture live line");
   await waitFor(isType("daemon_log_lines"), 2000);
   await rpc("daemon_logs_unsubscribe_request");
+
+  // Context settings: a set to the defaults (idempotent whatever the dev home holds), answered
+  // and broadcast; then the read.
+  await rpc("context_settings_set_request", {
+    compaction: {
+      enabled: true,
+      methodOrder: "shake_then_summarize",
+      thresholdPercent: -1,
+      thresholdTokens: -1,
+    },
+  });
+  await waitFor(isType("context_settings_update"));
+  await rpc("context_settings_request");
 
   await runFileTransferSteps(client);
   await runTerminalSteps(client);

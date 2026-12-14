@@ -265,6 +265,7 @@ server-id              Stable UUID (unless PI_STUDIO_SERVER_ID)
 daemon-keypair.json    Curve25519 keypair for pairing/relay E2EE (0600); `pi-studio daemon rotate-key` revokes all pairings
 extensions-state.json  Preinstalled-extensions sync bookkeeping
 viewer-settings.json   Per-viewer kill switch + opaque config
+context-settings.json  Automatic-compaction policy (0600); the Pi extension reads it via `PI_STUDIO_CONTEXT_SETTINGS`
 package-filters.json   Filters of packages switched off in Settings → Extensions
 pending-uploads.json   Temp `.part` files of in-flight uploads; the next daemon removes them at start
 figures/<agentId>/     show_figure snapshots; removed with the agent unless a fork's `figureSources` lists it, orphans at next start

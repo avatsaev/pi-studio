@@ -273,27 +273,23 @@
       "file": "context_settings_request.json",
       "type": "context_settings_request",
       "direction": "client_to_server",
-      "response": "context_settings_response.json",
-      "exception": "no daemon handler yet (sprint-192 task-003)"
+      "response": "context_settings_response.json"
     },
     {
       "file": "context_settings_response.json",
       "type": "context_settings_response",
-      "direction": "server_to_client",
-      "exception": "no daemon producer yet (sprint-192 task-003)"
+      "direction": "server_to_client"
     },
     {
       "file": "context_settings_set_request.json",
       "type": "context_settings_set_request",
       "direction": "client_to_server",
-      "response": "context_settings_response.json",
-      "exception": "no daemon handler yet (sprint-192 task-003)"
+      "response": "context_settings_response.json"
     },
     {
       "file": "context_settings_update.json",
       "type": "context_settings_update",
-      "direction": "server_to_client",
-      "exception": "no daemon producer yet (sprint-192 task-003)"
+      "direction": "server_to_client"
     },
     {
       "file": "create_agent_request.json",

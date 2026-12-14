@@ -58,7 +58,7 @@ contract the Zod-only protocol cannot give: many list/stat/orchestration respons
   request is sent (never `rpc_error`).
 - `exception` marks a fixture that **no daemon code path emits today** (schema only). It is
   validated against its Zod schema but has no live-output check. A message with no Zod schema can
-  never be an exception. Current exceptions: `agent_status`, `agent_ui_resolved.cancelled`, the four `context_settings_*` fixtures (until the daemon handler ships), and the three context shake
+  never be an exception. Current exceptions: `agent_status`, `agent_ui_resolved.cancelled`, and the three context shake
   fixtures (`agent_shake_request`, `agent_shake_response`, `agent_stream.compaction.shake`) until the
   daemon handler ships; a request fixture with an exception is not sent to the live daemon.
 - The tool-permission family (`agent_permission_*`, `agent.permission.respond.*`) was retired in

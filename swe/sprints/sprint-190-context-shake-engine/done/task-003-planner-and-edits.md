@@ -1,7 +1,7 @@
 # Task 003 — Planner, presets and `context_edit` drafts
 
 - **Sprint:** sprints/sprint-190-context-shake-engine
-- **Status:** backlog
+- **Status:** done            # backlog | in_progress | blocked | done — MUST match the folder the file is in
 - **Type:** feature
 - **Area:** server / agent providers / built-in extensions (pure)
 - **Priority:** P1
