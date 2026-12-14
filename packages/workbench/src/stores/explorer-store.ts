@@ -10,6 +10,19 @@
  */
 
 import { create } from "zustand";
+import { forget, type SelectionState } from "../features/files/explorer-selection.js";
+
+/** The explorer's cut / copy clipboard: absolute daemon-host paths, window-local. */
+export interface ExplorerClipboard {
+  mode: "cut" | "copy";
+  paths: string[];
+}
+
+/** `path` rewritten after `from` moved to `to`: `from` itself and anything nested under it. */
+function rewritePath(path: string, from: string, to: string): string {
+  if (path === from) return to;
+  return path.startsWith(`${from}/`) ? to + path.slice(from.length) : path;
+}
 
 interface ExplorerStoreState {
   /** The active workspace's resolved cwd — the tree root. Rendered as the tree's own first row,
@@ -43,15 +56,29 @@ interface ExplorerStoreState {
   /** Begin renaming `path`; discards any in-progress create draft. */
   startRename(path: string): void;
   cancelRename(): void;
-  /** Last-clicked row (directory or file) — where "New File"/"New Folder" (header toolbar and
-   * the empty-space context menu) create their new entry: the selected directory itself, or the
-   * selected file's parent directory. `null` (nothing selected yet) falls back to `rootPath`. */
-  selected: { path: string; isDirectory: boolean } | null;
-  setSelected(selected: { path: string; isDirectory: boolean } | null): void;
+  /** Selected rows (files and directories, never the root row). Pure rules live in
+   * `features/files/explorer-selection.ts`. */
+  selection: Set<string>;
+  /** Fixed end of a Shift+click range. */
+  anchor: string | null;
+  /** Last clicked row — "New File"/"New Folder" and keyboard paste target its folder (the
+   * directory itself, or the file's parent); `null` falls back to `rootPath`. */
+  focus: string | null;
+  /** Replace selection, anchor and focus together. */
+  applySelection(next: SelectionState): void;
+  /** Cut / copy clipboard; kept across workspace switches, cleared by the explorer on disconnect. */
+  clipboard: ExplorerClipboard | null;
+  setClipboard(clipboard: ExplorerClipboard | null): void;
+  /** Expand `path` (no-op when already expanded). */
+  expand(path: string): void;
   /** Rewrite tree state after a move: any expanded path equal to `from` or nested under it
-   * becomes the same path under `to`, and `selected` follows the same rewrite. Also expands
-   * `toParent` so the moved item is visible where it landed. */
+   * becomes the same path under `to`, and selection, anchor and focus follow the same rewrite.
+   * Also expands `toParent` so the moved item is visible where it landed. The clipboard keeps the
+   * original source paths. */
   repathAfterMove(from: string, to: string, toParent: string): void;
+  /** After a delete: drop `paths` (and anything under them) from `expanded`, the selection and
+   * the clipboard, and reset focus to `focusDir`. */
+  forgetDeleted(paths: readonly string[], focusDir: string): void;
 }
 
 export const useExplorerStore = create<ExplorerStoreState>()((set) => ({
@@ -60,7 +87,10 @@ export const useExplorerStore = create<ExplorerStoreState>()((set) => ({
   expandedByRoot: new Map(),
   draft: null,
   renaming: null,
-  selected: null,
+  selection: new Set(),
+  anchor: null,
+  focus: null,
+  clipboard: null,
 
   setRoot: (path) =>
     set((s) => {
@@ -72,7 +102,9 @@ export const useExplorerStore = create<ExplorerStoreState>()((set) => ({
         expanded: remembered ? new Set(remembered) : new Set([path]),
         expandedByRoot,
         draft: null,
-        selected: null,
+        selection: new Set<string>(),
+        anchor: null,
+        focus: null,
         renaming: null,
       };
     }),
@@ -102,22 +134,52 @@ export const useExplorerStore = create<ExplorerStoreState>()((set) => ({
 
   cancelRename: () => set({ renaming: null }),
 
-  setSelected: (selected) => set({ selected }),
+  applySelection: ({ selection, anchor, focus }) => set({ selection, anchor, focus }),
+
+  setClipboard: (clipboard) => set({ clipboard }),
+
+  expand: (path) =>
+    set((s) => {
+      if (s.expanded.has(path)) return s;
+      const expanded = new Set(s.expanded).add(path);
+      const expandedByRoot = new Map(s.expandedByRoot);
+      if (s.rootPath) expandedByRoot.set(s.rootPath, expanded);
+      return { expanded, expandedByRoot };
+    }),
 
   repathAfterMove: (from, to, toParent) =>
     set((s) => {
-      const rewrite = (p: string) =>
-        p === from ? to : p.startsWith(`${from}/`) ? to + p.slice(from.length) : p;
+      const rewrite = (p: string) => rewritePath(p, from, to);
 
       const expanded = new Set([...s.expanded].map(rewrite));
       expanded.add(toParent);
       const expandedByRoot = new Map(s.expandedByRoot);
       if (s.rootPath) expandedByRoot.set(s.rootPath, expanded);
 
-      const selected = s.selected
-        ? { path: rewrite(s.selected.path), isDirectory: s.selected.isDirectory }
-        : null;
+      return {
+        expanded,
+        expandedByRoot,
+        selection: new Set([...s.selection].map(rewrite)),
+        anchor: s.anchor === null ? null : rewrite(s.anchor),
+        focus: s.focus === null ? null : rewrite(s.focus),
+        renaming: null,
+      };
+    }),
 
-      return { expanded, expandedByRoot, selected, renaming: null };
+  forgetDeleted: (paths, focusDir) =>
+    set((s) => {
+      const gone = (p: string): boolean => paths.some((d) => p === d || p.startsWith(`${d}/`));
+      const expanded = new Set([...s.expanded].filter((p) => !gone(p)));
+      const expandedByRoot = new Map(s.expandedByRoot);
+      if (s.rootPath) expandedByRoot.set(s.rootPath, expanded);
+      const clipboard = s.clipboard
+        ? { ...s.clipboard, paths: s.clipboard.paths.filter((p) => !gone(p)) }
+        : null;
+      return {
+        expanded,
+        expandedByRoot,
+        ...forget(s, paths, focusDir),
+        clipboard: clipboard && clipboard.paths.length > 0 ? clipboard : null,
+      };
     }),
 }));

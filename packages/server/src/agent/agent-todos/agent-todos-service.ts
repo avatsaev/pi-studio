@@ -24,8 +24,7 @@ import type {
  *    bumps `seq` nor broadcasts, so a client never repaints for a no-op.
  *  - **The service owns every reconcile trigger.** `session.subscribe` is multi-subscriber and the
  *    stream already carries the settle signal (`turn_*` terminals, mapped from Pi's
- *    `agent_settled`) and `compaction` completed, so no provider needs a settle hook. Fork is an
- *    explicit `reconcile()` call because `agent_timeline_reset` is not a stream event.
+ *    `agent_settled`) and `compaction` completed, so no provider needs a settle hook.
  *  - **`seq` is never reset by a sweep.** Dropping the counter would restart a re-attached agent at
  *    `seq: 1`, which every connected client drops as stale. It only restarts with the process,
  *    which clients handle by resetting on reconnect.
@@ -119,7 +118,7 @@ export class AgentTodosService {
 
   /**
    * Re-derive from the session's CURRENT file and publish the difference (settled turn,
-   * compaction, fork/rebind). With no live session there is nothing to compare against: drop the
+   * compaction). With no live session there is nothing to compare against: drop the
    * cache so the next `list` reads the file again.
    */
   reconcile(agentId: string): void {

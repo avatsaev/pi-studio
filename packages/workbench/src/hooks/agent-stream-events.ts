@@ -12,6 +12,7 @@
 import type { PiStudioClient } from "@av-pi-studio/client";
 import type { AgentStreamEvent } from "@av-pi-studio/protocol";
 import type { QueryClient } from "@tanstack/react-query";
+import { applyTurnEnd } from "../features/chat/cancel-restore-apply.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { applyCompactionEstimate } from "../stores/stats-store.js";
 import { toolMutatesFiles, toolFilePath } from "../timeline/tool-mapping.js";
@@ -44,6 +45,7 @@ export function applyAgentStreamEvent({
   const sessionStore = useSessionStore.getState();
   sessionStore.applyStreamEvent(sessionId, event, { seq, timestamp });
   sessionStore.applyStatusSignal(sessionId, { source: "stream", event });
+  applyTurnEnd(sessionId, event.kind);
   switch (event.kind) {
     case "compaction":
       // Pi reports null context usage after a compaction until the next LLM reply, so the

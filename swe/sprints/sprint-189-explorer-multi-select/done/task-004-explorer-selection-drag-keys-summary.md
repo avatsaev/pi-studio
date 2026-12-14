@@ -1,0 +1,3 @@
+# Summary — task-004-explorer-selection-drag-keys
+
+Store: selection/anchor/focus/clipboard (selected removed), forgetDeleted in the store; row clicks (Ctrl/Cmd, Shift), focus outline, cut dimming; multi-row drag (topmost, MOVE_MIME JSON array, PATH_REF_MIME newline-joined, Alt-drop copy when fileCopy); keyboard on the focusable container (C/X/V/A, Delete, Cmd+Backspace, Escape); paste/drop/delete via runBatch; resolveMoveTarget removed; new explorer-actions.ts, explorer-keys.ts, drag-payload.ts, batch-summary.ts. Conflicts are skipped with a toast until task-005. Found: composer path-drop reads PATH_REF_MIME as one path (added to task-005 scope). Wave gate on the combined tree: build, typecheck, lint (0 errors), npm test 468 files / 7125 tests green.

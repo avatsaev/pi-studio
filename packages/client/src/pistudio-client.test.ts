@@ -1867,33 +1867,6 @@ describe("PiStudioClient — timeline.subscribe subscribes on the daemon", () =>
     expect(fake.subscribed()).toEqual([agentId]);
   });
 
-  it("subscribes again without known after agent_timeline_reset; the snapshot carries the new timelineId", async () => {
-    const { client, fake, agentId } = await agentWithRows();
-    const frames: unknown[] = [];
-    const snapshots: AgentStreamSnapshot[] = [];
-    const subscription = client
-      .agent(agentId)
-      .timeline.subscribe((_e, meta) => frames.push(meta.seq), {
-        limit: 5,
-        onSnapshot: (snapshot) => snapshots.push(snapshot),
-      });
-    await subscription.ready;
-    snapshots.length = 0;
-
-    fake.resetTimeline(agentId);
-    await tick();
-    const request = sentOf(fake, "agent_stream_subscribe_request").at(-1);
-    expect(request).not.toHaveProperty("known");
-    expect(snapshots).toEqual([
-      { timelineId: "tl-agent-1-2", items: [], seqStart: 1, seqEnd: null, hasOlder: false },
-    ]);
-
-    // Sequence numbers restart with the new timeline: the old seqEnd must not swallow them.
-    fake.emit(agentId, { kind: "reasoning", text: "after the fork" });
-    await tick();
-    expect(frames).toEqual([1]);
-  });
-
   it("a refusal rejects ready with AgentStreamError and the handler never fires", async () => {
     const { client, fake } = await makeFacade();
     const handler = vi.fn();

@@ -256,12 +256,10 @@ would have written, so the history is complete and no client replays a turn that
   number only has meaning inside one connection's lifetime plus the page it was fetched with, and a
   daemon restart closes every socket. The workbench resync already replaces the whole timeline and
   keeps only live frames newer than the page's `seqEnd`.
-- **A reset (fork) does not restart at 0.** Rows rebuilt for the new branch are renumbered from the
+- **A reset does not restart at 0.** (No operation resets a live timeline since sprint 188: fork creates a new agent and `TimelineRegistry.reset` is gone; the rule stays for any future reset.) Rows rebuilt for the new branch are renumbered from the
   agent's next sequence number and epoch, and the rewritten header records them as
   `startSeq`/`startEpoch`. So within one agent a sequence number is never reused after a reset, and a
   cursor from before the reset sees "newer rows" rather than a number that now means something else.
-  Clients still refetch from scratch on `agent_timeline_reset`, as the workbench does today
-  (`use-timeline-reset-watch.ts`; its comment about "fresh numbering" is updated with the code).
 - Cursors stay the opaque base-10 string of a sequence number (`encodeCursor`).
   - `after c`: rows whose `seqEnd > c`. A row that straddles `c` is returned whole. The workbench only
     ever passes a page's `endCursor` (a row's `seqEnd`), so it never straddles.
@@ -315,7 +313,7 @@ startup stays O(agents).
 
 | Operation | Effect on the timeline file |
 |---|---|
-| **Fork** (`agent_timeline_reset`, `reason: "fork"`) | `registry.reset(agentId, rows)`: renumber the rebuilt rows from the next `seq`/`epoch`; write `<file>.<pid>.<rand>.tmp` in the same directory (new header with `startSeq`, `startEpoch`, the new `nativeHandle`); `fsync`; rename over the file; rebuild index and tail. Only then broadcast `agent_timeline_reset`, so a client that refetches reads the new file. A crash before the rename leaves the old file whole (and the handle guard then rebuilds it); a leftover `.tmp` is ignored. Runs inside the existing `session` busy claim (`runExclusive`), so no turn is appending. A read that started before the rename keeps the old file open and the old index and finishes consistently; new reads see the new pair. |
+| **Fork** (removed in sprint 188: fork creates a new agent with its own timeline, hydrated from the branch file on first subscribe; the source's timeline is not touched. The row below is the former in-place design) | `registry.reset(agentId, rows)`: renumber the rebuilt rows from the next `seq`/`epoch`; write `<file>.<pid>.<rand>.tmp` in the same directory (new header with `startSeq`, `startEpoch`, the new `nativeHandle`); `fsync`; rename over the file; rebuild index and tail. Only then broadcast `agent_timeline_reset`, so a client that refetches reads the new file. A crash before the rename leaves the old file whole (and the handle guard then rebuilds it); a leftover `.tmp` is ignored. Runs inside the existing `session` busy claim (`runExclusive`), so no turn is appending. A read that started before the rename keeps the old file open and the old index and finishes consistently; new reads see the new pair. |
 | **Compaction** | No reset. Compaction appends `compaction` rows (`started`, then one terminal) like any event; earlier rows stay, as in Pi's own file. It is not a size lever for the timeline. |
 | **Import** (`import_agent_session`) | The record is created with no timeline. The handler calls `open`, which takes step 2 from the imported handle and writes the file before the agent is published. `ImportSessionResult.timeline` and its `result.timeline.map(...)` are deleted. |
 | **Archive** | The file stays. Archive interrupts a running turn (rows seal), flushes and syncs the file, and evicts the in-memory store. A later fetch of an archived agent re-opens it lazily. |

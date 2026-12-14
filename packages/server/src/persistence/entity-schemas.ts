@@ -95,6 +95,8 @@ export const agentRecordSchema = z
     lastError: z.string().nullable().optional(),
     internal: z.boolean().optional(),
     archivedAt: isoTimestampSchema.optional(),
+    /** Ids of agents whose figures folders this agent's copied history still references (a fork's). */
+    figureSources: z.array(z.string()).optional(),
   })
   .passthrough();
 export type AgentRecord = z.infer<typeof agentRecordSchema>;

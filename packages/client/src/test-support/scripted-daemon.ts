@@ -31,8 +31,6 @@ export interface ScriptedDaemon {
    * the connection is down: the row is recorded, nothing is sent.
    */
   emit: (agentId: string, event: Record<string, unknown>) => void;
-  /** A fork: the agent's timeline gets a new id and no rows, and `agent_timeline_reset` is broadcast. */
-  resetTimeline: (agentId: string) => void;
   /** The agents the current connection is subscribed to (cleared by a new `hello`). */
   subscribed: () => string[];
 }
@@ -123,11 +121,6 @@ export function makeScriptedDaemon(opts?: {
     const seq = (timeline.rows.at(-1)?.seq ?? 0) + 1;
     timeline.rows.push({ seq, event });
     if (subscribed.has(agentId)) reply({ type: "agent_stream", agentId, event, seq });
-  }
-
-  function resetTimeline(agentId: string): void {
-    timelines.set(agentId, { id: `tl-${agentId}-${++timelineGeneration}`, rows: [] });
-    reply({ type: "agent_timeline_reset", agentId, reason: "fork" });
   }
 
   function settle(agentId: string, status: "idle" | "error"): void {
@@ -581,7 +574,6 @@ export function makeScriptedDaemon(opts?: {
     },
     settle,
     emit,
-    resetTimeline,
     subscribed: () => [...subscribed],
   };
 }

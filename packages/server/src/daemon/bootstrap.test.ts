@@ -334,7 +334,9 @@ describe("production daemon bootstrap", () => {
       // A registered handler that throws (unknown agent) yields "handler_error"; an unregistered
       // type would yield "unknown_message_type" — this distinguishes wiring from behavior.
       expect(res.type, `handler for ${probe.type}`).toBe("rpc_error");
-      expect(res.code, `handler for ${probe.type}`).toBe("handler_error");
+      // The fork RPCs answer an unknown agent with their own `not_found` code.
+      const code = probe.type.startsWith("agent_fork_") ? "not_found" : "handler_error";
+      expect(res.code, `handler for ${probe.type}`).toBe(code);
       expect(res.message as string, `handler for ${probe.type}`).toMatch(/unknown agent/);
     }
 

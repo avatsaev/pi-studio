@@ -51,7 +51,11 @@ export const SERVER_FEATURES = {
   extensionUi: "extensionUi",
   thinkingLevels: "thinkingLevels",
   viewerSettings: "viewerSettings",
-  forkTimelineSync: "forkTimelineSync",
+  /**
+   * `agent_fork_request` creates a new agent holding the forked session and answers with it
+   * (`payload.agent`, `payload.text`, `payload.images`); the source agent is untouched.
+   */
+  forkNewSession: "forkNewSession",
   compactionEvents: "compactionEvents",
   skills: "skills",
   agentTodos: "agentTodos",
@@ -76,6 +80,11 @@ export const SERVER_FEATURES = {
    * `user_message_retracted` stream event is emitted.
    */
   steeringControls: "steeringControls",
+  /**
+   * `file_copy_request` is answered (copy into a folder with VS Code naming) and
+   * `file_move_request` honours `overwrite`.
+   */
+  fileCopy: "fileCopy",
 } as const;
 
 export type ServerFeatureKey = keyof typeof SERVER_FEATURES;
@@ -115,8 +124,8 @@ export const SERVER_FEATURE_COMPAT: Record<ServerFeatureKey, CompatTag> = {
   thinkingLevels: COMPAT({ name: "thinkingLevels", addedIn: "0.0.0", removeBy: "TBD" }),
   // COMPAT(viewerSettings): added 0.0.0, remove by TBD
   viewerSettings: COMPAT({ name: "viewerSettings", addedIn: "0.0.0", removeBy: "TBD" }),
-  // COMPAT(forkTimelineSync): added 0.0.0, remove by TBD
-  forkTimelineSync: COMPAT({ name: "forkTimelineSync", addedIn: "0.0.0", removeBy: "TBD" }),
+  // COMPAT(forkNewSession): added 0.3.22, remove by TBD
+  forkNewSession: COMPAT({ name: "forkNewSession", addedIn: "0.3.22", removeBy: "TBD" }),
   // COMPAT(compactionEvents): added 0.0.0, remove by TBD
   compactionEvents: COMPAT({ name: "compactionEvents", addedIn: "0.0.0", removeBy: "TBD" }),
   // COMPAT(skills): added 0.0.0, remove by TBD
@@ -133,6 +142,8 @@ export const SERVER_FEATURE_COMPAT: Record<ServerFeatureKey, CompatTag> = {
   daemonUpdate: COMPAT({ name: "daemonUpdate", addedIn: "0.0.130", removeBy: "TBD" }),
   // COMPAT(steeringControls): added 0.3.28, remove by TBD
   steeringControls: COMPAT({ name: "steeringControls", addedIn: "0.3.28", removeBy: "TBD" }),
+  // COMPAT(fileCopy): added 0.3.28, remove by TBD
+  fileCopy: COMPAT({ name: "fileCopy", addedIn: "0.3.28", removeBy: "TBD" }),
 };
 
 // ---------------------------------------------------------------------------

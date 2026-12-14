@@ -17,48 +17,6 @@ function row(seq: number, epoch = 1): TimelineRow {
   };
 }
 
-describe("TimelineRegistry.reset (fork resync)", () => {
-  it("replaces rows on an agent that already has a populated in-memory store, unlike seed", () => {
-    const timelines = new TimelineRegistry();
-    const agentId = "reset-populated";
-    timelines.seed(agentId, [row(0), row(1)]);
-    expect(timelines.get(agentId)?.rowCount()).toBe(2);
-
-    // seed is a no-op once a store exists — demonstrating the contrast reset exists to fix.
-    timelines.seed(agentId, [row(0), row(1), row(2)]);
-    expect(timelines.get(agentId)?.rowCount()).toBe(2);
-
-    // reset unconditionally replaces it.
-    timelines.reset(agentId, [row(9)]);
-    expect(timelines.get(agentId)?.rowCount()).toBe(1);
-    expect(timelines.get(agentId)?.allRows()).toEqual([row(9)]);
-  });
-
-  it("empties the store without throwing when given an empty rows array", () => {
-    const timelines = new TimelineRegistry();
-    timelines.seed("reset-empty", [row(0)]);
-    expect(() => timelines.reset("reset-empty", [])).not.toThrow();
-    expect(timelines.get("reset-empty")?.rowCount()).toBe(0);
-  });
-
-  it("creates a store if none exists yet", () => {
-    const timelines = new TimelineRegistry();
-    expect(timelines.get("reset-fresh")).toBeUndefined();
-    timelines.reset("reset-fresh", [row(0)]);
-    expect(timelines.get("reset-fresh")?.rowCount()).toBe(1);
-  });
-
-  it("next epoch/seq numbering continues from the installed rows' maximum", () => {
-    const timelines = new TimelineRegistry();
-    timelines.reset("reset-continuation", [row(0, 2), row(1, 2)]);
-    const timeline = timelines.get("reset-continuation");
-    timeline?.startEpoch();
-    const appended = timeline?.append({ kind: "turn_completed" } as AgentStreamEvent);
-    expect(appended?.epoch).toBe(3);
-    expect(appended?.seq).toBe(2);
-  });
-});
-
 describe("TimelineRegistry.evict", () => {
   it("drops only the named agent's store", () => {
     const timelines = new TimelineRegistry();
@@ -159,18 +117,6 @@ describe("TimelineRegistry.seedOnce", () => {
     expect(timelines.get("a")).toBeUndefined();
     expect(timelines.size).toBe(0);
   });
-
-  it("keeps a store a fork reset installed while the read ran", async () => {
-    const timelines = new TimelineRegistry();
-    const gated = gatedLoad();
-    const seeding = timelines.seedOnce("a", gated.load);
-
-    timelines.reset("a", [row(9)]);
-    gated.finish([row(0), row(1), row(2)]);
-    await seeding;
-
-    expect(timelines.get("a")?.allRows()).toEqual([row(9)]);
-  });
 });
 
 /** A registry on a clock the test moves. */
@@ -194,21 +140,19 @@ describe("TimelineRegistry.evictIdle", () => {
     expect(timelines.get("a")).toBeUndefined();
   });
 
-  it("counts a page, an append and a fork reset as use", () => {
+  it("counts a page and an append as use", () => {
     const { timelines, at } = timed();
     timelines.seed("paged", [row(0)]);
     timelines.seed("appended", [row(0)]);
-    timelines.seed("reset", [row(0)]);
     timelines.seed("idle", [row(0)]);
 
     at.ms += TIMELINE_IDLE_EVICT_MS - 1000;
     timelines.get("paged")!.page({ direction: "before", limit: 10 });
     timelines.get("appended")!.append({ kind: "turn_started" } as AgentStreamEvent);
-    timelines.reset("reset", [row(5)]);
     at.ms += 1000;
 
     expect(timelines.evictIdle(nobody)).toEqual(["idle"]);
-    expect(timelines.size).toBe(3);
+    expect(timelines.size).toBe(2);
   });
 
   it("never drops a held agent's store, and starts its idle time when the holder leaves", () => {
@@ -230,7 +174,6 @@ describe("TimelineRegistry.evictIdle", () => {
     const { timelines, at } = timed();
     const gate = Promise.withResolvers<TimelineRow[]>();
     const seeding = timelines.seedOnce("a", () => gate.promise);
-    timelines.reset("a", [row(2)]); // a fork's store exists while the seed is still running
     expect(timelines.isSeeding("a")).toBe(true);
 
     at.ms += 2 * TIMELINE_IDLE_EVICT_MS;

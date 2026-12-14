@@ -85,6 +85,8 @@ import { composerDropProps, hasPathRef, readPathRef } from "../workspace/externa
 import { useHomeDir } from "../../hooks/use-home-dir.js";
 import { useLayoutStore } from "../../stores/layout-store.js";
 import { Attachments, readImageFile } from "./Attachments.js";
+import { registerComposer, showStopFailed } from "./cancel-restore-apply.js";
+import { arm, currentTurnPrompt, disarm, recordOwnSend } from "./cancel-restore.js";
 import { isComposerBusy } from "./composer-busy.js";
 import { canCompact, canSubmitDraft, shouldRestoreCompactDraft } from "./composer-gate.js";
 import { decideComposerDrop, refRoot, type InsertionPlan } from "./composer-path-drop.js";
@@ -267,6 +269,21 @@ export function Composer({ sessionId, workspaceCwd, owningPaneId }: ComposerProp
   useEffect(() => {
     if (textareaRef.current) autoResize(textareaRef.current);
   }, [text]);
+
+  // A cancelled prompt put back in the draft (`cancel-restore-apply.ts`) focuses this composer with
+  // the caret after the restored text; the textarea shows the new value after the next paint.
+  useEffect(
+    () =>
+      registerComposer(sessionId, (caret) => {
+        window.requestAnimationFrame(() => {
+          const el = textareaRef.current;
+          if (!el) return;
+          el.focus();
+          el.setSelectionRange(caret, caret);
+        });
+      }),
+    [sessionId],
+  );
 
   useEffect(() => {
     return () => {
@@ -624,6 +641,12 @@ export function Composer({ sessionId, workspaceCwd, owningPaneId }: ComposerProp
     // reducer reconciles this row instead of appending a duplicate once the server confirms it.
     // Steered rows are additionally marked `queued: true` (cleared by a later `queue_update`).
     const clientMessageId = randomId();
+    // What the user typed, for Stop to put back: empty text for an image-only send.
+    recordOwnSend(sessionId, clientMessageId, {
+      text: trimmed,
+      images: sentImages,
+      steer: mode === "steer",
+    });
     addOptimisticUserMessage(sessionId, clientMessageId, prompt, rpcImages, mode === "steer");
 
     if (mode === "send") {
@@ -665,8 +688,26 @@ export function Composer({ sessionId, workspaceCwd, owningPaneId }: ComposerProp
     if (!session?.agentId) return;
     // A compaction is aborted by the same Pi `abort` a running turn is; going through the store
     // keeps "cancel a compaction" in one place.
-    if (compacting) void cancelCompaction(sessionId);
-    else void client?.agent(session.agentId).interrupt();
+    if (compacting) {
+      void cancelCompaction(sessionId);
+      return;
+    }
+    if (!client) return;
+    const prompt = currentTurnPrompt(session.timeline.rows, sessionId);
+    if (prompt) arm(sessionId, prompt.clientMessageId, Date.now());
+    client
+      .agent(session.agentId)
+      .interrupt()
+      .then((result) => {
+        if (isOkFalse(result)) {
+          disarm(sessionId);
+          showStopFailed();
+        }
+      })
+      .catch(() => {
+        disarm(sessionId);
+        showStopFailed();
+      });
   }
 
   /** A menu pick: the shared `switchModel` path (also behind Alt+] / Alt+[), its refusal shown

@@ -77,10 +77,6 @@ class FakeTransport implements PiRpcTransport {
         return Promise.resolve({ cancelled: false });
       case "switch_session":
         return Promise.resolve({ cancelled: false, sessionPath: params?.sessionPath });
-      case "fork":
-        return Promise.resolve({ text: "forked text", cancelled: false, entryId: params?.entryId });
-      case "get_fork_messages":
-        return Promise.resolve({ messages: [{ entryId: "e1", text: "first" }] });
       case "clone":
         return Promise.resolve({ cancelled: false });
       case "set_session_name":
@@ -140,7 +136,7 @@ class FakeTransport implements PiRpcTransport {
   private rebind(command: string, params?: Record<string, unknown>): void {
     if (command === "switch_session" && typeof params?.sessionPath === "string") {
       this.sessionFile = params.sessionPath;
-    } else if (command === "new_session" || command === "fork" || command === "clone") {
+    } else if (command === "new_session" || command === "clone") {
       this.sessionFile = `/tmp/rebound-${command}.jsonl`;
     }
   }
@@ -1408,13 +1404,6 @@ describe("slash-command operations (sprint-037)", () => {
     expect(session.describePersistence()?.nativeHandle).toBe("/tmp/other.jsonl");
   });
 
-  it("fork points the persistence handle at the branched session file", async () => {
-    const { client } = clientWithFake();
-    const session = await client.createSession({ provider: "pi", cwd: "/work" });
-    await session.fork?.("e1");
-    expect(session.describePersistence()?.nativeHandle).toBe("/tmp/rebound-fork.jsonl");
-  });
-
   it("keeps the previous handle when a rebinding op is cancelled", async () => {
     const spawns: FakeTransport[] = [];
     class CancellingTransport extends FakeTransport {
@@ -1439,13 +1428,6 @@ describe("slash-command operations (sprint-037)", () => {
     expect(session.describePersistence()?.nativeHandle).toBe("/tmp/fake-pi-session.jsonl");
     // Only `createSession`'s own spawn-time probe — none for an op that changed nothing.
     expect(spawns[0]?.requests.filter((r) => r === "get_state")).toHaveLength(1);
-  });
-
-  it("fork returns text+cancelled; getForkMessages lists entries", async () => {
-    const { client } = clientWithFake();
-    const session = await client.createSession({ provider: "pi", cwd: "/work" });
-    expect(await session.fork?.("e1")).toEqual({ text: "forked text", cancelled: false });
-    expect(await session.getForkMessages?.()).toEqual([{ entryId: "e1", text: "first" }]);
   });
 
   it("setSessionName issues set_session_name; exportHtml maps path", async () => {

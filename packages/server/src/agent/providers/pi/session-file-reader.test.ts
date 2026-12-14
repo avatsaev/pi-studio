@@ -106,6 +106,44 @@ describe("SessionFileReader requests", () => {
     void reader.readTodos("/s/a.jsonl");
     expect(workers[0]!.requests).toHaveLength(2);
   });
+
+  it("sends every fork on its own and rejects a refused one as a ForkError", async () => {
+    const { reader, workers } = fakeReader();
+    const opts = { cwd: "/work", title: "T (Fork 1)" };
+    const first = reader.forkSession("/s/a.jsonl", "e1", opts);
+    const second = reader.forkSession("/s/a.jsonl", "e1", opts);
+    const listed = reader.readForkMessages("/s/a.jsonl");
+
+    expect(workers[0]!.requests).toMatchObject([
+      { kind: "fork", file: "/s/a.jsonl", entryId: "e1", cwd: "/work", title: "T (Fork 1)" },
+      { kind: "fork", file: "/s/a.jsonl", entryId: "e1" },
+      { kind: "fork_messages", file: "/s/a.jsonl" },
+    ]);
+    const [a, b, c] = workers[0]!.requests;
+    const forked = { file: "/s/b.jsonl", text: "hi", images: [] };
+    workers[0]!.emit("message", {
+      id: a!.id,
+      ok: true,
+      kind: "fork",
+      forked,
+    } satisfies SessionFileResponse);
+    workers[0]!.emit("message", {
+      id: b!.id,
+      ok: false,
+      error: "invalid_entry: entry e1 is not a user message of this session",
+      code: "invalid_entry",
+    } satisfies SessionFileResponse);
+    workers[0]!.emit("message", {
+      id: c!.id,
+      ok: true,
+      kind: "fork_messages",
+      messages: [{ entryId: "e1", text: "hi" }],
+    } satisfies SessionFileResponse);
+
+    expect(await first).toEqual(forked);
+    await expect(second).rejects.toMatchObject({ name: "ForkError", code: "invalid_entry" });
+    expect(await listed).toEqual([{ entryId: "e1", text: "hi" }]);
+  });
 });
 
 describe("SessionFileReader with a worker that dies", () => {

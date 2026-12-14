@@ -1,3 +1,9 @@
+/* The card keeps one size while browsing: Dialog's own `.dialog` caps height at 70vh, so this rule
+   doubles its selector to win regardless of stylesheet order. */
+.card.card {
+  height: min(560px, 80vh);
+  max-height: none;
+}
 .pathRow {
   padding: var(--pi-spacing-8) var(--pi-spacing-14);
   display: flex;
@@ -8,18 +14,22 @@
 }
 .pathInput {
   flex: 1;
+  min-width: 0;
   font-size: var(--pi-font-size-xs);
+}
+.createBlock {
+  border-bottom: 1px solid var(--pi-color-border);
+  flex-shrink: 0;
 }
 .createRow {
   padding: var(--pi-spacing-6) var(--pi-spacing-14);
   display: flex;
   align-items: center;
   gap: var(--pi-spacing-6);
-  border-bottom: 1px solid var(--pi-color-border);
-  flex-shrink: 0;
 }
 .createInput {
   flex: 1;
+  min-width: 0;
   font-size: var(--pi-font-size-xs);
 }
 .createError {
@@ -27,12 +37,53 @@
   font-size: var(--pi-font-size-2xs);
   color: var(--pi-color-statusDanger);
 }
-.list {
+/* Listing area: fills the card between the path row and the footer. The scroller is the only
+   scrolling region; the overlay sits over it, so it does not scroll away with the rows. */
+.listing {
   flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+.scroller {
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: var(--pi-spacing-4) 0;
-  min-height: 200px;
-  max-height: 400px;
+  display: flex;
+  flex-direction: column;
+}
+.message {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--pi-spacing-4);
+  padding: var(--pi-spacing-20);
+  text-align: center;
+  font-size: var(--pi-font-size-xs);
+  color: var(--pi-color-foregroundMuted);
+}
+.detail {
+  font-size: var(--pi-font-size-2xs);
+}
+.rowsInert {
+  pointer-events: none;
+}
+.rowsDimmed {
+  pointer-events: none;
+  opacity: 0.45;
+}
+.overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  color: var(--pi-color-foregroundMuted);
 }
 .item {
   padding: var(--pi-spacing-6) var(--pi-spacing-14);
@@ -46,7 +97,11 @@
 .item:hover {
   background: color-mix(in srgb, var(--pi-color-surface1) 85%, var(--pi-color-foreground) 15%);
 }
+.item svg {
+  flex-shrink: 0;
+}
 .name {
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

@@ -1,5 +1,5 @@
 {
-  "formatVersion": 4,
+  "formatVersion": 5,
   "files": {
     "agent_archived.json": {
       "/message/agentId": "string",
@@ -255,12 +255,6 @@
     "agent_stream_unsubscribe_response.json": {
       "/message/ok": "boolean",
       "/message/requestId": "string",
-      "/message/type": "string",
-      "/type": "string"
-    },
-    "agent_timeline_reset.json": {
-      "/message/agentId": "string",
-      "/message/reason": "string",
       "/message/type": "string",
       "/type": "string"
     },
@@ -849,7 +843,6 @@
       "/payload/features/agentTodos": "boolean",
       "/payload/features/compactionEvents": "boolean",
       "/payload/features/extensionUi": "boolean",
-      "/payload/features/forkTimelineSync": "boolean",
       "/payload/features/thinkingLevels": "boolean",
       "/payload/homeDir": "string",
       "/payload/hostname": "string",

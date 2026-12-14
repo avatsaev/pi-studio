@@ -1,30 +1,20 @@
 /**
- * Fork dialog state (sprint-072) — one dialog, two steps (visual spec § 07's "open question 5"
- * decision), shared globally across every open chat pane since a fork can be triggered from any
- * of them but only one fork dialog is ever open at a time. A dedicated store rather than folding
- * into `ui-store.ts` (despite both holding ephemeral overlay state): this carries richer
- * fork-domain state than `ui-store.ts`'s `{ id, x, y }` menu-target shape — the same reasoning
- * that keeps `agent-ui-store.ts` a separate file from `ui-store.ts`.
+ * Fork UI state — the "Fork from…" picker and the forks in flight. A fork creates a NEW session at
+ * once (no confirm step, `swe/features/conversation-fork.md` D3), so the only dialog left is the
+ * picker, opened when a clicked row cannot be matched to a Pi entry safely or from the session "⋮"
+ * menu. Shared globally across every open chat pane, since only one picker is ever open. A
+ * dedicated store rather than folding into `ui-store.ts`: the fork-domain state is richer than that
+ * store's `{ id, x, y }` menu-target shape.
  *
- * Entry points (task-002/task-003):
- * - Row affordance, correlation matched -> `openConfirm` directly, `backTo: null` (no picker to
- *   return to — visual spec § 07: "Entry point A opens the same dialog already on step 2, with no
- *   Back control").
- * - Row affordance, correlation failed -> `openPicker`.
- * - Session "⋮" menu ("Fork from…") -> `openPicker` directly.
- * - Picker row selected -> `selectFromPicker`, which swaps to the confirm step carrying
- *   `backTo: messages` so `‹ Back` (rendered only when `backTo` is non-null) returns to the exact
- *   same list without a second `forkMessages()` call.
+ * `pending` holds at most one fork per SOURCE agent, from the click to the daemon's answer: the
+ * clicked row's button shows a spinner (`ordinal`), every other fork control of that session is
+ * disabled, and a second click is refused (`begin` returns false) — one in-flight fork per source,
+ * so a double-click never creates two sessions.
  *
- * `triggerElement` (sprint-072/task-005, visual spec § 11) — the control that opened this whole
- * flow, captured by the CALLER synchronously at click-time (never re-derived from
- * `document.activeElement` inside this store, since `openConfirm`/`openPicker` fire from inside
- * an async `forkMessages()` callback, by which point focus could in principle have moved).
- * Carried unchanged through `selectFromPicker`/`backToPicker` — the picker step's own rows are
- * destroyed the moment the dialog closes, so restoring focus to one would be meaningless; the
- * ORIGINAL row button / "⋮" menu item is what `ForkDialog`'s `onCloseAutoFocus` restores focus to
- * on close, falling back to that session's composer when the row no longer exists (a successful
- * fork's own timeline reset routinely removes it before the dialog even finishes closing).
+ * `triggerElement` — the control that opened the picker, captured by the CALLER synchronously at
+ * click-time (never re-derived from `document.activeElement` here: the picker opens from inside an
+ * async `forkMessages()` callback, by which point focus could have moved). `ForkDialog` restores
+ * focus to it on close.
  */
 
 import { create } from "zustand";
@@ -33,78 +23,47 @@ import type { ForkTarget } from "../features/chat/fork-correlation.js";
 export type ForkDialogState =
   | { status: "closed" }
   | {
-      status: "confirm";
-      agentId: string;
-      target: ForkTarget;
-      /** True while `fork(entryId)` is in flight — both footer buttons disabled, spinner shown,
-       * outside-click/Esc inert (visual spec § 06 "in-flight"). */
-      pending: boolean;
-      /** The picker's message list to return to via `‹ Back`, or `null` when this step was
-       * reached directly (row affordance, correlation matched) and there is nothing to go back
-       * to. */
-      backTo: ForkTarget[] | null;
-      triggerElement: HTMLElement | null;
-    }
-  | {
       status: "picker";
       agentId: string;
       messages: ForkTarget[];
       triggerElement: HTMLElement | null;
     };
 
+/** A fork in flight for one source agent. */
+export interface PendingFork {
+  /** The clicked row's ordinal among the session's confirmed user rows, or `null` when the fork
+   * was started from the picker or the session menu (no row button shows the spinner). */
+  ordinal: number | null;
+}
+
 interface ForkStoreState {
   dialog: ForkDialogState;
-  /** Verified single-target match — opens the confirm step directly, no `‹ Back` control.
-   * `triggerElement` is the control to restore focus to on close (captured by the caller). */
-  openConfirm(agentId: string, target: ForkTarget, triggerElement: HTMLElement | null): void;
-  /** Ordinal out of range, text mismatch, or the "Fork from…" menu item — opens the picker,
-   * never forking an unverified entry. */
+  /** Forks in flight, keyed by SOURCE agent id. */
+  pending: Readonly<Record<string, PendingFork>>;
+  /** Starts a fork for `agentId`. False (and no change) when that agent already has one in flight. */
+  begin(agentId: string, ordinal: number | null): boolean;
+  /** The fork (or the message listing before it) for `agentId` settled, either way. */
+  end(agentId: string): void;
+  /** Opens the picker over `messages`; focus returns to `triggerElement` on close. */
   openPicker(agentId: string, messages: ForkTarget[], triggerElement: HTMLElement | null): void;
-  /** A picker row was selected — swap to the confirm step for it, remembering the list for Back.
-   * No-op if the dialog isn't currently showing the picker. */
-  selectFromPicker(target: ForkTarget): void;
-  /** `‹ Back` from the confirm step — no-op if there's nothing to go back to (or not confirming). */
-  backToPicker(): void;
-  /** Flip the confirm step's in-flight flag. No-op outside the confirm step. */
-  setPending(pending: boolean): void;
   close(): void;
 }
 
-export const useForkStore = create<ForkStoreState>()((set) => ({
+export const useForkStore = create<ForkStoreState>()((set, get) => ({
   dialog: { status: "closed" },
-  openConfirm: (agentId, target, triggerElement) =>
-    set({
-      dialog: { status: "confirm", agentId, target, pending: false, backTo: null, triggerElement },
+  pending: {},
+  begin: (agentId, ordinal) => {
+    if (get().pending[agentId] !== undefined) return false;
+    set((s) => ({ pending: { ...s.pending, [agentId]: { ordinal } } }));
+    return true;
+  },
+  end: (agentId) =>
+    set((s) => {
+      if (s.pending[agentId] === undefined) return s;
+      const { [agentId]: _settled, ...rest } = s.pending;
+      return { pending: rest };
     }),
   openPicker: (agentId, messages, triggerElement) =>
     set({ dialog: { status: "picker", agentId, messages, triggerElement } }),
-  selectFromPicker: (target) =>
-    set((s) => {
-      if (s.dialog.status !== "picker") return s;
-      return {
-        dialog: {
-          status: "confirm",
-          agentId: s.dialog.agentId,
-          target,
-          pending: false,
-          backTo: s.dialog.messages,
-          triggerElement: s.dialog.triggerElement,
-        },
-      };
-    }),
-  backToPicker: () =>
-    set((s) => {
-      if (s.dialog.status !== "confirm" || s.dialog.backTo === null) return s;
-      return {
-        dialog: {
-          status: "picker",
-          agentId: s.dialog.agentId,
-          messages: s.dialog.backTo,
-          triggerElement: s.dialog.triggerElement,
-        },
-      };
-    }),
-  setPending: (pending) =>
-    set((s) => (s.dialog.status === "confirm" ? { dialog: { ...s.dialog, pending } } : s)),
   close: () => set({ dialog: { status: "closed" } }),
 }));

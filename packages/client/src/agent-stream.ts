@@ -7,7 +7,7 @@ import type { AgentStreamEventMeta, PiStudioAgentStreamHandler } from "./pistudi
  * One daemon subscription per agent for `timeline.subscribe` (`swe/features/daemon-performance.md`
  * § B3, B7). The daemon sends an agent's `agent_stream` frames only to the sessions that asked for
  * them, so this module asks, shares the answer between local subscribers, asks again after a
- * reconnect (a new daemon session) and after an `agent_timeline_reset`, and drops a frame the
+ * reconnect (a new daemon session), and drops a frame the
  * caller already holds.
  */
 
@@ -81,8 +81,6 @@ interface Entry {
   readonly subscribers: Set<Subscriber>;
   /** The id and last sequence number seen (answers and frames); `null` until the first answer. */
   position: AgentStreamPosition | null;
-  /** True from a reset to its answer: frames in between are covered by the answer's page. */
-  dropFrames: boolean;
   /** Subscribers whose request waits for the connection to open. */
   unsent: Subscriber[];
 }
@@ -142,7 +140,7 @@ export class AgentStreamHub {
     let entry = this.entries.get(agentId);
     const fresh = entry === undefined;
     if (!entry) {
-      entry = { subscribers: new Set(), position: null, dropFrames: false, unsent: [] };
+      entry = { subscribers: new Set(), position: null, unsent: [] };
       this.entries.set(agentId, entry);
     }
     entry.subscribers.add(subscriber);
@@ -218,9 +216,6 @@ export class AgentStreamHub {
       case "agent_stream":
         this.onFrame(m);
         return;
-      case "agent_timeline_reset":
-        this.onReset(m.agentId);
-        return;
       default:
         return;
     }
@@ -229,7 +224,7 @@ export class AgentStreamHub {
   private onFrame(m: Record<string, unknown>): void {
     const entry = typeof m.agentId === "string" ? this.entries.get(m.agentId) : undefined;
     const event = m.event as AgentStreamEvent | undefined;
-    if (!entry || entry.dropFrames || !event) return;
+    if (!entry || !event) return;
     const seq = typeof m.seq === "number" ? m.seq : undefined;
     // Frames are in order per connection, so one at or below what is held is one that is held.
     if (seq !== undefined && entry.position) {
@@ -245,14 +240,6 @@ export class AgentStreamHub {
     }
   }
 
-  private onReset(agentId: unknown): void {
-    const entry = typeof agentId === "string" ? this.entries.get(agentId) : undefined;
-    if (!entry || this.daemon.state !== "open") return;
-    entry.position = null;
-    entry.dropFrames = true;
-    this.request(agentId as string, entry, settledSnapshotTargets(entry), undefined);
-  }
-
   private onAnswer(response: AgentStreamSubscribeResponse): void {
     const requestId = response.requestId;
     const flight = requestId === undefined ? undefined : this.inFlight.get(requestId);
@@ -260,7 +247,6 @@ export class AgentStreamHub {
     this.inFlight.delete(requestId);
     const { agentId, entry, targets } = flight;
     if (this.entries.get(agentId) !== entry) return; // every subscriber left meanwhile
-    entry.dropFrames = false;
 
     if (!response.ok) {
       this.fail(flight, new AgentStreamError(response.error));
@@ -295,7 +281,6 @@ export class AgentStreamHub {
     this.inFlight.delete(requestId);
     const { agentId, entry, targets } = flight;
     if (this.entries.get(agentId) !== entry) return;
-    entry.dropFrames = false;
     if (this.daemon.state !== "open") {
       // The socket died with the request in flight: ask again when it opens.
       for (const target of targets) {

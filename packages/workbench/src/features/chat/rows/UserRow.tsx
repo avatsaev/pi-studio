@@ -26,7 +26,7 @@
 
 import { Clock, GitFork, Pencil, SendHorizontal, User } from "lucide-react";
 import { clsx } from "clsx";
-import { Icon, IconButton } from "@av-pi-studio/ui-library";
+import { Icon, IconButton, Spinner } from "@av-pi-studio/ui-library";
 import { CopyButton } from "../../../timeline/CopyButton.js";
 import { formatMetaTime } from "../../../timeline/format-meta-time.js";
 import type { UserRow as UserRowModel } from "../../../timeline/row-model.js";
@@ -47,21 +47,31 @@ export const FORK_ROW_ARIA_LABEL = "Fork conversation from this message";
 export const EDIT_QUEUED_LABEL = "Edit: take back into the composer";
 export const SEND_NOW_LABEL = "Send now: stop the current turn and send this";
 
+/** What a row's fork button needs: the click, and whether it is the clicked one (spinner) or a
+ * fork of the session is in flight elsewhere (disabled). */
+export interface ForkButtonState {
+  onFork: () => void;
+  /** This button's fork is in flight: a spinner replaces the icon. */
+  pending: boolean;
+  /** A fork of this session is in flight: the button cannot be pressed. */
+  disabled: boolean;
+}
+
 export interface UserRowProps {
   row: UserRowModel;
   /** Draw the rail connector below this row. `false` on the timeline's last row. */
   connector: boolean;
   /**
-   * Fork affordance click handler (sprint-072/task-002) — `null`/`undefined` when this row
-   * cannot offer a fork button (session-level gate false, or an optimistic pending/failed row
-   * has no ordinal). Presence alone decides whether the button renders at all.
+   * Fork affordance — `null`/`undefined` when this row cannot offer a fork button (session-level
+   * gate false, or an optimistic pending/failed row has no ordinal). Presence alone decides whether
+   * the button renders at all.
    */
-  onFork?: (() => void) | null;
+  fork?: ForkButtonState | null;
   /** Edit / Send now on a queued row — `null`/`undefined` when the row offers neither. */
   queueActions?: QueueRowActions | null;
 }
 
-export function UserRow({ row, connector, onFork, queueActions }: UserRowProps) {
+export function UserRow({ row, connector, fork, queueActions }: UserRowProps) {
   const time = formatMetaTime(row.timestamp);
 
   return (
@@ -114,15 +124,24 @@ export function UserRow({ row, connector, onFork, queueActions }: UserRowProps) 
               hoverBase="var(--pi-color-surface3)"
             />
           </span>
-          {onFork && (
+          {fork && (
             <IconButton
-              className={shellStyles.forkButton}
+              className={clsx(
+                shellStyles.forkButton,
+                fork.pending && shellStyles.forkButtonPending,
+              )}
               hoverBase="var(--pi-color-surface3)"
               title={FORK_ROW_TOOLTIP}
               aria-label={FORK_ROW_ARIA_LABEL}
-              onClick={onFork}
+              aria-busy={fork.pending || undefined}
+              disabled={fork.disabled}
+              onClick={fork.onFork}
             >
-              <GitFork size={13} strokeWidth={1.8} aria-hidden="true" />
+              {fork.pending ? (
+                <Spinner size="xs" aria-label="Forking" />
+              ) : (
+                <GitFork size={13} strokeWidth={1.8} aria-hidden="true" />
+              )}
             </IconButton>
           )}
         </>

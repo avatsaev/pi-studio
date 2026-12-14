@@ -1,11 +1,21 @@
+import { randomUUID } from "node:crypto";
+
 import type { Session } from "../ws/session.js";
-import type { HandlerRegistry } from "../ws/router.js";
+import { RpcError, type HandlerRegistry } from "../ws/router.js";
 import type { Logger } from "../logging/logger.js";
+import type { AgentRecord } from "../persistence/entity-schemas.js";
+import { agentListEntry } from "./agent-list-entry.js";
 import type { AgentManager } from "./agent-manager.js";
 import type { AgentService } from "./agent-service.js";
 import { ensureSession } from "./agent-service.js";
-import type { AgentClient, AgentCompactResult, PersistenceHandle } from "./provider-contract.js";
-import type { TimelineRow } from "./timeline-store.js";
+import { displayTitle, nextForkTitle } from "./fork-title.js";
+import {
+  ForkError,
+  type AgentClient,
+  type AgentCompactResult,
+  type ForkSessionResult,
+  type PersistenceHandle,
+} from "./provider-contract.js";
 
 /**
  * Slash-command operations (sprint-037): Pi built-in commands that have a real Pi RPC equivalent
@@ -31,13 +41,6 @@ export interface SlashCommandOpsDeps {
   service: AgentService;
   broadcast: (sessions: Iterable<Session>, message: unknown) => void;
   logger?: Logger;
-  /**
-   * Called after a fork rebinds the agent's native session and the timeline is reset (the same
-   * branch that broadcasts `agent_timeline_reset`). The agent-todos service re-reads the new
-   * branch here: the todo list is derived from the session file, which just changed. Not a stream
-   * event, so nothing else would tell it.
-   */
-  onTimelineReset?: (agentId: string) => void;
 }
 
 /** Resolve the live session for `agentId`, or throw an error the router turns into `rpc_error`. */
@@ -46,6 +49,12 @@ function requireSession(manager: AgentManager, agentId: string) {
   if (!managed) throw new Error(`unknown agent: ${agentId}`);
   if (!managed.session) throw new Error(`agent ${agentId} has no live session`);
   return managed.session;
+}
+
+/** Whether a turn, compaction or start keeps `agentId` from being forked now. */
+function isForkBusy(manager: AgentManager, agentId: string): boolean {
+  const status = manager.get(agentId)?.record.lastStatus;
+  return manager.isClaimed(agentId) || status === "running" || status === "initializing";
 }
 
 /** Build a clear, consistent error for a provider that doesn't implement an optional method. */
@@ -224,25 +233,19 @@ export class SlashCommandOperationsService {
   }
 
   /**
-   * `/fork` — forks the session onto a new branch and, when the rebind actually happened,
-   * resyncs the daemon's in-memory timeline to the forked branch and broadcasts
-   * `agent_timeline_reset` to every active session (features/conversation-fork.md § Daemon:
-   * post-fork resync).
+   * `/fork` — branches the conversation into a NEW idle agent and leaves the source alone
+   * (features/conversation-fork.md § Daemon). Everything is read from and written to session
+   * files: no process is spawned, neither for the source nor for the fork (the fork resumes on its
+   * first prompt), so it works on a recovered or reaped source too. The new record copies the
+   * source's `config` and labels, takes a numbered title, and lists the source in `figureSources`
+   * so the history rows it copied keep their figures.
    *
-   * The guard is "the persistence handle changed", not "the fork returned rows" or "provider is
-   * pi": a fork to before the first user message legitimately hydrates to a near-empty branch and
-   * MUST still reset, while the mock provider's inert stub fork changes no handle (its
-   * `nativeHandle` is derived from the session id, which fork never touches) and therefore resets
-   * nothing — provider-agnostic, no `provider === "pi"` check anywhere. The RPC response is
-   * returned only after the reset + broadcast, so the requester never observes success while the
-   * daemon-side timeline still shows the abandoned branch.
+   * It holds no claim on the source (it only reads the file), so forks of one source from two
+   * windows both succeed; the daemon-wide fork lock keeps their titles distinct.
    *
-   * Like `handleListCommands`, this must work on a recovered-but-unattached record (every agent
-   * survives a daemon restart with `managed.session === null` until something re-spawns it) or a
-   * never-spawned deferred draft — `requireSession`'s hard throw here was a real bug: a user could
-   * never fork a conversation that outlived a daemon restart without first provoking a live
-   * session some other way. Spawn/resume exactly as `handleListCommands`/`AgentService.
-   * handleSendPrompt` do.
+   * Refusals are `rpc_error`s with their own code: `busy` (the source runs, compacts or starts),
+   * `not_forkable` (the provider cannot fork, or the source has no session file yet),
+   * `invalid_entry` (the provider's `ForkError`).
    */
   async handleFork(
     msg: Record<string, unknown>,
@@ -251,59 +254,91 @@ export class SlashCommandOperationsService {
     const agentId = msg.agentId as string;
     const entryId = msg.entryId as string;
     if (!entryId) throw new Error("entryId is required");
-    const managed = this.deps.manager.get(agentId);
-    if (!managed) throw new Error(`unknown agent: ${agentId}`);
-    return this.deps.manager.runExclusive(agentId, "session", async () => {
-      const session = await ensureSession(this.deps, agentId);
-      if (!session.fork) throw unsupported(agentId, "fork");
-      const payload = await session.fork(entryId);
-      if (!payload.cancelled) {
-        const handleBefore = this.deps.manager.get(agentId)?.record.persistence?.nativeHandle;
-        await this.deps.manager.persistSessionHandle(agentId);
-        const record = this.deps.manager.get(agentId)?.record;
-        const handleAfter = record?.persistence?.nativeHandle;
-        if (record && !record.archivedAt && handleAfter != null && handleAfter !== handleBefore) {
-          const client = this.deps.resolveClient(record.provider);
-          const handle = record.persistence as PersistenceHandle | undefined;
-          let rows: TimelineRow[] | undefined = [];
-          if (handle) {
-            try {
-              rows = (await client.hydrateTimeline?.(handle)) ?? [];
-            } catch (err) {
-              // The fork happened; only the rebuild failed. No store: the next read rebuilds it.
-              rows = undefined;
-              this.deps.logger?.warn(
-                { agentId, err: err instanceof Error ? err.message : String(err) },
-                "fork: reading the new session history failed",
-              );
-            }
-          }
-          if (rows) this.deps.manager.timelines.reset(agentId, rows);
-          else this.deps.manager.timelines.evict(agentId);
-          this.deps.broadcast(getSessions(), {
-            type: "agent_timeline_reset",
-            agentId,
-            reason: "fork",
-          });
-          this.deps.onTimelineReset?.(agentId);
-        }
+    const { manager } = this.deps;
+    if (!manager.get(agentId)) throw new RpcError("not_found", `unknown agent: ${agentId}`);
+    if (isForkBusy(manager, agentId)) {
+      throw new RpcError("busy", `busy: agent ${agentId} is running, compacting or starting`);
+    }
+    const source = manager.get(agentId);
+    if (!source) throw new RpcError("not_found", `unknown agent: ${agentId}`);
+    const client = this.deps.resolveClient(source.record.provider);
+    const sourceHandle = source.record.persistence as PersistenceHandle | undefined;
+    if (!client.forkSession || !sourceHandle?.nativeHandle) {
+      throw new RpcError("not_forkable", `not_forkable: agent ${agentId} has nothing to fork yet`);
+    }
+    const forkSession = client.forkSession.bind(client);
+    const created = await this.exclusiveFork(async () => {
+      const title = nextForkTitle(
+        displayTitle(source.record),
+        manager.listAll().flatMap((m) => [m.record.title, m.record.labels?.["title"]]),
+      );
+      let result: ForkSessionResult;
+      try {
+        result = await forkSession(sourceHandle, entryId, { cwd: source.record.cwd, title });
+      } catch (err) {
+        if (err instanceof ForkError) throw new RpcError(err.code, err.message);
+        throw err;
       }
-      return { type: "agent_fork_response", payload };
+      const now = new Date().toISOString();
+      const { title: _renamed, ...labels } = source.record.labels ?? {};
+      const record: AgentRecord = {
+        id: randomUUID(),
+        provider: source.record.provider,
+        cwd: source.record.cwd,
+        title,
+        labels,
+        lastStatus: "idle",
+        createdAt: now,
+        updatedAt: now,
+        figureSources: [...(source.record.figureSources ?? []), source.record.id],
+      };
+      if (source.record.config) record.config = { ...source.record.config };
+      if (result.handle) {
+        record.persistence = result.handle as unknown as AgentRecord["persistence"];
+      }
+      return { managed: await manager.add(record), result };
     });
+    const { managed, result } = created;
+    this.broadcastAgentUpdate(getSessions, managed.record.id, {
+      status: "idle",
+      title: managed.record.title,
+    });
+    return {
+      type: "agent_fork_response",
+      payload: {
+        agent: agentListEntry(managed),
+        text: result.text,
+        images: result.images,
+      },
+    };
   }
 
-  /** Fork picker — read-only. Same "must work without a live session" requirement as
-   * `handleFork` above (and for the identical reason): the picker is the FIRST RPC the fork flow
-   * makes (`use-fork-action.ts` calls `forkMessages()` before ever showing a dialog), so if this
-   * one still hard-threw, no agent recovered from a restart could even OPEN the fork UI, let
-   * alone complete it. */
+  /**
+   * Runs `fn` alone among forks, daemon-wide: the title is counted over every record and the new
+   * record is added before the next fork counts, so two forks never get the same number.
+   */
+  private exclusiveFork<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.forkLock.then(fn, fn);
+    this.forkLock = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  private forkLock: Promise<void> = Promise.resolve();
+
+  /** Fork picker — read-only, answered from the session file: no live session needed or spawned. */
   async handleForkMessages(msg: Record<string, unknown>): Promise<unknown> {
     const agentId = msg.agentId as string;
     const managed = this.deps.manager.get(agentId);
-    if (!managed) throw new Error(`unknown agent: ${agentId}`);
-    const session = await ensureSession(this.deps, agentId);
-    if (!session.getForkMessages) throw unsupported(agentId, "get_fork_messages");
-    const messages = await session.getForkMessages();
+    if (!managed) throw new RpcError("not_found", `unknown agent: ${agentId}`);
+    const client = this.deps.resolveClient(managed.record.provider);
+    if (!client.forkMessages) {
+      throw new RpcError("not_forkable", `not_forkable: agent ${agentId} cannot be forked`);
+    }
+    const handle = managed.record.persistence as PersistenceHandle | undefined;
+    const messages = handle?.nativeHandle ? await client.forkMessages(handle) : [];
     return { type: "agent_fork_messages_response", payload: { messages } };
   }
 

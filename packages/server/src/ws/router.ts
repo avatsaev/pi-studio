@@ -75,6 +75,20 @@ export class HandlerRegistry {
  *  direct socket and a relay session are counted the same way. */
 const inflightBySession = new WeakMap<Session, number>();
 
+/**
+ * A handler failure with its own `rpc_error` code (`busy`, `not_forkable`, `invalid_entry`, …)
+ * instead of the generic `handler_error`. The router sends `code` as is and `message` unchanged.
+ */
+export class RpcError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "RpcError";
+  }
+}
+
 function sendRpcError(session: Session, requestId: string, code: string, message: string): void {
   session.send({ type: "session", message: { type: "rpc_error", requestId, code, message } });
 }
@@ -170,7 +184,12 @@ async function dispatchSessionMessage(
       "rpc handler error",
     );
     if (requestId) {
-      sendRpcError(session, requestId, "handler_error", (error as Error)?.message ?? String(error));
+      sendRpcError(
+        session,
+        requestId,
+        error instanceof RpcError ? error.code : "handler_error",
+        (error as Error)?.message ?? String(error),
+      );
     }
   } finally {
     const left = (inflightBySession.get(session) ?? 1) - 1;

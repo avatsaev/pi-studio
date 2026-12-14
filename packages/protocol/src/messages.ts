@@ -247,9 +247,13 @@ export const agentStatusMessageSchema = z.object({
   status: agentStatusEnum,
 });
 
+/** One agent entry as listed by `agent_list` (and carried by `agent_fork_response.payload.agent`). */
+export const agentListEntrySchema = z.object({ agentId: z.string() }).passthrough();
+export type AgentListEntry = z.infer<typeof agentListEntrySchema>;
+
 export const agentListSchema = z.object({
   type: z.literal("agent_list"),
-  agents: z.array(z.object({ id: z.string() }).passthrough()),
+  agents: z.array(agentListEntrySchema),
 });
 
 export const agentDeletedSchema = z.object({
@@ -769,7 +773,15 @@ export const agentForkResponseSchema = z
   .object({
     type: z.literal("agent_fork_response"),
     requestId: z.string(),
-    payload: z.object({ text: z.string(), cancelled: z.boolean() }).passthrough(),
+    payload: z
+      .object({
+        text: z.string(),
+        /** The new agent holding the forked session (the source agent is untouched). */
+        agent: agentListEntrySchema,
+        /** Images of the forked-from message, to restore into the composer. */
+        images: z.array(z.object({ mimeType: z.string(), data: z.string() })).optional(),
+      })
+      .passthrough(),
   })
   .passthrough();
 export type AgentForkResponse = z.infer<typeof agentForkResponseSchema>;
@@ -2124,8 +2136,7 @@ export type SkillsSetEnabledResponse = z.infer<typeof skillsSetEnabledResponseSc
 
 /**
  * Broadcast, no `requestId` — every connected client re-lists. `reason` is a plain string
- * (`"mutation" | "external"` documented) so a future reason stays append-only, same idiom as
- * `agent_timeline_reset`'s `reason`.
+ * (`"mutation" | "external"` documented) so a future reason stays append-only.
  */
 export const skillsChangedSchema = z
   .object({

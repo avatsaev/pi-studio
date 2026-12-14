@@ -30,9 +30,8 @@ sequence number, or a refusal (`not_found`, `too_many_subscriptions`: at most 64
 The answer is on the wire before any frame of the subscription, so the page plus the frames after
 it hold every recorded row exactly once; a frame's `seq` above the answer's `seqEnd` is new.
 `agent_stream_unsubscribe_request { agentId }` stops them; closing the connection, or archiving or
-deleting the agent, ends the subscription. A fork keeps it (`agent_timeline_reset` goes to every
-session; a subscribed client subscribes again for the new `timelineId`). `agent_update`,
-`agent_timeline_reset`, `agent_todos_update`, `agent_ui_*`, `agent_archived` and `agent_deleted`
+deleting the agent, ends the subscription. A fork leaves the source's subscription alone (it creates a new agent). `agent_update`,
+`agent_todos_update`, `agent_ui_*`, `agent_archived` and `agent_deleted`
 still reach every session. An event nobody watches is recorded and never serialised.
 
 ## Wire event kinds — `AgentStreamEvent`

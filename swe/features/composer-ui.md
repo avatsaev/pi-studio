@@ -212,7 +212,7 @@ cancels the run.
 | Focus message input | `mod+L` | not command center | Focus the textarea |
 | Send | `Enter` | input focused | Default send |
 | Queue | `mod+Enter` | input focused | Alternate (queue/interrupt) action |
-| Interrupt agent | `Escape` | not command center/terminal | Cancel running agent (or cancel dictation) |
+| Interrupt agent | `Escape` `Escape` | focus in the composer, not command center/terminal | Double press: the first arms for 3 s, the second cancels the running agent (or dictation). Stop (button or Esc Esc) puts the cancelled prompt back in the composer, see [cancel-prompt-restore.md](cancel-prompt-restore.md) |
 | Toggle voice | `mod+Shift+D` | not command center/terminal | Start/stop realtime voice |
 | Toggle dictation | `mod+D` | not command center/terminal | Toggle dictation (confirm+send if recording) |
 | Mute/unmute voice | `Space` | not editing | Toggle realtime mute |

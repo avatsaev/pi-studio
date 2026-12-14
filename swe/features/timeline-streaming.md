@@ -70,8 +70,8 @@ agent_stream_subscribe_request { limit: 100, known: { timelineId, seqEnd } of th
 near the top of a window with hasOlder: fetch direction="before", cursor=seqStart, limit=100, one at a time
 a page of another timelineId is dropped and the tab subscribes again
 
-# reconnect or agent_timeline_reset (the SDK, not the workbench)
-subscribe again for every watched agent with the remembered `known` (reset: without `known`)
+# reconnect (the SDK, not the workbench)
+subscribe again for every watched agent with the remembered `known`
 never fetch a whole timeline again
 
 # live

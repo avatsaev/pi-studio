@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { MOCK_REBIND_ENTRY_ID } from "../agent/providers/mock/mock-provider.js";
 import { silentLogger } from "../logging/logger.js";
 import {
   connectTestClient,
@@ -184,7 +183,7 @@ describe("agent stream subscriptions over the dev daemon", () => {
     expect(streamFrames(b, agentId).length).toBeGreaterThan(0);
   });
 
-  it("keeps the subscription across a fork, and a new subscribe answers the new timelineId", async () => {
+  it("a fork leaves the source subscription and timeline untouched", async () => {
     const { port } = await boot();
     const a = await open(port);
     const created = a.frames.length;
@@ -197,11 +196,14 @@ describe("agent stream subscriptions over the dev daemon", () => {
     await idleSince(a, agentId, created);
     const before = await a.subscribeStream(agentId, 50);
 
-    await a.rpc("agent_fork_request", { agentId, entryId: MOCK_REBIND_ENTRY_ID });
-    await a.waitFor((f) => messageOf(f).type === "agent_timeline_reset");
+    const messages = (await a.rpc("agent_fork_messages_request", { agentId })) as unknown as {
+      payload: { messages: { entryId: string }[] };
+    };
+    const entryId = messages.payload.messages[0]?.entryId ?? "";
+    await a.rpc("agent_fork_request", { agentId, entryId });
     const after = await a.subscribeStream(agentId, 50);
     expect(after.ok).toBe(true);
-    expect(after.timelineId).not.toBe(before.timelineId);
+    expect(after.timelineId).toBe(before.timelineId);
 
     const framesBefore = streamFrames(a, agentId).length;
     const from = a.frames.length;

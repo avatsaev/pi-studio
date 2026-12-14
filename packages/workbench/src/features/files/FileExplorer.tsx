@@ -9,9 +9,13 @@
  * heading, not draggable, and wired to the *background* context-menu variant (New File/New
  * Folder/Copy path — never Rename/Delete, which make no sense for the workspace root). It also
  * carries no git tint or dot-ghosting, both of which would fire on almost every workspace.
- * Directory click toggles expand/collapse in place; file click opens a file tab. Rows are drag
- * sources for an internal move/rename (`file_move_request`, sprint-046) — dragging a row onto a
- * directory (or file, which targets its parent) moves it there. Dragging files in from the OS
+ * Directory click toggles expand/collapse in place; file click opens a file tab. Ctrl/Cmd+click
+ * toggles a row in the selection and Shift+click selects the visible range (neither opens or
+ * toggles anything); the scroll container takes keyboard focus for Ctrl/Cmd+C/X/V/A, Delete,
+ * Cmd+Backspace and Escape (`explorer-keys.ts`). Rows are drag sources for an internal
+ * move (`runBatch`, `explorer-actions.ts`) — dragging a selected row drags the whole selection
+ * (`topmost`), and Alt/Option at drop copies; dropping on a directory (or file, which targets its
+ * parent) moves it there. Dragging files in from the OS
  * uploads them into the hovered row's directory (same highlight + 700ms auto-expand as an
  * internal move, `resolveUploadTarget` in move-target.ts) or the workspace root when dropped on
  * empty space or the header's "Upload" button; `dataTransfer.types` — `"Files"` vs the internal
@@ -21,8 +25,18 @@
  * the binary file-transfer frames (features/file-explorer-transfer.md).
  */
 
-import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type FocusEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+} from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import type { PiStudioClient } from "@av-pi-studio/client";
 import { useQueryClient } from "@tanstack/react-query";
 import { Upload, FilePlus, FolderPlus } from "lucide-react";
 import { EmptyState } from "@av-pi-studio/ui-library";
@@ -36,24 +50,40 @@ import { useExplorerTree } from "../../hooks/use-explorer-tree.js";
 import { useExplorerWatch } from "../../hooks/use-explorer-watch.js";
 import { useFileTransfer } from "../../hooks/use-file-transfer.js";
 import { useTabStore } from "../../stores/tab-store.js";
-import type { DiffTabData, FileTabData, MoleculeTabData } from "../../stores/tab-store.js";
+import type { FileTabData, MoleculeTabData } from "../../stores/tab-store.js";
 import { useUiStore } from "../../stores/ui-store.js";
 import { useGitStore } from "../../stores/git-store.js";
 import { rpcKeys } from "../../lib/connection/rpc-keys.js";
 import { dirOf } from "../../lib/paths.js";
 import { useHomeDir } from "../../hooks/use-home-dir.js";
 import { normalizeCwd } from "../sessions/workspace-grouping.js";
-import { resolveMoveTarget, resolveUploadTarget } from "./move-target.js";
+import { resolveUploadTarget } from "./move-target.js";
 import { moveEntry } from "./move-entry.js";
+import { createBatchPort } from "./batch-port.js";
+import { dropTarget } from "./batch-plan.js";
+import { isBatchRunning, reconcileMove } from "./batch-ops.js";
+import { decodeMovePayload, encodeMovePayload, encodePathRefs } from "./drag-payload.js";
+import { deletePaths, paste, transfer, type ExplorerActionContext } from "./explorer-actions.js";
+import { explorerKeyAction, isMacPlatform } from "./explorer-keys.js";
+import {
+  click,
+  focusFolder,
+  prune,
+  selectable,
+  selectAll,
+  selectedInOrder,
+  topmost,
+} from "./explorer-selection.js";
 import { withClosedDiffs } from "./move-status.js";
-import { flattenTree, joinPath, rowKey } from "./file-tree.js";
+import { flattenTree, joinPath, rowKey, type TreeRow } from "./file-tree.js";
 import { buildGitStatusLookup, buildIgnoredMatcher } from "./git-status-index.js";
 import { ActivityLines } from "./ActivityLines.js";
 import { TreeNode } from "./TreeNode.js";
+import { ConflictDialog } from "./ConflictDialog.js";
 import { FileContextMenu } from "./FileContextMenu.js";
 import { createEntry } from "./create-entry.js";
 import { openFileTab } from "./open-file-tab.js";
-import { EXTERNAL_DRAG_MIME, PATH_REF_MIME, encodePathRef } from "../workspace/external-drag.js";
+import { EXTERNAL_DRAG_MIME, PATH_REF_MIME } from "../workspace/external-drag.js";
 import styles from "./FileExplorer.module.css";
 
 const ROW_HEIGHT_PX = 28;
@@ -65,6 +95,8 @@ const MOVE_MIME = "application/x-pi-studio-path";
  *  browsers populate `types` with this during dragenter/dragover but only expose the actual
  *  `dataTransfer.files` list at drop. */
 const OS_FILE_TYPE = "Files";
+/** Cmd is the command key on Apple systems, Ctrl elsewhere. */
+const IS_MAC = typeof navigator !== "undefined" && isMacPlatform(navigator.platform);
 
 export function FileExplorer() {
   const client = useConnectionStore((s) => s.client);
@@ -77,8 +109,9 @@ export function FileExplorer() {
   const cancelDraft = useExplorerStore((s) => s.cancelDraft);
   const renaming = useExplorerStore((s) => s.renaming);
   const cancelRename = useExplorerStore((s) => s.cancelRename);
-  const selected = useExplorerStore((s) => s.selected);
-  const setSelected = useExplorerStore((s) => s.setSelected);
+  const selection = useExplorerStore((s) => s.selection);
+  const focus = useExplorerStore((s) => s.focus);
+  const clipboard = useExplorerStore((s) => s.clipboard);
   // The workspace currently in view in the tab strip drives what Files/Changes browse — same
   // authoritative signal every tab creation site uses (§4.7 follow-up: workspace-scoped tabs).
   const activeWorkspaceCwd = useTabStore((s) => s.activeWorkspaceCwd);
@@ -92,6 +125,8 @@ export function FileExplorer() {
   const { upload } = useFileTransfer();
   const openFileMenu = useUiStore((s) => s.openFileMenu);
   const queryClient = useQueryClient();
+  // Copy (and so Ctrl/Cmd+C, Alt-drag) needs the daemon's `file_copy_request`.
+  const fileCopy = useConnectionStore((s) => Boolean(s.serverInfo?.features?.["fileCopy"]));
 
   const [status, setStatus] = useState<{ text: string; error: boolean } | null>(null);
   // The outcome of a finished transfer joins the one transient status line, then leaves the store.
@@ -103,12 +138,16 @@ export function FileExplorer() {
   }, [lastResult]);
   // The row currently highlighted as the drop target.
   const [dropTargetRowPath, setDropTargetRowPath] = useState<string | null>(null);
+  // Whether the scroll container has keyboard focus — gates the focused-row outline.
+  const [listFocused, setListFocused] = useState(false);
+  // Bumped when a batch ends, so the selection is pruned against the refreshed rows.
+  const [batchEpoch, setBatchEpoch] = useState(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  // Path of the row currently being dragged — `dataTransfer.getData()` returns "" during
+  // Paths of the rows currently being dragged — `dataTransfer.getData()` returns "" during
   // dragover/dragenter in every browser (only dragstart/drop can read it), so target validation
-  // needs the source path held in a ref instead.
-  const dragSourceRef = useRef<string | null>(null);
+  // needs the source paths held in a ref instead.
+  const dragSourceRef = useRef<string[] | null>(null);
   // Pending "expand this collapsed directory after 700ms of hover" timer, mid-drag.
   const autoExpandRef = useRef<{ path: string; timer: number } | null>(null);
 
@@ -118,16 +157,6 @@ export function FileExplorer() {
     activeTab?.kind === "file" || activeTab?.kind === "molecule"
       ? (activeTab.data as FileTabData | MoleculeTabData).path
       : null;
-
-  // Where the header's "New File"/"New Folder" buttons create their entry: the selected
-  // directory, or the selected file's parent — falls back to `rootPath`. The empty-space
-  // context menu deliberately does NOT use this — it always targets `rootPath` (right-clicking
-  // below the last row means "here, at the root", regardless of what's still selected above).
-  const createTargetDir = selected
-    ? selected.isDirectory
-      ? selected.path
-      : dirOf(selected.path)
-    : rootPath;
 
   // Re-root whenever the active workspace changes, and seed it once on first connect.
   // `lastSeededCwd` distinguishes "the active workspace changed" from a re-render — only the
@@ -150,6 +179,32 @@ export function FileExplorer() {
     () => flattenTree(rootPath, expanded, tree, draft, renaming),
     [rootPath, expanded, tree, draft, renaming],
   );
+  // Where the header's "New File"/"New Folder" buttons create their entry: the focused row's
+  // folder (a directory itself, a file's parent) — falls back to `rootPath`. The empty-space
+  // context menu deliberately does NOT use this — it always targets `rootPath` (right-clicking
+  // below the last row means "here, at the root", regardless of what's still focused above).
+  const createTargetDir = focusFolder(focus, rows, rootPath);
+  const cutPaths = useMemo(
+    () => (clipboard?.mode === "cut" ? new Set(clipboard.paths) : null),
+    [clipboard],
+  );
+
+  // Selection follows the listings: rows that vanished (deleted, moved away, collapsed) leave it.
+  // Skipped while a batch runs or a row is being renamed (its row is momentarily an editor) —
+  // `batchEpoch` re-runs it once the batch is over and its listings are refreshed.
+  useEffect(() => {
+    if (isBatchRunning() || renaming) return;
+    const { selection: current, anchor, focus: focused } = useExplorerStore.getState();
+    const state = { selection: current, anchor, focus: focused };
+    const next = prune(state, rows);
+    if (next !== state) useExplorerStore.getState().applySelection(next);
+  }, [rows, renaming, batchEpoch]);
+
+  // The clipboard holds paths on one daemon: it does not outlive the connection.
+  useEffect(() => {
+    if (!client) useExplorerStore.getState().setClipboard(null);
+  }, [client]);
+
   const gitStatusOf = useMemo(() => buildGitStatusLookup(rootPath, changes), [rootPath, changes]);
   const isIgnored = useMemo(() => buildIgnoredMatcher(rootPath, ignored), [rootPath, ignored]);
 
@@ -178,13 +233,116 @@ export function FileExplorer() {
    * `effectAllowed` must cover every outcome: this tree sets `dropEffect = "move"` for its own rows,
    * a pane sets `"copy"`, and so does the composer, and a `dropEffect` outside `effectAllowed` is a
    * rejected drop — hence `copyMove` for folders too.
+   *
+   * A drag of several rows carries all of them: `MOVE_MIME` is a JSON array, `PATH_REF_MIME` the
+   * newline-joined paths, and the open payload only exists for a single file.
    */
-  function handleDragStartRow(path: string, isDirectory: boolean, e: DragEvent) {
-    e.dataTransfer.setData(MOVE_MIME, path);
-    if (!isDirectory) e.dataTransfer.setData(EXTERNAL_DRAG_MIME.path, path);
-    e.dataTransfer.setData(PATH_REF_MIME, encodePathRef(path, isDirectory));
+  function handleDragStartRow(path: string, e: DragEvent) {
+    // A selected row drags the whole selection; an unselected one selects itself and drags alone.
+    const store = useExplorerStore.getState();
+    let paths: string[];
+    if (store.selection.has(path)) {
+      paths = topmost(selectedInOrder(store, rows));
+    } else {
+      store.applySelection({ selection: new Set([path]), anchor: path, focus: path });
+      paths = [path];
+    }
+    const directories = new Set(rows.filter((r) => r.kind === "directory").map((r) => r.path));
+    const entries = paths.map((p) => ({ path: p, isDirectory: directories.has(p) }));
+    e.dataTransfer.setData(MOVE_MIME, encodeMovePayload(paths));
+    const [only] = entries;
+    if (only && entries.length === 1 && !only.isDirectory) {
+      e.dataTransfer.setData(EXTERNAL_DRAG_MIME.path, only.path);
+    }
+    e.dataTransfer.setData(PATH_REF_MIME, encodePathRefs(entries));
     e.dataTransfer.effectAllowed = "copyMove";
-    dragSourceRef.current = path;
+    dragSourceRef.current = paths;
+  }
+
+  function actionContext(c: PiStudioClient): ExplorerActionContext {
+    return {
+      client: c,
+      queryClient,
+      workspaceCwd: activeWorkspaceCwd,
+      setStatus: (text, error) => setStatus({ text, error }),
+      afterBatch: () => setBatchEpoch((n) => n + 1),
+    };
+  }
+
+  function handleRowClick(row: TreeRow, e: MouseEvent) {
+    if (row.kind !== "file" && row.kind !== "directory") return;
+    const mods = { toggle: IS_MAC ? e.metaKey : e.ctrlKey, shift: e.shiftKey };
+    const modified = mods.toggle || mods.shift;
+    if (modified && !selectable(row)) return;
+    const store = useExplorerStore.getState();
+    store.applySelection(
+      click(
+        { selection: store.selection, anchor: store.anchor, focus: store.focus },
+        row,
+        mods,
+        rows,
+      ),
+    );
+    scrollRef.current?.focus({ preventScroll: true });
+    if (modified) return;
+    if (row.kind === "directory") toggle(row.path);
+    else handleOpenFile(row.path);
+  }
+
+  function handleKeyDown(e: KeyboardEvent) {
+    const target = e.target;
+    // Inline editors (new / rename) and open dialogs keep their own keys.
+    if (
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement ||
+      (target instanceof HTMLElement && target.isContentEditable)
+    ) {
+      return;
+    }
+    if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+    const action = explorerKeyAction(e, IS_MAC);
+    if (!action || !client) return;
+
+    const store = useExplorerStore.getState();
+    const state = { selection: store.selection, anchor: store.anchor, focus: store.focus };
+    const paths = topmost(selectedInOrder(state, rows));
+    switch (action) {
+      case "selectAll":
+        e.preventDefault();
+        store.applySelection(selectAll(state, rows));
+        return;
+      case "copy":
+      case "cut":
+        if (paths.length === 0 || (action === "copy" && !fileCopy)) return;
+        e.preventDefault();
+        store.setClipboard({ mode: action, paths });
+        return;
+      case "paste":
+        if (!store.clipboard) return;
+        e.preventDefault();
+        void paste(actionContext(client), focusFolder(store.focus, rows, rootPath));
+        return;
+      case "delete":
+        if (paths.length === 0) return;
+        e.preventDefault();
+        void deletePaths(actionContext(client), paths, rows);
+        return;
+      case "escape":
+        if (state.selection.size > 0) {
+          store.applySelection({ selection: new Set(), anchor: null, focus: state.focus });
+        } else if (store.clipboard?.mode === "cut") {
+          store.setClipboard(null);
+        } else {
+          return;
+        }
+        // Consumed here: the window-level Escape (toast dismissal) must not also fire.
+        e.stopPropagation();
+        return;
+    }
+  }
+
+  function handleListBlur(e: FocusEvent) {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setListFocused(false);
   }
 
   function handleDragEndRow() {
@@ -219,50 +377,13 @@ export function FileExplorer() {
   ): Promise<{ destination: string; closedDiffs: number }> {
     if (!client) throw new Error("Not connected.");
     const destination = await moveEntry(client, source, requestedDestination);
-    const destinationDir = dirOf(destination);
-    await queryClient.invalidateQueries({ queryKey: rpcKeys.explorer(dirOf(source)) });
-    await queryClient.invalidateQueries({ queryKey: rpcKeys.explorer(destinationDir) });
-    useExplorerStore.getState().repathAfterMove(source, destination, destinationDir);
-
-    // Partition BEFORE closing — closeByPathPrefix removes the matching tabs, so counting
-    // afterwards would always read 0. Same predicate closeByPathPrefix uses, so diff tabs under
-    // a renamed/moved directory are counted too (the recorded decision: "the same count covers
-    // them").
-    const matches = useTabStore.getState().tabs.filter((t) => {
-      if (t.kind !== "file" && t.kind !== "diff" && t.kind !== "molecule") return false;
-      const path = (t.data as FileTabData | DiffTabData | MoleculeTabData).path;
-      return path === source || (path?.startsWith(`${source}/`) ?? false);
-    });
-    const hadTab = matches.some(
-      (t) =>
-        (t.kind === "file" || t.kind === "molecule") &&
-        (t.data as FileTabData | MoleculeTabData).path === source,
+    const { closedDiffs } = await reconcileMove(
+      source,
+      destination,
+      createBatchPort(queryClient, activeWorkspaceCwd),
+      true,
     );
-    const closedDiffs = matches.filter((t) => t.kind === "diff").length;
-
-    useTabStore.getState().closeByPathPrefix(source);
-    if (hadTab) handleOpenFile(destination);
-
     return { destination, closedDiffs };
-  }
-
-  async function moveDropped(source: string, row: { kind: string; path: string }) {
-    const target = resolveMoveTarget(source, row, rootPath);
-    if (!target || !client) return;
-    const basename = source.split("/").pop() ?? source;
-    setStatus({ text: `Moving ${basename}…`, error: false });
-    try {
-      const { destination, closedDiffs } = await applyMove(source, target.destination);
-      setStatus({
-        text: withClosedDiffs(
-          `Moved to ${dirOf(destination).split("/").pop() || "/"}`,
-          closedDiffs,
-        ),
-        error: false,
-      });
-    } catch (err) {
-      setStatus({ text: err instanceof Error ? err.message : "Failed to move", error: true });
-    }
   }
 
   async function submitDraft(parentPath: string, name: string) {
@@ -315,9 +436,13 @@ export function FileExplorer() {
     // it can't go stale the way an app-managed ref could (e.g. a `dragend` that never fired for a
     // prior attempt) — so it alone decides which branch below runs, never `dragSourceRef` first.
     if (e.dataTransfer.types.includes(MOVE_MIME)) {
-      const source = e.dataTransfer.getData(MOVE_MIME) || dragSourceRef.current;
+      const dragged = decodeMovePayload(e.dataTransfer.getData(MOVE_MIME));
+      const sources = dragged.length > 0 ? dragged : (dragSourceRef.current ?? []);
       clearDropState();
-      if (source) void moveDropped(source, row ?? { kind: "directory", path: rootPath });
+      const dir = dropTarget(sources, row ?? { kind: "directory", path: rootPath }, rootPath);
+      if (!dir || !client) return;
+      // Alt/Option at drop copies instead of moving.
+      void transfer(actionContext(client), e.altKey && fileCopy ? "copy" : "move", sources, dir);
       return;
     }
     clearDropState();
@@ -332,7 +457,7 @@ export function FileExplorer() {
     const isInternalMove = e.dataTransfer.types.includes(MOVE_MIME);
     if (!isInternalMove && !e.dataTransfer.types.includes(OS_FILE_TYPE)) return;
     e.preventDefault();
-    e.dataTransfer.dropEffect = isInternalMove ? "move" : "copy";
+    e.dataTransfer.dropEffect = isInternalMove && !(e.altKey && fileCopy) ? "move" : "copy";
   }
 
   if (!client) {
@@ -362,7 +487,7 @@ export function FileExplorer() {
           onClick={() => startDraft(createTargetDir, "file")}
           disabled={!rootPath}
           title={
-            selected
+            focus
               ? `New file in ${createTargetDir.split("/").pop() || "/"}`
               : "New file in workspace root"
           }
@@ -375,7 +500,7 @@ export function FileExplorer() {
           onClick={() => startDraft(createTargetDir, "directory")}
           disabled={!rootPath}
           title={
-            selected
+            focus
               ? `New folder in ${createTargetDir.split("/").pop() || "/"}`
               : "New folder in workspace root"
           }
@@ -423,6 +548,10 @@ export function FileExplorer() {
       <div
         className={styles.list}
         ref={scrollRef}
+        tabIndex={0}
+        onKeyDown={handleKeyDown}
+        onFocus={() => setListFocused(true)}
+        onBlur={handleListBlur}
         onContextMenu={(e) => {
           e.preventDefault();
           openFileMenu(rootPath, true, e.clientX, e.clientY, true);
@@ -449,9 +578,9 @@ export function FileExplorer() {
                 onDragEnter={(e) => {
                   // Gate on `dataTransfer.types`, not just the ref — see `handleDrop`'s comment.
                   if (e.dataTransfer.types.includes(MOVE_MIME)) {
-                    const source = dragSourceRef.current;
-                    if (!source) return;
-                    const target = resolveMoveTarget(source, row, rootPath);
+                    const sources = dragSourceRef.current;
+                    if (!sources) return;
+                    const target = dropTarget(sources, row, rootPath);
                     setDropTargetRowPath(target ? row.path : null);
                     scheduleAutoExpand(row);
                     return;
@@ -472,7 +601,17 @@ export function FileExplorer() {
                     (row.kind === "file" || row.kind === "directory") && row.path === activeFilePath
                   }
                   selected={
-                    (row.kind === "file" || row.kind === "directory") && row.path === selected?.path
+                    (row.kind === "file" || row.kind === "directory") && selection.has(row.path)
+                  }
+                  focused={
+                    listFocused &&
+                    (row.kind === "file" || row.kind === "directory") &&
+                    row.path === focus
+                  }
+                  cut={
+                    cutPaths !== null &&
+                    (row.kind === "file" || row.kind === "directory") &&
+                    cutPaths.has(row.path)
                   }
                   gitStatus={
                     !isRootRow && (row.kind === "file" || row.kind === "directory")
@@ -485,17 +624,19 @@ export function FileExplorer() {
                     (row.name.startsWith(".") || isIgnored(row.path))
                   }
                   isRoot={isRootRow}
-                  onToggle={(path) => {
-                    setSelected({ path, isDirectory: true });
-                    toggle(path);
+                  onRowClick={handleRowClick}
+                  onContextMenu={(path, isDirectory, x, y) => {
+                    // An unselected row becomes the selection first; a selected one keeps it.
+                    const store = useExplorerStore.getState();
+                    if (!isRootRow && !store.selection.has(path)) {
+                      store.applySelection({
+                        selection: new Set([path]),
+                        anchor: path,
+                        focus: path,
+                      });
+                    }
+                    openFileMenu(path, isDirectory, x, y, isRootRow);
                   }}
-                  onOpenFile={(path) => {
-                    setSelected({ path, isDirectory: false });
-                    handleOpenFile(path);
-                  }}
-                  onContextMenu={(path, isDirectory, x, y) =>
-                    openFileMenu(path, isDirectory, x, y, isRootRow)
-                  }
                   onSubmitDraft={(parentPath, name) => void submitDraft(parentPath, name)}
                   onCancelDraft={cancelDraft}
                   onSubmitRename={(path, name) => void submitRename(path, name)}
@@ -513,7 +654,12 @@ export function FileExplorer() {
         </div>
       </div>
 
-      <FileContextMenu />
+      <FileContextMenu
+        rows={rows}
+        actions={client ? actionContext(client) : null}
+        fileCopy={fileCopy}
+      />
+      <ConflictDialog />
     </div>
   );
 }

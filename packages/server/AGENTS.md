@@ -269,14 +269,12 @@ src/
                                    `agentFiguresDir`), the two environment variable names the daemon gives Pi
                                    (`PI_STUDIO_FIGURES_DIR`, `PI_STUDIO_AGENT_ID`), `removeAgentFigures` (a deleted
                                    agent) and `sweepFigures` (the start-up sweep). The extension writes the files.
+                                   A folder outlives its agent while another record lists the id
+                                   in `figureSources` (`AgentManager.keepsFigures(id)`, which the
+                                   delete path and the sweep's `hasAgent` both use).
     figure-store.test.ts
     agent-service.ts              AgentService — RPC handler wiring for agent operations;
                                    ensureSession / spawnOrResumeSession — the one spawn path;
-                                   `manager.timelines.reset(agentId, rows)` (sprint-071/task-002) —
-                                   unconditionally replaces an agent's in-memory timeline (unlike
-                                   `seed`, which no-ops once a store exists) — the entry
-                                   point `handleFork`'s post-fork resync installs the hydrated
-                                   forked branch through (skipped for an archived agent).
                                    appendStreamEvent(agentId, timeline, event, streams)
                                    (sprint-074, subscribers from sprint-166) — the one
                                    append-to-timeline + `agent_stream` send path, used by
@@ -333,6 +331,10 @@ src/
     provider-contract.ts          AgentClient / AgentSession interfaces (provider-neutral); the
                                    optional `onUiRequest`/`respondToUi` pair (sprint-066) is the
                                    generic provider UI channel — see "Extension UI" below.
+                                   Optional `AgentClient.forkSession(source, entryId, {cwd,
+                                   title})` / `forkMessages(source)` (sprint 188: branch or list a
+                                   session file with no process) and `ForkError` (code
+                                   `invalid_entry`).
     pi-home.ts                    resolvePiAgentDir(config) — the shared pi-home derivation, used
                                    by both the spawn path (provider-registry.ts, which re-exports
                                    it) and extensions/extensions-state.ts's effectivePiHomeKey /
@@ -374,15 +376,21 @@ src/
                                    runner), update, resume, import.
     slash-command-operations.ts   SlashCommandOperationsService — RPCs for Pi built-in slash
                                    commands with a real Pi RPC equivalent (/session, /compact,
-                                   /new, /resume, /fork, /clone, /name, /export, /model, /copy),
+                                   /new, /resume, /clone, /name, /export, /model, /copy),
                                    command discovery (agent_list_commands_request, sprint-040),
                                    `agent_set_model_request`, and the thinking-level
                                    pair (agent_set_thinking / agent_thinking_levels,
                                    sprint-070/task-002). `handleFork`
-                                   (sprint-071/task-003) resyncs the in-memory timeline and
-                                   broadcasts `agent_timeline_reset` to every active session
-                                   whenever the fork's persistence handle actually changed — see
-                                   "Fork resync" below.
+                                   (sprint-188) creates a NEW idle agent record from the source
+                                   file and spawns nothing; `handleForkMessages` reads the file
+                                   — see "Fork creates a new session" below.
+    fork-title.ts                 Pure `displayTitle(record)` (`labels.title ?? title ??
+                                   basename(cwd)`) and `nextForkTitle(base, existingTitles)`:
+                                   `<base> (Fork N)`, nested, N = max + 1 for that exact base
+                                   (base matched literally). `fork-title.test.ts`.
+    agent-list-entry.ts           The one projection of an agent record to the
+                                   `list_agents_response.agents[]` entry, shared by
+                                   `list_agents_request` and the fork answer.
     timeline-store.ts             TimelineStore — append/page/cursor the agent event log.
                                    One row per message, not per chunk (sprint-150/task-003):
                                    CONSECUTIVE `assistant_message`/`reasoning` events of one kind
@@ -398,17 +406,14 @@ src/
                                    are the lowest `seq` / highest `seqEnd` of its rows (so the
                                    workbench's `fetchedThrough` rule holds). An assistant item's
                                    `events` hold one merged event per row. A fetch during streaming
-                                   returns the text so far. Rows from hydration/fork are one event
+                                   returns the text so far. Rows from hydration are one event
                                    each (`seqEnd === seq`).
-                                   replaceRows(rows) (sprint-071/task-002) unconditionally
-                                   replaces the row set for a fork resync, continuing epoch/seq
-                                   numbering from the installed rows' maximum. The former
-                                   truncateBeforeMessage (the dead rewind RPC's only caller) was
-                                   removed in sprint-071/task-001.
+                                   The former truncateBeforeMessage (the dead rewind RPC's only
+                                   caller) was removed in sprint-071/task-001.
                                    `id` (sprint-166/task-002): random per store (injectable
-                                   `newId`), replaced by `replaceRows`, kept by `append` — a
-                                   client compares it to know whether the seq numbers it holds
-                                   still mean anything (restart, fork). `lastSeq()` is the last
+                                   `newId`), kept by `append` — a client compares it to know
+                                   whether the seq numbers it holds still mean anything
+                                   (restart). `lastSeq()` is the last
                                    row's `seqEnd` (`null` when empty). `TimelinePage.hasOlder`:
                                    the store holds a row before the page's first (`false` for an
                                    empty page). Rows are in memory only.
@@ -482,9 +487,16 @@ src/
                                    `readTodosFromSessionFile` (throws on an unreadable file). The
                                    daemon never calls them on its event loop: `session-file-*` do.
         session-hydration.test.ts
-        session-file-protocol.ts  Request/response of the session-file worker (`rows` | `todos`,
-                                   matched by `id`) and `answerSessionFileRequest` (the two
-                                   functions above; an `ok:false` answer for a throw).
+        session-fork.ts          `forkSessionFile` / `forkMessagesOfFile` (sprint 188): MIRRORS the
+                                   file logic of Pi's `fork()` (`agent-session-runtime.js`) without
+                                   a process — `SessionManager.open(file, dirname(file), cwd)`,
+                                   `createBranchedSession(parentId)`, `appendSessionInfo(title)`.
+                                   Runs in the session-file worker. `session-fork.test.ts` uses
+                                   real temp JSONL files.
+        session-file-protocol.ts  Request/response of the session-file worker (`rows` | `todos` |
+                                   `fork` | `fork_messages`, matched by `id`) and
+                                   `answerSessionFileRequest` (the functions above; an
+                                   `ok:false` answer, with the error's `code` for a `ForkError`).
         session-file-worker.ts    The worker thread's entry: answers every request through
                                    `answerSessionFileRequest`. In the single binary it is an extra
                                    entry of `scripts/build-binary.mjs` (found at
@@ -591,7 +603,10 @@ src/
     router.ts                     HandlerRegistry + frame router (dispatch session messages; at most
                                    MAX_INFLIGHT_REQUESTS running per session);
                                    `registry.stopAccepting()` makes every later request an
-                                   `rpc_error` `shutting_down`.
+                                   `rpc_error` `shutting_down`. `RpcError(code, message)`: a
+                                   handler throws it to answer `rpc_error` with that specific
+                                   code (fork: `not_found`, `busy`, `not_forkable`,
+                                   `invalid_entry`); any other throw stays `handler_error`.
     session-subscriptions.ts      SessionSubscriptions — per-session subscription registry,
                                    disposes all subscriptions on socket close (the daemon's single
                                    instance also holds the `agent_stream:<agentId>` entries of
@@ -900,7 +915,11 @@ src/
     file-explorer.ts              Directory listing + text/binary file preview + create/write/
                                    delete/move (`moveEntry`, sprint-046 — `fs.rename`-shaped,
                                    parent-only path resolution so a symlink move relocates the
-                                   link itself, not its target).
+                                   link itself, not its target; `overwrite`, sprint-189)/copy
+                                   (`copyEntry`, sprint-189).
+    copy-name.ts                  copyName — pure VS Code duplicate naming for `file_copy_request`
+                                   (`a copy.txt`, `a copy 2.txt`; no extension split for folders
+                                   and dotfiles).
     file-transfer.ts              Download by path (ranges, `ifUnchanged`, cancel, per-session stream ids) + upload; chunked binary transfer.
     file-watch-service.ts         FileWatchService — ref-counted fs.watch filesystem watcher,
                                    watches files or directories, debounced per-subscription.
@@ -1291,7 +1310,7 @@ reconnect after a 1013 close and after the daemon's own cut-off).
   `onExit`, no `turn_failed`.
 - **One Pi process per agent** (sprint-149 task 004). `spawnOrResumeSession` goes through
   `AgentManager.spawnOnce(id, fn)`, a memoized in-flight promise per agent: a caller that arrives
-  while a spawn runs awaits it (send, list commands, fork messages, fork, clone, compact,
+  while a spawn runs awaits it (send, list commands, clone, compact,
   resume). `ensureSession(deps, agentId)` (`agent-service.ts`) is the one "attached session or
   spawn" entry point every one of those callers uses; `handleCreate`'s eager path spawns through
   `spawnOnce` too. `attachSession` closes the session it replaces (`handleResume` deliberately
@@ -1314,8 +1333,8 @@ reconnect after a 1013 close and after the daemon's own cut-off).
   before they answer and held until the turn has settled (`AgentService.claimTurn`; released in
   `runAccepted`'s `finally`), so a second send is refused with `busy` from the answer until the
   `idle` / `error` update, and two concurrent sends cannot both start a turn and double every event.
-  The other claimants: `handleCompact`, and the session operations that replace or fork the
-  provider session: `handleNewSession`, `handleSwitchSession`, `handleFork`, `handleClone`,
+  The other claimants: `handleCompact`, and the session operations that replace the
+  provider session: `handleNewSession`, `handleSwitchSession`, `handleClone`,
   `handleResume`. Not claimed: steer/follow-up (they target the running turn), interrupt, model and
   thinking-level changes (`handleSetModel`, `handleSetThinking`, `handleCycleModel`; Pi applies
   them to the next turn), and reads. The workbench sends only when idle and steers while running
@@ -1612,9 +1631,9 @@ creation" above.
   protocol wire shape `{ mimeType?, data? }`, base64 data). The provider is responsible for
   translating this into its native prompt-image format at the boundary (see Pi provider below).
 - **Slash-command operations** (`AgentSession`, all optional, sprint-037): `getSessionStats`,
-  `compact`, `newSession`, `switchSession`, `fork`/`getForkMessages`, `clone`, `setSessionName`,
+  `compact`, `newSession`, `switchSession`, `clone`, `setSessionName`,
   `exportHtml`, `setProviderModel`, `cycleModel`, `getLastAssistantText` — mirror Pi built-in slash
-  commands that have a real Pi RPC equivalent (`/session`, `/compact`, `/new`, `/resume`, `/fork`,
+  commands that have a real Pi RPC equivalent (`/session`, `/compact`, `/new`, `/resume`,
   `/clone`, `/name`, `/export`, `/model`, `/copy`). Wired as their own daemon RPCs by
   `slash-command-operations.ts` (`agent_session_stats_request`, `agent_compact_request`, …,
   `agent_set_thinking_request`, `agent_thinking_levels_request`), NOT
@@ -1783,43 +1802,33 @@ creation" above.
   from `agents/**.json`), so the UI looked fine right up until the next prompt, which then got no
   prior context at all — after a daemon restart or `/import`, the live `pi` process had amnesia
   even though the chat history on screen looked intact.
-- **`new_session`/`switch_session`/`fork`/`clone` REBIND the process to a different JSONL session
+- **`new_session`/`switch_session`/`clone` REBIND the process to a different JSONL session
   file, so both the session's `sessionFile` and the record's `persistence` handle must follow.**
   Pi builds a fresh `SessionManager` for each of those commands, so the file learned at spawn
   (`discoverState`) is stale the instant one succeeds. `PiAgentSession` re-reads `get_state`
   (`refreshSessionFile()`, which deliberately overwrites the known file, unlike `discoverState`)
-  after each non-cancelled op, and `slash-command-operations.ts`'s `/new`, `/resume`, `/fork`,
+  after each non-cancelled op, and `slash-command-operations.ts`'s `/new`, `/resume`,
   `/clone` handlers then call `AgentManager.persistSessionHandle` so the record follows. Without
   this, the next daemon start rehydrated the timeline from — and resumed the process into — the
-  *pre-operation* conversation: restored history stopped at the moment of the `/new`//fork//clone,
+  *pre-operation* conversation: restored history stopped at the moment of the `/new`//clone,
   while the live agent (reading Pi's actual current file) remembered the newer turns. A cancelled
   op rebinds nothing, so it neither re-reads `get_state` nor re-saves the record.
-- **`handleFork` resyncs the in-memory timeline and broadcasts `agent_timeline_reset` to every
-  active session — but only when the fork's persistence handle actually changed**
-  (sprint-071/task-003, `swe/features/conversation-fork.md` § Daemon: post-fork resync). A
-  successful `agent_fork_request` rebinds the `pi` process and (per the bullet above) the
-  record's `persistence` handle, but by itself leaves the daemon's `AgentTimelineStore` — and
-  every connected client's transcript — still showing the abandoned branch. `handleFork` reads
-  `record.persistence?.nativeHandle` once before and once after `persistSessionHandle`; if it
-  changed, `await resolveClient(record.provider).hydrateTimeline?.(handle)` rebuilds the forked
-  branch's rows (the same worker-thread read `timeline-rpc.ts` uses for restarted
-  daemons; if the read fails the fork stands, a warn is logged and the store is evicted so the next
-  read rebuilds it), `manager.timelines.reset(agentId, rows)` installs them, and only then does
-  the daemon broadcast `{ type: "agent_timeline_reset", agentId, reason: "fork" }` — a
-  no-subscribe-RPC passthrough push following the `terminals_update` convention exactly (root
-  `AGENTS.md` § Protocol overview), reaching every active session including relay ones —
-  live-verified end to end (sprint-072/task-006): two windows on the same agent, one direct and
-  one connected purely over a real relay server + pairing link, both converged to the same
-  truncated transcript the instant a fork was confirmed, no reload. The guard
-  is **handle-changed, not rows-non-empty or provider-is-pi**: a fork to before the first user
-  message legitimately hydrates to a near-empty branch and still resets, while the mock
-  provider's inert stub `fork()` changes no handle (its `nativeHandle` is derived from the
-  session id, which fork never touches) and therefore resets nothing — provider-agnostic, no
-  `provider === "pi"` check anywhere. The RPC response is returned only after the reset +
-  broadcast complete, so the requester itself never observes a success response while its own
-  daemon-side timeline still shows the old branch. An extension-cancelled fork
-  (`{cancelled: true}` via `session_before_fork`) performs neither the reset nor the broadcast —
-  nothing rebound, nothing to resync.
+- **Fork creates a new session; nothing is rebound** (sprint 188, `swe/features/conversation-fork.md`).
+  `handleFork` looks the source up (`RpcError` `not_found`), refuses `busy` while it is
+  running/compacting/initializing (a plain pre-check; it takes **no claim** on the source, so
+  concurrent forks of one source both succeed), needs `forkSession` and a session file
+  (`not_forkable`), and under one daemon-wide fork lock computes the numbered title over **all**
+  records (archived included, `fork-title.ts`), calls `client.forkSession` (`ForkError` code
+  `invalid_entry` becomes the `rpc_error` code), adds an idle record (copied `config`, labels minus
+  `title`, `figureSources = [...(source.figureSources ?? []), source.id]`, `persistence` = the new
+  handle or absent for a first-message fork) and broadcasts `agent_update {status: "idle", title}`.
+  No process is spawned and the source's record, process, timeline and todos are untouched; the
+  answer is `{agent: <list entry>, text, images}`. `handleForkMessages` answers from the file
+  (`forkMessages`) without `ensureSession`; it lists image-only messages too (text `''`).
+  The new record resumes through `resumeSession`, and Pi restores model and thinking level from the
+  branch's own entries (a source that changed model after the fork point forks with the model active
+  at the fork point). There is no timeline reset, no `agent_timeline_reset` broadcast and no
+  `TimelineRegistry.reset`.
 - **`createSession`/`resumeSession` must stay in agreement on `systemPrompt` handling** (task-005,
   sprint-045): `resumeSession` builds its spawn args from `overrides?.systemPrompt` (the session's
   `record.config`), exactly as `createSession` does from `config.systemPrompt`, so a restart or a
@@ -2219,9 +2228,7 @@ daemon derives an agent's todo list itself and serves it as the `agent_todos_*` 
   own stream in `attach`: `turn_completed|turn_failed|turn_canceled` (Pi's `agent_settled`, mapped in
   `event-mapper.ts`) and `compaction` `completed` call `reconcile` → `readTodos()` (asynchronous: every
   publish and every read start bumps the entry's generation, and a read that finds it changed when
-  it finishes is dropped, so a slow file read never overwrites a newer live list). Fork is an explicit
-  `reconcile` through `SlashCommandOperations`' `onTimelineReset` dep (`agent_timeline_reset` is not a
-  stream event). `attach` does not clear the retained list before seeding, so a respawn with an equal
+  it finishes is dropped, so a slow file read never overwrites a newer live list). `attach` does not clear the retained list before seeding, so a respawn with an equal
   list is silent. `sweep` (archive/delete) broadcasts an empty snapshot only if a list existed and
   **keeps the seq counter** (a re-attached agent restarting at `seq: 1` would be dropped as stale).
 - **`list`** (async) answers `not_found` for an unknown record. Otherwise a cached snapshot, or one
@@ -2272,9 +2279,8 @@ daemon derives an agent's todo list itself and serves it as the `agent_todos_*` 
   delta per `streamStepMs`, a `final` marker, the echo and `turn_completed` — the way to watch a long
   thinking row stream, cap itself to its last lines and fold; bare `#stream`,
   `#stream help` or an unknown recipe answers the recipe list. These are the only mock paths that emit those event kinds (external-client fixtures).
-  `MockAgentSession.fork(MOCK_REBIND_ENTRY_ID)` (`"mock-rebind"`) bumps a fork generation so
-  `describePersistence().nativeHandle` changes and `handleFork` runs its real timeline-reset +
-  `agent_timeline_reset` broadcast; any other entry id keeps the inert stub.
+  The mock implements `forkSession`/`forkMessages` against transcripts kept per persistence handle,
+  so the dev daemon forks into a new mock agent holding the scripted rows before the message.
 - **Tests:** `agent-todos-service.test.ts`, `todo-limits.test.ts`, `providers/pi/todos.test.ts` (fixtures are
   the frames recorded from a real Pi/rpiv-todo run), `providers/pi/todos-wiring.test.ts`, the
   mock's `todo-script.test.ts`, the fork case in `slash-command-ops.test.ts`, and the real-dev-daemon
@@ -2688,7 +2694,21 @@ passthrough fallback, NOT a `messages.ts` discriminated union):
   own subtree), `exists` (never silently overwrites), `cross_device` (no copy+delete fallback
   across filesystems). Resolves only the *parent* of each path via `realpath`, then re-joins the
   basename — resolving the full source would follow a symlink to its target instead of moving the
-  link itself.
+  link itself. `overwrite` (sprint-189, optional, default false): when the destination exists it is
+  removed first (a non-empty folder is replaced wholesale, VS Code behaviour) and the source is
+  renamed over it; `same_path`, `into_descendant` (also for an overwrite onto an ancestor of the
+  source) and `protected_path` (`/`, home) are still refused.
+- `copyEntry` / `file_copy_request {path, destinationDir}` → `file_copy_response {ok, path,
+  destination}` (sprint-189, advertised as `SERVER_FEATURES.fileCopy`): copies a file or folder into
+  a folder under a VS Code duplicate name (`files/copy-name.ts`'s pure `copyName(base, isDirectory,
+  taken)`: `a.txt`, `a copy.txt`, `a copy 2.txt`; folders and dotfiles get no extension split,
+  `src copy`, `.env copy`). Like `moveEntry` only the source's parent is `realpath`-resolved, so a
+  symlink is copied as a link; folders copy recursively keeping modes. The chosen name is claimed
+  with an exclusive create, a name taken meanwhile moves on to the next candidate and never
+  overwrites, and a failed copy removes what it created. Errors: `empty_path`, `not_found`,
+  `not_a_directory`, `into_descendant` (a folder into itself or a descendant), `protected_path`
+  (`/`, home), `unreadable`, `unsupported`, `failed`. Registered in both bootstraps via
+  `FileExplorerService.registerHandlers`; the client runs a batch one item at a time.
 - `deleteFile` (sprint-156): same parent-only `realpath` + `lstat` as `moveEntry`, so deleting a
   symlink removes the link and never its target (a link to a directory leaves the directory). `/`
   and the home directory (however spelled, e.g. `~`, `/tmp/..`) are refused with `protected_path`.

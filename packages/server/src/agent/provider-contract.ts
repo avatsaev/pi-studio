@@ -110,6 +110,52 @@ export interface AgentForkMessage {
   text: string;
 }
 
+/** Where `AgentClient.forkSession` puts the new session and what it calls it. */
+export interface ForkSessionOptions {
+  /** The working directory the new session runs in (the source agent's). */
+  cwd: string;
+  /** The session name the provider shows for the new session. */
+  title: string;
+}
+
+/** What `AgentClient.forkSession` made, and the message it forked from. */
+export interface ForkSessionResult {
+  /**
+   * Resume handle of the new session, or `null` when the part of the conversation before the
+   * message holds nothing (forking the first message): the new agent then starts empty.
+   */
+  handle: PersistenceHandle | null;
+  /** The selected message's text ("" for an image-only message). */
+  text: string;
+  /** The selected message's images, for the new session's composer. */
+  images: { mimeType: string; data: string }[];
+}
+
+/** Why a provider refused a fork. */
+export type ForkErrorCode = "invalid_entry";
+
+/**
+ * A fork the provider refuses, for a reason a client can act on. `message` starts with `<code>: `,
+ * like the daemon's other refusals (`busy: …`).
+ */
+export class ForkError extends Error {
+  constructor(
+    readonly code: ForkErrorCode,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ForkError";
+  }
+}
+
+/** The entry is missing, or is not a user message on the session's active branch. */
+export function invalidForkEntry(entryId: string): ForkError {
+  return new ForkError(
+    "invalid_entry",
+    `invalid_entry: entry ${entryId} is not a user message of this session`,
+  );
+}
+
 export interface AgentCycleModelResult {
   model?: unknown;
   thinkingLevel?: string;
@@ -286,10 +332,6 @@ export interface AgentSession {
   newSession?(): Promise<{ cancelled: boolean }>;
   /** `/resume` — mirrors Pi RPC `switch_session`. */
   switchSession?(sessionPath: string): Promise<{ cancelled: boolean }>;
-  /** `/fork` — mirrors Pi RPC `fork`. */
-  fork?(entryId: string): Promise<{ text: string; cancelled: boolean }>;
-  /** Fork picker — mirrors Pi RPC `get_fork_messages`. */
-  getForkMessages?(): Promise<AgentForkMessage[]>;
   /** `/clone` — mirrors Pi RPC `clone`. */
   clone?(): Promise<{ cancelled: boolean }>;
   /** `/name` — mirrors Pi RPC `set_session_name`. */
@@ -386,4 +428,23 @@ export interface AgentClient {
    * has no live session after a daemon restart. Rejects on an unreadable file.
    */
   readTodos?(handle: PersistenceHandle): Promise<AgentTodoList>;
+  /**
+   * Branch a stored session into a NEW one, without spawning anything (features/conversation-fork.md
+   * § Provider contract): the new session holds the source's conversation up to, and excluding,
+   * the user message `entryId`; the source is not changed. Rejects with a `ForkError`
+   * (`invalid_entry`) when `entryId` is not a user message of the source's active branch, and with
+   * the provider's own error when the source cannot be read. Providers without durable native
+   * history omit this.
+   */
+  forkSession?(
+    source: PersistenceHandle,
+    entryId: string,
+    opts: ForkSessionOptions,
+  ): Promise<ForkSessionResult>;
+  /**
+   * The user messages of a stored session's active branch, oldest first, one entry per message (an
+   * image-only message has `text: ""`) — the fork picker's list, read without spawning anything.
+   * A source with no saved history lists none; rejects when the read itself failed.
+   */
+  forkMessages?(source: PersistenceHandle): Promise<AgentForkMessage[]>;
 }

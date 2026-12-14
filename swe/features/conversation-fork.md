@@ -1,375 +1,319 @@
-# Feature — Conversation Fork (Time-Travel from a User Message)
+# Feature — Conversation Fork (Fork to a New Session)
 
 > Part of: [../MAIN-SCOPE.md](../MAIN-SCOPE.md)
 > Dependencies: `agent-providers.md` (provider contract, Pi adapter), `agent-sessions.md`
-> (session rebind invariants), `timeline-streaming.md` (timeline store, hydration, paging),
-> `timeline-rendering.md` § Row treatments (user-message actions row), `composer-ui.md`
-> (composer prefill, running-turn state), `ui-components.md` (IconButton, Dialog, toast host),
-> `websocket-protocol` architecture (append-only RPC conventions, passthrough push family)
-> Replaces: the former `features/rewind.md` (deleted 2026-08-26 — its conversation mode is this
-> feature, done provider-natively; see § Relationship to the rewind RPC)
+> (agent records, lazy resume), `timeline-streaming.md` (hydration on subscribe),
+> `timeline-rendering.md` § Row treatments (user-message actions row), `composer-ui.md` and
+> `composer-prompt-history.md` (draft store), `workspace-ui.md` (chat tabs), `timeline-figures.md`
+> (per-agent figure folders), `websocket-protocol` architecture, `external-client-fixtures`
+> architecture (breaking wire change procedure)
+> Status: **built (sprint 188), live checks pending.** Replaces the in-place fork built in sprints 037 and
+> 071-073 (2026-08-26/27). That design and its acceptance results are in git history.
 
 ## Purpose
 
-Let a user jump an agent's conversation back to any prior user message — directly from the
-web-client transcript — using Pi's native `fork` primitive: the live `pi` process rebinds to a new
-branched session file truncated just before that message, and the original prompt text lands in the
-composer for editing and re-sending. This is real context time-travel (the agent genuinely forgets
-the later turns), not a display-only truncation.
+"Fork from here" on a user message creates a **new, independent session** whose history is the
+original conversation up to, but excluding, that message. The new session opens in a chat tab with
+the selected message (text and images) in its composer, ready to edit and resend. The original
+session is not changed in any way: not its history, not its process, not its composer.
 
-The feature has two halves:
+Only conversation history is forked. Workspace files are never touched or reverted.
 
-1. **Daemon: post-fork timeline resync.** Today a successful `agent_fork_request` rebinds the pi
-   process and the persistence handle but leaves the daemon's in-memory timeline — and therefore
-   every connected client's transcript — showing the abandoned branch. Nothing consumes the fork
-   RPCs yet, so nobody has hit this; a fork UI makes it mandatory to fix.
-2. **web-client: fork affordance + picker.** A hover action on user-message rows and a
-   "Fork from…" picker, with a confirm dialog, composer prefill, and multi-client convergence.
+## Product decisions (2026-12-14, owner)
 
-## Ground truth (verified against the repo + bundled `pi` 0.84.4, 2026-08-31; originally 0.84.2, 2026-08-25)
+| # | Decision |
+|---|----------|
+| D1 | Fork **only** creates a new session. The in-place fork (rebinding the same agent to a truncated branch) is removed completely; there is one meaning of "fork". This reverses the 2026-08-31 non-goal "Preserving the abandoned branch as its own session". |
+| D2 | The new session's title is `<source title> (Fork N)`. Naming is **nested**: forking "D18 simulations (Fork 1)" gives "D18 simulations (Fork 1) (Fork 1)". N is the next free number for that exact base, so names never repeat. |
+| D3 | **No confirmation dialog.** The fork is non-destructive, so a click forks at once. The picker still appears when the clicked row cannot be matched to a Pi entry safely. |
+| D4 | Fork stays unavailable while the source agent is running or compacting (same gate as today). |
+| D5 | The composer of the new session is prefilled with the selected message's text and images. |
 
-These facts drive the design; do not re-derive them from memory:
+## Ground truth (verified against the repo and bundled Pi, 2026-12-14)
 
-- **Pi RPC `fork {entryId}`** (rpc.md § fork; `agent-session-runtime.js` `fork()`): requires the
-  entry to be a **user message** on the active branch (`position` defaults `"before"`); creates a
-  **new branched session file** via `SessionManager.createBranchedSession(targetLeafId)` containing
-  the history up to just before that message; tears down the current runtime and rebuilds on the new
-  file; returns `{text: <original prompt text>, cancelled}`. An extension's `session_before_fork`
-  handler may cancel (`cancelled: true`, nothing rebinds). An **unsaved** session (no assistant
-  response yet) throws `"This session has not been saved yet. Wait for the first assistant response
-  before cloning or forking it."` **The forked message itself is NOT kept**: `position: "before"`
-  sets `targetLeafId = selectedEntry.parentId`, so the branch ends at the entry *before* it and the
-  message survives only as the returned `text` (composer prefill). **The visual spec's § 08 is
-  wrong on this point in three places** (`- After Fork`): the label "fork point — this message is
-  kept", the AFTER frame that still draws that bubble in the transcript (as drawn it would appear
-  twice — transcript *and* composer), and the RULES line "The forked-from message stays in the
-  transcript". None may be shipped; everything from the forked message onward leaves the
-  transcript. A correction callout is pinned at the top of § 08 in that part file; the § 12 copy
-  deck is unaffected (the bad label never reached it).
-- **Pi RPC `get_fork_messages`** → `{messages: [{entryId, text}]}` — user messages on the active
-  branch, in chronological order (`agent-session.js` `getUserMessagesForForking()` walks
-  `sessionManager.getEntries()` in order).
-- **Daemon plumbing already shipped (sprint-037):** `agent_fork_request` /
-  `agent_fork_messages_request` registered in **both** bootstraps
-  (`slash-command-operations.ts`); `PiAgentSession.fork()` re-reads `get_state`
-  (`refreshSessionFile()`) after a non-cancelled fork, and the handler then calls
-  `AgentManager.persistSessionHandle` so the record's `persistence.nativeHandle` points at the NEW
-  branched file. Protocol schemas exist (`agentForkRequestSchema` etc., `messages.ts:565-606`).
-  Client SDK facade methods exist and are tested: `agent(id).fork(entryId)` / `.forkMessages()`.
-- **The mock provider implements both as inert stubs** (`mock-provider.ts:369-375`): `fork` returns
-  `{text: "mock forked text for <id>", cancelled: false}` without rebinding anything;
-  `getForkMessages` returns one synthetic entry. The dev daemon therefore answers these RPCs.
-- **Timeline rehydration is the resync mechanism, for free:**
-  `AgentClient.hydrateTimeline(handle)` (pi: `hydrateTimelineFromSessionFile` →
-  `SessionManager.open(file).getBranch()`) rebuilds a complete `TimelineRow[]` from the JSONL the
-  handle points at — which, post-fork, is exactly the forked branch. `timeline-rpc.ts` already uses
-  this path for restarted daemons. **No truncation math is needed anywhere.**
-- **`agent-service.ts` has `getTimeline`/`seedTimeline` only**; `seedTimeline` is deliberately a
-  no-op when an in-memory store exists — a fork happens on a live session, so resync needs a new
-  unconditional-replace entry point.
-- **Hydrated rows carry fresh epoch/seq numbering** (`session-hydration.ts`), so any cursor a
-  client holds from before the fork is meaningless afterwards — clients must refetch from scratch,
-  never tail-sync.
-- **Timeline user rows and Pi entry ids live in disjoint id spaces.** Live `user_message` events
-  carry `messageId` = the client-minted `clientMessageId` echo (`row-model.ts`); Pi's `entryId` is
-  its own JSONL entry id. Nothing correlates them today.
-- **The `rewind` feature flag is falsely advertised.** `bootstrap.ts` sends every
-  `SERVER_FEATURES` key as `true` (`Object.values(SERVER_FEATURES).map((k) => [k, true])`), but
-  `registerRewindHandler` (`rewind-rpc.ts`, sprint-015) is **never called** from either bootstrap —
-  an `agent.rewind.request` gets `unknown_message_type`. Its `revertFilesSince` dep (file
-  time-travel) was never implemented, and its conversation mode only truncates the daemon timeline
-  without telling the pi process anything (the agent would still remember the "rewound" turns).
-
-## Relationship to the rewind RPC (decision)
-
-Pi's `fork` **is** conversation rewind done right — provider-native, live-process-correct, already
-plumbed end to end. The former `features/rewind.md` scope proposed the same user-facing capability
-on a daemon-side timeline truncation, which would have left the `pi` process still remembering the
-"rewound" turns; it was deleted once this feature absorbed its conversation mode, and its file mode
-is now recorded as an extension concern in § Non-goals. This feature also cleans up the half-built
-rewind surface that scope left behind:
-
-- **Remove `rewind` from `SERVER_FEATURES`** (and its `SERVER_FEATURE_COMPAT` entry +
-  `client-capabilities.test.ts` expectation). Feature flags are daemon→client advertisements, not
-  wire schema — removal means "unsupported", which has been the truth since day one. No client ever
-  consumed it.
-- **Delete `rewind-rpc.ts` + `rewind-rpc.test.ts`** (unwired dead code) and
-  `AgentTimelineStore.truncateBeforeMessage` (its only caller). Display-only truncation is the
-  wrong primitive; resync-from-native-history replaces it.
-- **Keep** the `agent.rewind.*` schemas in `messages.ts` and the `supportsRewind*` provider-manifest
-  flags — both surfaces are append-only. Nothing reads either; see § Non-goals for why no future
-  work should revive them.
+- **Pi's `fork` RPC rebinds the live process in place** (`agent-session-runtime.js` `fork()`): it
+  runs `SessionManager.open(currentFile, customSessionDir, cwd).createBranchedSession(parentId)`,
+  tears down the runtime and rebuilds it on the new file. It cannot produce a second session, so the
+  new design does **not** call Pi's `fork` RPC.
+- **The SDK can branch a session file without a process.** `SessionManager.open(path, sessionDir?,
+  cwdOverride?)` + `createBranchedSession(leafId)` writes a new JSONL (header with
+  `parentSession: <source file>`) holding the root-to-leaf path plus its labels, and returns the new
+  path. It writes the file only when the branch "has a conversation"; otherwise it returns a path
+  that does not exist yet. `appendSessionInfo(name)` sets the session name.
+- **`position: "before"`**: the branch ends at the selected entry's `parentId`. A `null` parent, or
+  a branch with no conversation (only header/model/thinking entries before the first user message),
+  is the "fork from the first message" case; Pi handles it with `newSession({parentSession})`.
+- **Entry ids vs. timeline ids are disjoint.** `agent_fork_messages_request` lists Pi entry ids of
+  the active branch's user messages in order; the workbench matches a clicked row by ordinal plus
+  normalized text (`fork-correlation.ts`). This stays.
+- **`import_agent_session` already creates an agent from a session file** (`session-operations.ts`
+  `handleImport`), but spawns a process at once and copies no title, config or labels. The fork
+  handler borrows its record shape, not its spawn.
+- **An agent record with a `persistence.nativeHandle` and no attached session is a normal state**
+  (the idle reaper produces it); the next prompt resumes from the handle and the first subscribe
+  hydrates its timeline from the file (`hydrateTimeline`).
+- **The workbench only learns about agents at connect** (`use-session-restore.ts` `restoreAgents`);
+  `applyAgentUpdate` ignores unknown agent ids. Other windows therefore do not see a session created
+  elsewhere until they reconnect. This is today's behavior for any new chat and is not changed here.
+- **`agent_timeline_reset` has exactly one producer: the in-place fork** (`slash-command-operations.ts`
+  `handleFork`). Its consumers are the client SDK's `AgentStreamHub` (`agent-stream.ts`), the scripted
+  test daemon, the agent-todos reconcile hook and the external-client fixture scenario.
+- **Known bug, fixed by this feature:** `use-fork-action.ts` and `useForkMenu` swallow a failing
+  `forkMessages()` with `console.error` only, so a failed click does nothing visible.
 
 ## Public contract
 
-### Existing RPCs (unchanged)
+### `agent_fork_request` (changed, breaking)
 
-`agent_fork_request {agentId, entryId}` → `{payload: {text, cancelled}}` and
-`agent_fork_messages_request {agentId}` → `{payload: {messages: [{entryId, text}]}}` are used
-as-is. No schema changes.
+Request unchanged: `{agentId, entryId}`.
 
-### New broadcast: `agent_timeline_reset` (passthrough push convention)
-
-Follows the `terminals_update` convention exactly (root AGENTS.md § Protocol overview): broadcast
-to **every** active session (including relay sessions), no subscribe RPC, validated by the
-`sessionMessageBaseSchema` passthrough fallback, local TypeScript interface + type guard at each
-point of use — **not** a `messages.ts` union member.
+Response:
 
 ```ts
-{ type: "agent_timeline_reset", agentId: string, reason: "fork" }
+{ type: "agent_fork_response", requestId,
+  payload: {
+    agent: ListAgentsEntry,               // same shape as list_agents_response.agents[] for the NEW agent
+    text: string,                          // the selected message's text ("" for an image-only message)
+    images?: { mimeType: string; data: string }[]   // the selected message's images, base64
+  } }
 ```
 
-`reason` is an open string so `/new`, `/resume`, `/clone`, and `switch_session` can reuse the same
-push when they grow UIs (out of scope now). Receipt semantics: "your cached timeline for `agentId`
-is invalid in its entirety — drop rows and cursors, refetch from scratch."
+- `cancelled` is removed (no extension hook runs; see § Behavior). Removing a field breaks the
+  append-only rule deliberately, per the owner's "no backward compatibility" direction
+  (2026-11-22): edit the external-client fixtures in the same commit, bump `formatVersion`, add a
+  dated `CHANGELOG.md` entry (`swe/architecture/external-client-fixtures.md`).
+- Errors (`rpc_error`): `busy` (source running or compacting), `not_forkable` (source has no session
+  file, e.g. a draft or a provider without fork support), `invalid_entry` (entry missing or not a
+  user message on the active branch), and filesystem failures passed through.
 
-### New server feature flag: `forkTimelineSync`
+### `agent_fork_messages_request` (unchanged wire, new source)
 
-Added to `SERVER_FEATURES` (+ COMPAT entry). The web-client only offers fork UI when the daemon
-advertises it — an old daemon has the fork RPCs but not the resync, and forking against it would
-strand every other client on the abandoned branch. Precedent: `thinkingLevels`, `extensionUi`.
+`{agentId}` → `{payload: {messages: [{entryId, text}]}}`. Now answered **from the session file**
+through the provider, so a source agent whose process was reaped is not respawned just to list
+messages.
 
-### New daemon-internal surface
+### Removed
 
-- `agent-service.ts`: `resetTimeline(agentId, rows: TimelineRow[])` — unconditionally replace the
-  in-memory store (unlike `seedTimeline`'s no-op-if-exists). Subsequent live turns append normally
-  (`startTurn` continues from the hydrated max epoch).
+- The `agent_timeline_reset` broadcast, its SDK handling (`AgentStreamHub` reset path, the
+  `pistudio-client.ts` doc note), the scripted daemon's fork reply, the fixture scenario step, the
+  agent-todos `onTimelineReset` hook, and `AgentTimelineStore.reset` if nothing else calls it.
+- Feature flag `forkTimelineSync` (+ its COMPAT entry and test expectation). Replaced by
+  **`forkNewSession`**: the workbench offers fork only when the daemon advertises it, because a
+  daemon with the old in-place fork would rewrite the source session.
+- Workbench: the confirm step of `ForkDialog`, `fork-result.ts`'s prefill-into-source path and the
+  in-place success handling.
+- `agent_clone_request` and other Pi rebind RPCs are untouched (no UI uses them).
 
-### Client SDK
+### Provider contract (daemon-internal)
 
-No additions — `fork`/`forkMessages` already exist. The web-client consumes the broadcast directly
-off the socket like other passthrough pushes (`use-terminal-exit-watch.ts` precedent).
+```ts
+// provider-contract.ts, optional on AgentClient
+forkSession?(source: PersistenceHandle, entryId: string, opts: { cwd: string; title: string })
+  : Promise<{ handle: PersistenceHandle | null; text: string; images: ImageInput[] }>
+forkMessages?(source: PersistenceHandle): Promise<{ entryId: string; text: string }[]>
+```
+
+`handle: null` means the branch holds no conversation (fork from the first message): the new agent
+starts empty. Provider isolation holds: the SDK calls live in `providers/pi/`; the mock provider
+implements both against its in-memory script so the dev daemon can fork.
 
 ## Behavior & algorithms
 
-### Daemon: post-fork resync (`slash-command-operations.ts` `handleFork`)
+### Daemon: `handleFork` (rewritten)
 
 ```
-payload = session.fork(entryId)                      # existing
-if payload.cancelled: return                          # existing — nothing rebinds, nothing to sync
-handleBefore = record.persistence?.nativeHandle
-manager.persistSessionHandle(agentId)                 # existing — handle now points at the branch
-handleAfter = record.persistence?.nativeHandle
-
-if handleAfter != null AND handleAfter != handleBefore:   # rebind actually happened
-    rows = resolveClient(record.provider).hydrateTimeline?.(record.persistence) ?? []
-    resetTimeline(agentId, rows)                      # rows MAY be empty (fork to first message)
-    broadcast({ type: "agent_timeline_reset", agentId, reason: "fork" })
+handleFork({agentId, entryId}):
+  source = manager.get(agentId) or rpc_error not_found
+  runExclusive(agentId, "session"):                        # existing per-agent lock
+    if source.status in {running, compacting, initializing}: rpc_error busy
+    client = resolveClient(source.provider)
+    if not client.forkSession or not source.persistence?.nativeHandle: rpc_error not_forkable
+    title = nextForkTitle(displayTitle(source))            # under the daemon-wide fork lock, below
+    {handle, text, images} = client.forkSession(source.persistence, entryId,
+                                                {cwd: source.cwd, title})
+    record = {
+      id: randomUUID(), provider: source.provider, cwd: source.cwd,
+      title, labels: source.labels without "title",
+      config: source.config,                                # model, thinking, mode, extra, ...
+      lastStatus: "idle", createdAt: now, updatedAt: now,
+      persistence: handle ?? undefined,                     # undefined: starts as an empty session
+    }
+    manager.add(record)                                     # no process spawned (lazy resume)
+    broadcastAll(agent_update {agentId: record.id, status: "idle", title})
+    return {agent: listEntry(record), text, images}
 ```
 
-- **The guard is "handle changed", not "rows non-empty".** A fork to before the first user message
-  legitimately hydrates to an (near-)empty branch and MUST still reset; conversely the mock
-  provider's stub fork changes no handle, so the dev daemon's timeline is never wiped by a mock
-  fork. Provider-agnostic, no `provider === "pi"` check anywhere.
-- Hydration is a synchronous fs read of the (small) branched JSONL — same cost profile as the
-  existing restart-rehydration path in `timeline-rpc.ts`.
-- The RPC response is sent after the reset+broadcast, so the requester never observes a success
-  response while the daemon-side timeline still shows the old branch.
+- **No process is spawned**, neither for the source nor for the fork (root AGENTS.md invariant 10).
+  The fork resumes on its first prompt; its timeline hydrates from the branch file on first
+  subscribe, through the existing paths.
+- The source agent's record, process, timeline store and todos are not read for writing at all.
 
-### web-client: fork affordance (user-message rows)
-
-- Hover-revealed `IconButton` (xs, lucide `GitFork`, reserved-box + opacity-on-row-hover — the
-  sprint-062 row-action pattern) on **confirmed** user rows only (never `pending`/`failed`
-  optimistic rows). Hidden entirely when: `server_info.features.forkTimelineSync` absent, or a turn
-  is running (same `running` signal the composer consumes — Pi tears down the runtime on fork;
-  never offer it mid-stream), or the session is a draft with no live process.
-- Click →
-  1. `forkMessages()` (fresh, never cached — the list is only valid against the current branch).
-  2. **Correlate** clicked row → entry by ordinal: the clicked row's index among the transcript's
-     confirmed user rows (hydrated + live alike) equals the index into `messages` (both enumerate
-     the active branch's user messages chronologically). Ids are never used — the two id spaces are
-     disjoint (§ Ground truth).
-  3. Confirm `Dialog` that **displays the matched entry's `text`** (first ~3 lines, clamped) — the
-     user sees exactly what they're forking from, so an ordinal mismatch is visible before it acts.
-     Copy: "Fork the conversation from this message? Later messages leave the agent's context. The
-     original prompt is placed in the composer for editing." Confirm / Cancel.
-  4. Ordinal out of range, or the matched entry's `text` differs from the clicked row's text
-     (whitespace-normalized) → fall back to opening the picker (below) instead of the confirm
-     dialog. Never fork an unverified entry.
-- Confirm → `fork(entryId)` with a single in-flight guard (second attempt while pending is a
-  no-op; dialog shows a spinner, buttons disabled).
-
-### web-client: "Fork from…" picker (session ⋮ menu)
-
-- Menu item gated identically to the affordance. Opens a dialog listing `forkMessages()` results
-  chronologically (each row: clamped text, ordinal `#N`); selecting a row swaps to the same confirm
-  step as above. Empty list ⇒ disabled state with "Nothing to fork yet". This path needs zero
-  correlation and is the affordance's fallback target.
-
-### web-client: on fork completion
+### Pi provider: `forkSession`
 
 ```
-onForkResult(payload):
-    if payload.cancelled: toast "An extension declined the fork"; close dialog; done
-    close dialog
-    if composer draft is empty: set composer text = payload.text   # never clobber a draft
-    # timeline refresh rides the broadcast (below) — the requester does NOT special-case it
-
-onAgentTimelineReset(agentId):                      # every client, incl. the requester
-    drop cached rows + cursors for agentId
-    refetch fetch_agent_timeline from scratch (cursor null) and page to completion
-    clear any pending optimistic user rows for agentId
+forkSession(source, entryId, {cwd, title}):
+  file = source.nativeHandle
+  sm = SessionManager.open(file, dirname(file), cwd)       # branch lands next to the source file
+  entry = sm.getEntry(entryId)
+  if entry is not a user message on sm.getBranch(): throw invalid_entry
+  text, images = content of entry.message                  # text parts joined; image parts as {mimeType, data}
+  leaf = entry.parentId
+  if leaf is null or branch(leaf) has no user/assistant message:
+      return {handle: null, text, images}
+  newFile = sm.createBranchedSession(leaf)
+  sm.appendSessionInfo(title)                              # Pi's own /resume list shows the fork title
+  return {handle: {provider: "pi", nativeHandle: newFile, ...}, text, images}
 ```
 
-- Refresh is broadcast-driven for all clients uniformly — the requester gets no bespoke path, so a
-  second browser window, a relay-connected phone, and the initiating tab converge through one code
-  path. (The RPC response only closes the dialog and prefills the composer.)
-- Composer prefill only when empty — never clobber a draft, and never warn about skipping it.
-- Failure (rpc_error — e.g. the unsaved-session error, unknown entry) → toast the message, dialog
-  returns to idle, retry allowed.
+- Mirrors Pi's own `fork()` file logic, minus the process teardown. Writing the branch next to the
+  source file keeps it in whatever session directory `PI_STUDIO_PI_HOME` /
+  `agents.providers.pi.env` selected.
+- Pi extensions' `session_before_fork` handlers do **not** run: no Pi process forks. That hook exists
+  to guard an in-place rebind (Pi's `git-checkpoint` example restores files there), which is exactly
+  what this feature must not do.
 
-### Alignment with the visual spec
+### Pi provider: `forkMessages`
 
-> The visual spec's files (`docs/UI design/fork-rewind-ui-specs/`) were removed from the repository on
-> 2026-12-09; they are in git history.
+`SessionManager.open(file).getBranch()` filtered to user messages, in order, mapped to
+`{entryId, text}`: the same list Pi's `getUserMessagesForForking()` builds in memory. Safe because
+fork is offered only while the agent is idle, when Pi has flushed every entry.
 
-The visual spec is **split by concern** — open only the part you are building. The index
-(`Fork Conversation Visual Spec.dc.html`) carries § 00 scope, § 14 the acceptance checklist and a
-table of contents; every part is a standalone renderable file named
-`Fork Conversation Visual Spec - <Part>.dc.html`. Section numbers (§ 00–§ 14) are stable and are
-what this document cites; inline `§ NN` references *inside* the HTML are click-through links to
-whichever part owns that section, and each part carries a nav strip back to the index.
+### Title: `nextForkTitle(base)`
 
-| Visual spec sections | Part file (`Fork Conversation Visual Spec - ….dc.html`) | Primarily needed by |
-|---|---|---|
-| § 00 scope · § 14 acceptance checklist | _(index)_ `Fork Conversation Visual Spec.dc.html` | everyone, first read |
-| § 01 tokens this feature touches | `- Tokens` | every UI task |
-| § 02 affordance anatomy/placement · § 03 when it exists | `- Affordance` | the user-row fork button |
-| § 05 confirm anatomy · § 06 confirm states · § 07 picker step | `- Dialog` | the confirm + picker dialog |
-| § 08 after a successful fork · § 09 other windows · § 10 motion | `- After Fork` | truncation + convergence |
-| § 04 compact/touch under 500px · § 11 keyboard and assistive tech | `- Compact and Keyboard` | responsive/a11y |
-| § 12 copy deck (verbatim strings) · § 13 edge cases and failure matrix | `- Copy and Edge Cases` | copy + QA |
+```
+displayTitle(record) = record.labels.title ?? record.title ?? basename(record.cwd)
+nextForkTitle(base):
+  pattern = exact(base) + " (Fork " + integer + ")"       # whole title, base escaped literally
+  used = { n | some agent record (archived included) has title matching pattern }
+  return base + " (Fork " + (max(used) + 1, or 1 when none) + ")"
+```
 
-Its decisions are adopted verbatim **except** § 08's kept-message premise, corrected in § Ground
-truth above. § 07's "one dialog, two steps" is why the confirm and picker steps share one part file:
-they are one component, not two.
+- Nested (D2): `base` is the source's full display title, suffixes included.
+- "Next free" is `max + 1`, so numbers keep increasing and a deleted fork's number is not reused
+  while a higher one exists.
+- Computed and the record added under one **daemon-wide** fork lock, so two concurrent forks of the
+  same source never get the same number.
 
-## Data & persistence
+### Workbench
 
-- No new persistence anywhere. The daemon's `persistence.nativeHandle` follow-up already exists
-  (sprint-037); daemon restart after a fork already rehydrates the forked branch. This feature only
-  fixes the **live** view.
-- No client-local persistence; timeline caches are already ephemeral per-connection state.
+- **Affordance** (`UserRow.tsx` "Fork from here", `GitFork`): shown on confirmed user rows when
+  `server_info.features.forkNewSession` is set, the session has an `agentId`, and the agent is not
+  `running`/compacting (`fork-gate.ts`, D4).
+- **Click** → `forkMessages()` fresh → `correlateForkTarget` (ordinal + normalized text, unchanged).
+  Match → `fork(entryId)` immediately (D3). No match → the picker opens; picking a message forks it
+  immediately. The session ⋮ "Fork from…" item opens the same picker.
+- **Pending**: one fork in flight per source agent (`fork-store`); the clicked row's button shows a
+  spinner and other fork buttons of that session are disabled until the answer.
+- **On success**:
+  1. `sessionStore.hydrate(...)` from `payload.agent` (same mapping as `restoreAgents`), so the
+     session list shows it under the source's workspace group (`cwd`).
+  2. `openChatTab(entry)` in the source tab's pane, activated.
+  3. Set the new session's draft text to `payload.text` and its images to `payload.images` (via
+     `pendingImageOf`); the new session has no draft to clobber. Focus its composer.
+  4. The source tab is not touched.
+- **On failure** (`forkMessages()` or `fork()`): toast the mapped message, the button returns to
+  idle, retry allowed. This replaces the silent `console.error`.
+
+## Data & persistence touchpoints
+
+- New Pi session file next to the source's, with `parentSession` pointing at the source file and a
+  `session_info` entry holding the fork title.
+- New agent record `agents/<sanitized-cwd>/<newId>.json` with copied `config` and labels and the new
+  `persistence` handle (absent for a first-message fork).
+- Figures: history rows copied into the branch still reference the source agent's
+  `figures/<sourceAgentId>/` files; the fork record's `figureSources` keeps that folder alive.
+- No workbench persistence beyond the draft store (the prefill is persisted like any draft).
 
 ## Error handling & edge cases
 
 | Condition | Expected behavior |
 |-----------|-------------------|
-| Extension cancels via `session_before_fork` | `{cancelled: true}` — no rebind, no reset, no broadcast; client toasts and returns to idle |
-| Fork on unsaved session (no assistant reply yet) | Pi throws; daemon relays rpc_error; client toasts, dialog reusable |
-| Fork to before the first user message | Branch hydrates (near-)empty; timeline resets to it; broadcast fires (guard is handle-change, not row count) |
-| Turn running | Affordance/menu item hidden-or-disabled client-side; a raced RPC that errors anyway → toast |
-| Ordinal/text correlation mismatch | Never fork silently — fall back to the picker |
-| Mock provider fork (dev daemon) | Stub returns text, no handle change ⇒ no reset, no broadcast — dev timeline untouched |
-| Daemon without `forkTimelineSync` | No fork UI rendered at all (RPCs exist but resync doesn't; forking would strand other clients) |
-| Client without the broadcast handler (old web-client) | Passthrough push ignored; its next full timeline fetch heals it — degraded, not broken |
-| Composer has a draft when fork succeeds | Draft preserved; prefill skipped |
-| Concurrent fork from two clients | Second `fork` runs against the already-rebound branch; its `entryId` may no longer exist → Pi errors "Invalid entry ID for forking" → toast. Each success broadcasts its own reset |
-| `agent_fork_messages_request` on dead/archived session | Existing `requireSession` error path → toast |
+| Fork from the first user message | New agent with no history (`persistence` absent); composer prefilled; title numbered as usual |
+| Source never saved (no session file yet) | `not_forkable` → toast "This session has nothing to fork yet" |
+| Source agent's process was reaped (idle timeout) | Works without spawning: both RPCs read the file |
+| Source archived | Fork not offered (archived sessions have no live tab affordance); a raced RPC works off the file |
+| Source running/compacting | Button hidden; raced RPC → `busy` → toast |
+| Concurrent forks of one source from two windows | Both succeed with distinct numbers (daemon-wide lock) |
+| Entry id stale (source changed between list and fork) | `invalid_entry` → toast, picker can be reopened |
+| Image-only message | Text correlation fails → picker; prefill has empty text plus the images |
+| Selected message was a steer delivered mid-turn | It is a user entry on the branch like any other; fork works |
+| Title collision with a user-named session "X (Fork 3)" | Counted as used; the next fork is "X (Fork 4)" |
+| Mock provider (dev daemon) | Fork creates a new mock agent with the scripted rows before the message |
+| Other windows | They do not show the new session until they reconnect (existing behavior for any new agent); its `agent_update` is ignored there |
+| Relay / SSH daemons | Same RPCs; all file work stays on the daemon host |
+| Deleting the source later | The fork keeps working (own file and record); the source's figures folder stays while the fork lists it in `figureSources` |
+
+## Implementation notes (found while building, sprint 188)
+
+- `forkMessages` lists image-only messages too (text `''`); this differs from Pi's
+  `getUserMessagesForForking()`, which skips them. The picker therefore shows them.
+- A first-message fork returns `handle: null`; the new agent has no `persistence` and, with no
+  session id, resumes as an empty session.
+- Fork takes **no claim on the source session**: the handler only checks `busy` beforehand, because
+  two concurrent forks of one source must both succeed. The daemon-wide fork lock serializes title
+  numbering and record creation.
+- `RpcError` (`ws/router.ts`) lets a handler answer `rpc_error` with a specific code: `not_found`,
+  `busy`, `not_forkable`, `invalid_entry`. The provider throws `ForkError` (code `invalid_entry`).
+- The Pi work runs in the session-file worker (`providers/pi/session-fork.ts`, request kinds `fork`
+  and `fork_messages`); the daemon list entry comes from the shared `agent-list-entry.ts`.
+- `agentListEntrySchema` is keyed by `agentId`; the fork payload carries `agent` (required) and
+  optional `images`.
+- Figure folders: a fork's record lists `figureSources` (the source's own sources plus the source id);
+  see `timeline-figures.md` (P1 and the Fork edge-case row).
 
 ## Non-goals
 
-- **File time-travel** — reverting workspace edits alongside the conversation is out of scope, and
-  is an **extension** concern rather than a daemon one: Pi ships `git-checkpoint.ts` as an example
-  extension (stash on `turn_start`, restore on `session_before_fork`), already hooked to the exact
-  lifecycle events a fork fires. If this is ever wanted, preinstall that extension via curated packs
-  (`preinstalled-extensions.md`); do **not** build a daemon-side checkpoint store or revive
-  `agent.rewind.*`. The unconsumed `supportsRewindConversation/Files/Both` manifest flags
-  (`provider-manifest.ts:28-30`) and the `agent.rewind.*` schemas remain on the wire only because
-  both surfaces are append-only — nothing reads them.
-- **Clone/new/resume/switch UI** — same rebind family, deliberately excluded; the
-  `agent_timeline_reset` reason string leaves the door open.
-- **Preserving the abandoned branch as its own session** — fork stays a faithful reflection of Pi's
-  own `fork` semantics: an in-place rebind, no second session row, no restore path. A
-  non-destructive variant (a `previousBranch` field on `agent_fork_response`, a
-  `forkPreserveBranch` flag, `import_agent_session` surfaced in the browser, and a
-  checked-by-default confirm-dialog checkbox adopting the pre-fork history as
-  `<title> (before fork)`) was built and **deliberately discarded** — decision 2026-08-31, code
-  deleted, not parked. It makes fork mean branch-and-keep-both, which the underlying primitive
-  does not, and costs an extra session row per fork plus a second, divergent notion of what a
-  session is. The bytes do survive on disk either way (Pi writes a `parentSession` back-pointer
-  into the branch file); what is intentionally absent is a UI that names them. Reviving this needs
-  an explicit product decision, not a bug report.
-- **Wiring `agent.rewind.request`** — superseded (see § Relationship to the rewind RPC).
-- **Pi entry-id propagation onto stream events** — would make correlation exact instead of
-  ordinal; noted as a possible later additive field on `user_message` events, not needed for MVP.
+- Reverting or checkpointing workspace files (still an extension concern).
+- An in-place rewind of the current session (removed by D1).
+- Live sidebar sync of agents created in another window (separate, general gap).
+- Session-tree navigation (`session-tree-navigation.md`) is unaffected.
 
 ## Acceptance criteria
 
-- [x] Forking from a mid-conversation user message: the transcript truncates to before that
-      message in **every** connected client without a reload (verified 2026-08-27 with two real
-      browser windows against a real daemon + real `pi` process; task-006 repeated it again with
-      one client on a real relay transport, § below).
-- [x] The composer receives the forked message's original text (only when it was empty), and
-      re-sending it produces a turn in which the agent demonstrably does not remember the
-      abandoned branch. **Fully verified 2026-08-27** against a real dev daemon + real `pi`
-      process: a fact stated only on the abandoned branch (never sent on the surviving one) was
-      answered "no" when asked about directly on the forked branch, while a fact stated before the
-      fork point was still correctly remembered.
-- [x] The hover affordance's confirm dialog always displays the exact text of the message that
-      will be forked from; a correlation mismatch opens the picker instead of forking (verified
-      2026-08-26 against a real dev daemon + mock provider: `ForkDialog.tsx`; re-verified
-      2026-08-27 against a real daemon + real `pi` process, including a genuine forced mismatch —
-      an out-of-band `/new` on the same agent between the confirm-dialog read and a stale row's
-      fork click — which correctly opened the picker's empty state rather than forking).
-- [x] "Fork from…" in the session menu lists the active branch's user messages and forks the
-      selected one (verified 2026-08-26: `SessionContextMenu.tsx`'s `useForkMenu`).
-- [x] An extension-cancelled fork changes nothing and toasts. **Fully verified 2026-08-27**
-      against a real daemon + real `pi` process with a `session_before_fork` extension that
-      unconditionally cancels: `forkMessages()` before/after were byte-identical, no
-      `agent_timeline_reset`/`agent_update` broadcast fired, and the UI showed "An extension
-      declined the fork." with the dialog closed and the composer untouched.
-- [x] Daemon restart after a fork resumes into the forked branch (existing sprint-037 behavior,
-      re-verified — regression guard). **Verified 2026-08-27** against a real daemon + real `pi`
-      process: forked away from two of three turns, restarted the daemon process, and the
-      resumed agent's persisted session file was already the forked one — asking it about the
-      abandoned turns' content got a genuine "no" while the pre-fork turn was still remembered.
-- [x] Dev daemon + mock provider: fork RPC answers, timeline is not wiped, no broadcast emitted
-      (verified 2026-08-26 against a real running dev daemon + mock provider: mock's fork stub
-      returns the same `nativeHandle`, so the handle-changed guard correctly skips both
-      `resetTimeline` and the `agent_timeline_reset` broadcast; re-verified 2026-08-27 with a
-      direct post-fork `fetch_agent_timeline_request` proving the in-memory timeline itself, not
-      just the broadcast, is untouched).
-- [x] No fork UI is rendered against a daemon lacking `forkTimelineSync`. **Verified 2026-08-27**:
-      the fork button is absent from the DOM entirely (not merely hidden) on every row, and
-      "Fork from…" is absent from the session "⋮" menu, against a daemon with the flag
-      temporarily filtered out of `ws-server.ts`'s `defaultFeatures()` (reverted immediately
-      after, never shipped — see `packages/server/AGENTS.md`).
-- [x] `server_info.features` no longer advertises `rewind`; `rewind-rpc.ts` and
-      `truncateBeforeMessage` are gone; `agent.rewind.*` schemas remain in `messages.ts` (verified
-      live: `"rewind" in info.features` is `false`, `forkTimelineSync` is `true`).
-- [x] Verified over the relay transport as well as direct WS (broadcast reaches relay sessions).
-      **Verified 2026-08-27**: two windows on the same agent, one direct and one connected purely
-      via a real relay server + pairing link (full E2EE handshake, no shared network path to the
-      daemon beyond the relay), both converged to the same truncated transcript the instant a
-      fork was confirmed in the direct window — no reload.
+- [x] Forking from the 3rd user message of a 5-message session opens a new tab whose transcript holds
+      exactly messages 1–2 and their replies; its composer holds message 3's text and images.
+- [x] The original session's transcript, composer, title and status are byte-for-byte unchanged, and
+      its next prompt continues its full history (real Pi: it still remembers a fact from message 4).
+- [x] The fork's first prompt runs with the source's model and thinking level, and the agent does not
+      remember anything from message 3 onward (real Pi).
+- [x] Titles: forking "D18 simulations" twice gives "D18 simulations (Fork 1)" and "(Fork 2)";
+      forking "D18 simulations (Fork 1)" gives "D18 simulations (Fork 1) (Fork 1)"; two concurrent
+      forks never share a number (daemon unit test).
+- [x] The new session appears in the session list under the same workspace group, survives a daemon
+      restart and a window reload, and shows the fork title in Pi's own `/resume` list.
+- [x] No Pi process is spawned by `agent_fork_request` or `agent_fork_messages_request` for a reaped
+      source (daemon test asserting no spawn).
+- [x] Fork from the first user message yields an empty session with the prefilled composer.
+- [ ] A failing `forkMessages()` or `fork()` shows a toast; nothing fails silently.
+- [x] No fork UI against a daemon that does not advertise `forkNewSession`.
+- [x] `agent_timeline_reset` and `forkTimelineSync` no longer exist in code; the external-client
+      fixtures are updated with a `formatVersion` bump and a dated `CHANGELOG.md` entry.
+- [ ] Verified on a direct connection and over the relay.
 
-## TODO(verify) — to resolve during implementation
+## TODO(verify)
 
-- [x] Pi's exact behavior when `fork` arrives mid-stream (teardown aborts the run vs. error) — the
-      client gates on `running` regardless; confirm live and document.
-      **Resolved 2026-08-27:** forking mid-stream never errors on either side. The
-      `agent_fork_request` answers normally, and the in-flight `send_agent_prompt` call for the
-      running turn settles with `status: "idle"` moments later instead of rejecting — live-
-      verified: a multi-step turn's own logged duration dropped to ~1s, matching exactly when the
-      fork was issued. Pi tears the run down cleanly; it does not surface as a `turn_failed` or a
-      thrown error. This app never offers the fork affordance while `running` is true, so no
-      client-visible truncated-turn UI needs building — the mid-stream path is only reachable by
-      bypassing the UI gate (as this probe did) or by a future client that doesn't gate on it.
-- [x] Whether steered/queued user messages appear in `get_fork_messages` identically to how the
-      timeline renders them as user rows (ordinal-correlation assumption; text-equality fallback
-      covers a mismatch either way).
-      **Resolved 2026-08-27:** a `steer_agent_request` and a `follow_up_agent_request` fired
-      mid-turn are invisible to `forkMessages()` while `queue_update` still lists them pending;
-      once the turn settles, both appear as their own `forkMessages()` entries, in the same order
-      and with the same text, as the timeline's own `user_message` events that confirm them. A
-      pending/queued message is never listed while queued — exactly what `isConfirmedUserRow`
-      already assumed (a `pending` row never gets an ordinal) — so no client-side change was
-      needed; the assumption held under a real, observed turn.
-- [x] Confirmed `persistSessionHandle` exposes enough to read the pre/post handle in
-      `handleFork` without an extra record fetch (pure implementation detail of the guard).
-      **Resolved (sprint-071/task-003):** `persistSessionHandle` returns `Promise<void>` (no
-      returned record), but `handleFork` doesn't need it to — `AgentManager.get(agentId)` is an
-      in-memory `Map` lookup, not a disk read, so reading the handle before and once after the
-      call costs nothing beyond the lookup itself (no extra disk read, no extra RPC). Implemented
-      exactly as the spec anticipated.
+- [x] **Figures across a fork.** Answered while planning (2026-12-14): rows hold absolute paths into
+      `figures/<sourceAgentId>/` (`figure-details.ts`), and deleting an agent removes that folder.
+      Decision: a record gains `figureSources`, and a figures folder is kept while any record names it
+      (s188/t003).
+- [x] A record with a `persistence` handle and no session resumes through `resumeSession`, and Pi
+      restores model and thinking level from the branch's own entries, so a source that changed model
+      after the fork point forks with the model active at the fork point (s188/t004).
+- [x] `SessionManager.open` rewrites the source only when its header version is below 3; Pi 1.9.1
+      writes v3, so forking leaves the source bytes unchanged (asserted by a test; s188/t002).
+- [x] `appendSessionInfo` after `createBranchedSession` writes the new file, not the source (s188/t002).
+- [x] `desktop/` (Rust) consumes no fork fixture or `agent_timeline_reset`, and `MIN_CLI_VERSION` needs
+      no bump: the `forkNewSession` flag gates the UI (checked while planning, 2026-12-14).
+
+## Live check (2026-12-14)
+
+Throwaway daemon with real Pi (litellm `azure_ai/gpt-6.1-sol`, throwaway `PI_STUDIO_PI_HOME` holding only `api_key`
+entries) and the web client on a direct connection. A 5-message session (message 3 carried an image); "Fork from
+here" on message 3 opened a new tab with messages 1–2, the composer filled with message 3's text and its image, and
+the title "… (Fork 1)". The fork answered "UNKNOWN" for facts from messages 4–5, the original still answered
+"4417 and OTTER". A second fork gave "(Fork 2)", a fork of that from the first message gave "(Fork 2) (Fork 1)" with an
+empty transcript and the composer filled. The on-disk session files carry `parentSession` and the numbered `session_info`
+name. After a daemon restart and a page reload all four sessions were listed. The fork's first prompt ran with the
+source's model and thinking level (the picker shows a generic "Thinking" label until the session starts).
+**Not checked live:** the relay path, deleting the source to see fork figures survive (unit-tested in
+`agent-manager.test.ts`), and the toast on a failed `forkMessages()` / `fork()` (unit-tested).

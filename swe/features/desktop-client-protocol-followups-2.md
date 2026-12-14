@@ -222,7 +222,7 @@ Advertised as `server_info.features.agentStreamsMode`.
 | `hello.agentStreams` | New optional string: `"all"` (default) or `"none"`. Any other value is treated as `"all"`; the handshake still succeeds |
 | Session | Stores the mode for the life of the connection. It cannot be changed without reconnecting |
 | `"none"` | The session receives **no** `agent_stream` frame, for any agent, whoever started the turn. Direct and relay sessions alike |
-| Everything else | Unchanged for a `"none"` session: RPC replies, `agent_update`, `agent_ui_*`, `agent_timeline_reset`, `agent_todos_update`, `terminals_update`, workspace and skills pushes, per-session subscriptions, `fetch_agent_timeline_request` |
+| Everything else | Unchanged for a `"none"` session: RPC replies, `agent_update`, `agent_ui_*`, `agent_todos_update`, `terminals_update`, workspace and skills pushes, per-session subscriptions, `fetch_agent_timeline_request` |
 | `daemon_status` session entries | Gain `agentStreams`, present only when the mode is not `"all"` |
 | SDK | `DaemonClientOptions.agentStreams?: "all" \| "none"`, sent when set. With `"none"`, `timeline.subscribe` listeners never fire |
 

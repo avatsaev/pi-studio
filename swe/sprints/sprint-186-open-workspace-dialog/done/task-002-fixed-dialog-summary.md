@@ -1,0 +1,3 @@
+# Summary — task-002-fixed-dialog
+
+Fixed card (640 × min(560px,80vh), `.card.card` selector to beat Dialog's max-height), `.listing`/`.scroller` split so the spinner overlay does not scroll, 150 ms delayed dim+spinner (`use-delayed-flag.ts`), `useExplorer(path,{enabled,keepPrevious})` with `retry:false`, `fetchExplorerListing` returns `kind`, `joinPath`, seed once per open, New-folder editor as first row in the scroller, Open/New folder gated by picker-state. TODO(verify): useExplorer has one caller; placeholderData is per observer. Wave gate on the combined tree: `npm run build`, `npm run typecheck` green; `npm run lint` 0 errors; `npm test` 464 files / 7111 tests passed. Live/browser checks remain for the sprint close task.

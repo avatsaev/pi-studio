@@ -290,7 +290,7 @@ src/
                            timeline/image-src.ts's relative-path branch); dirOf (parent directory
                            of an absolute path) and relativeToRoot (strip a workspace root prefix)
                            — file-explorer quick-wins-1, used by FileContextMenu.tsx's Copy Path
-                           actions and FileExplorer.tsx's selected-directory targeting;
+                           actions and the explorer's focused-folder targeting;
                            collapseDotSegments (sprint-051) — lexical `.`/`..` segment collapser,
                            no filesystem access, applied by timeline/href-resolution.ts's shared
                            classifier-resolution step (never by resolveWorkspacePath itself, which
@@ -402,21 +402,27 @@ src/
                            `applyCompactionEstimate` seeds the post-compaction estimate),
                            compaction-store (sprint-074/task-007 — `compactSession`/
                            `cancelCompaction`, local pending flag, last error), explorer-store
-                           (`selected` — the last-clicked row, target directory for "New File"/
-                           "New Folder" — file-explorer quick-wins-1; `repathAfterMove` — rewrites
-                           `expanded`/`selected` after a move so tree state follows the moved
-                           subtree to its new prefix instead of pointing at dead paths —
-                           sprint-046) (+ test), layout-store (pane structure per workspace:
+                           (`selection`/`anchor`/`focus` — the selected rows, the fixed end of a
+                           Shift range and the last-clicked row whose folder is the target for
+                           "New File"/"New Folder"/keyboard paste; `clipboard` — the window-local
+                           cut/copy `{mode, paths}`; `applySelection`; `repathAfterMove` — rewrites
+                           `expanded`, selection, anchor and focus after a move so tree state
+                           follows the moved subtree to its new prefix (the clipboard keeps its
+                           source paths); `forgetDeleted(paths, focusDir)` — drops deleted paths
+                           from `expanded`, selection and clipboard and resets focus to their common
+                           parent — sprint-046/189) (+ test), conflict-store (sprint-189 — the
+                           pending "items already exist" request: `ask(request)` resolves with
+                           `replace | skip | cancel`, `resolve(choice)` settles it; one request at a
+                           time, a new one cancels a stale one; read by `ConflictDialog`) (+ test), layout-store (pane structure per workspace:
                            pane tree, tab→pane `placement`, per-pane active tabs, focused pane,
                            plus the restore claim/settle-point machinery — sprint-048) (+ test),
                            announcer-store (MOVED to `@av-pi-studio/ui-library`'s `stores/` — the
                            app's one § 08/§ 11 `aria-live` region's current
                            text — `speak`/`clearWhenIdle`, sprint-069/task-008 — see AGENTS.md §
-                           Invariants "Announcements"), fork-store (sprint-072/task-002 — the fork
-                           dialog's target state: a verified `{entryId, text}` match opening the
-                           confirm step directly, or a `forkMessages()` list opening the picker
-                           instead — set by `features/chat/use-fork-action.ts`'s click handler,
-                           rendered by task-003's dialog/picker), transfer-activity-store (the
+                           Invariants "Announcements"), fork-store (sprint 188 — the "Fork from…" picker's
+                           state (`closed` | `picker`) and the fork in flight per source agent
+                           (`pending`, one per agent: its row button's spinner, the session's other
+                           fork controls disabled); driven by `features/chat/fork-run.ts`), transfer-activity-store (the
                            running uploads and saves, oldest first — `{ id, kind, label, percent,
                            state, cancel }` — with `add`/`update`/`remove`; `update` ignores a
                            patch that changes nothing; `remove(id, outcome)` also records the
@@ -879,7 +885,30 @@ src/
                             StatusBar (extension status chips after the segments; + status-bar-format.ts pure formatters, ContextMeter.tsx +
                             context-meter.ts pure meter state — sprint-074/task-006) — bottom
                             powerline bar, see AGENTS.md § Invariants "Status bar"
-    workspace-picker/       OpenWorkspaceDialog (directory browser)
+    workspace-picker/       OpenWorkspaceDialog (directory browser; sprint-186: a fixed
+                            640 × `min(560px, 80vh)` card — `.card.card` beats the Dialog's own
+                            max-height — whose `.listing` area is `flex: 1; min-height: 0;
+                            position: relative` around a scrolling `.scroller`, so the path row and
+                            footer never move and a loading spinner overlays without scrolling.
+                            The browsed listing comes from `useExplorer(path, { enabled,
+                            keepPrevious })` (`retry: false`; `keepPrevious` →
+                            `placeholderData: keepPreviousData`, per observer, so the explorer
+                            panel's own queries are unaffected): the previous rows stay, dimmed and
+                            inert, until the next listing arrives, and after a 150 ms delay
+                            (`use-delayed-flag.ts`'s `useDelayedFlag`) a spinner appears over them.
+                            `fetchExplorerListing` now returns the daemon's `kind`
+                            (`text`/`binary` for a file path, which has no entries) so a typed file
+                            path is a distinct "file" state. picker-state.ts (pure + test) decides
+                            everything the dialog shows: `listingState` (`loading-first`,
+                            `loading-next`, `empty`, `list`, `not_found`, `unreadable`, `file`,
+                            `error`), `stateMessage`/`stateDetail` (the copy, e.g. "This folder
+                            doesn't exist." / "That's a file, not a folder."), `canOpen`/
+                            `canCreateFolder` (true only for `list` and `empty`), `parentPath`
+                            (Windows-aware; `/` stays `/`) and `joinPath`. The path field shows the
+                            resolved path after each completed navigation, keeps typed text on
+                            error, and the start path is seeded once per closed → open transition —
+                            a workspace change while open never resets the browsed path. The New
+                            folder editor is the first row inside the scroller)
     settings/               SettingsDialog (+ module.css) — the settings shell (sprint-065): a
                             900px `Dialog` with an icon+label category sidebar and a scrollable
                             content pane, opened by ConnectionBar's gear. `SETTINGS_CATEGORIES` (incl. the always-available Models category, sprint-178) +
@@ -1289,7 +1318,10 @@ src/
                             `running` when accepted or a failed row + reason toast when refused;
                             `sendFailureToast`; sprint-152), composer-path-drop.ts (+ test — pure `refRoot`/
                             `relativeRefPath`/`formatRefToken`/`planInsertion`/`decideComposerDrop`
-                            for dropping a Files-tree row onto the composer, sprint-081), use-bottom-anchor (the timeline's bottom-anchor
+                            for dropping a Files-tree row onto the composer, sprint-081;
+                            `splitPathRefs` splits a multi-row drag's newline-joined `PATH_REF_MIME`
+                            — every path is inserted, and the whole drop is refused when any path is
+                            outside the workspace, sprint-189), use-bottom-anchor (the timeline's bottom-anchor
                             controller: scroll/resize listeners over timeline/bottom-anchor.ts's pure
                             state machine; `pinToBottom`, `leaveTail`), scroll-input.ts (the reader's
                             input on the scroller, tracked once for use-bottom-anchor and
@@ -1331,9 +1363,33 @@ src/
                             Invariants "Conversation fork"), use-fork-action.ts (combines the
                             gate + ordinal map + `forkMessages()` click handler into one
                             `ForkRowWiring` `Timeline` threads through `renderRow`/
-                            `renderComposedItem` to each `UserRow`; commits its outcome into
-                            `stores/fork-store.ts`, never renders a dialog itself),
-                            queue-actions.ts (+ test — the `steeringControls` queue controls, pure +
+                            `renderComposedItem` to each `UserRow`; runs `fork-run.ts`,
+                            never renders a dialog itself), fork-run.ts (+ test — `forkFromRow`/
+                            `openForkPicker`/`forkFromPicker`: the fork flows over the stores and
+                            a structural client; one `fork-store` slot per source agent),
+                            fork-result.ts (+ test — `applyForkSuccess` hydrates the new session,
+                            opens its tab beside the source's and fills ITS draft;
+                            `applyForkError`/`forkFailureToast` map `rpc_error` codes to toasts),
+                            features/sessions/agent-session-entry.ts (+ test — `sessionEntryOfAgent`
+                            and `restoredAgentOfEntry`, the `list_agents` entry → session mapping
+                            shared by session restore and fork),
+                            cancel-restore.ts (+ test — sprint-187, "Stop puts the prompt back":
+                            the pure restore model. `recordOwnSend(sessionId, clientMessageId,
+                            {text, images, steer?})` keeps this window's last 20 sends per session in
+                            memory (text as typed, not the stand-in "Describe this image");
+                            `currentTurnPrompt(rows)` is the last non-steer user row after the last
+                            cancel/error row (`turn_canceled` leaves a system row "(canceled)",
+                            `turn_failed` an error row, `turn_completed` none; the reducer drops
+                            `turnId`, so this is the turn boundary); the intent machine `arm`
+                            (only for an own send), `onTurnCanceled` (single-shot, 60 s expiry →
+                            the send or null), `onTurnEnded` (completed/failed clear), `disarm`,
+                            `forgetSession`), cancel-restore-apply.ts (the effect half:
+                            `registerComposer(sessionId, focus)`, `applyTurnEnd(sessionId, kind)`
+                            merges a restored prompt into the draft with the steer-Edit rule —
+                            restored text, a blank line, the draft; images appended — and focuses
+                            the composer with the caret after the restored text;
+                            `showStopFailed` toasts "Couldn't stop the agent"; a removed session
+                            is forgotten), queue-actions.ts (+ test — the `steeringControls` queue controls, pure +
                             store-driven: `mergeIntoDraft`, `countQueuedRows`/`showQueueBar`,
                             `canShowRowActions`, and `editQueuedMessage`/`forceQueuedMessage` mapping every
                             answer `reason` to a toast or a merge into the composer),
@@ -1439,20 +1495,24 @@ src/
                             (`"Files"` vs the internal move MIME below) before touching any
                             per-row state, so an OS drop can no longer be misrouted by a stale
                             internal-drag ref; per-row "⋮" context-menu trigger; header +
-                            context-menu "New File"/"New Folder" target the selected directory
-                            (`explorer-store.selected`) instead of always the workspace root — file-
+                            context-menu "New File"/"New Folder" target the focused row's folder
+                            (`explorer-store.focus`: the directory itself, or a file's parent)
+                            instead of always the workspace root — file-
                             explorer quick-wins-1; insert an inline TreeDraftRow under the target
                             directory, named in place and created on Enter; internal row
                             drag-and-drop move — sprint-046: rows are HTML5 drag sources tagged
                             with a custom `application/x-pi-studio-path` MIME (discriminates from
                             an OS-file drag, whose `dataTransfer` exposes the type *list* but not
                             the *value* during `dragover`); hover resolves the legal drop target via
-                            move-target.ts's `resolveMoveTarget` (internal move) or
-                            directory after 700ms either way, and on drop calls move-entry.ts's
-                            `moveEntry` or uploads via `useFileTransfer`'s `upload`. Drag-move and
+                            batch-plan.ts's `dropTarget(sources, row, rootPath)` (internal move) or
+                            move-target.ts's `resolveUploadTarget` (OS upload), auto-expanding a
+                            hovered directory after 700ms either way, and on drop runs a batch
+                            (`transfer` in explorer-actions.ts) or uploads via `useFileTransfer`'s
+                            `upload`. Drag-move and
                             the row context-menu's explicit "Rename" (sprint-047 — reuses the same
                             `file_move_request` with an unchanged parent directory, so no daemon
-                            addition was needed) both commit through one shared `applyMove` helper:
+                            addition was needed) both commit through one shared reconciliation
+                            (batch-ops.ts's `reconcileMove`, also used by the batch runner):
                             invalidates both affected `rpcKeys.explorer(...)` listings, repaths
                             `explorer-store` state via `repathAfterMove`, and reopens the moved
                             item's `file`/`molecule` tab at its new path. A `diff` tab on the
@@ -1466,7 +1526,8 @@ src/
                             live `git-store` — see git-status-index.ts below), TreeNode
                             (presentational row: chevron/icon/name + actions button, delegates
                             draft rows to TreeDraftRow; `title` tooltip shows the full path; `active`
-                            (open in the current tab), `selected` (last-clicked), and `dropTarget`
+                            (open in the current tab), `selected` (in the selection), `focused` (the
+                            focus row's outline), `cut` (dimmed while on a cut clipboard), and `dropTarget`
                             (hover target for an internal move OR an OS-file drag — sprint-046)
                             rows each get a CSS highlight; `gitStatus` tints the icon + label
                             green/amber/red (`.gitAdded`/`.gitModified`/`.gitDeleted`, same colour
@@ -1513,9 +1574,54 @@ src/
                             FileExplorer's tree draft and OpenWorkspaceDialog's "new folder"
                             affordance), move-entry.ts (shared `file_move_request` caller +
                             error-code messages, same shape as create-entry.ts — sprint-046),
-                            move-target.ts (pure `resolveMoveTarget` — drop-legality decision +
-                            landing path for a row drag, no React/DOM dependency so it's
-                            unit-testable without jsdom — sprint-046),
+                            move-target.ts (pure `resolveUploadTarget` — the directory an OS-file
+                            drop uploads into; no React/DOM dependency so it's unit-testable
+                            without jsdom. Its `resolveMoveTarget` was replaced by batch-plan.ts's
+                            `dropTarget` in sprint-189),
+                            Multi-select, copy and paste (sprint-189,
+                            `swe/features/file-explorer-multi-select.md`): rows select like VS Code
+                            — click selects one, Ctrl/Cmd+click toggles and moves the anchor,
+                            Shift+click selects the visible range from the anchor; the root row, and
+                            loading/error/draft/rename rows, are never selectable. The pure rules
+                            are explorer-selection.ts (`click`, `selectAll`, `prune`, `forget`,
+                            `selectedInOrder`, `focusFolder`, `topmost`, state
+                            `{selection, anchor, focus}`) kept in `explorer-store`
+                            (`selection`/`anchor`/`focus`/`clipboard`; a listing change prunes after
+                            a running batch ends). The panel's scroll container takes the keys
+                            (explorer-keys.ts's `explorerKeyAction`: Ctrl/Cmd+C/X/V/A, Delete,
+                            Cmd+Backspace on macOS, Escape clears the selection, else a cut clipboard; not with
+                            Alt/Shift, and Ctrl on macOS stays untouched; rows are not focusable).
+                            batch-plan.ts (pure + test): `planMove(sources, targetDir,
+                            listingNames)` marks each item `ok | noop | illegal | conflict` (two
+                            sources with the same basename conflict with each other, an existing
+                            name conflicts), `planCopy(sources, targetDir)` (only a folder into
+                            itself or a descendant is illegal — the daemon names the copy) and
+                            `dropTarget`. batch-ops.ts's `runBatch(kind, plan, deps)` runs a
+                            move/copy/delete one item at a time with a "Moving 3 of 12…" status,
+                            keeps going past failures, invalidates each touched parent once at the
+                            end, and a module-level guard (`isBatchRunning`) refuses a second batch;
+                            `reconcileMove`/`reconcileDelete` close and repath tabs and tree state
+                            (`commonParent` is the focus after a delete). Store/cache access goes
+                            through the injected `BatchPort` that batch-port.ts's `createBatchPort`
+                            builds. copy-entry.ts is the `file_copy_request` caller (error-code
+                            map, like move-entry.ts; `moveEntry` takes `{overwrite}`).
+                            explorer-actions.ts's `transfer`/`paste`/`deletePaths` plan, ask about
+                            conflicts once through conflict-store.ts (`ConflictDialog.tsx`: "N items
+                            already exist in <dir>" — Replace / Skip / Cancel; closing it is Cancel;
+                            copies are never asked, they get a new name), run, summarise
+                            (batch-summary.ts's `summarizeBatch`/`formatFailures`/
+                            `deleteConfirmText`) and select what landed. Replacing a conflicting
+                            folder replaces it wholesale, and a move whose overwrite target is an
+                            ancestor of the source is refused as `into_descendant`. Dragging a
+                            selected row drags the whole selection (`topmost` paths): drag-payload.ts's
+                            `encodeMovePayload`/`decodeMovePayload` carry the `MOVE_MIME` JSON array,
+                            `encodePathRefs` the newline-joined `PATH_REF_MIME` (folders with a
+                            trailing `/`); Alt/Option at drop copies instead of moving, and Copy
+                            (menu, Ctrl/Cmd+C, Alt-drag) needs the `fileCopy` server feature.
+                            file-menu-items.ts (pure + test) composes the context menu from the
+                            selection (Open / New File / New Folder / Cut / Copy / Paste / Copy
+                            Paths / Download / Rename / Delete N items — Rename and Download only
+                            for one row); right-clicking an unselected row selects it first.
                             move-status.ts (pure `withClosedDiffs` — appends a singular/plural
                             "closed N diff tab(s)" suffix to a move/rename status line, shared by
                             drag-move and the rename commit above — sprint-047),
@@ -1969,8 +2075,8 @@ client`'s `parsePairingUrl` and switches to `createRelayTransport` when the link
   (`timeline-empty.ts`). **What a session with no mounted tab does with events:** nothing is
   subscribed, so its events are not sent (before sprint 166 they were sent and dropped here) and its
   window goes stale; the next mount's `known` no longer matches and the page replaces it.
-  Reconnect and fork need no client code: the SDK subscribes again by itself after a reconnect
-  (with `known`) and after `agent_timeline_reset` (without), and the answer reaches the same
+  Reconnect needs no client code: the SDK subscribes again by itself after a reconnect
+  (with `known`), and the answer reaches the same
   `onSnapshot`. The whole-timeline refetches of `use-session-resync.ts` and the former
   `use-timeline-reset-watch.ts` (and `lib/protocol/timeline-paging.ts`) are gone; never fetch a
   whole timeline again, never page to completion.
@@ -2006,7 +2112,7 @@ client`'s `parsePairingUrl` and switches to `createRelayTransport` when the link
   is laid out (`clientHeight > 0`; a hidden tab never loads) and `scrollTop <= 600px`
   (`OLDER_PAGE_TRIGGER_PX`). One request at a time per session: `loadOlderPage` fetches
   `{direction: "before", cursor: String(seqStart), limit: 100}` and hands the page to
-  `prependPage(…, before)`; a `stale` answer (the window was replaced meanwhile — fork, reconnect
+  `prependPage(…, before)`; a `stale` answer (the window was replaced meanwhile — reconnect
   snapshot, another page) drops the page, and when its `timelineId` is another timeline the window
   is refreshed with a temporary `timeline.subscribe` (`onSnapshot` → `applySnapshot`) instead of
   being re-requested. A failed fetch shows "Couldn't load earlier messages." with a Retry button
@@ -3166,9 +3272,9 @@ Infinity`, permanent leak). Do not migrate this cache onto Query — re-implemen
   end-of-turn line (owner decisions). The timer starts at the first `running` (or compaction)
   this client saw: `turn_started` leaves no timeline row, so a chat opened mid-turn counts from
   0:00. `aria-live="polite"` sits on the phrase only, never on the timer. The trigger stays
-  `session.status`, so a mid-turn reload shows it at once. **Esc** (`Composer.tsx#handleEscapeStop`):
-  the first Esc arms for 3 s (`stopArmedUntil`, shown as `Press Esc again to stop`), the second
-  stops the turn or cancels the compaction (`handleStop`); Esc with the `/` menu open only closes
+  `session.status`, so a mid-turn reload shows it at once. **Esc** (`Composer.tsx#handleEscapeStop`,
+  only with focus in the composer): the first Esc arms for 3 s (`stopArmedUntil`, shown as `Press Esc
+  again to stop`), the second stops the turn or cancels the compaction (`handleStop`); Esc with the `/` menu open only closes
   the menu, an Esc browsing prompt history restores the working text first, and Esc during IME
   composition is ignored. The waiting variant's **Show** finds the pending question by
   `role="group"` and an `aria-label` starting `Question in` inside the panel's `data-chat-session`
@@ -3194,6 +3300,17 @@ Infinity`, permanent leak). Do not migrate this cache onto Query — re-implemen
   `draftAfterFailure`/`failUserMessage`): when the row was still pending and the session's draft
   is empty or blank, the typed text goes back into the composer; otherwise the draft is untouched
   and the failed row's Copy recovers the text. A row the daemon already confirmed is not restored.
+  **Stop puts the prompt back** (sprint-187, `swe/features/cancel-prompt-restore.md`): `submit`
+  records every send of this window (steers with `steer: true`) in `cancel-restore.ts` before the
+  draft is cleared; `handleStop` (Stop button and Esc Esc, not compaction) arms the intent with
+  `currentTurnPrompt(rows)` when it is an own send, then calls `interrupt()`; a refused or failed
+  interrupt disarms and toasts "Couldn't stop the agent". `hooks/agent-stream-events.ts` calls
+  `cancel-restore-apply.ts`'s `applyTurnEnd` for each stream event: on `turn_canceled` an armed
+  intent merges the prompt (text and images) back into the draft (restored text, blank line, whatever was typed
+  meanwhile) and focuses the composer; `turn_completed`/`turn_failed` disarm. Only the window that
+  sent the prompt and pressed Stop restores, so another window's stop, an extension-started turn
+  and a turn that finished before the abort restore nothing. The timeline keeps the user row and
+  "(canceled)"; queued steers are untouched. Own sends and the intent live in memory only.
 
 - **Copy actions (sprint-177, `swe/features/timeline-copy-actions.md`).** Every copy control is an
   icon-only `IconButton` (the same chromeless 20 px button as the row's Fork action; no label, the
@@ -3728,195 +3845,38 @@ typecheck` never covers it; only the full `npm run build` (which runs `vite buil
   the return value, and restores focus afterwards. This affected the pre-existing file-explorer
   "Copy Path" actions too, on any non-secure context (plain-http LAN) where the fallback is the
   only path.
-- **Conversation fork (sprint-072: `swe/features/conversation-fork.md`, design spec `swe/UI
-  design/fork-rewind-ui-specs`).** Task-001 shipped the convergence backbone (since
-  sprint 167 the SDK's own resubscription on `agent_timeline_reset` — see "Connecting costs one
-  agent list" above; the listener hook and the wholesale `setTimeline` are gone). Task-002 shipped the row-level fork affordance —
-  a hover-revealed `IconButton` on confirmed `UserRow`s (`fork-gate.ts`'s `canOfferFork` +
-  `fork-correlation.ts`'s ordinal correlation, wired by `use-fork-action.ts`). Task-003 shipped
-  the dialog itself (`ForkDialog.tsx`, mounted once in `TabPanelHost` alongside
-  `TabContextMenu`) plus the session "⋮" menu's "Fork from…" entry (`SessionContextMenu.tsx`).
-  Task-004 shipped result handling (`fork-result.ts`'s `applyForkSuccess`/`applyForkError`) — a
-  real fork can now be completed end to end, including composer prefill, cancellation, and error
-  recovery. Task-005 shipped the compact/touch and keyboard/assistive-tech layer — the feature is
-  now complete.
-  - **The reset always fully replaces, never patches.** After `agent_timeline_reset` the SDK
-    subscribes again without `known` and the answer replaces the mounted tab's window
-    (`applySnapshot`): post-fork rows carry fresh epoch/seq numbering and a new `timelineId`, so
-    nothing held from before the reset is meaningful. A session with no mounted tab keeps its old
-    window; its next mount's `known` carries the old `timelineId` and gets the forked page. A page
-    request for older rows that was in flight across the reset is stale (`prependPage`).
-  - **`reason` is opaque on purpose.** The SDK subscribes again on every `agent_timeline_reset`
-    whatever its `reason`, so `/new`/`/resume`/`/clone` converge the moment the daemon sends the
-    same broadcast for them.
-  - **A pending optimistic user row survives the replace unless the page holds that message**
-    (`fromSnapshot`); an optimistic row only ever exists in this client's local state, and the page
-    can never reproduce one the daemon has not recorded.
-  - **The fork affordance gate is session-level, not per-row.** `canOfferFork` (capability +
-    not-running + a live process) is evaluated once per `Timeline` render and fans out as an
-    empty `ordinalByRowId` map when false — so a turn starting hides EVERY row's button at once,
-    including rows that were already confirmed before the turn started, not just the newest row.
-    Live-verified against a real dev daemon + mock provider: a `#ui confirm` prompt (which holds
-    the mock turn open until answered) made all three existing rows' fork buttons disappear
-    simultaneously, and answering the dialog brought all three back the instant the session
-    returned to idle.
-  - **The session's timeline is a window, so ordinals are positions in the window.** When the window
-    has older rows above it (`timeline.hasOlder`), `fork-correlation.ts`'s `messagesOfWindow` keeps
-    the newest `forkMessages()` entries, as many as the window has confirmed user rows, and the
-    ordinal indexes into those; the user does not have to load older pages to fork from a visible
-    row. The text check below still guards a disagreement.
-  - **Ordinal correlation is positional, verified by text, and both roles derive from the exact
-    same predicate.** `isConfirmedUserRow` (never `pending`/`failed`) is the single source of
-    truth `collectConfirmedUserRows` and `buildConfirmedOrdinalByRowId` both filter through, so
-    a row's ordinal always lines up with its position in the confirmed-rows text list —
-    `correlateForkTarget` then re-derives the SAME ordinal against a fresh `forkMessages()` call
-    (never cached) and falls back to the picker on any out-of-range index or normalized-text
-    mismatch, never forking an unverified entry.
-  - **`fork-store.ts` is the one dialog, two-step state machine (visual spec § 07's "open
-    question 5": a picker step swapping into the SAME dialog, never a second component).**
-    `ForkDialog.tsx` renders purely off `dialog.status` — `"picker"` lists `forkMessages()`
-    results chronologically with `#N` ordinals (or the "Nothing to fork yet" `EmptyState` when
-    empty); `"confirm"` shows the target's exact text (clamped 3 lines) plus a `‹ Back` control
-    that appears **only** when `backTo` is non-null (reached via the picker), never when reached
-    directly (a matched row click) — `backToPicker()` restores the exact same list without a
-    second `forkMessages()` call. Both entry points funnel into the same store: the row
-    affordance's correlation outcome (`use-fork-action.ts`'s `onForkFromRow`) picks `openConfirm`
-    vs `openPicker`; the "⋮" menu's `useForkMenu` always calls `openPicker` directly, and is
-    gated by the exact same `useCanFork`/`canOfferFork` predicate as the row affordance (never
-    re-derived) so the menu item renders absent, not disabled, under the identical conditions.
-  - **The single-flight guard reads live store state, not the render-captured closure.**
-    `ForkDialog`'s `handleConfirm` calls `useForkStore.getState()` at the top of the handler
-    (the same imperative-read pattern `SessionContextMenu.tsx`'s `removeLocal` already uses via
-    `useSessionStore.getState()`/`useTabStore.getState()`) rather than trusting the `dialog`
-    value React captured at the last render — `setPending(true)` is a synchronous Zustand write,
-    so a second `fork()` call fired in the same synchronous burst (a fast double-click, before
-    React re-renders the now-`disabled` button) still observes the first call's `pending: true`
-    and no-ops, guaranteeing `fork(entryId)` is issued exactly once.
-  - **Live-verified against a real dev daemon + mock provider, both entry points**: the row
-    button's click → `forkMessages()` → text mismatch (the mock's fixed single entry never
-    matches real row text, task-002's documented limitation) → picker opened; selecting the row
-    → confirm step showing its exact text → `‹ Back` returned to the identical list → re-selecting
-    → confirm → "Fork from here" issued `agent_fork_request` and the dialog closed cleanly with no
-    console error. Separately, right-clicking the session row surfaced "Fork from…" in the
-    existing Rename/Stop/Archive/Delete menu (positioned after "Stop agent") and clicking it
-    opened the picker directly, bypassing correlation entirely, exactly as designed.
-  - **Fork completion (task-004, `fork-result.ts`) never touches the timeline** — convergence
-    stays entirely task-001's job. `applyForkSuccess`/`applyForkError` read/write only
-    `fork-store`/`draft-store`/`toast-store`; the RPC response's ONLY two jobs are closing the
-    dialog and prefilling the composer. A cancelled fork (`{cancelled: true}`, a
-    `session_before_fork` extension handler declining) toasts the § 12 "An extension declined the
-    fork." copy and closes — no reset arrives, and none should be expected. A rejection
-    (`RpcError`, e.g. Pi's unsaved-session error) toasts `error.message` verbatim (falling back to
-    § 12's "Couldn't fork. Try again." only when the caught value carries no readable message)
-    and calls `setPending(false)` WITHOUT closing — the dialog returns to a reusable idle state so
-    a retry needs no reopening.
-  - **Prefill is resolved by `agentId` via `session-store`'s `findByAgentId`, never "whichever
-    composer has focus"** — the exact `agent-ui-store.ts` `replace_composer_text` precedent this
-    task's own spec calls out by name. Unlike that effect's `replaceDraft` (which always
-    overwrites and queues `pendingFeedback` for the border-flash/note UI), fork's prefill calls
-    the plainer `setDraft` directly, and only when `drafts[sessionId]` is already empty — a fork's
-    prefill is not an extension effect and intentionally gets none of that chrome; a non-empty
-    draft is left untouched with no toast, per the task's "the skip is silent" requirement.
-  - **Live-verified against a real dev daemon + mock provider** (the two success-path criteria
-    reachable without real `pi` credentials): forking with an empty composer landed the mock's
-    exact returned text (`"mock forked text for <entryId>"`) verbatim; forking again with a
-    typed, non-empty draft left it completely untouched, no warning. The cancelled/`rpc_error`
-    branches have no live-daemon path today — the mock provider's `fork()` always resolves
-    `{cancelled: false}` and never rejects — so those two are unit-tested only
-    (`fork-result.test.ts`); the application logic itself is provider-agnostic.
-  - **Focus management is `Dialog.tsx`'s own `onOpenAutoFocus`/`onCloseAutoFocus` passthrough
-    props (task-005), not a second mechanism.** Radix's own default open-focus lands on the first
-    focusable descendant in DOM order — which for every `Dialog` is always its own header Close
-    button, rendered before any body/footer content, regardless of a body/footer element's own
-    `autoFocus` attribute (verified live against a real Chromium instance: `autoFocus` on the
-    confirm step's Cancel button, present since task-003, never actually won this race). Both
-    `ForkDialog.tsx` steps now override it explicitly — confirm focuses Cancel, picker focuses the
-    first row — and `onCloseAutoFocus` restores focus to the `triggerElement` captured at
-    click-time (threaded since task-002/003) when still connected, else falls back to that
-    session's composer via a new `data-session-id` attribute on `Composer.tsx`'s `TextArea`.
-  - **The picker's accessible name is deliberately more specific than its visible tooltip.**
-    `UserRow.tsx`'s `FORK_ROW_ARIA_LABEL` ("Fork conversation from this message") is a screen-
-    reader-only accessible name, separate from `FORK_ROW_TOOLTIP` ("Fork from here", the visible
-    hover/focus tooltip, unchanged copy) — so a screen-reader user hears both the action and that
-    it targets "this message" without row context first.
-  - **Picker arrow-key navigation is a pure, unit-tested helper wrapped by thin DOM glue.**
-    `fork-picker-nav.ts`'s `nextPickerFocusIndex` clamps rather than wraps at either end and is
-    the only piece of task-005's keyboard model tested by unit test (`fork-picker-nav.test.ts`) —
-    the DOM-touching wrapper (`document.activeElement`, `querySelectorAll`) is thin glue verified
-    live instead, the same split `fork-result.ts`/`fork-correlation.ts`/`fork-gate.ts` already use.
-  - **The pending announcement and Esc precedence reuse pre-existing infrastructure, per the
-    task's own scope.** `speak("Forking…")` fires into the one shared `aria-live` region
-    (`announcer-store.ts`, sprint-069/task-008) the instant Confirm is clicked; `fork-result.ts`'s
-    `applyForkSuccess`/`applyForkError` call `clearWhenIdle()` on every settled outcome without a
-    second, redundant announcement (the toast that already fires for cancelled/error owns its own
-    `role="status"` region). Esc-closes-a-dialog-not-also-a-toast is `use-shortcuts.ts`'s
-    pre-existing `role="dialog"` precedence guard, unmodified by this task; Esc-inert-while-pending
-    is `ForkDialog.tsx`'s pre-existing `onEscapeKeyDown` guard (task-003/004) — both re-verified
-    live rather than re-implemented.
-  - **Compact/touch (§ 04) reuses the app's existing "always-visible dimmed action" convention.**
-    `RowShell.module.css`'s `@media (max-width: 575px), (hover: none)` block makes `.forkButton`
-    always visible (dimmed at rest, full on `:active`) instead of relying on a hover reveal that
-    doesn't exist on touch — the same pattern `SessionList.module.css`'s `.menuBtn` and
-    `TabStrip.module.css`'s `.tabClose` already use — plus a non-layout-affecting `::after`
-    pseudo-element padding the hit area to 44×44 (WCAG 2.5.5).
-  - **Live-verified keyboard-only end to end against a real dev daemon + mock provider**: `Tab`
-    reached the row's fork button, `Enter` opened the confirm step focused on Cancel, `Tab` reached
-    "Fork from here", `Enter` issued `agent_fork_request` and closed the dialog with focus returned
-    to the invoking button — no mouse interaction at any step. Separately verified: the composer
-    fallback (by forcing the trigger element out of the DOM before closing), the compact-width
-    layout (no clipped controls, no horizontal scroll at 380px for both steps), and the "Forking…"
-    announcement's presence in the live region immediately after clicking Confirm.
-  - **Task-006 closed the sprint against a real daemon + real `pi` process, including the
-    relay transport** — nine live E2E scenarios plus both spec `TODO(verify)` items, none unit-
-    tested-only. **The `forkTimelineSync` server feature gate** (`useCanFork`'s
-    `serverInfo?.features?.["forkTimelineSync"]`) is the OUTERMOST gate, ahead of `canOfferFork`'s
-    capability/running/live-process checks: against a daemon that doesn't advertise it, no fork
-    button renders on any row (not just hidden — absent from the DOM) and no "Fork from…" entry
-    appears in the session "⋮" menu, live-verified by temporarily filtering the flag out of
-    `ws-server.ts`'s `defaultFeatures()` for one throwaway daemon (reverted immediately after,
-    never shipped).
-  - **Resolved `TODO(verify)`: Pi tears a mid-stream turn down cleanly on fork, it never errors.**
-    Forking while a turn is running does not throw or reject either RPC: the daemon's
-    `agent_fork_request` answers normally and the turn ends moments later like any other turn (its
-    stream rows, then its one `agent_update`). (Live-verified while `send_agent_prompt` still
-    blocked until the turn ended: that call settled at that moment — it now resolves at
-    acceptance, long before — and the turn's own duration dropped to ~1s, matching exactly
-    when the fork was issued, well short of the multi-step task it was mid-way through.) That is
-    consistent with this app's own design of never offering the fork affordance while `running` is
-    true; a client that bypassed that gate would see a silently truncated turn, not an error.
-  - **Resolved `TODO(verify)`: steered/queued messages join `get_fork_messages()` the moment they
-    are actually delivered, not while still queued.** Live-verified against a real turn: a
-    `steer_agent_request` and a `follow_up_agent_request` fired mid-turn are invisible to
-    `forkMessages()` while `queue_update` still lists them as pending, then appear as their own
-    entries — in the same order, with the same text — as soon as the turn settles and the
-    timeline's own `user_message` events confirm them. This is exactly `fork-correlation.ts`'s
-    `isConfirmedUserRow` precondition already assumes (a pending row never gets an ordinal), so no
-    client-side change was needed — the assumption held.
-  - **A daemon restart resumes into the forked branch, never the abandoned one** (the sprint-037
-    restart-regression guard, `agent-lifecycle.md`) — live-verified: after forking away from two of
-    three turns and restarting the daemon process, the agent record's persisted session file was
-    already the forked one, and asking the resumed process about the abandoned turns' content
-    got a genuine "no" while the pre-fork turn was still remembered correctly.
-  - **An extension-cancelled fork is a true no-op** (`session_before_fork` returning
-    `{ cancel: true }`) — live-verified: `forkMessages()` before and after an attempted fork were
-    byte-identical, no `agent_timeline_reset`/`agent_update` broadcast fired, and the UI's existing
-    "An extension declined the fork." toast (task-004) fired with the dialog closed and the
-    composer left untouched (no prefill) — the cancelled path never reaches `applyForkSuccess`.
-  - **The mock provider's fork is deliberately inert** (`mock-provider.ts`'s `fork()` never
-    changes its own `nativeHandle`) — live-verified against the dev daemon: `fork()` still answers
-    `{ cancelled: false }` so the RPC contract holds, but the daemon's own guard in
-    `handleFork` (persistence handle unchanged ⇒ no reset) means the in-memory timeline is provably
-    untouched (a direct `fetch_agent_timeline_request` afterward still shows the original turn) and
-    no `agent_timeline_reset` is ever broadcast for it.
-  - **The `agent_timeline_reset` broadcast reaches relay-connected sessions identically to direct
-    ones — live-verified end to end, not inferred from the daemon's provider-agnostic broadcast
-    loop.** Two windows against the same agent, one over a direct WebSocket and one connected
-    purely via a real relay server + pairing link (full E2EE handshake, no shared network path to
-    the daemon beyond the relay), both converged to the same truncated transcript the instant a
-    fork was confirmed in the direct window — no reload, no visible lag beyond the RPC round trip.
-    (The composer prefill itself stays request-local, per task-004 — only the relay window's
-    transcript truncates; it does not receive the forking client's own prefilled draft, exactly as
-    designed.)
+- **Conversation fork: a new session (sprint 188, `swe/features/conversation-fork.md`).** "Fork from
+  here" on a confirmed user row and the session "⋮" menu's "Fork from…" create a NEW session; the
+  source's transcript, tab, process and composer are never written. There is no confirm step and no
+  in-place rebind or timeline reset (the former `use-timeline-reset-watch.ts` flow and the SDK's
+  `agent_timeline_reset` handling are gone).
+  - **Gate.** `canOfferFork` (`fork-gate.ts`) is `server_info.features.forkNewSession` (a daemon
+    without it forks in place) AND not `running` AND a session `agentId`; `useCanFork`
+    (`use-fork-action.ts`) supplies the flag. Without it no fork button renders and "Fork from…" is
+    absent.
+  - **Flow (`fork-run.ts`, plain functions over the stores and a structural client, unit-tested with
+    a fake client; `use-fork-action.ts` binds them to hooks).** A row click takes the source agent's
+    single `fork-store` slot (`begin`), calls `forkMessages()` fresh and runs `correlateForkTarget`
+    (ordinal + whitespace-normalized text, `fork-correlation.ts`, unchanged): a match calls
+    `fork(entryId)` at once; no match opens the picker (`ForkDialog.tsx`, picker step only,
+    `fork-picker-nav.ts` keyboard model), and picking a message forks it at once. "Fork from…" always
+    opens the picker. `speak("Forking…")` fires into the shared `aria-live` region and
+    `clearWhenIdle()` runs on success.
+  - **`fork-store.ts`**: `dialog` is `closed` or `picker` (agent, messages, trigger element for focus
+    return); `pending` holds at most one fork per SOURCE agent (`begin(agentId, ordinal)` returns
+    false when one is in flight, `end`). The clicked row's button shows a spinner (`ordinal`) and the
+    session's other fork controls are disabled.
+  - **Success (`fork-result.ts` `applyForkSuccess`).** `restoredAgentOfEntry(payload.agent)` →
+    `sessionEntryOfAgent` (`features/sessions/agent-session-entry.ts`, the mapping session restore
+    also uses) → `sessionStore.hydrate(entry, "first")`; `openChatTab` in the pane of the source's
+    tab, activated; the NEW session's draft gets `payload.text` (when non-empty) and
+    `payload.images` through `pendingImageOf`; its composer is focused. An answer whose `agent` has
+    no id toasts the generic failure.
+  - **Failure.** A failing `forkMessages()` or `fork()` toasts through `forkFailureToast`:
+    `not_forkable` → "This session has nothing to fork yet", `busy`, `invalid_entry`, else the
+    daemon's message or "Couldn't fork. Try again."; the slot is freed so a retry works.
+  - **Other windows** do not show the new session until they reconnect (`applyAgentUpdate` ignores
+    unknown agents): existing behaviour for any new agent.
 - **Skills panel toggle + curated confirm (sprint-075/task-006).** `use-skills.ts#useSkillToggle`
   is optimistic: it patches `rpcKeys.skillsList()`'s cached `{skills, packages}` document before
   `setSkillEnabled` resolves, and rolls back to the exact prior cached value — never a derived

@@ -522,7 +522,7 @@ describe("slash-command operations (sprint-037)", () => {
     ).toBe(true);
   });
 
-  it("agent_fork_request requires entryId; agent_fork_response carries text+cancelled", () => {
+  it("agent_fork_request requires entryId; agent_fork_response carries text and the new agent", () => {
     expect(
       agentForkRequestSchema.safeParse({
         type: "agent_fork_request",
@@ -535,9 +535,33 @@ describe("slash-command operations (sprint-037)", () => {
       agentForkResponseSchema.safeParse({
         type: "agent_fork_response",
         requestId: "r1",
-        payload: { text: "original prompt", cancelled: false },
+        payload: { text: "original prompt", agent: { agentId: "a2" } },
       }).success,
     ).toBe(true);
+  });
+
+  it("agent_fork_response accepts the new agent and images, and requires the agent", () => {
+    const withNew = agentForkResponseSchema.safeParse({
+      type: "agent_fork_response",
+      requestId: "r1",
+      payload: {
+        text: "prompt",
+        agent: { agentId: "a2", title: "Fork" },
+        images: [{ mimeType: "image/png", data: "AAAA" }],
+      },
+    });
+    expect(withNew.success).toBe(true);
+    if (withNew.success) {
+      expect(withNew.data.payload.agent.agentId).toBe("a2");
+      expect(withNew.data.payload.images).toHaveLength(1);
+    }
+    expect(
+      agentForkResponseSchema.safeParse({
+        type: "agent_fork_response",
+        requestId: "r1",
+        payload: { text: "prompt", agent: {} },
+      }).success,
+    ).toBe(false);
   });
 
   it("agent_fork_messages_response carries a list of entryId/text pairs", () => {
@@ -686,7 +710,7 @@ describe("slash-command operations (sprint-037)", () => {
       agent_switch_session_request: { agentId: "a1", sessionPath: "/tmp/s.jsonl" },
       agent_switch_session_response: { payload: { cancelled: false } },
       agent_fork_request: { agentId: "a1", entryId: "e1" },
-      agent_fork_response: { payload: { text: "x", cancelled: false } },
+      agent_fork_response: { payload: { text: "x", agent: { agentId: "a2" } } },
       agent_fork_messages_request: { agentId: "a1" },
       agent_fork_messages_response: { payload: { messages: [] } },
       agent_clone_request: { agentId: "a1" },

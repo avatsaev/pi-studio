@@ -83,6 +83,14 @@ export function planInsertion(
   return { start, end, insert, caret: start + insert.length };
 }
 
+/** The paths a path-ref value carries: one per non-blank line (a multi-row drag joins them). */
+export function splitPathRefs(value: string): string[] {
+  return value
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+}
+
 export type ComposerDrop =
   | { kind: "ignore" }
   | { kind: "refuse" }
@@ -112,10 +120,15 @@ export interface ComposerDropInput {
  */
 export function decideComposerDrop(input: ComposerDropInput): ComposerDrop {
   if (input.refValue === null || input.compacting) return { kind: "ignore" };
-  const rel = relativeRefPath(input.refValue, input.root);
-  if (rel === null) return { kind: "refuse" };
+  const rels: string[] = [];
+  for (const path of splitPathRefs(input.refValue)) {
+    const rel = relativeRefPath(path, input.root);
+    if (rel === null) return { kind: "refuse" };
+    rels.push(formatRefToken(rel));
+  }
+  if (rels.length === 0) return { kind: "ignore" };
   const { text } = input;
   const selStart = input.neverFocused ? text.length : input.selStart;
   const selEnd = input.neverFocused ? text.length : input.selEnd;
-  return { kind: "insert", plan: planInsertion(text, selStart, selEnd, formatRefToken(rel)) };
+  return { kind: "insert", plan: planInsertion(text, selStart, selEnd, rels.join(" ")) };
 }

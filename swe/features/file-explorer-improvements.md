@@ -84,6 +84,10 @@
 > committing through `applyMove`; and the row context-menu's `Rename` entry (task-006) is the
 > **only** trigger — no F2, no `tabIndex`/`onKeyDown` on `TreeNode`, exactly as decided below.
 > Both Decision blocks below were implemented as written, not revisited.
+>
+> **Amended 2026-12-14:** cut/copy/paste, multi-select and explorer keyboard shortcuts (not F2,
+> not arrows) are scoped in [file-explorer-multi-select.md](file-explorer-multi-select.md); the
+> explorer container becomes focusable there, rows stay non-focusable and rename stays menu-only.
 
 Distinct from the quick-win subset of item 9 (Open, Copy Absolute Path, Copy Relative Path —
 pure client, shipped in `features/file-explorer-quick-wins.md`). Cut/copy/paste of files has been

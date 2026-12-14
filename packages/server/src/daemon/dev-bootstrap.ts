@@ -20,7 +20,8 @@ import { registerAgentUiHandlers } from "../agent/agent-ui/agent-ui-rpc.js";
 import { AgentUiService } from "../agent/agent-ui/agent-ui-service.js";
 import { registerAgentTodosHandlers } from "../agent/agent-todos/agent-todos-rpc.js";
 import { AgentTodosService } from "../agent/agent-todos/agent-todos-service.js";
-import { AgentManager, hasHistory } from "../agent/agent-manager.js";
+import { agentListEntry } from "../agent/agent-list-entry.js";
+import { AgentManager } from "../agent/agent-manager.js";
 import { AgentService } from "../agent/agent-service.js";
 import { registerAgentStreamHandlers } from "../agent/agent-stream-rpc.js";
 import { ModelCatalogue, registerModelHandlers } from "../agent/model-catalogue.js";
@@ -248,7 +249,6 @@ export function startDevDaemon(opts: DevBootstrapOptions): DevBootstrapHandle {
     service: agentService,
     broadcast,
     logger,
-    onTimelineReset: (agentId) => agentTodosService.reconcile(agentId),
   });
   slashCommandOps.registerHandlers(registry, getActiveSessions);
 
@@ -323,19 +323,7 @@ export function startDevDaemon(opts: DevBootstrapOptions): DevBootstrapHandle {
 
   // ── list_agents_request: minimal directory listing (not in scope elsewhere) ─
   registry.register("list_agents_request", (ctx) => {
-    const agents = manager.list().map((m) => ({
-      agentId: m.record.id,
-      status: m.record.lastStatus,
-      title: m.record.labels?.["title"] ?? m.record.title ?? undefined,
-      cwd: m.record.cwd,
-      labels: m.record.labels ?? {},
-      lastActivity: new Date(m.record.updatedAt).getTime(),
-      hasHistory: hasHistory(m.record),
-      provider: m.record.provider,
-      model: m.session?.getRuntimeInfo().model ?? m.record.config?.model,
-      modelProvider: m.record.config?.modelProvider,
-      thinkingLevel: m.session?.getRuntimeInfo().thinkingLevel ?? m.record.config?.thinkingOptionId,
-    }));
+    const agents = manager.list().map(agentListEntry);
     return {
       type: "list_agents_response",
       requestId: ctx.requestId ?? "",

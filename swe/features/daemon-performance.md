@@ -140,7 +140,7 @@ already holds 64. `unchanged` is answered only when `known.timelineId` is the ti
 `known.seqEnd` is its last sequence number. A repeat subscribe for an agent the session already watches
 is a refresh: it answers again and leaves one subscription.
 
-`agent_update`, `agent_timeline_reset`, `agent_todos_update`, `agent_ui_*`, `agent_archived` and
+`agent_update`, `agent_todos_update`, `agent_ui_*`, `agent_archived` and
 `agent_deleted` are still sent to every session.
 
 **B3. SDK** (`packages/client/src/pistudio-client.ts`).
@@ -236,8 +236,7 @@ on session close: SessionSubscriptions disposes every "agent_stream:*" entry
 on archive or delete: the agent's subscriber set is dropped
 ```
 
-B5. A fork keeps the subscriptions. `agent_timeline_reset` is still broadcast to every session; a
-subscribed client subscribes again and receives the new `timelineId`.
+B5. A fork does not touch the source's subscriptions: it creates a new agent and broadcasts no reset.
 
 B6. Delta batching, one batcher per turn, in front of `appendStreamEvent`:
 
@@ -268,7 +267,6 @@ subscribe(handler, opts):
     the SDK remembers per agent { timelineId, seqEnd } from snapshots and frames
 on the connection opening again (a new daemon session):
     for each agent with local subscribers: subscribe again with the remembered `known`
-on agent_timeline_reset of a subscribed agent: subscribe again without `known`
 unsubscribe of the agent's last local subscriber: agent_stream_unsubscribe_request (best effort)
 ```
 

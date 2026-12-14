@@ -460,6 +460,17 @@ export class AgentManager {
     return [...this.agents.values()];
   }
 
+  /**
+   * Whether `<home>/figures/<agentId>` must stay: some tracked agent (archived included) is that agent or lists it
+   * in `figureSources`.
+   */
+  keepsFigures(agentId: string): boolean {
+    for (const { record } of this.agents.values()) {
+      if (record.id === agentId || record.figureSources?.includes(agentId)) return true;
+    }
+    return false;
+  }
+
   parentAgentId(id: string): string | null {
     return this.agents.get(id)?.parentAgentId ?? null;
   }
@@ -582,8 +593,9 @@ export class AgentManager {
 
     await this.delete(managed.record.cwd, id);
     // The agent is gone either way: a figures folder that cannot be removed is logged, and the start-up sweep
-    // takes it at the next start.
-    await removeAgentFigures(this.deps.home, id, this.deps.logger);
+    // takes it at the next start. A fork's copied history may still show this agent's figures: the folder then
+    // waits for the sweep too.
+    if (!this.keepsFigures(id)) await removeAgentFigures(this.deps.home, id, this.deps.logger);
     this.broadcastDeleted(id);
 
     // Cascade to non-detached children (those whose parent label == this id) — snapshot first,

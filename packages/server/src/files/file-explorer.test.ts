@@ -537,3 +537,93 @@ describe("FileExplorerService.moveEntry", () => {
     await expect(readFile(source, "utf8")).resolves.toBe("x");
   });
 });
+
+describe("FileExplorerService.moveEntry overwrite", () => {
+  it("replaces an existing file and a non-empty folder only when asked", async () => {
+    const svc = new FileExplorerService();
+    await writeFile(join(dir, "src.txt"), "new");
+    await writeFile(join(dir, "dst.txt"), "old");
+    expect(await svc.moveEntry(join(dir, "src.txt"), join(dir, "dst.txt"))).toEqual({
+      ok: false,
+      error: "exists",
+    });
+    expect((await svc.moveEntry(join(dir, "src.txt"), join(dir, "dst.txt"), true)).ok).toBe(true);
+    await expect(readFile(join(dir, "dst.txt"), "utf8")).resolves.toBe("new");
+
+    await mkdir(join(dir, "from"));
+    await writeFile(join(dir, "from", "f"), "f");
+    await mkdir(join(dir, "to"));
+    await writeFile(join(dir, "to", "old"), "o");
+    expect((await svc.moveEntry(join(dir, "from"), join(dir, "to"), true)).ok).toBe(true);
+    expect(await readdir(join(dir, "to"))).toEqual(["f"]);
+  });
+
+  it("still refuses same_path and moving onto an ancestor", async () => {
+    const svc = new FileExplorerService();
+    await mkdir(join(dir, "a"));
+    await writeFile(join(dir, "a", "f"), "f");
+    expect(await svc.moveEntry(join(dir, "a"), join(dir, "a"), true)).toEqual({
+      ok: false,
+      error: "same_path",
+    });
+    const r = await svc.moveEntry(join(dir, "a", "f"), join(dir), true);
+    expect(r.ok).toBe(false);
+    await expect(readFile(join(dir, "a", "f"), "utf8")).resolves.toBe("f");
+  });
+});
+
+describe("FileExplorerService.copyEntry", () => {
+  it("names copies like VS Code and keeps the original", async () => {
+    const svc = new FileExplorerService();
+    await writeFile(join(dir, "a.txt"), "x");
+    const names: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const r = await svc.copyEntry(join(dir, "a.txt"), dir);
+      if (!r.ok) throw new Error(r.error);
+      names.push(r.destination.slice(dir.length + 1));
+    }
+    expect(names).toEqual(["a copy.txt", "a copy 2.txt", "a copy 3.txt"]);
+    await expect(readFile(join(dir, "a copy 3.txt"), "utf8")).resolves.toBe("x");
+  });
+
+  it("copies folders recursively with modes and symlinks as links", async () => {
+    const svc = new FileExplorerService();
+    await mkdir(join(dir, "src", "sub"), { recursive: true });
+    await writeFile(join(dir, "src", "sub", "run.sh"), "#!/bin/sh");
+    await chmod(join(dir, "src", "sub", "run.sh"), 0o755);
+    await symlink("sub/run.sh", join(dir, "src", "link"));
+    await mkdir(join(dir, "out"));
+    const r = await svc.copyEntry(join(dir, "src"), join(dir, "out"));
+    if (!r.ok) throw new Error(r.error);
+    expect(r.destination).toBe(join(await realpath(dir), "out", "src"));
+    expect((await stat(join(r.destination, "sub", "run.sh"))).mode & 0o777).toBe(0o755);
+    expect((await lstat(join(r.destination, "link"))).isSymbolicLink()).toBe(true);
+    const again = await svc.copyEntry(join(dir, "src"), join(dir, "out"));
+    if (!again.ok) throw new Error(again.error);
+    expect(again.destination.endsWith("src copy")).toBe(true);
+  });
+
+  it("refuses copying a folder into itself or a descendant", async () => {
+    const svc = new FileExplorerService();
+    await mkdir(join(dir, "d", "e"), { recursive: true });
+    expect(await svc.copyEntry(join(dir, "d"), join(dir, "d"))).toEqual({
+      ok: false,
+      error: "into_descendant",
+    });
+    expect(await svc.copyEntry(join(dir, "d"), join(dir, "d", "e"))).toEqual({
+      ok: false,
+      error: "into_descendant",
+    });
+  });
+
+  it("reports not_found and not_a_directory", async () => {
+    const svc = new FileExplorerService();
+    await writeFile(join(dir, "f"), "x");
+    expect((await svc.copyEntry(join(dir, "nope"), dir)).ok).toBe(false);
+    expect(await svc.copyEntry(join(dir, "f"), join(dir, "f"))).toEqual({
+      ok: false,
+      error: "not_a_directory",
+    });
+    expect(await svc.copyEntry("", dir)).toEqual({ ok: false, error: "empty_path" });
+  });
+});

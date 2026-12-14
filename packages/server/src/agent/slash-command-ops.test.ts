@@ -1,18 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
-import type { AgentStreamEvent, AgentTodo, AgentTodosSnapshot } from "@av-pi-studio/protocol";
-
 import type { AgentRecord } from "../persistence/entity-schemas.js";
 import { agentCalls } from "../test-support/answer-then-run.js";
 import { noStreams, watchAllStreams } from "../test-support/stream-sink.js";
-import type { AgentClient, AgentSession, AgentTodoList } from "./provider-contract.js";
-import { AgentTodosService } from "./agent-todos/agent-todos-service.js";
+import { invalidForkEntry, type AgentClient, type AgentSession } from "./provider-contract.js";
 import { AgentManager } from "./agent-manager.js";
 import { AgentService } from "./agent-service.js";
 import { MockAgentClient } from "./providers/mock/mock-provider.js";
 import { SlashCommandOperationsService } from "./slash-command-operations.js";
-import type { TimelineRow } from "./timeline-store.js";
 
 /** The service that records a compaction's events for the ops under test. */
 function recorderFor(manager: AgentManager, client: AgentClient): AgentService {
@@ -213,41 +209,6 @@ describe("delegation to optional AgentSession methods", () => {
     );
   });
 
-  it("agent_fork_request requires entryId and returns text+cancelled", async () => {
-    const { service, ops, manager } = makeSetup();
-    const agentId = await createAgent(service);
-    manager.attachSession(
-      agentId,
-      sessionStub({
-        fork: (entryId: string) => Promise.resolve({ text: `forked:${entryId}`, cancelled: false }),
-      }),
-    );
-    const result = (await ops.handleFork({ agentId, entryId: "e1" }, () => [])) as Record<
-      string,
-      unknown
-    >;
-    expect(result).toEqual({
-      type: "agent_fork_response",
-      payload: { text: "forked:e1", cancelled: false },
-    });
-  });
-
-  it("agent_fork_messages_request returns the picker list", async () => {
-    const { service, ops, manager } = makeSetup();
-    const agentId = await createAgent(service);
-    manager.attachSession(
-      agentId,
-      sessionStub({
-        getForkMessages: () => Promise.resolve([{ entryId: "e1", text: "first" }]),
-      }),
-    );
-    const result = (await ops.handleForkMessages({ agentId })) as Record<string, unknown>;
-    expect(result).toEqual({
-      type: "agent_fork_messages_response",
-      payload: { messages: [{ entryId: "e1", text: "first" }] },
-    });
-  });
-
   it("agent_clone_request broadcasts on success", async () => {
     const { service, ops, manager, broadcasts } = makeSetup();
     const agentId = await createAgent(service);
@@ -259,33 +220,9 @@ describe("delegation to optional AgentSession methods", () => {
     expect(broadcasts).toContainEqual({ type: "agent_update", agentId });
   });
 
-  it("agent_fork_request, agent_fork_messages_request, and agent_clone_request all lazily resume a restart-recovered agent instead of throwing 'has no live session' (real bug: every agent survives a daemon restart with session === null until something re-spawns it, and the fork picker was the first RPC the fork flow made — nobody could even open the fork UI on a recovered conversation)", async () => {
+  it("agent_clone_request lazily resumes a restart-recovered agent instead of throwing 'has no live session' (every agent survives a daemon restart with session === null until something re-spawns it)", async () => {
     const { service, ops, manager } = makeSetup();
     const agentId = await createAgent(service);
-    // Simulate exactly what boot recovery leaves behind: a record with a persisted handle but no
-    // attached provider session (`session-ops.test.ts`'s `managed.session = null` pattern).
-    manager.get(agentId)!.session = null;
-    expect(manager.get(agentId)?.session).toBeNull();
-
-    const messagesResult = (await ops.handleForkMessages({ agentId })) as Record<string, unknown>;
-    expect(messagesResult).toEqual({
-      type: "agent_fork_messages_response",
-      payload: { messages: [{ entryId: "mock-entry-0", text: "mock first prompt" }] },
-    });
-    // The lazy resume attaches a real session going forward, just like a real send would.
-    expect(manager.get(agentId)?.session).not.toBeNull();
-
-    manager.get(agentId)!.session = null;
-    const forkResult = (await ops.handleFork({ agentId, entryId: "e1" }, () => [])) as Record<
-      string,
-      unknown
-    >;
-    expect(forkResult).toEqual({
-      type: "agent_fork_response",
-      payload: { text: "mock forked text for e1", cancelled: false },
-    });
-    expect(manager.get(agentId)?.session).not.toBeNull();
-
     manager.get(agentId)!.session = null;
     const cloneResult = (await ops.handleClone({ agentId }, () => [])) as Record<string, unknown>;
     expect(cloneResult).toEqual({ type: "agent_clone_response", payload: { cancelled: false } });
@@ -293,7 +230,7 @@ describe("delegation to optional AgentSession methods", () => {
   });
 
   /**
-   * `/new`, `/resume`, `/fork` and `/clone` move the provider onto a different native session
+   * `/new`, `/resume` and `/clone` move the provider onto a different native session
    * file. The record's `persistence` handle is what a restarted daemon rehydrates the timeline
    * from and resumes into (`timeline-rpc.ts`, `spawnOrResumeSession`), so it has to follow — a
    * stale handle silently restores and continues the pre-operation conversation.
@@ -321,12 +258,6 @@ describe("delegation to optional AgentSession methods", () => {
       {},
       (ops: SlashCommandOperationsService, agentId: string) =>
         ops.handleSwitchSession({ agentId, sessionPath: "/sessions/after.jsonl" }, () => []),
-    ],
-    [
-      "fork",
-      { text: "" },
-      (ops: SlashCommandOperationsService, agentId: string) =>
-        ops.handleFork({ agentId, entryId: "e1" }, () => []),
     ],
     [
       "clone",
@@ -690,338 +621,189 @@ describe("delegation to optional AgentSession methods", () => {
   });
 });
 
-describe("agent_fork_request — post-fork resync (sprint-071/task-003)", () => {
-  function makeResyncSetup(hydrate?: (handle: unknown) => TimelineRow[]) {
+describe("agent_fork_request — new agent (features/conversation-fork.md)", () => {
+  const SOURCE_HANDLE = { provider: "pi", sessionId: "src", nativeHandle: "/sessions/src.jsonl" };
+
+  function forkSetup(
+    overrides: Partial<AgentClient> = {},
+    status: AgentRecord["lastStatus"] = "idle",
+  ) {
     const broadcasts: unknown[] = [];
-    const manager = new AgentManager({
-      home: "/unused",
-      saveAgent: () => Promise.resolve(),
-      loadAllAgents: () => Promise.resolve([]),
-      now: () => NOW,
-    });
+    const forks: { entryId: string; title: string }[] = [];
+    let counter = 0;
     const client: AgentClient = {
       provider: "pi",
       capabilities: {},
       createSession: () => {
-        throw new Error("not used");
+        throw new Error("must not spawn");
       },
       resumeSession: () => {
-        throw new Error("not used");
+        throw new Error("must not spawn");
       },
       listModels: () => Promise.resolve([]),
       isAvailable: () => true,
-      ...(hydrate ? { hydrateTimeline: hydrate } : {}),
-    };
-    const ops = new SlashCommandOperationsService({
-      manager,
-      resolveClient: () => client,
-      service: recorderFor(manager, client),
-      broadcast: (_, m) => broadcasts.push(m),
-    });
-    return { manager, ops, broadcasts };
-  }
-
-  async function seedAgent(
-    manager: AgentManager,
-    agentId: string,
-    session: AgentSession,
-  ): Promise<void> {
-    await manager.add({
-      id: agentId,
-      provider: "pi",
-      cwd: "/work",
-      createdAt: NOW,
-      updatedAt: NOW,
-      labels: {},
-      lastStatus: "idle",
-      config: {},
-    });
-    manager.attachSession(agentId, session);
-    await manager.persistSessionHandle(agentId); // establish the PRE-fork handle
-  }
-
-  /** A session whose `describePersistence()` mutates on `fork()` — the real rebind Pi performs. */
-  function forkingSession(
-    forkedRows: TimelineRow[],
-    overrides: Record<string, unknown> = {},
-  ): AgentSession {
-    let handle: { provider: string; nativeHandle: string } = {
-      provider: "pi",
-      nativeHandle: "/sessions/before.jsonl",
-    };
-    return sessionStub({
-      describePersistence: () => handle,
-      fork: (entryId: string) => {
-        handle = { provider: "pi", nativeHandle: "/sessions/after.jsonl" };
-        return Promise.resolve({ text: `forked:${entryId}`, cancelled: false });
+      forkSession: (_source, entryId, opts) => {
+        forks.push({ entryId, title: opts.title });
+        counter += 1;
+        return Promise.resolve({
+          handle: {
+            provider: "pi",
+            sessionId: `f${counter}`,
+            nativeHandle: `/sessions/f${counter}.jsonl`,
+          },
+          text: `text of ${entryId}`,
+          images: [{ mimeType: "image/png", data: "AA" }],
+        });
       },
+      forkMessages: () => Promise.resolve([{ entryId: "e1", text: "first" }]),
       ...overrides,
-    }) as AgentSession & { __rows?: TimelineRow[] };
-  }
-
-  it("a fork that changes the handle resets the timeline and broadcasts agent_timeline_reset", async () => {
-    const rows: TimelineRow[] = [
-      {
-        epoch: 1,
-        seq: 0,
-        seqEnd: 0,
-        timestamp: NOW,
-        event: { kind: "turn_started" } as AgentStreamEvent,
-      },
-    ];
-    const { manager, ops, broadcasts } = makeResyncSetup(() => rows);
-    const agentId = "fork-changed";
-    await seedAgent(manager, agentId, forkingSession(rows));
-
-    await ops.handleFork({ agentId, entryId: "e1" }, () => []);
-
-    expect(manager.timelines.get(agentId)?.allRows()).toEqual(rows);
-    expect(broadcasts).toContainEqual({
-      type: "agent_timeline_reset",
-      agentId,
-      reason: "fork",
-    });
-  });
-
-  it("a fork whose hydration yields zero rows still resets and still broadcasts", async () => {
-    const { manager, ops, broadcasts } = makeResyncSetup(() => []);
-    const agentId = "fork-empty";
-    manager.timelines.seed(agentId, [
-      {
-        epoch: 1,
-        seq: 0,
-        seqEnd: 0,
-        timestamp: NOW,
-        event: { kind: "turn_started" } as AgentStreamEvent,
-      },
-    ]);
-    await seedAgent(manager, agentId, forkingSession([]));
-
-    await ops.handleFork({ agentId, entryId: "e1" }, () => []);
-
-    expect(manager.timelines.get(agentId)?.rowCount()).toBe(0);
-    expect(broadcasts).toContainEqual({
-      type: "agent_timeline_reset",
-      agentId,
-      reason: "fork",
-    });
-  });
-
-  it("an extension-cancelled fork performs no reset and no broadcast", async () => {
-    const { manager, ops, broadcasts } = makeResyncSetup(() => [
-      {
-        epoch: 9,
-        seq: 9,
-        seqEnd: 9,
-        timestamp: NOW,
-        event: { kind: "turn_started" } as AgentStreamEvent,
-      },
-    ]);
-    const agentId = "fork-cancelled";
-    const seedRows: TimelineRow[] = [
-      {
-        epoch: 1,
-        seq: 0,
-        seqEnd: 0,
-        timestamp: NOW,
-        event: { kind: "turn_started" } as AgentStreamEvent,
-      },
-    ];
-    manager.timelines.seed(agentId, seedRows);
-    await seedAgent(
-      manager,
-      agentId,
-      forkingSession([], { fork: () => Promise.resolve({ text: "", cancelled: true }) }),
-    );
-
-    const result = (await ops.handleFork({ agentId, entryId: "e1" }, () => [])) as Record<
-      string,
-      unknown
-    >;
-
-    expect(result).toEqual({ type: "agent_fork_response", payload: { text: "", cancelled: true } });
-    expect(manager.timelines.get(agentId)?.allRows()).toEqual(seedRows);
-    expect(broadcasts).toHaveLength(0);
-  });
-
-  it("a mock-provider fork (no handle change) performs no reset and no broadcast", async () => {
-    const { manager, ops, broadcasts } = makeResyncSetup();
-    const agentId = "fork-mock-stub";
-    const seedRows: TimelineRow[] = [
-      {
-        epoch: 1,
-        seq: 0,
-        seqEnd: 0,
-        timestamp: NOW,
-        event: { kind: "turn_started" } as AgentStreamEvent,
-      },
-    ];
-    manager.timelines.seed(agentId, seedRows);
-    // `describePersistence()` returns the SAME handle before and after `fork()` — exactly the
-    // mock provider's inert stub (its nativeHandle is derived from the session id, which fork
-    // never touches).
-    await seedAgent(
-      manager,
-      agentId,
-      sessionStub({
-        describePersistence: () => ({ provider: "mock", nativeHandle: "mock:stable" }),
-        fork: (entryId: string) =>
-          Promise.resolve({ text: `mock forked text for ${entryId}`, cancelled: false }),
-      }),
-    );
-
-    await ops.handleFork({ agentId, entryId: "e1" }, () => []);
-
-    expect(manager.timelines.get(agentId)?.allRows()).toEqual(seedRows);
-    expect(broadcasts).toHaveLength(0);
-  });
-
-  it("the success response is observably emitted after the reset + broadcast", async () => {
-    const rows: TimelineRow[] = [
-      {
-        epoch: 1,
-        seq: 0,
-        seqEnd: 0,
-        timestamp: NOW,
-        event: { kind: "turn_started" } as AgentStreamEvent,
-      },
-    ];
-    const order: string[] = [];
-    const { manager } = makeResyncSetup();
-    const agentId = "fork-ordering";
-    const orderedClient = {
-      provider: "pi",
-      capabilities: {},
-      createSession: () => {
-        throw new Error("not used");
-      },
-      resumeSession: () => {
-        throw new Error("not used");
-      },
-      listModels: () => Promise.resolve([]),
-      isAvailable: () => true,
-      hydrateTimeline: () => {
-        order.push("hydrate");
-        return rows;
-      },
-    } as unknown as AgentClient;
-    const orderedOps = new SlashCommandOperationsService({
-      manager,
-      resolveClient: () => orderedClient,
-      service: recorderFor(manager, orderedClient),
-      broadcast: (_, m) => order.push(`broadcast:${(m as { type: string }).type}`),
-    });
-    await seedAgent(manager, agentId, forkingSession(rows));
-
-    await orderedOps.handleFork({ agentId, entryId: "e1" }, () => []);
-    order.push("response resolved");
-
-    expect(order).toEqual(["hydrate", "broadcast:agent_timeline_reset", "response resolved"]);
-  });
-});
-
-const task = (id: number): AgentTodo => ({ id, subject: `t${id}`, status: "pending" });
-
-describe("agent_fork_request — agent todos reconcile (sprint-079/task-007)", () => {
-  /** A live session whose list and native session file change together on `fork()`. */
-  function todoForkingSession(fileLists: Record<string, AgentTodoList>, overrides = {}) {
-    let file = "/sessions/before.jsonl";
-    return sessionStub({
-      describePersistence: () => ({ provider: "pi", nativeHandle: file }),
-      onTodos: () => () => {},
-      readTodos: () => fileLists[file]!,
-      fork: () => {
-        file = "/sessions/after.jsonl";
-        return Promise.resolve({ text: "forked", cancelled: false });
-      },
-      ...overrides,
-    });
-  }
-
-  async function setup(session: AgentSession) {
-    const broadcasts: unknown[] = [];
+    };
     const manager = new AgentManager({
       home: "/unused",
       saveAgent: () => Promise.resolve(),
       loadAllAgents: () => Promise.resolve([]),
       now: () => NOW,
     });
-    const client = {
-      provider: "pi",
-      capabilities: {},
-      listModels: () => Promise.resolve([]),
-      isAvailable: () => true,
-    } as unknown as AgentClient;
-    const todos = new AgentTodosService({
-      broadcast: (_, m) => broadcasts.push(m),
-      getActiveSessions: () => [],
-      getAgent: (id) => manager.get(id),
-      resolveClient: () => client,
-    });
     const ops = new SlashCommandOperationsService({
       manager,
       resolveClient: () => client,
       service: recorderFor(manager, client),
       broadcast: (_, m) => broadcasts.push(m),
-      onTimelineReset: (agentId) => todos.reconcile(agentId),
     });
-    await manager.add({
-      id: "a1",
+    const seed = (patch: Partial<AgentRecord> = {}): Promise<unknown> =>
+      manager.add({
+        id: "11111111-1111-4111-8111-111111111111",
+        provider: "pi",
+        cwd: "/work/proj",
+        createdAt: NOW,
+        updatedAt: NOW,
+        labels: { title: "X", keep: "yes" },
+        lastStatus: status,
+        config: { model: "m1", thinkingOptionId: "high" },
+        persistence: SOURCE_HANDLE,
+        ...patch,
+      });
+    return { manager, ops, broadcasts, forks, seed };
+  }
+
+  const SOURCE = "11111111-1111-4111-8111-111111111111";
+  type ForkAnswer = { payload: { agent: { agentId: string; title: string }; text: string } };
+  const fork = async (ops: SlashCommandOperationsService): Promise<ForkAnswer> =>
+    (await ops.handleFork({ agentId: SOURCE, entryId: "e1" }, () => [])) as ForkAnswer;
+
+  it("creates a new idle agent with the source's settings and leaves the source untouched", async () => {
+    const { manager, ops, broadcasts, seed } = forkSetup();
+    await seed({ figureSources: ["older"] });
+    const before = structuredClone(manager.get(SOURCE)!.record);
+
+    const answer = await fork(ops);
+
+    expect(answer.payload.text).toBe("text of e1");
+    expect(answer.payload).not.toHaveProperty("cancelled");
+    const created = manager.get(answer.payload.agent.agentId)!;
+    expect(created.record.id).not.toBe(SOURCE);
+    expect(created.session).toBeNull();
+    expect(created.record).toMatchObject({
       provider: "pi",
-      cwd: "/work",
+      cwd: "/work/proj",
+      title: "X (Fork 1)",
+      labels: { keep: "yes" },
+      config: { model: "m1", thinkingOptionId: "high" },
+      lastStatus: "idle",
+      figureSources: ["older", SOURCE],
+      persistence: { nativeHandle: "/sessions/f1.jsonl" },
+    });
+    expect(created.record.labels).not.toHaveProperty("title");
+    expect(answer.payload.agent).toMatchObject({ agentId: created.record.id, title: "X (Fork 1)" });
+    expect(broadcasts).toContainEqual({
+      type: "agent_update",
+      agentId: created.record.id,
+      status: "idle",
+      title: "X (Fork 1)",
+    });
+    expect(manager.get(SOURCE)!.record).toEqual(before);
+    expect(manager.get(SOURCE)!.session).toBeNull();
+  });
+
+  it("numbers forks over every record: X (Fork 1), X (Fork 2), nested forks, user-named forks", async () => {
+    const { manager, ops, seed } = forkSetup();
+    await seed();
+    expect((await fork(ops)).payload.agent.title).toBe("X (Fork 1)");
+    expect((await fork(ops)).payload.agent.title).toBe("X (Fork 2)");
+    await manager.updateRecord(SOURCE, { labels: { title: "X (Fork 1)" } });
+    expect((await fork(ops)).payload.agent.title).toBe("X (Fork 1) (Fork 1)");
+    await manager.add({
+      id: "22222222-2222-4222-8222-222222222222",
+      provider: "pi",
+      cwd: "/work/proj",
+      title: "Z (Fork 3)",
       createdAt: NOW,
       updatedAt: NOW,
       labels: {},
       lastStatus: "idle",
-      config: {},
+      archivedAt: NOW,
     });
-    manager.attachSession("a1", session);
-    await manager.persistSessionHandle("a1");
-    todos.attach("a1", session);
-    return { ops, broadcasts };
-  }
-
-  it("a fork that moves the session file re-reads the new branch and broadcasts the changed list after the reset", async () => {
-    const session = todoForkingSession({
-      "/sessions/before.jsonl": { tasks: [task(1), task(2), task(3)], truncated: false },
-      "/sessions/after.jsonl": { tasks: [task(1)], truncated: false },
-    });
-    const { ops, broadcasts } = await setup(session);
-    broadcasts.length = 0; // drop the attach seed
-
-    await ops.handleFork({ agentId: "a1", entryId: "e1" }, () => []);
-
-    expect(broadcasts.map((m) => (m as { type?: string }).type)).toEqual([
-      "agent_timeline_reset",
-      "session",
-    ]);
-    const update = (broadcasts[1] as { message: { type: string; snapshot: AgentTodosSnapshot } })
-      .message;
-    expect(update.type).toBe("agent_todos_update");
-    expect(update.snapshot.seq).toBe(2);
-    expect(update.snapshot.tasks.map((t) => t.id)).toEqual([1]);
+    await manager.updateRecord(SOURCE, { labels: { title: "Z" } });
+    expect((await fork(ops)).payload.agent.title).toBe("Z (Fork 4)");
   });
 
-  it("a fork that leaves the list unchanged, or is cancelled, broadcasts no todos update", async () => {
-    const same = { tasks: [task(1)], truncated: false };
-    const { ops, broadcasts } = await setup(
-      todoForkingSession({ "/sessions/before.jsonl": same, "/sessions/after.jsonl": same }),
-    );
-    broadcasts.length = 0;
-    await ops.handleFork({ agentId: "a1", entryId: "e1" }, () => []);
-    expect(broadcasts.map((m) => (m as { type: string }).type)).toEqual(["agent_timeline_reset"]);
+  it("gives two concurrent forks distinct numbers", async () => {
+    const { ops, seed } = forkSetup({
+      forkSession: async (_s, entryId) => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return { handle: null, text: entryId, images: [] };
+      },
+    });
+    await seed();
+    const [a, b] = await Promise.all([fork(ops), fork(ops)]);
+    expect([a.payload.agent.title, b.payload.agent.title].toSorted()).toEqual([
+      "X (Fork 1)",
+      "X (Fork 2)",
+    ]);
+  });
 
-    const cancelled = await setup(
-      todoForkingSession(
-        {
-          "/sessions/before.jsonl": same,
-          "/sessions/after.jsonl": { tasks: [], truncated: false },
-        },
-        { fork: () => Promise.resolve({ text: "", cancelled: true }) },
-      ),
-    );
-    cancelled.broadcasts.length = 0;
-    await cancelled.ops.handleFork({ agentId: "a1", entryId: "e1" }, () => []);
-    expect(cancelled.broadcasts).toHaveLength(0);
+  it("a fork from the first message starts an agent without a persistence handle", async () => {
+    const { manager, ops, seed } = forkSetup({
+      forkSession: () => Promise.resolve({ handle: null, text: "first", images: [] }),
+    });
+    await seed();
+    const answer = await fork(ops);
+    expect(manager.get(answer.payload.agent.id)?.record.persistence).toBeUndefined();
+  });
+
+  it.each([
+    ["busy", "running", {}],
+    ["busy", "initializing", {}],
+    ["not_forkable", "idle", { forkSession: undefined }],
+  ] as const)("refuses with rpc code %s (status %s)", async (code, status, overrides) => {
+    const { ops, seed } = forkSetup(overrides, status);
+    await seed();
+    await expect(fork(ops)).rejects.toMatchObject({ code });
+  });
+
+  it("refuses a source with no session file as not_forkable", async () => {
+    const { ops, seed } = forkSetup();
+    await seed({ persistence: undefined });
+    await expect(fork(ops)).rejects.toMatchObject({ code: "not_forkable" });
+  });
+
+  it("maps the provider's invalid_entry to its own rpc code and adds no agent", async () => {
+    const { manager, ops, seed } = forkSetup({
+      forkSession: () => Promise.reject(invalidForkEntry("e1")),
+    });
+    await seed();
+    await expect(fork(ops)).rejects.toMatchObject({ code: "invalid_entry" });
+    expect(manager.list()).toHaveLength(1);
+  });
+
+  it("answers the picker from the session file without spawning a session", async () => {
+    const { manager, ops, seed } = forkSetup();
+    await seed();
+    const answer = await ops.handleForkMessages({ agentId: SOURCE });
+    expect(answer).toEqual({
+      type: "agent_fork_messages_response",
+      payload: { messages: [{ entryId: "e1", text: "first" }] },
+    });
+    expect(manager.get(SOURCE)?.session).toBeNull();
   });
 });

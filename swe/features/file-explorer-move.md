@@ -25,7 +25,9 @@ operation is one primitive, not two.
 Response: `{ ok: true, path, destination }` on success, or `{ ok: false, error }` on failure.
 
 A rename is this same operation with an unchanged parent directory — there is no separate rename
-message. Likewise there is no separate copy operation; copying is out of scope for this contract.
+message. Likewise there is no separate copy operation in this contract: copying is its own request,
+`file_copy_request`, specified in [file-explorer-multi-select.md](file-explorer-multi-select.md),
+which also adds the optional `overwrite` flag to `file_move_request`.
 
 ## Behavior & Algorithms
 

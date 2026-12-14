@@ -22,6 +22,8 @@ import type {
   AgentSessionStats,
   AgentTodoList,
   CreateSessionOptions,
+  ForkSessionOptions,
+  ForkSessionResult,
   ImportSessionArgs,
   ImportSessionResult,
   LaunchContext,
@@ -664,23 +666,6 @@ class PiAgentSession implements AgentSession {
     return { cancelled };
   }
 
-  async fork(entryId: string): Promise<{ text: string; cancelled: boolean }> {
-    const data = (await this.transport.request("fork", { entryId })) as {
-      text?: string;
-      cancelled?: boolean;
-    };
-    const cancelled = data?.cancelled ?? false;
-    if (!cancelled) await this.refreshSessionFile();
-    return { text: data?.text ?? "", cancelled };
-  }
-
-  async getForkMessages(): Promise<AgentForkMessage[]> {
-    const data = (await this.transport.request("get_fork_messages")) as {
-      messages?: AgentForkMessage[];
-    };
-    return Array.isArray(data?.messages) ? data.messages : [];
-  }
-
   async clone(): Promise<{ cancelled: boolean }> {
     const data = (await this.transport.request("clone")) as { cancelled?: boolean };
     const cancelled = data?.cancelled ?? false;
@@ -1016,7 +1001,7 @@ export class PiAgentClient implements AgentClient {
 
   /** Rebuild a timeline by reading Pi's own on-disk JSONL session file (no live process needed). */
   hydrateTimeline(handle: PersistenceHandle): Promise<TimelineRow[]> {
-    const sessionFile = typeof handle.nativeHandle === "string" ? handle.nativeHandle : undefined;
+    const sessionFile = sessionFileOf(handle);
     if (!sessionFile) return Promise.resolve([]);
     return this.sessionFiles.readRows(sessionFile);
   }
@@ -1024,10 +1009,38 @@ export class PiAgentClient implements AgentClient {
   /** Process-less counterpart of `AgentSession.readTodos`, for a record with no live session
    * (e.g. after a daemon restart). Reads `handle.nativeHandle` directly; never spawns `pi`. */
   readTodos(handle: PersistenceHandle): Promise<AgentTodoList> {
-    const sessionFile = typeof handle.nativeHandle === "string" ? handle.nativeHandle : undefined;
+    const sessionFile = sessionFileOf(handle);
     if (!sessionFile) return Promise.resolve({ tasks: [], truncated: false });
     return this.sessionFiles.readTodos(sessionFile);
   }
+
+  /**
+   * Branch the source's session file before the user message `entryId` into a new file next to it
+   * (`session-fork.ts`), named `opts.title`; never spawns `pi`, and Pi's `session_before_fork`
+   * extension handlers do not run. `handle` is `null` when nothing precedes the message.
+   */
+  async forkSession(
+    source: PersistenceHandle,
+    entryId: string,
+    opts: ForkSessionOptions,
+  ): Promise<ForkSessionResult> {
+    const sessionFile = sessionFileOf(source);
+    if (!sessionFile) throw new Error("the source session has no session file to fork");
+    const { file, text, images } = await this.sessionFiles.forkSession(sessionFile, entryId, opts);
+    return { handle: file ? { provider: this.provider, nativeHandle: file } : null, text, images };
+  }
+
+  /** The user messages of the source's active branch, read from its session file; never spawns `pi`. */
+  forkMessages(source: PersistenceHandle): Promise<AgentForkMessage[]> {
+    const sessionFile = sessionFileOf(source);
+    if (!sessionFile) return Promise.resolve([]);
+    return this.sessionFiles.readForkMessages(sessionFile);
+  }
+}
+
+/** The JSONL session file a Pi persistence handle names, if it names one. */
+function sessionFileOf(handle: PersistenceHandle): string | undefined {
+  return typeof handle.nativeHandle === "string" ? handle.nativeHandle : undefined;
 }
 
 /** Factory matching the provider-registry signature. */

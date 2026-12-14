@@ -1,0 +1,3 @@
+# Summary — task-003-docs-live-check-close
+
+Docs and fragment `changes/open-workspace-dialog-stable.md` written (workbench AGENTS.md, specs). Browser check: card 640×560 at (430,195) in every case (empty, 10, 800 folders, file, missing path, `~`); path row and footer fixed, also with the New-folder editor; with the daemon paused the old rows stayed dimmed under a spinner and Open was disabled. Not checked: the desktop app window. Final gates on the combined tree: `npm run build`, `npm run typecheck`, `npm run lint` (0 errors), `npm run fmt:check`, `npm test` (470 files / 7138 tests) all green.

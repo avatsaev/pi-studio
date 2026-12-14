@@ -1,13 +1,9 @@
 import type { AgentStreamEvent } from "@av-pi-studio/protocol";
 import { describe, expect, it, vi } from "vitest";
 
-import type { AgentClient } from "../../provider-contract.js";
-import {
-  MOCK_CAPABILITIES,
-  MOCK_REBIND_ENTRY_ID,
-  MockAgentClient,
-  MockAgentSession,
-} from "./mock-provider.js";
+import type { AgentClient, PersistenceHandle } from "../../provider-contract.js";
+import type { TimelineRow } from "../../timeline-store.js";
+import { MOCK_CAPABILITIES, MockAgentClient, MockAgentSession } from "./mock-provider.js";
 
 function collect(session: { subscribe: (cb: (e: AgentStreamEvent) => void) => void }): {
   events: AgentStreamEvent[];
@@ -122,13 +118,6 @@ describe("mock provider", () => {
     expect(compactions[0]?.compactionId).toBe(compactions[1]?.compactionId);
     expect(await session.newSession?.()).toEqual({ cancelled: false });
     expect(await session.switchSession?.("/tmp/other.jsonl")).toEqual({ cancelled: false });
-    expect(await session.fork?.("e1")).toEqual({
-      text: "mock forked text for e1",
-      cancelled: false,
-    });
-    expect(await session.getForkMessages?.()).toEqual([
-      { entryId: "mock-entry-0", text: "mock first prompt" },
-    ]);
     expect(await session.clone?.()).toEqual({ cancelled: false });
     await session.setSessionName?.("my-feature-work");
     expect(await session.cycleModel?.()).toEqual({
@@ -654,7 +643,7 @@ describe("#tool scenario (sprint-058, task-004)", () => {
   });
 });
 
-describe("mock provider — #stream recipes and fork rebind (sprint-083/task-002)", () => {
+describe("mock provider — #stream recipes (sprint-083/task-002)", () => {
   async function streamKinds(prompt: string): Promise<AgentStreamEvent[]> {
     const session = await makeMockSession();
     const { events } = collect(session);
@@ -711,15 +700,6 @@ describe("mock provider — #stream recipes and fork rebind (sprint-083/task-002
       vi.useRealTimers();
     }
   });
-
-  it("fork(MOCK_REBIND_ENTRY_ID) changes the persisted native handle; other entries do not", async () => {
-    const session = await makeMockSession();
-    const before = session.describePersistence()?.nativeHandle;
-    await session.fork("e1");
-    expect(session.describePersistence()?.nativeHandle).toBe(before);
-    await session.fork(MOCK_REBIND_ENTRY_ID);
-    expect(session.describePersistence()?.nativeHandle).not.toBe(before);
-  });
 });
 
 describe("MockAgentSession exit", () => {
@@ -773,5 +753,126 @@ describe("mock provider — queue requests", () => {
     expect(await session.steer("plain")).toEqual({ disposition: "queued" });
     expect(events).toHaveLength(1);
     expect(await session.clearQueue()).toEqual({ steering: ["plain"], followUp: [] });
+  });
+});
+
+function userTexts(rows: TimelineRow[]): (string | undefined)[] {
+  return rows.flatMap((row) => (row.event.kind === "user_message" ? [row.event.text] : []));
+}
+
+describe("mock provider — fork from the transcript", () => {
+  const PICTURE = { mimeType: "image/png", data: "Zm9v" };
+
+  /** Three prompts run to the end; the third carries an image. */
+  async function conversation(): Promise<{
+    client: MockAgentClient;
+    session: MockAgentSession;
+    source: PersistenceHandle;
+  }> {
+    const client = new MockAgentClient({ turnDelayMs: 0 });
+    const session = (await client.createSession({
+      provider: "mock",
+      cwd: "/tmp",
+    })) as MockAgentSession;
+    await session.run("one");
+    await session.run("two");
+    await session.run("three", { images: [PICTURE] });
+    return { client, session, source: session.describePersistence() as PersistenceHandle };
+  }
+
+  it("lists the user messages in order", async () => {
+    const { client, source } = await conversation();
+    const messages = (await client.forkMessages?.(source)) ?? [];
+    expect(messages.map((m) => m.text)).toEqual(["one", "two", "three"]);
+    expect(new Set(messages.map((m) => m.entryId)).size).toBe(3);
+  });
+
+  it("forks before the 3rd message: a new handle whose resumed history is the first two exchanges", async () => {
+    const { client, session, source } = await conversation();
+    const sourceRows = (await client.hydrateTimeline?.(source)) ?? [];
+    const third = (await client.forkMessages?.(source))?.[2];
+
+    const forked = await client.forkSession?.(source, third!.entryId, {
+      cwd: "/tmp",
+      title: "T (Fork 1)",
+    });
+
+    expect(forked?.text).toBe("three");
+    expect(forked?.images).toEqual([PICTURE]);
+    expect(forked?.handle).toMatchObject({ provider: "mock" });
+    expect(forked?.handle?.nativeHandle).not.toBe(source.nativeHandle);
+
+    const rows = (await client.hydrateTimeline?.(forked!.handle!)) ?? [];
+    expect(rows.map((row) => row.event.kind)).toEqual([
+      "user_message",
+      "turn_started",
+      "assistant_message",
+      "turn_completed",
+      "user_message",
+      "turn_started",
+      "assistant_message",
+      "turn_completed",
+    ]);
+    expect(userTexts(rows)).toEqual(["one", "two"]);
+    expect(rows.map((row) => row.seq)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    expect(rows.map((row) => row.epoch)).toEqual([1, 1, 1, 1, 2, 2, 2, 2]);
+
+    // The source is not changed, and the fork keeps the ids of the messages it kept.
+    expect(await client.hydrateTimeline?.(source)).toEqual(sourceRows);
+    expect(userTexts(sourceRows)).toEqual(["one", "two", "three"]);
+    expect((await client.forkMessages?.(forked!.handle!))?.map((m) => m.entryId)).toEqual(
+      (await client.forkMessages?.(source))?.slice(0, 2).map((m) => m.entryId),
+    );
+    expect(session.describePersistence()).toEqual(source);
+  });
+
+  it("resuming the fork carries on from its history, under the handle it was given", async () => {
+    const { client, source } = await conversation();
+    const second = (await client.forkMessages?.(source))?.[1];
+    const forked = await client.forkSession?.(source, second!.entryId, {
+      cwd: "/tmp",
+      title: "T (Fork 1)",
+    });
+
+    const resumed = await client.resumeSession(forked!.handle!, {}, { cwd: "/tmp" });
+    expect(resumed.describePersistence()).toMatchObject({
+      nativeHandle: forked!.handle!.nativeHandle,
+    });
+    await resumed.run("fresh");
+
+    const rows = (await client.hydrateTimeline?.(forked!.handle!)) ?? [];
+    expect(userTexts(rows)).toEqual(["one", "fresh"]);
+    expect(userTexts((await client.hydrateTimeline?.(source)) ?? [])).toEqual([
+      "one",
+      "two",
+      "three",
+    ]);
+  });
+
+  it("gives no handle for the first message", async () => {
+    const { client, source } = await conversation();
+    const first = (await client.forkMessages?.(source))?.[0];
+    expect(
+      await client.forkSession?.(source, first!.entryId, { cwd: "/tmp", title: "T (Fork 1)" }),
+    ).toEqual({ handle: null, text: "one", images: [] });
+  });
+
+  it("refuses an entry that is not a user message, with code invalid_entry", async () => {
+    const { client, source } = await conversation();
+    const opts = { cwd: "/tmp", title: "T (Fork 1)" };
+    // Entry 1 is the first turn's `turn_started`; the last entry is the last turn's `turn_completed`.
+    for (const entryId of ["mock-entry-1", "mock-entry-999", "nope"]) {
+      await expect(client.forkSession?.(source, entryId, opts)).rejects.toMatchObject({
+        name: "ForkError",
+        code: "invalid_entry",
+      });
+    }
+    await expect(
+      client.forkSession?.(
+        { provider: "mock", nativeHandle: "mock:unknown" },
+        "mock-entry-0",
+        opts,
+      ),
+    ).rejects.toMatchObject({ code: "invalid_entry" });
   });
 });

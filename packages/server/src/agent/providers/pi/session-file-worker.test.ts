@@ -59,12 +59,17 @@ function bigSessionFile(bytes: number): string {
   return file;
 }
 
+/** A reader of the built `dist/` — loaded by path, which only exists once the server is built. */
+async function builtReader(): Promise<SessionFileReader> {
+  const { SessionFileReader: Reader } = (await import(pathToFileURL(DIST_READER).href)) as {
+    SessionFileReader: new () => SessionFileReader;
+  };
+  return new Reader();
+}
+
 describe.skipIf(!existsSync(DIST_READER))("the built session file worker", () => {
   it("reads a 10 MB session file to the rows the in-thread function gives, then ends", async () => {
-    const { SessionFileReader: Reader } = (await import(pathToFileURL(DIST_READER).href)) as {
-      SessionFileReader: new () => SessionFileReader;
-    };
-    const reader = new Reader();
+    const reader = await builtReader();
     const file = bigSessionFile(10 * 1024 * 1024);
     expect(statSync(file).size).toBeGreaterThanOrEqual(10 * 1024 * 1024);
 
@@ -84,5 +89,45 @@ describe.skipIf(!existsSync(DIST_READER))("the built session file worker", () =>
 
     await reader.close();
     expect(reader.hasWorker).toBe(false);
+  }, 60_000);
+
+  it("forks in the thread: the new file, the message back, and a refused fork keeps its code", async () => {
+    const reader = await builtReader();
+    const sm = SessionManager.create("/work", mkdtempSync(join(tmpdir(), "session-file-worker-")));
+    const file = sm.getSessionFile() as string;
+    sm.appendMessage({ role: "user", content: "one", timestamp: 1000 });
+    sm.appendMessage({
+      role: "assistant",
+      content: [{ type: "text", text: "reply" }],
+      api: "x",
+      provider: "p",
+      model: "m",
+      usage: USAGE,
+      stopReason: "stop",
+      timestamp: 2000,
+    });
+    const second = sm.appendMessage({
+      role: "user",
+      content: [
+        { type: "text", text: "two" },
+        { type: "image", data: "Zm9v", mimeType: "image/png" },
+      ],
+      timestamp: 3000,
+    });
+
+    const forked = await reader.forkSession(file, second, { cwd: "/work", title: "T (Fork 1)" });
+    expect(forked.text).toBe("two");
+    expect(forked.images).toEqual([{ mimeType: "image/png", data: "Zm9v" }]);
+    expect(forked.file).not.toBeNull();
+    expect((await reader.readForkMessages(forked.file as string)).map((m) => m.text)).toEqual([
+      "one",
+    ]);
+
+    await expect(
+      reader.forkSession(file, "no-such-entry", { cwd: "/work", title: "T" }),
+    ).rejects.toMatchObject({ name: "ForkError", code: "invalid_entry" });
+    expect(reader.hasWorker).toBe(true);
+
+    await reader.close();
   }, 60_000);
 });

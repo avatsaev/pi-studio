@@ -1,0 +1,3 @@
+# Summary — task-006-docs-live-check-close
+
+Docs and fragment `changes/explorer-multi-select.md` written. Live (dev daemon + browser): Ctrl/Shift selection, multi-item drag, copy twice with VS Code names, Replace/Skip conflict dialog, multi-selection menu, delete of 3 items with one confirm and tab closing. Two defects fixed in this check (selected-row background invisible; conflict dialog text without padding). Not checked: SSH daemon, Alt-drag copy (needs a hand check in the desktop webview), deleting 5 items, keyboard focus rules in the composer. Final gates on the combined tree: `npm run build`, `npm run typecheck`, `npm run lint` (0 errors), `npm run fmt:check`, `npm test` (470 files / 7138 tests) all green.

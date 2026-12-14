@@ -1,0 +1,3 @@
+# Summary — task-001-picker-state
+
+Built `packages/workbench/src/features/workspace-picker/picker-state.ts` (+ test): `listingState`, `stateMessage`, `stateDetail`, `canOpen`, `canCreateFolder`, `parentPath` (handles Windows paths). TODO(verify) answered: a file path returns `{ok:true, kind:'text'|'binary', resolvedPath}` with no entries; `fetchExplorerListing` turns it into an empty listing, so task-002's query must carry the daemon `kind`. Errors surface as `Error(code)` (not_found, unreadable, unsupported, empty_path). All acceptance criteria met. Gates (wave gate on the combined tree): `npm run build`, `npm run typecheck` green; `npm run lint` 0 errors (pre-existing warnings); `npm test` 460 files / 7094 tests passed.

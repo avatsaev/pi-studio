@@ -185,12 +185,19 @@ function renderRow(
   switch (row.kind) {
     case "user": {
       const ordinal = fork.ordinalByRowId.get(row.id);
-      const onFork = ordinal !== undefined ? () => fork.onForkFromRow(ordinal) : null;
+      const forkButton =
+        ordinal !== undefined
+          ? {
+              onFork: () => fork.onForkFromRow(ordinal),
+              pending: fork.pendingOrdinal === ordinal,
+              disabled: fork.busy && fork.pendingOrdinal !== ordinal,
+            }
+          : null;
       return (
         <UserRow
           row={row}
           connector={!isLast}
-          onFork={onFork}
+          fork={forkButton}
           queueActions={queue.actionsFor(row)}
         />
       );

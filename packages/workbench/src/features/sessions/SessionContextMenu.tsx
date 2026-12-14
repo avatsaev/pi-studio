@@ -130,7 +130,7 @@ export function SessionContextMenu() {
           Stop agent
         </MenuItem>
         {fork.canFork && (
-          <MenuItem onSelect={fork.openForkPicker}>
+          <MenuItem disabled={fork.busy} onSelect={fork.openForkPicker}>
             <GitFork size={13} />
             Fork from…
           </MenuItem>
