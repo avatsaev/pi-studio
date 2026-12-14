@@ -1480,8 +1480,10 @@ src/
                             flattened by file-tree.ts and rendered through
                             @tanstack/react-virtual, keyed by file-tree.ts's `rowKey` — see
                             AGENTS.md § Invariants "Files tree root row"; the workspace cwd is
-                            the tree's own first row, collapsible, with children at depth 1;
-                            upload button targets the workspace root;
+                            the tree's own first row, collapsible, with children at depth 1,
+                            pinned above the scroller (only the rows after it are virtualized)
+                            and carrying the New file / New folder / Upload icon buttons;
+                            upload targets the workspace root;
                             `ActivityLines` (sprint-119) draws the transfer-activity-store's
                             activities under the header, one line each with a `Cancel: <label>`
                             button, at most four and then `and N more`; the explorer's one
@@ -2409,8 +2411,11 @@ images})`. Steer reuses the exact optimistic-echo + reconciliation path Send use
   - **The accent focus ring is `.card:has(.textarea:focus)`, NOT `:focus-within`.** The toolbar's
     buttons live inside the card, so `:focus-within` lights the whole input up accent-blue merely
     because the model menu or attach button took focus.
-  - **Circular buttons override `.btn`'s radius through `.card .roundBtn`, not `!important`** —
-    CSS-module file order across chunks isn't guaranteed, so a bare `.roundBtn` rule ties with
+  - **The Send/Steer/Stop buttons are rectangular, `xs` size, icon + label + `.actionKey` shortcut
+    hint: Send/Steer is the solid `default` variant, Stop a quiet `secondary` one recoloured via
+    `.card .stopBtn`; both
+    override `.btn`'s radius through `.card .actionBtn`, not `!important`** —
+    CSS-module file order across chunks isn't guaranteed, so a bare `.actionBtn` rule ties with
     `Button.module.css`'s own single-class `.btn` rule and may lose.
 - **Composer path drop (sprint-081, `swe/features/composer-path-drop.md`).** Dropping a Files-tree
   row, file or folder, anywhere on the composer's `.card` inserts its workspace-relative path at the

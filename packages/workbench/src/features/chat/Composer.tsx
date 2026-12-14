@@ -887,27 +887,37 @@ export function Composer({ sessionId, workspaceCwd, owningPaneId }: ComposerProp
             )}
             {(running || compacting) && (
               <Button
-                className={styles.roundBtn}
-                variant="destructive"
-                size="sm"
-                iconOnly
-                title={compacting ? "Cancel the compaction" : "Stop the running turn"}
-                aria-label="Stop"
+                className={`${styles.actionBtn} ${styles.stopBtn}`}
+                variant="secondary"
+                size="xs"
+                title={
+                  compacting
+                    ? "Cancel the compaction (Esc twice)"
+                    : "Stop the running turn (Esc twice)"
+                }
+                aria-keyshortcuts="Escape"
                 onClick={handleStop}
               >
-                <Square size={14} />
+                <Square size={14} aria-hidden="true" />
+                Stop
+                <kbd className={styles.actionKey}>Esc Esc</kbd>
               </Button>
             )}
             <Button
-              className={styles.roundBtn}
-              size="sm"
-              iconOnly
+              className={styles.actionBtn}
+              size="xs"
               disabled={!canSubmit}
-              title={running ? "Steer the running turn" : "Send"}
-              aria-label={running ? "Steer" : "Send"}
+              title={running ? "Steer the running turn (Enter)" : "Send (Enter)"}
+              aria-keyshortcuts="Enter"
               onClick={() => void submit(running ? "steer" : "send")}
             >
-              {running ? <Navigation size={16} /> : <ArrowUp size={18} />}
+              {running ? (
+                <Navigation size={14} aria-hidden="true" />
+              ) : (
+                <ArrowUp size={14} aria-hidden="true" />
+              )}
+              {running ? "Steer" : "Send"}
+              <kbd className={styles.actionKey}>Enter</kbd>
             </Button>
           </div>
         </div>

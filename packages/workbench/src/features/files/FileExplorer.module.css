@@ -4,31 +4,19 @@
   display: flex;
   flex-direction: column;
 }
-.header {
-  display: flex;
-  align-items: center;
-  gap: var(--pi-spacing-6);
-  padding: var(--pi-spacing-6) var(--pi-spacing-8);
+/* The workspace root row, pinned above the scrolling list: it never scrolls away, so its New file /
+   New folder / Upload actions are always in reach. The list below virtualizes every row after it. */
+.pinnedRoot {
+  flex-shrink: 0;
+  padding-top: var(--pi-spacing-4);
   border-bottom: 1px solid var(--pi-color-border);
 }
-.uploadButton {
+.rootActions {
   display: inline-flex;
   align-items: center;
-  gap: var(--pi-spacing-5);
-  font-size: var(--pi-font-size-2xs);
-  padding: var(--pi-spacing-3) var(--pi-spacing-8);
-  border-radius: var(--pi-radius-base);
-  border: 1px solid var(--pi-color-border);
-  background: var(--pi-color-surface1);
-  color: var(--pi-color-foreground);
-  cursor: pointer;
-}
-.uploadButton:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--pi-color-background) 85%, var(--pi-color-foreground) 15%);
-}
-.uploadButton:disabled {
-  opacity: 0.5;
-  cursor: default;
+  gap: var(--pi-spacing-2);
+  margin-left: auto;
+  flex-shrink: 0;
 }
 .hiddenInput {
   display: none;
