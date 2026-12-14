@@ -66,3 +66,47 @@ describe("mock stream producers over the dev daemon (sprint-083/task-002)", () =
     expect(messageOf(frame).agentId).toBe(agentId);
   });
 });
+
+describe("agent_shake_request over the dev daemon (sprint-191/task-004)", () => {
+  it("shakes a mock agent with tool calls once, then has nothing to shake; the agent still answers afterwards", async () => {
+    const { client: c, agentId } = await boot();
+    const settled = (since: number) =>
+      c.waitFor((frame) => {
+        const m = messageOf(frame);
+        return (
+          c.frames.indexOf(frame) >= since &&
+          m.type === "agent_update" &&
+          m.agentId === agentId &&
+          m.status === "idle"
+        );
+      });
+    let since = c.frames.length;
+    await c.rpc("send_agent_prompt", { agentId, prompt: "#tool shell" });
+    await settled(since);
+
+    const first = await c.rpc("agent_shake_request", { agentId });
+    expect(first.payload).toMatchObject({ outcome: "shaken" });
+    const divider = await c.waitFor(streamKind("compaction"));
+    expect(messageOf(divider).event).toMatchObject({
+      kind: "compaction",
+      phase: "completed",
+      method: "shake",
+    });
+    expect(messageOf(divider).event).not.toHaveProperty("summary");
+
+    const second = await c.rpc("agent_shake_request", { agentId });
+    expect(second.payload).toMatchObject({ outcome: "nothing_to_shake" });
+    expect(second.payload).not.toHaveProperty("shakeId");
+    expect(c.frames.filter(streamKind("compaction"))).toHaveLength(1);
+
+    since = c.frames.length;
+    await c.rpc("send_agent_prompt", { agentId, prompt: "after the shake" });
+    await settled(since);
+  });
+
+  it("refuses an unknown agent with not_found", async () => {
+    const { client: c } = await boot();
+    const reply = await c.rpcFrame("agent_shake_request", { agentId: "no-such-agent" });
+    expect(messageOf(reply)).toMatchObject({ type: "rpc_error", code: "not_found" });
+  });
+});

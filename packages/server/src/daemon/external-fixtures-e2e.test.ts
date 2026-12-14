@@ -212,10 +212,10 @@ function withLiveIds(fixture: Fixture, live: Record<string, unknown>): WireFrame
   return message;
 }
 
-async function liveAgent(): Promise<string> {
+async function liveAgent(initialPrompt = "hello"): Promise<string> {
   const created = await client.rpc("create_agent_request", {
     config: { provider: "mock", cwd: "/tmp" },
-    initialPrompt: "hello",
+    initialPrompt,
   });
   const agentId = (created.payload as { agentId: string }).agentId;
   await client.waitFor((f) => {
@@ -334,7 +334,11 @@ describe("client-input fixtures are accepted and answered with the paired respon
       const scratch = await mkdtemp(join(tmpdir(), "pi-studio-fixture-"));
       const terminals: number[] = [];
       try {
-        const agentId = entry.type in LIVE_RESOURCE_TYPES ? "" : await liveAgent();
+        // A shake needs tool calls to replace: "#tool shell" makes the mock agent run one.
+        const agentId =
+          entry.type in LIVE_RESOURCE_TYPES
+            ? ""
+            : await liveAgent(entry.type === "agent_shake_request" ? "#tool shell" : undefined);
         const live: Record<string, unknown> = { agentId };
         await prepareLiveResources(entry.type, scratch, live, terminals);
         if (entry.type === "agent_ui_respond_request") {

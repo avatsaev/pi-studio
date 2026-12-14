@@ -9,7 +9,7 @@ import type { Logger } from "../logging/logger.js";
 import { removeAgentFigures } from "./figure-store.js";
 import { removeAgentShake } from "./shake-store.js";
 import { PI_KILL_GRACE_MS } from "./providers/pi/rpc-transport.js";
-import type { AgentSession } from "./provider-contract.js";
+import type { AgentSession, PersistenceHandle } from "./provider-contract.js";
 import { SteeringQueues } from "./steering-queue.js";
 import { TimelineRegistry } from "./timeline-registry.js";
 
@@ -119,13 +119,15 @@ export interface AgentManagerDeps {
 
 /**
  * What keeps an agent from starting anything else (`AgentManager.runExclusive`): a running turn, a
- * compaction, or a session operation (new session, switch, fork, clone).
+ * compaction, a context shake, or a session operation (new session, switch, fork, clone).
  */
-export type BusyKind = "turn" | "compaction" | "session";
+export type BusyKind = "turn" | "compaction" | "shake" | "session";
 
-const BUSY_REASON: Record<BusyKind, string> = {
+/** What a refusal says about the claim that caused it: `busy: agent <id> <reason>`. */
+export const BUSY_REASON: Record<BusyKind, string> = {
   turn: "is running",
   compaction: "is compacting",
+  shake: "is shaking its context",
   session: "is changing its session",
 };
 
@@ -373,15 +375,9 @@ export class AgentManager {
    * in the background (a failure is logged); resolves once the handle is saved.
    */
   async closeIdleSession(id: string): Promise<void> {
-    const managed = this.agents.get(id);
-    const session = managed?.session;
-    if (!managed || !session) return;
-    const handle = session.describePersistence();
-    managed.session = null;
-    this.activity.delete(id);
-    if (handle) {
-      managed.record = { ...managed.record, persistence: handle as AgentRecord["persistence"] };
-    }
+    const detached = this.detachForClose(id);
+    if (!detached) return;
+    const { managed, session, handle } = detached;
     session.close().catch((err: unknown) => {
       this.deps.logger?.warn(
         { agentId: id, err: err instanceof Error ? err.message : String(err) },
@@ -390,6 +386,40 @@ export class AgentManager {
     });
     this.notifyObservers("detached", id, session);
     if (handle) await this.save(managed.record);
+  }
+
+  /**
+   * Like `closeIdleSession`, but resolves only once the process has exited, and a failed close
+   * rejects: the caller is about to write the agent's session file (a context shake) and nothing
+   * may append to it meanwhile. The session is detached, and the handle saved, before the close
+   * starts, so a failed close still leaves the agent resumable. No-op without a live session.
+   */
+  async closeSession(id: string): Promise<void> {
+    const detached = this.detachForClose(id);
+    if (!detached) return;
+    const { managed, session, handle } = detached;
+    this.notifyObservers("detached", id, session);
+    if (handle) await this.save(managed.record);
+    await session.close();
+  }
+
+  /**
+   * Detach the agent's live session and keep its resume handle on the record (not yet saved), all
+   * in one synchronous step: nothing can start on a session that is about to close.
+   */
+  private detachForClose(
+    id: string,
+  ): { managed: ManagedAgent; session: AgentSession; handle: PersistenceHandle | null } | null {
+    const managed = this.agents.get(id);
+    const session = managed?.session;
+    if (!managed || !session) return null;
+    const handle = session.describePersistence();
+    managed.session = null;
+    this.activity.delete(id);
+    if (handle) {
+      managed.record = { ...managed.record, persistence: handle as AgentRecord["persistence"] };
+    }
+    return { managed, session, handle };
   }
 
   /**

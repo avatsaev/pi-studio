@@ -28,6 +28,7 @@ import { ModelCatalogue, registerModelHandlers } from "../agent/model-catalogue.
 import { AgentStreamSubscriptions } from "../agent/agent-stream-subscriptions.js";
 import { deterministicFallback } from "../agent/structured-generation.js";
 import { SessionOperationsService } from "../agent/session-operations.js";
+import { registerShakeHandlers } from "../agent/shake-handler.js";
 import { registerSteeringControlHandlers } from "../agent/steering-controls.js";
 import { SlashCommandOperationsService } from "../agent/slash-command-operations.js";
 import { startTimelineSweep } from "../agent/timeline-eviction-sweep.js";
@@ -252,6 +253,16 @@ export function startDevDaemon(opts: DevBootstrapOptions): DevBootstrapHandle {
     logger,
   });
   slashCommandOps.registerHandlers(registry, getActiveSessions);
+  registerShakeHandlers(registry, {
+    manager,
+    resolveClient,
+    service: agentService,
+    streams: streamSubscriptions,
+    home: "/tmp/pi-studio-dev",
+    hasPendingUi: (agentId) => agentUiService.listPending(agentId).length > 0,
+    releaseUi: (agentId) => agentUiService.sweep(agentId, "aborted"),
+    logger,
+  });
 
   registerTimelineHandler(registry, { manager, resolveClient, logger });
   // The mock reads no files: one answer per (provider, cwd) for the daemon's lifetime.

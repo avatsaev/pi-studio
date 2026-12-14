@@ -230,8 +230,8 @@ Context shake (pi-studio 0.3.32, `requiresFeature: "contextShake"`): `agent_shak
 `agent_stream.compaction.shake.json` (the existing `compaction` stream event gains optional `method`
 `"shake"` or `"summary"` and `regions`; a shake carries no `summary`). New files only; no existing
 fixture changed a leaf path or type, so no migration. A reader that ignores `method` shows a shake as
-an ordinary compaction row. The three manifest entries carry an `exception` until the daemon handler
-ships.
+an ordinary compaction row. The daemon answers and emits all three (sprint 191, task 004): the Layer B
+scenario and live-request checks cover them, so none carries a manifest `exception`.
 
 ## Additive — 2026-12-14 (formatVersion stays 5)
 
@@ -239,5 +239,5 @@ Context settings (pi-studio 0.3.32, `requiresFeature: "contextSettings"`): `cont
 and `context_settings_set_request.json` → `context_settings_response.json`
 (`payload.compaction` `{enabled, methodOrder, thresholdPercent, thresholdTokens}`; an invalid set is
 `rpc_error`), plus the `context_settings_update.json` broadcast (`compaction`, same shape). New files
-only; no existing fixture changed, so no migration. The four manifest entries carry an `exception`
-until the daemon handler ships.
+only; no existing fixture changed, so no migration. The scenario and live-request checks cover all
+four, so none carries a manifest `exception`.

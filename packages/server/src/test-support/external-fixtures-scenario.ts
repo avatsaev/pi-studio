@@ -55,24 +55,29 @@ export function variantKey(frame: WireFrame): string | undefined {
     case "agent_stream": {
       const event = m.event as {
         kind: string;
+        method?: string;
         partial?: boolean;
         tool?: { kind?: string; details?: unknown };
         details?: unknown;
       };
       const variant =
-        event.kind === "custom_message"
-          ? event.details !== undefined
-            ? ".details"
+        event.kind === "compaction"
+          ? event.method === "shake"
+            ? ".shake"
             : ""
-          : event.kind !== "tool_call"
-            ? ""
-            : event.partial
-              ? ".partial"
-              : event.tool?.kind === "tool"
-                ? event.tool.details !== undefined
-                  ? ".tool.details"
-                  : ".tool"
-                : "";
+          : event.kind === "custom_message"
+            ? event.details !== undefined
+              ? ".details"
+              : ""
+            : event.kind !== "tool_call"
+              ? ""
+              : event.partial
+                ? ".partial"
+                : event.tool?.kind === "tool"
+                  ? event.tool.details !== undefined
+                    ? ".tool.details"
+                    : ".tool"
+                  : "";
       return `agent_stream.${event.kind}${variant}`;
     }
     case "agent_update":
@@ -111,6 +116,7 @@ export function variantKey(frame: WireFrame): string | undefined {
     case "agent_stream_unsubscribe_response":
     case "fetch_agent_timeline_response":
     case "agent_session_stats_response":
+    case "agent_shake_response":
     case "interrupt_response":
     case "agent_ui_list_response":
     case "rpc_error":
@@ -324,6 +330,14 @@ export async function runExternalFixtureScenario(
 
   // Compaction (mock holds `started` for ~1.5 s).
   await rpc("agent_compact_request", { agentId });
+
+  // Shake: an agent of its own with tool calls to shake. The shake closes the agent's process, and
+  // the steps below still drive the first agent's live session.
+  const shakeAgentId = await createAgent();
+  await client.subscribeStream(shakeAgentId, 100);
+  await sendAndSettle(shakeAgentId, "#tool shell");
+  await rpc("agent_shake_request", { agentId: shakeAgentId });
+  await waitFor(isStream("compaction", (e) => e.method === "shake"));
 
   // Reads.
   await rpc("list_agents_request");

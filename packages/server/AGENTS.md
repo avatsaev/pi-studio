@@ -185,6 +185,11 @@ src/
                                    so a client holding the old one is answered with a page). Idle clock
                                    (`touch`, `lastActivityAt`, `isClaimed`, `isSpawning`; `clock` dep)
                                    and `closeIdleSession(id)`: see "Idle Pi processes".
+                                   `closeSession(id)` is the same detach but resolves only once the
+                                   process has exited (a failed close rejects; the handle is saved
+                                   first): what a context shake needs before it writes the file.
+                                   `BusyKind` has `"shake"` (`is shaking its context`);
+                                   `BUSY_REASON` is exported.
                                    `manager.queues` (a `SteeringQueues`, sprint 184) is the daemon's
                                    copy of each live session's steering queue (`steering-queue.ts`);
                                    the recorder creates it at attach and drops it at detach.
@@ -232,6 +237,9 @@ src/
     idle-session-reaper.ts        startIdleSessionReaper — the 60 s sweep that closes idle Pi
                                    processes (`null`, no timer, when the period is 0); an agent
                                    whose queue copy holds a message is never closed.
+    shake-handler.ts              registerShakeHandlers / handleShake — `agent_shake_request`
+                                   (sprint 191): see "Manual shake (daemon)". Test:
+                                   `shake-handler.test.ts`.
     steering-queue.ts             SteeringQueue / SteeringQueues (sprint 184) — the daemon's copy of
                                    an agent's steering and follow-up queue: entries `{messageId,
                                    kind, text, images, piText}`; `reconcile(steering, followUp)`
@@ -2443,6 +2451,27 @@ loads itself; the workbench renders its result as a figure row (sprint 180).
   succeeded, never after shutdown began): every entry of `figures/` that no live or archived agent owns is removed,
   one at a time, each judged by `manager.get` at the moment it is reached; a failure is logged and not retried in
   that process. Test: `figure-store.test.ts`, `daemon/figures-cleanup-e2e.test.ts`.
+- **Manual shake (daemon)** (`agent/shake-handler.ts`, `agent_shake_request`; spec `swe/features/context-shake.md`
+  § Manual shake): registered in `bootstrap.ts` and `dev-bootstrap.ts` (the dev daemon's mock shakes a transcript with tool
+  calls once, then answers `nothing_to_shake`); `server_info.features.contextShake` is part of the all-`SERVER_FEATURES`
+  advertisement. Refusals are `rpc_error`s decided before anything is closed: `not_found` (unknown or archived agent),
+  `unsupported` (the provider has no `shakeSession`), `busy` (a turn, compaction, shake or session operation holds the
+  claim; status `running`/`initializing`; a spawn in flight; an `agent_ui` dialog pending; or a message Pi Studio queued
+  that the close would lose, the idle reaper's rule), `not_shakeable` (no session file yet). The work runs in
+  `manager.runExclusive(id, "shake")`: `timelineFor` seeds the timeline first (so hydration cannot see this shake's
+  marker), the live process, if any, is closed with `manager.closeSession` and its exit awaited (what it emitted is
+  recorded first, its retained extension UI released), then `client.shakeSession(handle, {agentId, home})` edits the
+  file. The next prompt resumes lazily (`switch_session`), unchanged. A `ShakeError` becomes `rpc_error` with its code
+  (`not_shakeable`, `cap_exceeded`) and no row; any other failure after a process was closed records one `failed`
+  `compaction` row (`method: "shake"`) and rethrows. `shaken` appends ONE `completed` `compaction` row
+  (`compactionId` = `shakeId`, the id hydration gives the marker; `method: "shake"`, `regions`, `tokensBefore`,
+  `estimatedTokensAfter`, no `reason`, no `summary`) and answers `agent_shake_response`; `nothing_to_shake` records no row
+  and answers only `tokensBefore`. There is no `started` row: the outcome is not known until the work ends and nothing
+  would close a row opened for a shake that finds nothing; the asking window shows "Shaking context…" while its request
+  is pending, and other requests are refused `busy` meanwhile. The process is closed even when the answer turns out to
+  be `nothing_to_shake` (it resumes on the next prompt). Tests: `shake-handler.test.ts` (real Pi client over a fake
+  transport and a real session file), `daemon/mock-stream-producers-e2e.test.ts` (dev daemon), and the Layer B fixtures
+  (`daemon/external-fixtures-e2e.test.ts`, scenario step in `test-support/external-fixtures-scenario.ts`).
 - **Shake spill store** (`agent/shake-store.ts`): `<home>/shake/<agentId>/<shakeId>.log`, one `region N — label` section per
   elided region. `writeSpill(home, agentId, shakeId, items)` writes a temp name then renames (complete or absent) and throws
   `ShakeCapExceededError` (`code: "cap_exceeded"`, nothing written) past 500 MiB per agent; `SHAKE_DIR_ENV` is

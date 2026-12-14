@@ -240,6 +240,12 @@ handleShake(agentId, mode):
   next prompt: normal lazy resume (switch_session) → model sees the edited context
 ```
 
+As built (sprint 191/004): the divider is one **completed** `compaction` row appended when the shake
+ends (no `started` row, since a shake that finds nothing would leave it open; other windows get
+`busy`, not a "Shaking context…" indicator); the claim is also refused with `busy` while Pi
+Studio holds queued messages (the process close would lose them); `nothing_to_shake` still
+closes the process and the next prompt resumes it.
+
 Write order matters: the spill file is complete and on disk before any edit names it, and the
 `pi-studio-shake` marker is written last, so a crash midway leaves only valid edits whose
 placeholders resolve, and no divider for an incomplete shake.

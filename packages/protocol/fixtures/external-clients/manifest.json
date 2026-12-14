@@ -31,14 +31,12 @@
       "file": "agent_shake_request.json",
       "type": "agent_shake_request",
       "direction": "client_to_server",
-      "response": "agent_shake_response.json",
-      "exception": "no daemon handler yet (sprint-191 task-004)"
+      "response": "agent_shake_response.json"
     },
     {
       "file": "agent_shake_response.json",
       "type": "agent_shake_response",
-      "direction": "server_to_client",
-      "exception": "no daemon producer yet (sprint-191 task-004)"
+      "direction": "server_to_client"
     },
     {
       "file": "agent_status.json",
@@ -59,8 +57,7 @@
     {
       "file": "agent_stream.compaction.shake.json",
       "type": "agent_stream",
-      "direction": "server_to_client",
-      "exception": "no daemon producer yet (sprint-191 task-004)"
+      "direction": "server_to_client"
     },
     {
       "file": "agent_stream.custom_message.details.json",

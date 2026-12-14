@@ -49,6 +49,7 @@ import { AgentStreamSubscriptions } from "../agent/agent-stream-subscriptions.js
 import { startIdleSessionReaper } from "../agent/idle-session-reaper.js";
 import { startTimelineSweep } from "../agent/timeline-eviction-sweep.js";
 import { SessionOperationsService } from "../agent/session-operations.js";
+import { registerShakeHandlers } from "../agent/shake-handler.js";
 import { registerSteeringControlHandlers } from "../agent/steering-controls.js";
 import { SlashCommandOperationsService } from "../agent/slash-command-operations.js";
 import { registerTimelineHandler } from "../agent/timeline-rpc.js";
@@ -502,6 +503,16 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
     logger,
   });
   slashCommandOps.registerHandlers(registry, getActiveSessions);
+  registerShakeHandlers(registry, {
+    manager,
+    resolveClient,
+    service: agentService,
+    streams: streamSubscriptions,
+    home,
+    hasPendingUi: (agentId) => agentUiService.listPending(agentId).length > 0,
+    releaseUi: (agentId) => agentUiService.sweep(agentId, "aborted"),
+    logger,
+  });
 
   registerTimelineHandler(registry, { manager, resolveClient, logger });
   registerModelHandlers(registry, { manager, catalogue: modelCatalogue });
