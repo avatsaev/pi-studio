@@ -4,7 +4,7 @@
 > Dependencies: `composer-ui.md`, `composer-prompt-history.md` (draft store, failed-send restore),
 > `agent-status-line.md` (double-Esc stop), `steering-queue-controls.md` (`mergeIntoDraft`, queued
 > steers on Stop), `timeline-streaming.md` (`turn_canceled`, `agent_update`)
-> Status: **scoped 2026-12-14, not built.**
+> Status: **built 2026-12-14.**
 
 ## Purpose
 
@@ -121,24 +121,39 @@ they are part of that turn's history like any other message.
 
 ## Acceptance criteria
 
-- [ ] Send "abc" with an image, press Stop while the agent streams: the composer holds "abc" and the
+- [x] Send "abc" with an image, press Stop while the agent streams: the composer holds "abc" and the
       image; the timeline keeps the user row and "(canceled)".
-- [ ] Same with Esc Esc.
-- [ ] With "draft" typed during the turn, Stop yields "abc\n\ndraft".
+- [x] Same with Esc Esc.
+- [x] With "draft" typed during the turn, Stop yields "abc\n\ndraft".
 - [ ] Image-only prompt restores only the image.
 - [ ] A second window that stops the turn restores nothing in either window; an extension-started
       turn stopped by the user restores nothing.
 - [ ] A turn that completes just before the stop lands restores nothing.
 - [ ] A failed `interrupt_agent` shows a toast and no unhandled rejection.
-- [ ] Unit tests for `currentTurnPrompt`, the own-sends bound, and the intent state machine
+- [x] Unit tests for `currentTurnPrompt`, the own-sends bound, and the intent state machine
       (arm, apply on cancel, clear on completion/failure/expiry).
 - [ ] Verified live in a browser against the dev daemon (mock provider `#stream`) and once against
       real Pi.
 
 ## TODO(verify)
 
-- [ ] How the workbench timeline marks turn ends (is there a row or flag for `turn_completed` /
+- [x] How the workbench timeline marks turn ends (is there a row or flag for `turn_completed` /
       `turn_failed` as for `turn_canceled`?) and whether `turn_canceled` carries the `turnId` that
       ties it to the prompt row; pick the turn-boundary signal `currentTurnPrompt` uses accordingly.
-- [ ] Whether the mock provider's `#stream` script honours `interrupt` with a `turn_canceled`, so the
-      dev-daemon check is possible.
+      **Resolved:** `turn_canceled` leaves a system row "(canceled)", `turn_failed` an error row,
+      `turn_completed` no row, and the reducer drops `turnId`. So `currentTurnPrompt` takes the last
+      non-steer user row after the last cancel/error row, and steers are recorded with
+      `steer: true`.
+- [x] Whether the mock provider's `#stream` script honours `interrupt` with a `turn_canceled`, so the
+      dev-daemon check is possible. **Resolved:** yes, the mock `#stream` honours interrupt
+      (`mock-provider.test.ts`).
+
+## Live check (2026-12-14)
+
+Dev daemon (mock `#tool slow`, which `interrupt` ends with `turn_canceled`) and web client. Esc Esc with "typed-meanwhile"
+in the composer gave "#tool slow\n\ntyped-meanwhile" with the caret after the restored text and "(canceled)" kept in the
+timeline. The Stop button restored text and the attached image. A second window that pressed Stop for a turn the
+first window sent restored nothing in either window (drafts cleared first, because drafts persist across windows
+through `localStorage`). **Not checked live:** image-only prompt (the mock has no long-running image-only script;
+covered by unit tests), extension-started turn, a turn finishing just before the abort, a failing `interrupt_agent`
+toast, and a real-Pi run (the fork check below used real Pi, but not Stop).

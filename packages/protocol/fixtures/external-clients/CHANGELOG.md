@@ -212,3 +212,12 @@ existing fixture changed, no migration.
 message's structured `details` as a JSON value, trimmed like tool `details`) and `detailsCut` (`ArgumentsCut[]`,
 JSON Pointers into `details`). Both are absent when the message has no `details` (or nothing was cut).
 `agent_stream.custom_message.json` is unchanged. New file only; no migration.
+
+## formatVersion 5 — 2026-12-14
+
+**Breaking:** `agent_timeline_reset.json` is removed. Fork no longer rewinds a session in place, so the daemon
+never sends `agent_timeline_reset`; `status.server_info.json` no longer lists the `forkTimelineSync` feature flag. `agent_fork_request` creates a new
+idle agent instead: `agent_fork_response.payload` gains `agent` (the new agent's `list_agents_response` entry) and
+`images`, and the daemon advertises `forkNewSession`. Migration: drop the handler for `agent_timeline_reset`; after a
+fork, open the agent in `payload.agent` and use `payload.text` and `payload.images` as its draft; the source session
+is unchanged.

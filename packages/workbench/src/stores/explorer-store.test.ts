@@ -8,7 +8,10 @@ beforeEach(() => {
     expandedByRoot: new Map(),
     draft: null,
     renaming: null,
-    selected: null,
+    selection: new Set(),
+    anchor: null,
+    focus: null,
+    clipboard: null,
   });
 });
 
@@ -92,20 +95,73 @@ describe("explorer store — draft", () => {
   });
 });
 
-describe("explorer store — selected", () => {
-  it("setSelected records the last-clicked row", () => {
-    useExplorerStore.getState().setSelected({ path: "/home/dev/project/src", isDirectory: true });
-    expect(useExplorerStore.getState().selected).toEqual({
-      path: "/home/dev/project/src",
-      isDirectory: true,
+const one = (path: string) => ({ selection: new Set([path]), anchor: path, focus: path });
+
+describe("explorer store — selection", () => {
+  it("applySelection records selection, anchor and focus together", () => {
+    useExplorerStore.getState().applySelection({
+      selection: new Set(["/p/a", "/p/b"]),
+      anchor: "/p/a",
+      focus: "/p/b",
     });
+    const s = useExplorerStore.getState();
+    expect(s.selection).toEqual(new Set(["/p/a", "/p/b"]));
+    expect(s.anchor).toBe("/p/a");
+    expect(s.focus).toBe("/p/b");
   });
 
-  it("setRoot clears the selection", () => {
+  it("setRoot clears selection, anchor and focus but keeps the clipboard", () => {
     useExplorerStore.getState().setRoot("/home/dev/project-a");
-    useExplorerStore.getState().setSelected({ path: "/home/dev/project-a/src", isDirectory: true });
+    useExplorerStore.getState().applySelection(one("/home/dev/project-a/src"));
+    useExplorerStore.getState().setClipboard({ mode: "cut", paths: ["/home/dev/project-a/src"] });
     useExplorerStore.getState().setRoot("/home/dev/project-b");
-    expect(useExplorerStore.getState().selected).toBeNull();
+    const s = useExplorerStore.getState();
+    expect(s.selection.size).toBe(0);
+    expect(s.anchor).toBeNull();
+    expect(s.focus).toBeNull();
+    expect(s.clipboard).toEqual({ mode: "cut", paths: ["/home/dev/project-a/src"] });
+  });
+
+  it("expand adds a collapsed path once and keeps expandedByRoot in sync", () => {
+    useExplorerStore.getState().setRoot("/proj");
+    useExplorerStore.getState().expand("/proj/a");
+    const s = useExplorerStore.getState();
+    expect(s.expanded).toEqual(new Set(["/proj", "/proj/a"]));
+    expect(s.expandedByRoot.get("/proj")).toEqual(s.expanded);
+    useExplorerStore.getState().expand("/proj/a");
+    expect(useExplorerStore.getState().expanded).toBe(s.expanded);
+  });
+});
+
+describe("explorer store — forgetDeleted", () => {
+  it("drops deleted paths from expanded, selection and clipboard and refocuses the parent", () => {
+    useExplorerStore.setState({
+      rootPath: "/proj",
+      expanded: new Set(["/proj", "/proj/a", "/proj/a/b", "/proj/keep"]),
+      expandedByRoot: new Map(),
+      selection: new Set(["/proj/a", "/proj/a/b/f", "/proj/keep/x", "/proj/z"]),
+      anchor: "/proj/a",
+      focus: "/proj/a/b",
+      clipboard: { mode: "cut", paths: ["/proj/a/b/f", "/proj/z"] },
+    });
+    useExplorerStore.getState().forgetDeleted(["/proj/a", "/proj/z"], "/proj");
+    const s = useExplorerStore.getState();
+    expect(s.expanded).toEqual(new Set(["/proj", "/proj/keep"]));
+    expect(s.expandedByRoot.get("/proj")).toEqual(s.expanded);
+    expect(s.selection).toEqual(new Set(["/proj/keep/x"]));
+    expect(s.anchor).toBeNull();
+    expect(s.focus).toBe("/proj");
+    expect(s.clipboard).toBeNull();
+  });
+
+  it("keeps a clipboard path that survives", () => {
+    useExplorerStore.setState({
+      rootPath: "/proj",
+      expanded: new Set(["/proj"]),
+      clipboard: { mode: "copy", paths: ["/proj/a", "/proj/b"] },
+    });
+    useExplorerStore.getState().forgetDeleted(["/proj/a"], "/proj");
+    expect(useExplorerStore.getState().clipboard).toEqual({ mode: "copy", paths: ["/proj/b"] });
   });
 });
 
@@ -116,7 +172,6 @@ describe("explorer store — repathAfterMove", () => {
       expanded: new Set(["/proj", "/proj/a", "/proj/a/b", "/proj/a/b/c"]),
       expandedByRoot: new Map(),
       draft: null,
-      selected: null,
     });
     useExplorerStore.getState().repathAfterMove("/proj/a", "/proj/x/a", "/proj/x");
     const { expanded } = useExplorerStore.getState();
@@ -131,38 +186,43 @@ describe("explorer store — repathAfterMove", () => {
       expanded: new Set(["/proj", "/proj/notes", "/proj/notes-old"]),
       expandedByRoot: new Map(),
       draft: null,
-      selected: null,
     });
     useExplorerStore.getState().repathAfterMove("/proj/notes", "/proj/x/notes", "/proj/x");
     const { expanded } = useExplorerStore.getState();
     expect(expanded.has("/proj/notes-old")).toBe(true);
   });
 
-  it("follows selected when it points at the moved item, keeping isDirectory", () => {
+  it("rewrites selection, anchor and focus under the moved item and leaves the clipboard alone", () => {
     useExplorerStore.setState({
       rootPath: "/proj",
       expanded: new Set(["/proj"]),
       expandedByRoot: new Map(),
       draft: null,
-      selected: { path: "/proj/a/file.ts", isDirectory: false },
+      selection: new Set(["/proj/a/file.ts", "/proj/other"]),
+      anchor: "/proj/a/file.ts",
+      focus: "/proj/a",
+      clipboard: { mode: "cut", paths: ["/proj/a/file.ts"] },
     });
     useExplorerStore.getState().repathAfterMove("/proj/a", "/proj/x/a", "/proj/x");
-    expect(useExplorerStore.getState().selected).toEqual({
-      path: "/proj/x/a/file.ts",
-      isDirectory: false,
-    });
+    const s = useExplorerStore.getState();
+    expect(s.selection).toEqual(new Set(["/proj/x/a/file.ts", "/proj/other"]));
+    expect(s.anchor).toBe("/proj/x/a/file.ts");
+    expect(s.focus).toBe("/proj/x/a");
+    expect(s.clipboard).toEqual({ mode: "cut", paths: ["/proj/a/file.ts"] });
   });
 
-  it("leaves a null selection null", () => {
+  it("leaves an empty selection and null anchor/focus alone", () => {
     useExplorerStore.setState({
       rootPath: "/proj",
       expanded: new Set(["/proj"]),
       expandedByRoot: new Map(),
       draft: null,
-      selected: null,
     });
     useExplorerStore.getState().repathAfterMove("/proj/a", "/proj/x/a", "/proj/x");
-    expect(useExplorerStore.getState().selected).toBeNull();
+    const s = useExplorerStore.getState();
+    expect(s.selection.size).toBe(0);
+    expect(s.anchor).toBeNull();
+    expect(s.focus).toBeNull();
   });
 
   it("expands toParent even if it was collapsed before", () => {
@@ -171,7 +231,6 @@ describe("explorer store — repathAfterMove", () => {
       expanded: new Set(["/proj"]),
       expandedByRoot: new Map(),
       draft: null,
-      selected: null,
     });
     useExplorerStore.getState().repathAfterMove("/proj/a", "/proj/x/a", "/proj/x");
     expect(useExplorerStore.getState().expanded.has("/proj/x")).toBe(true);
@@ -183,7 +242,6 @@ describe("explorer store — repathAfterMove", () => {
       expanded: new Set(["/proj", "/proj/a"]),
       expandedByRoot: new Map(),
       draft: null,
-      selected: null,
     });
     useExplorerStore.getState().repathAfterMove("/proj/a", "/proj/x/a", "/proj/x");
     const s = useExplorerStore.getState();
@@ -197,7 +255,6 @@ describe("explorer store — repathAfterMove", () => {
       expanded: new Set(["/proj"]),
       expandedByRoot: new Map(),
       draft,
-      selected: null,
     });
     useExplorerStore.getState().repathAfterMove("/proj/a", "/proj/x/a", "/proj/x");
     expect(useExplorerStore.getState().draft).toBe(draft);
@@ -234,7 +291,7 @@ describe("explorer store — rename", () => {
 
   it("cancelRename nulls renaming and leaves draft, expanded, and selected untouched", () => {
     useExplorerStore.getState().setRoot("/home/dev/project");
-    useExplorerStore.getState().setSelected({ path: "/home/dev/project/a.ts", isDirectory: false });
+    useExplorerStore.getState().applySelection(one("/home/dev/project/a.ts"));
     useExplorerStore.getState().startRename("/home/dev/project/a.ts");
     const before = useExplorerStore.getState();
     useExplorerStore.getState().cancelRename();
@@ -242,7 +299,7 @@ describe("explorer store — rename", () => {
     expect(after.renaming).toBeNull();
     expect(after.draft).toBe(before.draft);
     expect(after.expanded).toBe(before.expanded);
-    expect(after.selected).toEqual({ path: "/home/dev/project/a.ts", isDirectory: false });
+    expect(after.selection).toEqual(new Set(["/home/dev/project/a.ts"]));
   });
 
   it("repathAfterMove nulls renaming while its existing rewrite behavior stays byte-identical", () => {
@@ -251,14 +308,14 @@ describe("explorer store — rename", () => {
       expanded: new Set(["/proj", "/proj/a", "/proj/a/b"]),
       expandedByRoot: new Map(),
       draft: null,
-      selected: { path: "/proj/a", isDirectory: true },
+      selection: new Set(["/proj/a"]),
       renaming: "/proj/a",
     });
     useExplorerStore.getState().repathAfterMove("/proj/a", "/proj/x/a", "/proj/x");
     const s = useExplorerStore.getState();
     expect(s.renaming).toBeNull();
     expect(s.expanded).toEqual(new Set(["/proj", "/proj/x", "/proj/x/a", "/proj/x/a/b"]));
-    expect(s.selected).toEqual({ path: "/proj/x/a", isDirectory: true });
+    expect(s.selection).toEqual(new Set(["/proj/x/a"]));
   });
 
   it("never holds both renaming and draft through an interleaved start sequence", () => {

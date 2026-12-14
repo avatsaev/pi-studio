@@ -53,7 +53,7 @@ of one figure, figures from the mock-free CLI (`pi-studio agent run` prints the 
 
 | # | Topic | Decision | Reason |
 |---|---|---|---|
-| P1 | Where snapshots live | `$PI_STUDIO_HOME/figures/<agentId>/<sha256>.<ext>`, for the image and for the script copy alike, removed when the agent is deleted | Content-addressed: showing the same bytes twice stores one file, and one script that makes ten figures is stored once. Per agent: one folder to remove. A fork stays inside its agent, so its rows keep resolving |
+| P1 | Where snapshots live | `$PI_STUDIO_HOME/figures/<agentId>/<sha256>.<ext>`, for the image and for the script copy alike, removed when the agent is deleted and no other agent record lists it in `figureSources` | Content-addressed: showing the same bytes twice stores one file, and one script that makes ten figures is stored once. Per agent: one folder to remove. A fork is a new agent whose rows still point into its source's folder, so the fork's record lists the source in `figureSources` and the folder stays (see the Agent deleted and Fork edge-case rows) |
 | P2 | Figures per call | One. Several figures are several calls, which run one after another (`executionMode: "sequential"`) | One row, one image, one caption; a gallery is out of scope. Pi runs sibling calls at once by default, which would decode many images in one process |
 | P3 | File types and size | PNG, JPEG, WebP, GIF at most 20 MiB; SVG at most 5 MiB. Anything else, PDF included, is an error that names the accepted types | What the image viewer shows today |
 | P4 | The look image | Raster figures of at most 40 megapixels only, resized by Pi's own `resizeImage` to at most 1024 px on each side and 128 KiB encoded; a resize that fails skips the look | Bounds the tokens per look, the memory of the decode and the growth of the session file |
@@ -329,9 +329,9 @@ workbench retried failures, the node ran out of memory) is the case every path h
 | One script makes ten figures | One copy, ten rows that name it |
 | A script copy removed by the store's limit | Its link opens a tab that reports the missing file; the `Current files` link stays |
 | Snapshot removed by hand | The row's failed state |
-| Agent deleted | Its `figures/<agentId>/` folder is removed |
+| Agent deleted | Its `figures/<agentId>/` folder is removed, unless another agent record (archived included) lists that id in `figureSources` (`AgentManager.keepsFigures`). The start-up sweep removes folders that no record names as its own id or in `figureSources` |
 | A session imported into another agent, whose original agent is later deleted | The imported rows show the failed state. Accepted |
-| Fork | Same agent, same folder: rows before the fork point keep their images |
+| Fork | A new agent. Its history rows still point into the source's folder; the fork's `figureSources` is the source's own `figureSources` plus the source id, so deleting the source keeps the folder until the fork is deleted too (then the next start-up sweep removes it). Nothing is copied, and the per-agent cap applies to the folder's own agent |
 | Daemon restart | Rows rebuild from the session file; snapshots are on disk |
 | Client connected through the relay | The image is one download by path per figure, cached; frames carry `details.figure` only |
 | Older daemon (no tool) | The model has no `show_figure`; nothing changes |

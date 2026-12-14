@@ -1,14 +1,20 @@
 import { EventEmitter } from "node:events";
 import { Worker } from "node:worker_threads";
 
-import type { AgentTodoList } from "../../provider-contract.js";
+import type {
+  AgentForkMessage,
+  AgentTodoList,
+  ForkSessionOptions,
+} from "../../provider-contract.js";
 import type { TimelineRow } from "../../timeline-store.js";
 import {
   answerSessionFileRequest,
-  type SessionFileKind,
+  errorOfResponse,
+  type SessionFileQuery,
   type SessionFileRequest,
   type SessionFileResponse,
 } from "./session-file-protocol.js";
+import type { ForkedFile } from "./session-fork.js";
 
 /**
  * Build-time define of the single binary build (`scripts/build-binary.mjs`): the worker entry's
@@ -77,11 +83,13 @@ interface Waiter {
  *
  *  - The worker starts on the first request and ends after {@link SESSION_FILE_WORKER_IDLE_MS}
  *    without work, and at {@link close}.
- *  - Requests for the same kind and file that arrive while one is in flight share its result.
+ *  - Reads of the same kind and file that arrive while one is in flight share its result; a fork
+ *    writes a file and is never shared.
  *  - A worker that dies rejects what it had in flight; the next request starts a new one.
  *
  * `readRows` resolves `[]` for a missing or damaged file; `readTodos` resolves an empty list for a
- * missing file and rejects for a damaged or unreadable one.
+ * missing file and rejects for a damaged or unreadable one, as do `readForkMessages` and
+ * `forkSession`.
  */
 export class SessionFileReader {
   private readonly spawn: () => SessionFileWorker;
@@ -105,16 +113,36 @@ export class SessionFileReader {
 
   /** The rows of the session file's active branch (`hydrateTimelineFromSessionFile`). */
   readRows(file: string): Promise<TimelineRow[]> {
-    return this.read("rows", file, (response) =>
+    return this.read({ kind: "rows", file }, (response) =>
       response.ok && response.kind === "rows" ? response.rows : [],
     );
   }
 
   /** The todo list of the session file (`readTodosFromSessionFile`). */
   readTodos(file: string): Promise<AgentTodoList> {
-    return this.read("todos", file, (response) =>
+    return this.read({ kind: "todos", file }, (response) =>
       response.ok && response.kind === "todos" ? response.todos : { tasks: [], truncated: false },
     );
+  }
+
+  /** The user messages of the session file's active branch (`forkMessagesFromSessionFile`). */
+  readForkMessages(file: string): Promise<AgentForkMessage[]> {
+    return this.read({ kind: "fork_messages", file }, (response) =>
+      response.ok && response.kind === "fork_messages" ? response.messages : [],
+    );
+  }
+
+  /** Branch the session file before the user message `entryId` (`forkSessionFile`). */
+  async forkSession(file: string, entryId: string, opts: ForkSessionOptions): Promise<ForkedFile> {
+    const response = await this.send({
+      kind: "fork",
+      file,
+      entryId,
+      cwd: opts.cwd,
+      title: opts.title,
+    });
+    if (!response.ok || response.kind !== "fork") throw new Error("unexpected session file answer");
+    return response.forked;
   }
 
   /** Ends the worker and refuses every later request; what was in flight rejects. */
@@ -125,22 +153,18 @@ export class SessionFileReader {
     await ended;
   }
 
-  private read<T>(
-    kind: SessionFileKind,
-    file: string,
-    pick: (response: SessionFileResponse) => T,
-  ): Promise<T> {
-    const key = `${kind}\0${file}`;
+  private read<T>(query: SessionFileQuery, pick: (response: SessionFileResponse) => T): Promise<T> {
+    const key = `${query.kind}\0${query.file}`;
     const inFlight = this.shared.get(key);
     if (inFlight) return inFlight as Promise<T>;
-    const result = this.send(kind, file)
+    const result = this.send(query)
       .then(pick)
       .finally(() => this.shared.delete(key));
     this.shared.set(key, result);
     return result;
   }
 
-  private send(kind: SessionFileKind, file: string): Promise<SessionFileResponse> {
+  private send(query: SessionFileQuery): Promise<SessionFileResponse> {
     if (this.closed) return Promise.reject(new Error("the session file reader is closed"));
     return new Promise((resolve, reject) => {
       let worker: SessionFileWorker;
@@ -156,7 +180,7 @@ export class SessionFileReader {
       try {
         // The empty transfer list is `postMessage`'s second parameter (the lint rule for the web
         // API's `targetOrigin` also wants one here).
-        worker.postMessage({ id, kind, file }, []);
+        worker.postMessage({ id, ...query }, []);
       } catch (err) {
         this.waiting.delete(id);
         this.armIdle();
@@ -185,7 +209,7 @@ export class SessionFileReader {
     if (!waiter) return;
     this.waiting.delete(response.id);
     if (response.ok) waiter.resolve(response);
-    else waiter.reject(new Error(response.error));
+    else waiter.reject(errorOfResponse(response));
     this.armIdle();
   }
 

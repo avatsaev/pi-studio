@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { MOCK_REBIND_ENTRY_ID } from "../agent/providers/mock/mock-provider.js";
 import { silentLogger } from "../logging/logger.js";
 import {
   connectTestClient,
@@ -13,8 +12,7 @@ import { startDevDaemon, type DevBootstrapHandle } from "./dev-bootstrap.js";
 
 /**
  * Proves the mock producers added for the external-client fixtures (sprint-083/task-002) reach the
- * wire through the real dev daemon: `#stream` recipes as `agent_stream` frames, and a rebinding
- * mock fork as `agent_timeline_reset`. Also exercises the shared `daemon-test-client` helper.
+ * wire through the real dev daemon: `#stream` recipes as `agent_stream` frames. Also exercises the shared `daemon-test-client` helper.
  */
 
 let handle: DevBootstrapHandle | undefined;
@@ -66,18 +64,5 @@ describe("mock stream producers over the dev daemon (sprint-083/task-002)", () =
     await c.rpc("send_agent_prompt", { agentId, prompt });
     const frame = await c.waitFor(streamKind(kind));
     expect(messageOf(frame).agentId).toBe(agentId);
-  });
-
-  it("a fork to MOCK_REBIND_ENTRY_ID broadcasts agent_timeline_reset", async () => {
-    const { client: c, agentId } = await boot();
-    await c.rpc("agent_fork_request", { agentId, entryId: MOCK_REBIND_ENTRY_ID });
-    const frame = await c.waitFor((f) => messageOf(f).type === "agent_timeline_reset");
-    expect(messageOf(frame)).toMatchObject({ agentId, reason: "fork" });
-  });
-
-  it("a fork to any other entry does not reset", async () => {
-    const { client: c, agentId } = await boot();
-    await c.rpc("agent_fork_request", { agentId, entryId: "mock-entry-0" });
-    expect(c.frames.some((f) => messageOf(f).type === "agent_timeline_reset")).toBe(false);
   });
 });

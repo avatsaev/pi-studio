@@ -51,7 +51,7 @@ export async function removeAgentFigures(
 
 /** What {@link sweepFigures} needs from its caller. */
 export interface FigureSweepOptions {
-  /** Whether a live or archived agent has this id; asked per folder, at the moment of the removal. */
+  /** Whether a live or archived agent has this id or lists it as a figure source; asked per folder, at the moment of the removal. */
   hasAgent: (agentId: string) => boolean;
   /** True once the daemon is shutting down: the sweep stops before its next folder. */
   stopped?: () => boolean;

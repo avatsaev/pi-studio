@@ -27,7 +27,7 @@ accepting the hello, then begins streaming. The server stores client capabilitie
 and rehydrates them on reconnect, so the wire boundary asks one question: `session.supports(...)`.
 An `agent_stream` frame is sent only to a connection that subscribed to its agent
 (`agent_stream_subscribe_request`); a connection that never subscribes receives none, while RPC replies,
-`agent_update`, `agent_ui_*`, `agent_timeline_reset`, `agent_todos_update`, `terminals_update` and
+`agent_update`, `agent_ui_*`, `agent_todos_update`, `terminals_update` and
 other pushes reach every connection. A client without the stream reads turn end from
 `agent_update.status` and needs-input from `agent_ui_request`/`agent_ui_resolved`; the detailed outcome
 is in history. (`hello.agentStreams`, 0.0.119, which this replaced, was removed in 0.0.141.)

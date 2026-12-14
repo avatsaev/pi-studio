@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -11,6 +14,7 @@ import {
   InvalidAgentTransitionError,
   PARENT_AGENT_ID_LABEL,
 } from "./agent-manager.js";
+import { agentFiguresDir, sweepFigures } from "./figure-store.js";
 import type { AgentSession } from "./provider-contract.js";
 import { PI_KILL_GRACE_MS } from "./providers/pi/rpc-transport.js";
 
@@ -180,6 +184,35 @@ describe("recover", () => {
     expect(saved.map((r) => r.id).toSorted()).toEqual(
       [persisted[0]!.id, persisted[1]!.id].toSorted(),
     );
+  });
+});
+
+describe("deleteAgent figures retention", () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  });
+
+  it("keeps a source's figures folder while a fork lists it, and the sweep removes it once both are gone", async () => {
+    const home = mkdtempSync(join(tmpdir(), "pi-studio-am-figs-"));
+    dirs.push(home);
+    const { mgr } = makeManager({ home, deleteAgent: () => Promise.resolve(true) });
+    const source = await mgr.add(record());
+    const fork = await mgr.add(record({ figureSources: [source.record.id] }));
+    const folder = agentFiguresDir(home, source.record.id);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "f.png"), "x");
+
+    await mgr.deleteAgent(source.record.id);
+    expect(existsSync(folder)).toBe(true);
+    const keeps = (id: string): boolean => mgr.keepsFigures(id); // sweep's hasAgent
+    expect(await sweepFigures(home, { hasAgent: keeps })).toBe(0);
+    expect(existsSync(folder)).toBe(true);
+
+    await mgr.deleteAgent(fork.record.id);
+    expect(existsSync(folder)).toBe(true);
+    expect(await sweepFigures(home, { hasAgent: keeps })).toBe(1);
+    expect(existsSync(folder)).toBe(false);
   });
 });
 

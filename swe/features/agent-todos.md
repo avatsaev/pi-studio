@@ -9,7 +9,7 @@
 > [agent-providers.md](agent-providers.md) (provider contract),
 > [extension-ui-rpc.md](extension-ui-rpc.md) (sibling family: broadcast + list-for-late-join,
 > agent-lifetime sweeps), [preinstalled-extensions.md](preinstalled-extensions.md) (`rpiv-todo` is a
-> `core`-pack member), [conversation-fork.md](conversation-fork.md) (`agent_timeline_reset`),
+> `core`-pack member), [conversation-fork.md](conversation-fork.md) (a fork is a new agent with its own list),
 > [context-compaction.md](context-compaction.md), [timeline-streaming.md](timeline-streaming.md)
 > (session-file hydration), [../architecture/websocket-protocol.md](../architecture/websocket-protocol.md)
 > Source brief: [../grills/todo-extension-ui.md](../grills/todo-extension-ui.md). `Dnn` cites its
@@ -221,9 +221,9 @@ sweep(agentId):                                  // archive / delete; same call 
   unsubscribe; if a list existed, publish an empty one with seq+1. The seq counter is KEPT.
 ```
 
-Fork is **not** a stream event (`agent_timeline_reset` is a broadcast), so `SlashCommandOperations`
-gets an optional `onTimelineReset(agentId)` dep, called in `handleFork`'s reset branch right after the
-broadcast; both bootstraps bind it to `service.reconcile`. (`/tree` navigation reuses it later.)
+A fork needs no reconcile hook: since sprint 188 it creates a new agent (the in-place reset and its
+`onTimelineReset` dep are gone), whose list is read when its session first attaches. A future `/tree`
+navigation has to bring its own reconcile trigger.
 
 `seq` is per daemon process and starts at 1 for each agent. After a daemon restart, seq values start
 again at 1. The client's reducer therefore **resets its per-agent seq on reconnect** (a new
@@ -250,8 +250,8 @@ again at 1. The client's reducer therefore **resets its per-agent seq on reconne
 | Duplicate ids in a snapshot | Kept in id order with a stable sort; the UI keys rows by `(id, index)`; rendering is never rejected |
 | `blockedBy` references a missing/deleted id | Forwarded as-is; the UI shows `#n` |
 | Write via `ctx.executeTool` (codemode) | Seen live through `entry_appended`; the settled reconcile re-checks |
-| Fork / rewind (`agent_timeline_reset`) | `reconcile` re-reads the new branch, which yields a new seq and a broadcast |
-| Future `/tree` navigation | Covered by the same `agent_timeline_reset` hook (session-tree-navigation reuses it) |
+| Fork | A new agent: the source's list is untouched; the fork reads its own branch when it first attaches |
+| Future `/tree` navigation | Needs its own reconcile trigger (no reset hook exists) |
 | Compaction (manual or automatic) | `reconcile` after `compaction` `completed`; state survives in custom entries |
 | Interrupt / abort | No change; the snapshot is agent-lifetime state (same rule as `agent_ui_*`) |
 | Client disconnect | No change; another client keeps receiving updates |
@@ -276,8 +276,7 @@ again at 1. The client's reducer therefore **resets its per-agent seq on reconne
 - [agent-todos-ui.md](agent-todos-ui.md): the only consumer of the SDK surface.
 - [extension-ui-rpc.md](extension-ui-rpc.md): reuses the `onSessionAttached` hook and the
   sweep-on-archive/delete call sites.
-- [conversation-fork.md](conversation-fork.md): the `agent_timeline_reset` emission point triggers
-  `reconcile`.
+- [conversation-fork.md](conversation-fork.md): a fork is a new agent; no reconcile hook is involved.
 - [context-compaction.md](context-compaction.md): the `compaction` `completed` event triggers
   `reconcile`.
 
@@ -298,8 +297,8 @@ again at 1. The client's reducer therefore **resets its per-agent seq on reconne
   snapshot is read from the session file and no agent process is spawned. *(Live: 0 `pi` processes
   before and after the list.)*
 - [x] **A7** Given a fork, or the completion of a compaction, then the list is reconciled and a
-  **changed** list is broadcast (an unchanged one is not: live compaction → 0 frames; live fork back
-  to before the todos → a frame after `agent_timeline_reset`).
+  **changed** list is broadcast (an unchanged one is not: live compaction → 0 frames; live fork
+  creates a new agent and changes nothing for the source).
 - [x] **A8** Given archive or delete, then the agent's entry is swept and an empty snapshot is
   broadcast.
 - [x] **A9** Given 250 tasks or over-cap fields, then the snapshot holds 200 tasks,

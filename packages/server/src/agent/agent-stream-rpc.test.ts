@@ -188,11 +188,6 @@ describe("agent_stream_subscribe_request", () => {
     });
     expect(otherTimeline).not.toHaveProperty("unchanged");
     expect(otherTimeline.timelineId).toBe(store.id);
-
-    store.replaceRows(store.allRows());
-    const renumbered = await subscribe(client("d"), { agentId, limit: 50, known });
-    expect(renumbered).not.toHaveProperty("unchanged");
-    expect(renumbered.timelineId).not.toBe(known.timelineId);
   });
 
   it("refuses an unknown or archived agent as not_found and registers nothing", async () => {

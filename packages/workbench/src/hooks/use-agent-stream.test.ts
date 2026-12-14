@@ -182,28 +182,6 @@ describe("a connection that opens again", () => {
   });
 });
 
-describe("a fork from another window", () => {
-  it("replaces the open tab's window by the forked conversation", async () => {
-    const facade = await daemonWithAgents(1, 1);
-    await runSessionRestore(sdk(facade));
-    attachSessionStream(sdk(facade), queryClient, sessionOf("agent-1").id, "agent-1");
-    await tick();
-    const oldId = sessionOf("agent-1").timeline.timelineId;
-
-    facade.fake.resetTimeline("agent-1");
-    facade.fake.emit("agent-1", { kind: "user_message", text: "forked branch", messageId: "f1" });
-    await tick();
-
-    const { timeline } = sessionOf("agent-1");
-    expect(timeline.timelineId).not.toBe(oldId);
-    expect(timeline.rows.map((r) => (r.kind === "user" ? r.text : r.kind))).toEqual([
-      "forked branch",
-    ]);
-    // Asked again without `known`: the daemon's old id means nothing any more.
-    expect(sentOf(facade, "agent_stream_subscribe_request").at(-1)).not.toHaveProperty("known");
-  });
-});
-
 describe("a prompt sent while the first snapshot is pending", () => {
   it("appears once when the daemon's page does not hold it yet", async () => {
     const facade = await daemonWithAgents(1, 1);

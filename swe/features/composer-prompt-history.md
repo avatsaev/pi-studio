@@ -22,6 +22,7 @@ Client-only. Images are out of scope (not stored, not restored).
 | History source | The user rows (`user_message`) already loaded in this agent's timeline, newest first. No separate stored list (owner choice "a"). |
 | Draft persistence | `host.storage` key `pi-studio-composer-drafts`: `{ version: 1, drafts: Record<sessionId, { text: string, updatedAt: number }> }` |
 | Failed send | The prompt text goes back into the composer when the composer is empty. |
+| Stopped turn | Stop puts the cancelled prompt (text and images) back too; see [cancel-prompt-restore.md](cancel-prompt-restore.md). |
 
 Pure helpers (unit tested):
 

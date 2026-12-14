@@ -4,7 +4,7 @@
  * cached, keyed by resolved path — components resolve `~` via `resolveTildePath` before calling.
  */
 
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import type { PiStudioClient } from "@av-pi-studio/client";
 import { useConnectionStore } from "../lib/connection/connection-store.js";
 import { rpcKeys } from "../lib/connection/rpc-keys.js";
@@ -41,12 +41,25 @@ interface ExplorerTextResult {
   size: number;
 }
 
+/** A path that names a file: the daemon answers with a preview (`text`) or metadata (`binary`)
+ * and no `entries`. */
+interface ExplorerFileResult {
+  ok: true;
+  kind: "binary";
+  path: string;
+  resolvedPath: string;
+}
+
 interface ExplorerErrorResult {
   ok: false;
   error: string;
 }
 
-type ExplorerResult = ExplorerDirectoryResult | ExplorerTextResult | ExplorerErrorResult;
+type ExplorerResult =
+  | ExplorerDirectoryResult
+  | ExplorerTextResult
+  | ExplorerFileResult
+  | ExplorerErrorResult;
 
 interface ExplorerRpcResponse {
   result?: ExplorerResult;
@@ -55,6 +68,12 @@ interface ExplorerRpcResponse {
 export interface ExplorerListing {
   path: string;
   entries: ExplorerEntry[];
+}
+
+/** What `fetchExplorerListing` resolves to: `kind: "file"` means the requested path is a file, not
+ * a folder (its `entries` are empty, indistinguishable from an empty folder without the kind). */
+export interface ResolvedExplorerListing extends ExplorerListing {
+  kind: "directory" | "file";
 }
 
 function normalizeEntry(e: RawExplorerEntry): ExplorerEntry {
@@ -75,7 +94,7 @@ function sortEntries(entries: ExplorerEntry[]): ExplorerEntry[] {
 export async function fetchExplorerListing(
   client: PiStudioClient,
   path: string,
-): Promise<ExplorerListing> {
+): Promise<ResolvedExplorerListing> {
   const response = await client.connection.request<ExplorerRpcResponse>("file_explorer_request", {
     path,
   });
@@ -85,12 +104,24 @@ export async function fetchExplorerListing(
   }
   const entries = "entries" in result ? (result.entries ?? []) : [];
   return {
+    kind: result.kind === "directory" ? "directory" : "file",
     path: result.resolvedPath ?? path,
     entries: sortEntries(entries.map(normalizeEntry)),
   };
 }
 
-export function useExplorer(path: string, enabled = true) {
+export interface UseExplorerOptions {
+  enabled?: boolean;
+  /** Keep showing the previous path's listing (`isPlaceholderData`) while the next one loads. */
+  keepPrevious?: boolean;
+}
+
+/** Single-path listing. Daemon errors (`not_found`, `unreadable`, ...) are deterministic, so they are
+ * not retried: the caller shows them at once. */
+export function useExplorer(
+  path: string,
+  { enabled = true, keepPrevious = false }: UseExplorerOptions = {},
+) {
   const client = useConnectionStore((s) => s.client);
 
   return useQuery({
@@ -100,5 +131,7 @@ export function useExplorer(path: string, enabled = true) {
       return fetchExplorerListing(client, path);
     },
     enabled: Boolean(client) && Boolean(path) && enabled,
+    placeholderData: keepPrevious ? keepPreviousData : undefined,
+    retry: false,
   });
 }

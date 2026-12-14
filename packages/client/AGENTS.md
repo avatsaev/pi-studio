@@ -58,11 +58,11 @@ src/
   agent-ui-controller.test.ts
   agent-todos-state.ts        Pure Agent Todos reducer/selectors (sprint-079) — no DOM, no I/O, no timers.
   agent-todos-state.test.ts
-  agent-stream.ts             AgentStreamHub — the one daemon subscription per agent behind `timeline.subscribe` (shared by local subscribers, `known`/`onSnapshot`, resubscribes on reconnect and on `agent_timeline_reset`, drops frames at or below the held `seq`); AgentStreamError, AgentStreamSnapshot, AgentStreamSubscription types.
+  agent-stream.ts             AgentStreamHub — the one daemon subscription per agent behind `timeline.subscribe` (shared by local subscribers, `known`/`onSnapshot`, resubscribes on reconnect, drops frames at or below the held `seq`); AgentStreamError, AgentStreamSnapshot, AgentStreamSubscription types.
   agent-wait.ts               Pure settle decisions (settledStatusOf/settledByMessage/settledByListing) + waitForAgentIdle() — what `agent(id).waitForIdle()` runs; WaitForIdleTimeoutError, WaitForIdleConnectionClosedError.
   agent-wait.test.ts
   test-support/
-    scripted-daemon.ts        makeScriptedDaemon()/makeFacade() — shared fake-transport harness for pistudio-client.test.ts, agent-wait.test.ts and agent-ui-controller.test.ts. Answers `create_agent_request`/`send_agent_prompt` at acceptance (answer, then `agent_update running`, rows, a settle; `busy` refusal while the agent runs), tracks each agent's status and `hasHistory` (a prompt was accepted) for `list_agents_request`; `holdTurns` leaves turns running until `fake.settle(agentId, "idle" | "error")`. Keeps a timeline per agent (id + seq-numbered rows) and, like the daemon, sends `agent_stream` only for agents the connection subscribed to (`agent_stream_subscribe_request` answers page / `unchanged` / `not_found`, `agent_stream_unsubscribe_request`; a `hello` or `drop()` clears subscriptions): `fake.emit(agentId, event)` records a row and sends the frame, `fake.resetTimeline(agentId)` (new id + `agent_timeline_reset`), `fake.subscribed()`. A snapshot's `items` are projected `other` items (one per row), the shape the workbench replays.
+    scripted-daemon.ts        makeScriptedDaemon()/makeFacade() — shared fake-transport harness for pistudio-client.test.ts, agent-wait.test.ts and agent-ui-controller.test.ts. Answers `create_agent_request`/`send_agent_prompt` at acceptance (answer, then `agent_update running`, rows, a settle; `busy` refusal while the agent runs), tracks each agent's status and `hasHistory` (a prompt was accepted) for `list_agents_request`; `holdTurns` leaves turns running until `fake.settle(agentId, "idle" | "error")`. Keeps a timeline per agent (id + seq-numbered rows) and, like the daemon, sends `agent_stream` only for agents the connection subscribed to (`agent_stream_subscribe_request` answers page / `unchanged` / `not_found`, `agent_stream_unsubscribe_request`; a `hello` or `drop()` clears subscriptions): `fake.emit(agentId, event)` records a row and sends the frame, `fake.subscribed()`. A snapshot's `items` are projected `other` items (one per row), the shape the workbench replays.
   reconnect.ts                ReconnectionManager — backoff reconnect + capability rehydrate.
   terminal-stream-router.ts   TerminalStreamRouter — binary terminal frame demux/encode by slot.
   terminal-router.test.ts
@@ -346,7 +346,7 @@ file transfers are not bounded by the request timeout. A timeout fails only that
 | `compact(customInstructions?)` | `agent_compact_request` (`/compact`)                                                                                                                                                                                |
 | `newSession()`                 | `agent_new_session_request` (`/new`)                                                                                                                                                                                |
 | `switchSession(sessionPath)`   | `agent_switch_session_request` (`/resume`)                                                                                                                                                                          |
-| `fork(entryId)`                | `agent_fork_request` (`/fork`)                                                                                                                                                                                      |
+| `fork(entryId)`                | `agent_fork_request` — forks into a NEW session: resolves `{text, agent, images?}` (`agent` = the new session's list entry); the source is untouched; `rpc_error` codes `not_found`/`busy`/`not_forkable`/`invalid_entry`                                                                                                                                                                                      |
 | `forkMessages()`               | `agent_fork_messages_request` (fork picker)                                                                                                                                                                         |
 | `clone()`                      | `agent_clone_request` (`/clone`)                                                                                                                                                                                    |
 | `setSessionName(name)`         | `agent_set_session_name_request` (`/name`)                                                                                                                                                                          |
@@ -362,7 +362,7 @@ file transfers are not bounded by the request timeout. A timeout fails only that
 
 The daemon sends an agent's `agent_stream` frames only to the sessions that subscribed to it
 (`agent_stream_subscribe_request`); `timeline.subscribe` does that, so a connection that never calls it
-receives no stream (`agent_update`, `agent_timeline_reset`, `agent_ui_*` still go to every session, which is
+receives no stream (`agent_update`, `agent_ui_*` still go to every session, which is
 why `waitForIdle` needs no subscription).
 
 ```ts
@@ -383,8 +383,7 @@ subscription.unsubscribe();
   resubscription. A snapshot holds as many rows as the largest local `limit`.
 - The hub remembers `{ timelineId, seqEnd }` per agent from answers and frames. When the connection opens
   again (the same client, a new daemon session) it subscribes again with that as `known`: `unchanged`
-  calls no `onSnapshot`, a page calls each. On `agent_timeline_reset` it subscribes again without `known`
-  (frames in between are dropped; the page covers them). A frame whose `seq` is not above the remembered one is
+  calls no `onSnapshot`, a page calls each. A frame whose `seq` is not above the remembered one is
   dropped; a frame without `seq` (live-only) passes.
 - A subscription made while the connection is not open is requested when it opens. A refused request (or an
   `RpcError`/timeout) rejects `ready` of the subscribers waiting on it and removes them: the handler never

@@ -9,22 +9,27 @@ import type {
 
 import { capAgentTodos } from "../../agent-todos/todo-limits.js";
 import { HeldEvents } from "../../held-events.js";
-import type {
-  AgentClient,
-  AgentCommandDefinition,
-  AgentCompactResult,
-  AgentModelDefinition,
-  AgentSession,
-  AgentTodoList,
-  CreateSessionOptions,
-  LaunchContext,
-  PersistenceHandle,
-  ProviderRuntimeInfo,
-  ProviderUiRequest,
-  ProviderUiResponse,
-  SteerResult,
-  Unsubscribe,
+import {
+  invalidForkEntry,
+  type AgentClient,
+  type AgentCommandDefinition,
+  type AgentCompactResult,
+  type AgentForkMessage,
+  type AgentModelDefinition,
+  type AgentSession,
+  type AgentTodoList,
+  type CreateSessionOptions,
+  type ForkSessionResult,
+  type LaunchContext,
+  type PersistenceHandle,
+  type ProviderRuntimeInfo,
+  type ProviderUiRequest,
+  type ProviderUiResponse,
+  type StartTurnOptions,
+  type SteerResult,
+  type Unsubscribe,
 } from "../../provider-contract.js";
+import type { TimelineRow } from "../../timeline-store.js";
 import {
   askDialogPayload,
   askEndEvent,
@@ -110,10 +115,6 @@ export const MOCK_CAPABILITIES: AgentCapabilityFlags = {
  *  map. Bounded by distinct mock session ids created in the process. */
 const mockTodosByHandle = new Map<string, AgentTodoList>();
 
-/** `fork` entry id that makes the mock rebind its persistence handle (sprint-083/task-002), so the
- *  real `agent_timeline_reset` broadcast path is reachable without a Pi session file. */
-export const MOCK_REBIND_ENTRY_ID = "mock-rebind";
-
 /** Static thinking-level list for the mock provider (sprint-070/task-001) — small enough to
  * exercise clamping in the dev daemon without mirroring Pi's full 7-level ladder. */
 const MOCK_THINKING_LEVELS = ["off", "low", "medium", "high"];
@@ -144,10 +145,53 @@ export interface MockSessionOptions {
   streamStepMs?: number;
 }
 
-/** What `#ext early` leaves for the next session the same client creates. */
+/** One thing a mock session emitted or was asked, with when. */
+interface MockHistoryEntry {
+  event: AgentStreamEvent;
+  timestamp: string;
+}
+
+/**
+ * What a mock session said and was asked, kept by its native handle so the process-less
+ * `hydrateTimeline`, `forkMessages` and `forkSession` can read it, and a resumed session carries on
+ * from it (the mock's counterpart of Pi's session file). `history` holds every event the session
+ * emitted plus a `user_message` per prompt it was started with, in order.
+ */
+interface MockTranscript {
+  /** The session id the handle names (`PersistenceHandle.sessionId`). */
+  id: string;
+  history: MockHistoryEntry[];
+}
+
+/** What a mock client shares between the sessions it creates. */
 interface MockClientState {
   /** Set by `#ext early`; the next session created sends its message before any subscriber and clears it. */
   earlyArmed: boolean;
+  /** The transcript of every session this client created or forked, by native handle. Never pruned:
+   *  dev and test only, bounded by the sessions of one process (like `mockTodosByHandle`). */
+  transcripts: Map<string, MockTranscript>;
+}
+
+function newClientState(): MockClientState {
+  return { earlyArmed: false, transcripts: new Map() };
+}
+
+function nativeHandleOf(sessionId: string): string {
+  return `mock:${sessionId}`;
+}
+
+/** A user message's entry id: its position in the transcript, so a fork keeps the ids before it. */
+function entryIdAt(index: number): string {
+  return `mock-entry-${index}`;
+}
+
+/** The timeline rows a transcript replays as: every user message opens an epoch, as in a Pi file. */
+function transcriptRows(history: readonly MockHistoryEntry[]): TimelineRow[] {
+  let epoch = 0;
+  return history.map(({ event, timestamp }, seq) => {
+    if (event.kind === "user_message") epoch++;
+    return { epoch, seq, seqEnd: seq, timestamp, event };
+  });
 }
 
 /** Exported so tests (this file's, and downstream sprint-066 task-003/004 daemon-level tests) can
@@ -155,13 +199,13 @@ interface MockClientState {
  *  of the provider-neutral `AgentSession` contract. */
 export class MockAgentSession implements AgentSession {
   readonly provider = "mock";
-  readonly id = randomUUID();
+  readonly id: string;
   readonly capabilities = MOCK_CAPABILITIES;
 
   private readonly subscribers = new Set<(event: AgentStreamEvent) => void>();
   /** Events emitted before the first subscriber (`HeldEvents`), as the Pi adapter holds them. */
   private readonly heldEvents = new HeldEvents<AgentStreamEvent>(() => {});
-  private readonly history: AgentStreamEvent[] = [];
+  private readonly history: MockHistoryEntry[];
   private readonly turnDelayMs: number;
   private readonly compactDelayMs: number;
   private readonly extDelayMs: number;
@@ -198,11 +242,17 @@ export class MockAgentSession implements AgentSession {
   private readonly todoSubscribers = new Set<(list: AgentTodoList) => void>();
   private currentTodos: AgentTodoList = { tasks: [], truncated: false };
 
+  /** `resume`: the transcript of the session this one carries on (`MockAgentClient.resumeSession`). */
   constructor(
     private readonly config: AgentSessionConfig,
     options: MockSessionOptions = {},
-    private readonly clientState: MockClientState = { earlyArmed: false },
+    private readonly clientState: MockClientState = newClientState(),
+    resume?: MockTranscript,
   ) {
+    const transcript = resume ?? { id: randomUUID(), history: [] };
+    this.id = transcript.id;
+    this.history = transcript.history;
+    clientState.transcripts.set(nativeHandleOf(this.id), transcript);
     this.turnDelayMs = options.turnDelayMs ?? 5;
     this.compactDelayMs = options.compactDelayMs ?? MOCK_COMPACT_DELAY_MS;
     this.extDelayMs = options.extDelayMs ?? MOCK_EXT_DELAY_MS;
@@ -217,9 +267,13 @@ export class MockAgentSession implements AgentSession {
 
   private emit(event: AgentStreamEvent): void {
     // Private script/stats list: ephemeral partial tool snapshots reach subscribers but are not kept.
-    if (!(event.kind === "tool_call" && event.partial)) this.history.push(event);
+    if (!(event.kind === "tool_call" && event.partial)) this.record(event);
     if (this.heldEvents.hold(event)) return;
     for (const cb of this.subscribers) cb(event);
+  }
+
+  private record(event: AgentStreamEvent): void {
+    this.history.push({ event, timestamp: new Date().toISOString() });
   }
 
   subscribe(cb: (event: AgentStreamEvent) => void): Unsubscribe {
@@ -228,7 +282,15 @@ export class MockAgentSession implements AgentSession {
     return () => this.subscribers.delete(cb);
   }
 
-  startTurn(prompt: string): Promise<{ turnId: string }> {
+  startTurn(prompt: string, opts?: StartTurnOptions): Promise<{ turnId: string }> {
+    // The daemon records the user's row itself and nothing is emitted for it, so the transcript
+    // keeps the prompt (and its images) here: forking from this message needs both.
+    this.record({
+      kind: "user_message",
+      text: prompt,
+      ...(opts?.images?.length ? { images: opts.images } : {}),
+    });
+
     const figureRecipe = parseFigureScript(prompt);
     if (figureRecipe !== null) return this.startFigureScriptTurn(figureRecipe);
 
@@ -657,7 +719,7 @@ export class MockAgentSession implements AgentSession {
   }
 
   /** Convenience: start a turn and resolve when it reaches a terminal event. */
-  run(prompt: string): Promise<void> {
+  run(prompt: string, opts?: StartTurnOptions): Promise<void> {
     return new Promise<void>((resolve) => {
       const unsub = this.subscribe((event) => {
         if (
@@ -669,7 +731,7 @@ export class MockAgentSession implements AgentSession {
           resolve();
         }
       });
-      void this.startTurn(prompt);
+      void this.startTurn(prompt, opts);
     });
   }
 
@@ -793,11 +855,10 @@ export class MockAgentSession implements AgentSession {
   }
 
   describePersistence(): PersistenceHandle | null {
-    const generation = this.forkGeneration > 0 ? `:fork-${this.forkGeneration}` : "";
     return {
       provider: this.provider,
       sessionId: this.id,
-      nativeHandle: `mock:${this.id}${generation}`,
+      nativeHandle: nativeHandleOf(this.id),
     };
   }
 
@@ -852,20 +913,6 @@ export class MockAgentSession implements AgentSession {
     return Promise.resolve({ cancelled: false });
   }
 
-  /** Fork generation: `fork(MOCK_REBIND_ENTRY_ID)` bumps it, which changes the native handle
-   *  `describePersistence` reports — the condition under which `handleFork` resets the timeline and
-   *  broadcasts `agent_timeline_reset`. Every other entry id leaves the handle alone (inert stub). */
-  private forkGeneration = 0;
-
-  fork(entryId: string): Promise<{ text: string; cancelled: boolean }> {
-    if (entryId === MOCK_REBIND_ENTRY_ID) this.forkGeneration += 1;
-    return Promise.resolve({ text: `mock forked text for ${entryId}`, cancelled: false });
-  }
-
-  getForkMessages(): Promise<{ entryId: string; text: string }[]> {
-    return Promise.resolve([{ entryId: "mock-entry-0", text: "mock first prompt" }]);
-  }
-
   clone(): Promise<{ cancelled: boolean }> {
     return Promise.resolve({ cancelled: false });
   }
@@ -880,7 +927,7 @@ export class MockAgentSession implements AgentSession {
   }
 
   getLastAssistantText(): Promise<string | null> {
-    const last = [...this.history].toReversed().find((e) => e.kind === "assistant_message");
+    const last = this.history.findLast(({ event }) => event.kind === "assistant_message")?.event;
     return Promise.resolve(last && "text" in last ? (last.text as string) : null);
   }
 
@@ -971,8 +1018,8 @@ export class MockAgentClient implements AgentClient {
   readonly provider = "mock";
   readonly capabilities = MOCK_CAPABILITIES;
 
-  /** Shared by the sessions this client creates (`#ext early`). */
-  private readonly state: MockClientState = { earlyArmed: false };
+  /** Shared by the sessions this client creates (`#ext early`, transcripts). */
+  private readonly state: MockClientState = newClientState();
 
   constructor(private readonly options: MockSessionOptions = {}) {}
 
@@ -984,8 +1031,10 @@ export class MockAgentClient implements AgentClient {
     return Promise.resolve(new MockAgentSession(config, this.options, this.state));
   }
 
+  /** A handle this client made (a session of its own, or a fork) is resumed with that session's
+   *  history and id; any other handle starts a fresh session, as before. */
   resumeSession(
-    _handle: PersistenceHandle,
+    handle: PersistenceHandle,
     overrides?: Partial<AgentSessionConfig>,
     launchContext?: LaunchContext,
   ): Promise<AgentSession> {
@@ -995,8 +1044,65 @@ export class MockAgentClient implements AgentClient {
         { provider: "mock", cwd, model: "mock-model" },
         this.options,
         this.state,
+        this.transcriptOf(handle),
       ),
     );
+  }
+
+  private transcriptOf(handle: PersistenceHandle): MockTranscript | undefined {
+    return typeof handle.nativeHandle === "string"
+      ? this.state.transcripts.get(handle.nativeHandle)
+      : undefined;
+  }
+
+  /** Process-less counterpart of resuming: the rows of the handle's transcript, user messages
+   *  included, so a forked mock agent shows the history it was forked with. */
+  hydrateTimeline(handle: PersistenceHandle): Promise<TimelineRow[]> {
+    const transcript = this.transcriptOf(handle);
+    return Promise.resolve(transcript ? transcriptRows(transcript.history) : []);
+  }
+
+  /** The transcript's user messages, ids by position (`entryIdAt`). */
+  forkMessages(source: PersistenceHandle): Promise<AgentForkMessage[]> {
+    const messages: AgentForkMessage[] = [];
+    this.transcriptOf(source)?.history.forEach(({ event }, index) => {
+      if (event.kind === "user_message") {
+        messages.push({ entryId: entryIdAt(index), text: event.text ?? "" });
+      }
+    });
+    return Promise.resolve(messages);
+  }
+
+  /**
+   * A new transcript holding the source's history before the user message `entryId`, under a new
+   * session id; the source is not changed. No handle when no user or assistant message comes
+   * first (forking the first message), like Pi's branch without a conversation.
+   */
+  forkSession(source: PersistenceHandle, entryId: string): Promise<ForkSessionResult> {
+    const transcript = this.transcriptOf(source);
+    const index = transcript?.history.findIndex((_, i) => entryIdAt(i) === entryId) ?? -1;
+    const selected = transcript?.history[index]?.event;
+    if (!transcript || selected?.kind !== "user_message") {
+      return Promise.reject(invalidForkEntry(entryId));
+    }
+    const text = selected.text ?? "";
+    const images = (selected.images ?? []).filter(
+      (image): image is { mimeType: string; data: string } =>
+        typeof image.mimeType === "string" && typeof image.data === "string",
+    );
+    const before = transcript.history.slice(0, index);
+    const hasConversation = before.some(
+      ({ event }) => event.kind === "user_message" || event.kind === "assistant_message",
+    );
+    if (!hasConversation) return Promise.resolve({ handle: null, text, images });
+    const id = randomUUID();
+    const nativeHandle = nativeHandleOf(id);
+    this.state.transcripts.set(nativeHandle, { id, history: before });
+    return Promise.resolve({
+      handle: { provider: this.provider, sessionId: id, nativeHandle },
+      text,
+      images,
+    });
   }
 
   listModels(): Promise<AgentModelDefinition[]> {
@@ -1048,7 +1154,11 @@ export class MockAgentClient implements AgentClient {
     );
     return {
       session,
-      persistence: { provider: "mock", sessionId: session.id, nativeHandle: `mock:${session.id}` },
+      persistence: {
+        provider: "mock",
+        sessionId: session.id,
+        nativeHandle: nativeHandleOf(session.id),
+      },
     };
   }
 }

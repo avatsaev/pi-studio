@@ -1,0 +1,3 @@
+# Summary — task-003-batch-runner
+
+New copy-entry.ts, batch-ops.ts (runBatch, isBatchRunning, reconcileMove, reconcileDelete, commonParent), batch-port.ts (createBatchPort); moveEntry takes {overwrite}; FileExplorer applyMove and FileContextMenu remove() call the shared reconciliation. 6 runner tests. `forgetDeleted` in the port is where task-004 adds selection-set/clipboard cleanup. Wave gate on the combined tree: build, typecheck, lint (0 errors), npm test all green after the orchestrator fixed the stale `forkTimelineSync` entry in `status.server_info.json` (+ signatures + CHANGELOG naming it).

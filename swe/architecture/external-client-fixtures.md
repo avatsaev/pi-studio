@@ -127,7 +127,6 @@ Stage 1:
 | `agent_status` | S→C | `agentStatusMessageSchema`. *Shipped:* no daemon code path emits it — schema-only **exception** | Zod |
 | `agent_stream.user_message`, `.assistant_message`, `.reasoning`, `.tool_call`, `.tool_call.partial`, `.turn_started`, `.turn_completed`, `.turn_failed`, `.turn_canceled`, `.error`, `.compaction` | S→C | `agent_stream {agentId, seq?, timestamp, event}` — one per `event.kind` the dashboard reads (D6, D16, D27); `tool_call.partial` has no `seq` | Zod (event) / envelope inline |
 | `agent_archived`, `agent_deleted` | S→C | schemas | Zod |
-| `agent_timeline_reset` | S→C | broadcast from `slash-command-operations.ts` | **none** |
 | `fetch_agent_timeline_request`, `fetch_agent_timeline_response` | both | `fetchAgentTimelineResponseSchema` (paging `after`/seq) | Zod |
 | `agent_session_stats_request`, `agent_session_stats_response` | both | schemas (payload passthrough) | loose |
 | `agent_ui_request.select`, `.confirm`, `.input`, `.editor`, `.notify` (non-dialog, `expectsResponse:false`), `.setStatus` (retained surface with `surfaceKey`), `.setStatus.removed` | S→C | `extension-ui-rpc.md`; one fixture per `method` the dashboard distinguishes: answerable `confirm`/`select`, hand-off `input`/`editor`, and non-dialog surfaces (D36, D13) | Zod |
@@ -222,7 +221,6 @@ drive the daemon through a scripted scenario that produces each daemon-output ty
     interrupt_agent → interrupt_response
     emitUiRequest → agent_ui_request; agent_ui_list_request; resolve
     unknown type with requestId → rpc_error
-    mock fork to `MOCK_REBIND_ENTRY_ID` (rebinds the persistence handle) → agent_timeline_reset
     stage 2 (when flag present): status/logs scenarios
     GET /api/health over http
 for each daemon-output fixture:
@@ -262,7 +260,7 @@ also changes it, so additive edits also regenerate signatures — the guard ther
 | `packages/server/src/daemon/external-fixtures-e2e.test.ts` | Layer B scenario + `shapeMatches` |
 | `packages/server/src/test-support/daemon-test-client.ts` (new) | Extracted shared `connect/rpc/waitFor` helper (was duplicated per e2e test); existing e2e tests were not migrated |
 | `packages/server/src/test-support/external-fixtures-scenario.ts` (new) | *Shipped:* the single scripted scenario shared by Layer B and the recorder |
-| `packages/server/src/agent/providers/mock/stream-script.ts` (new), `mock-provider.ts` | *Shipped:* `#stream reasoning\|fail\|error` and `fork(MOCK_REBIND_ENTRY_ID)` producers; `dev-bootstrap.ts` is unchanged (no permission hook — the channel is retired) |
+| `packages/server/src/agent/providers/mock/stream-script.ts` (new), `mock-provider.ts` | *Shipped:* `#stream reasoning\|fail\|error` producers (the `fork(MOCK_REBIND_ENTRY_ID)` producer was removed in sprint 188 with `agent_timeline_reset`); `dev-bootstrap.ts` is unchanged (no permission hook — the channel is retired) |
 | `packages/server/scripts/record-external-fixtures.ts` | The recorder (`--write <dir> [--force]`), imports the built `dist` |
 | `packages/protocol/scripts/*.ts` | *Shipped:* shared fixture helpers + `fixtures:update` (not compiled or published) |
 | `packages/protocol/package.json` | Include `fixtures/` in `files` |
@@ -321,7 +319,7 @@ also changes it, so additive edits also regenerate signatures — the guard ther
   type/variant captured from `startDevDaemon` matches the fixture shape (volatile values excluded).
   (D22) *Evidence: Layer B `daemon output matches the fixtures` (3.7 s).*
 - [x] **Untyped messages guarded.** `list_agents_response`, `interrupt_response`,
-  `agent_timeline_reset` and the `GET /api/health` response each have a fixture and fail Layer B when
+  and the `GET /api/health` response each have a fixture and fail Layer B when
   the daemon's handler output drops or retypes a field. (D22) *Evidence: mutation proofs in task-006 summary (`interrupt_response` field drop, `list_agents_response` retype, health body).*
 - [x] **Client-input fixtures accepted.** Sending each client-to-server fixture to the dev daemon
   yields the paired response fixture's shape, never `rpc_error`. (D22) *Evidence: Layer B input tests (paired response shape, never `rpc_error`).*
@@ -354,8 +352,7 @@ All five were answered by the sprint-083 spike
 - [x] **Scriptable stream events:** `reasoning`, `turn_failed`, `error` had no mock producer; the
   mock `#stream` recipe now emits them through the normal turn loop. The rest were already
   scriptable.
-- [x] **`agent_timeline_reset` producer:** the mock fork rebinds its persistence handle for the
-  entry id `MOCK_REBIND_ENTRY_ID`, so `handleFork`'s real broadcast runs; no production change.
+- [x] **`agent_timeline_reset` producer:** removed in sprint 188 (fork creates a new session; fixtures `formatVersion` 5).
 - [x] **Field sets:** `list_agents_response` is identical in dev and production; the dev
   `agent_session_stats_response` payload is a subset of Pi's (`sessionId`, `totalMessages`,
   `tokens.total`, `model`) and the fixture pins that subset.

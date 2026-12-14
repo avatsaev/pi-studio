@@ -1,5 +1,5 @@
 {
-  "formatVersion": 4,
+  "formatVersion": 5,
   "messages": [
     {
       "file": "agent_archived.json",
@@ -138,11 +138,6 @@
     {
       "file": "agent_stream_unsubscribe_response.json",
       "type": "agent_stream_unsubscribe_response",
-      "direction": "server_to_client"
-    },
-    {
-      "file": "agent_timeline_reset.json",
-      "type": "agent_timeline_reset",
       "direction": "server_to_client"
     },
     {

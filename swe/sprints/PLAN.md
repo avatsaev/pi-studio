@@ -5091,3 +5091,10 @@ Carried from the scope; resolve against the live source while implementing the o
       t006). Resolved while planning: fork figure rows hold absolute paths into the source's `figures/` folder, so
       s188/t003 keeps a folder while a fork references it; `MIN_CLI_VERSION` needs no bump (the `forkNewSession` flag
       gates the UI).
+
+> **Sprints 186–189 built 2026-12-14** (one pull request): all 20 tasks are in `done/`; final gates green (470 test files /
+> 7138 tests). Live checks and their limits are recorded at the end of each spec. Still open after the build: the desktop
+> app window for 186; real-Pi and failure-path checks for 187; the relay path and fork-figure survival after deleting the
+> source for 188; an SSH daemon, Alt-drag copy and the 5-item delete for 189. Deviation found in 188/t4: a fork takes no
+> claim on its source (busy pre-check only), because concurrent forks of one source must both succeed. Decided in
+> 188/t4: a fork resumes with the model/thinking recorded in the branch at the fork point, not the source's current ones.

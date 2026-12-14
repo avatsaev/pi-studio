@@ -91,7 +91,7 @@ export interface TreeDraft {
 
 /** Join a directory and a basename, tolerating a trailing slash on `dir`. Exported so
  * `FileExplorer.tsx`'s rename commit can compute a same-parent destination without a second copy
- * of this logic (rename is not a `resolveMoveTarget` drop target — see `applyMove`'s caller). */
+ * of this logic (rename is not a `dropTarget` drop — see `applyMove`'s caller). */
 export function joinPath(dir: string, name: string): string {
   return dir.endsWith("/") ? `${dir}${name}` : `${dir}/${name}`;
 }

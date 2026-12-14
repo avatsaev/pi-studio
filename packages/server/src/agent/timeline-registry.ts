@@ -77,14 +77,6 @@ export class TimelineRegistry {
   }
 
   /**
-   * Replace `agentId`'s rows with `rows` (fork resync), creating the store if there is none. `rows`
-   * may be empty (a fork to before the first user message).
-   */
-  reset(agentId: string, rows: TimelineRow[]): void {
-    this.getOrCreate(agentId).replaceRows(rows);
-  }
-
-  /**
    * Drop the store of every agent that nobody holds and that has not been seeded, paged, appended
    * to or touched for {@link TIMELINE_IDLE_EVICT_MS}; returns their ids. `isHeld` says whether
    * something needs the agent's store (a live session, a stream subscriber, a claim, a spawn):

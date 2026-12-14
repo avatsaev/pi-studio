@@ -23,12 +23,17 @@ export async function moveEntry(
   client: PiStudioClient,
   path: string,
   destination: string,
+  options: { overwrite?: boolean } = {},
 ): Promise<string> {
   const response = await client.connection.request<{
     ok: boolean;
     destination?: string;
     error?: string;
-  }>("file_move_request", { path, destination });
+  }>("file_move_request", {
+    path,
+    destination,
+    ...(options.overwrite ? { overwrite: true } : {}),
+  });
   if (!response.ok) {
     const code = response.error ?? "";
     throw new Error(ERROR_MESSAGES[code] ?? code ?? "Failed to move");

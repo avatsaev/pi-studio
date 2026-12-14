@@ -1,0 +1,3 @@
+# Summary — task-006-remove-in-place-surface
+
+Removed agent_timeline_reset handling (client agent-stream onReset/dropFrames), the forkTimelineSync flag, scripted-daemon resetTimeline, AgentTimelineStore.replaceRows and their tests. Fork payload: `{text, agent, images?}`, `agent` required; `agentListEntrySchema` is now keyed by `agentId` and the daemon answers with the plain list entry (no extra id); the workbench reads `entry.agentId` with no fallback. Wave gate on the combined tree: build, typecheck, lint (0 errors), npm test all green after the orchestrator fixed the stale `forkTimelineSync` entry in `status.server_info.json` (+ signatures + CHANGELOG naming it).

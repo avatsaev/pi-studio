@@ -37,7 +37,6 @@ class GatedSession implements AgentSession {
   readonly turnGate = Promise.withResolvers<void>();
   readonly compactGate = Promise.withResolvers<AgentCompactResult>();
   runs = 0;
-  readonly fork = vi.fn(() => Promise.resolve({ text: "", cancelled: true }));
   readonly clone = vi.fn(() => Promise.resolve({ cancelled: true }));
   readonly newSession = vi.fn(() => Promise.resolve({ cancelled: true }));
   readonly switchSession = vi.fn(() => Promise.resolve({ cancelled: true }));
@@ -224,7 +223,6 @@ describe("session operations while a turn runs", () => {
     for (const call of refused) {
       await expect(call).rejects.toThrow(`busy: agent ${agentId} is running`);
     }
-    expect(session.fork).not.toHaveBeenCalled();
     expect(session.clone).not.toHaveBeenCalled();
     expect(session.newSession).not.toHaveBeenCalled();
     expect(session.switchSession).not.toHaveBeenCalled();
@@ -232,8 +230,6 @@ describe("session operations while a turn runs", () => {
 
     session.turnGate.resolve();
     await service.turnSettled(agentId);
-    await slash.handleFork({ agentId, entryId: "e1" }, () => []);
-    expect(session.fork).toHaveBeenCalledTimes(1);
   });
 
   it("lets model and thinking-level changes through", async () => {
@@ -247,22 +243,6 @@ describe("session operations while a turn runs", () => {
     expect(session.setThinkingOption).toHaveBeenCalledWith("high");
     session.turnGate.resolve();
     await service.turnSettled(agentId);
-  });
-});
-
-describe("session operation in progress", () => {
-  it("refuses a send until the fork has finished", async () => {
-    const { agentId, session, calls, slash } = await setup();
-    const forkGate = Promise.withResolvers<{ text: string; cancelled: boolean }>();
-    session.fork.mockReturnValueOnce(forkGate.promise);
-
-    const fork = slash.handleFork({ agentId, entryId: "e1" }, () => []);
-    await expect(calls.send({ agentId, prompt: "go" })).rejects.toThrow(
-      /busy.*is changing its session/,
-    );
-
-    forkGate.resolve({ text: "", cancelled: true });
-    await fork;
   });
 });
 

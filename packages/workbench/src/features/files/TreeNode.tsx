@@ -9,7 +9,7 @@ import { ChevronRight, Folder, File as FileIcon, MoreVertical } from "lucide-rea
 import { clsx } from "clsx";
 import type { TreeRow } from "./file-tree.js";
 import type { GitRowStatus } from "./git-status-index.js";
-import type { DragEvent } from "react";
+import type { DragEvent, MouseEvent } from "react";
 import { IconButton } from "@av-pi-studio/ui-library";
 import { TreeDraftRow } from "./TreeDraftRow.js";
 import { TreeRenameRow } from "./TreeRenameRow.js";
@@ -20,9 +20,13 @@ export interface TreeNodeProps {
   /** True when this row's path is the active tab's file (`FileExplorer.tsx`'s `activeFilePath`) —
    * highlighted like the sidebar's active session row. */
   active?: boolean;
-  /** True when this row is the last-clicked row (`explorer-store.ts`'s `selected`) — the target
-   * directory for "New File"/"New Folder". */
+  /** True when this row's path is in the explorer selection (`explorer-store.ts`'s `selection`). */
   selected?: boolean;
+  /** True for the last-clicked row (`explorer-store.ts`'s `focus`) while the explorer has keyboard
+   * focus — drawn as an outline, apart from the selection highlight. */
+  focused?: boolean;
+  /** True while the row sits on a cut clipboard (`explorer-store.ts`'s `clipboard`): dimmed. */
+  cut?: boolean;
   /** True while an internal drag would land in this row (`FileExplorer.tsx`'s hovered target). */
   dropTarget?: boolean;
   /** Git status of this row's path (`git-status-index.ts`) — tints the icon + label, with
@@ -36,14 +40,15 @@ export interface TreeNodeProps {
   /** True for the tree's own root row (the workspace cwd). Styled as a heading and NOT draggable:
    * every legal drop target lives inside it, so a root drag could only ever be refused. */
   isRoot?: boolean;
-  onToggle(path: string): void;
-  onOpenFile(path: string): void;
+  /** Any click on a file/directory row, with its modifier keys (`FileExplorer.tsx` decides between
+   * selecting, opening and expanding). */
+  onRowClick(row: TreeRow, e: MouseEvent): void;
   onContextMenu(path: string, isDirectory: boolean, x: number, y: number): void;
   onSubmitDraft(parentPath: string, name: string): void;
   onCancelDraft(): void;
   onSubmitRename(path: string, name: string): void;
   onCancelRename(): void;
-  onDragStartRow(path: string, isDirectory: boolean, e: DragEvent): void;
+  onDragStartRow(path: string, e: DragEvent): void;
   onDragEndRow(): void;
 }
 
@@ -60,12 +65,13 @@ export function TreeNode({
   row,
   active,
   selected,
+  focused,
+  cut,
   dropTarget,
   gitStatus,
   hidden,
   isRoot,
-  onToggle,
-  onOpenFile,
+  onRowClick,
   onContextMenu,
   onSubmitDraft,
   onCancelDraft,
@@ -120,6 +126,8 @@ export function TreeNode({
         isRoot && styles.rootItem,
         active && styles.active,
         selected && styles.selected,
+        focused && styles.focused,
+        cut && styles.cut,
         dropTarget && styles.dropTarget,
         gitStatus && GIT_STATUS_CLASS[gitStatus],
         hidden && styles.hiddenEntry,
@@ -127,9 +135,9 @@ export function TreeNode({
       style={indent}
       title={row.path}
       draggable={!isRoot}
-      onDragStart={(e) => onDragStartRow(row.path, isDirectory, e)}
+      onDragStart={(e) => onDragStartRow(row.path, e)}
       onDragEnd={onDragEndRow}
-      onClick={() => (isDirectory ? onToggle(row.path) : onOpenFile(row.path))}
+      onClick={(e) => onRowClick(row, e)}
       onContextMenu={(e) => {
         e.preventDefault();
         e.stopPropagation();

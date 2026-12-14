@@ -6,10 +6,11 @@
  * SESSION-level half: capability, turn state, and process existence.
  */
 export interface ForkGateInput {
-  /** `server_info.features.forkTimelineSync` (`protocol/src/client-capabilities.ts`). */
-  forkTimelineSync: boolean;
-  /** `session.status === "running"` — the same signal the composer's busy state consumes; Pi
-   * tears down the runtime on fork, so it must never be offered mid-turn. */
+  /** `server_info.features.forkNewSession` (`protocol/src/client-capabilities.ts`): a daemon
+   * without it still forks in place, which would rewrite the source session. */
+  forkNewSession: boolean;
+  /** `session.status === "running"` — the same signal the composer's busy state consumes; the
+   * daemon refuses a fork of a running or compacting agent (`busy`), so it is never offered then. */
   running: boolean;
   /**
    * `session.agentId` — `null` for a deferred draft with no live process
@@ -25,5 +26,5 @@ export interface ForkGateInput {
 
 /** True iff the fork affordance can offer ANY row in this session a fork button right now. */
 export function canOfferFork(input: ForkGateInput): boolean {
-  return input.forkTimelineSync && !input.running && input.agentId !== null;
+  return input.forkNewSession && !input.running && input.agentId !== null;
 }

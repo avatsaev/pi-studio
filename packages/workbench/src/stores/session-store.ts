@@ -116,8 +116,12 @@ interface SessionStoreState {
   markUserMessageFailed(sessionId: string, clientMessageId: string): void;
   activate(sessionId: string): void;
   remove(sessionId: string): void;
-  /** Register a restored session (session restore on connect, §4.3 "Session restore"). */
-  hydrate(entry: SessionEntry): void;
+  /**
+   * Register a restored session (session restore on connect, §4.3 "Session restore"). It joins the
+   * end of the recency order, unless `first`: a session created now (a fork's new session) sorts
+   * above the older ones, like `createSession`'s.
+   */
+  hydrate(entry: SessionEntry, position?: "first" | "last"): void;
   findByAgentId(agentId: string): SessionEntry | undefined;
 }
 
@@ -151,12 +155,12 @@ export const useSessionStore = create<SessionStoreState>()((set, get) => ({
     return id;
   },
 
-  hydrate(entry) {
+  hydrate(entry, position = "last") {
     set((s) => {
       if (s.sessions[entry.id]) return s; // already known — don't clobber live state
       return {
         sessions: { ...s.sessions, [entry.id]: entry },
-        order: [...s.order, entry.id],
+        order: position === "first" ? [entry.id, ...s.order] : [...s.order, entry.id],
       };
     });
   },

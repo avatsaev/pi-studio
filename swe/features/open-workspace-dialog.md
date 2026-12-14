@@ -4,7 +4,7 @@
 > Dependencies: `ui-components.md` (Dialog, TextInput, Button), `workspace-ui.md` (open workspace
 > flow), `file-explorer-transfer.md` (`file_explorer_request` / `listOrPreview`),
 > `projects-workspaces.md`
-> Status: **scoped 2026-12-14, not built.**
+> Status: **built 2026-12-14.**
 
 ## Purpose
 
@@ -131,22 +131,32 @@ None. Listings stay TanStack Query cache entries keyed `rpcKeys.explorer(path)`;
 
 ## Acceptance criteria
 
-- [ ] Browsing between an empty folder, a 10-item folder and an 800-item folder leaves the card's
+- [x] Browsing between an empty folder, a 10-item folder and an 800-item folder leaves the card's
       bounding box identical (same x, y, width, height), checked in a real browser against a daemon.
-- [ ] The path row and footer buttons stay at the same screen coordinates through every navigation
+- [x] The path row and footer buttons stay at the same screen coordinates through every navigation
       and through opening/closing the New-folder editor.
-- [ ] During a slow load (throttled or remote daemon), the previous listing stays visible with a
+- [x] During a slow load (throttled or remote daemon), the previous listing stays visible with a
       spinner over it; no "Loading…" swap.
-- [ ] A typed missing path shows "This folder doesn't exist." in the listing area and disables Open;
+- [x] A typed missing path shows "This folder doesn't exist." in the listing area and disables Open;
       a typed file path shows "That's a file, not a folder."
-- [ ] `~` typed and Enter shows the resolved home path in the field after the load.
-- [ ] Opening the dialog, browsing, and switching the active workspace in the background does not
+- [x] `~` typed and Enter shows the resolved home path in the field after the load.
+- [x] Opening the dialog, browsing, and switching the active workspace in the background does not
       reset the browsed path.
 - [ ] Same behaviour in the desktop app.
 
 ## TODO(verify)
 
-- [ ] Whether `useExplorer` is shared with the explorer panel in a way that makes per-call
+- [x] Whether `useExplorer` is shared with the explorer panel in a way that makes per-call
       `placeholderData` awkward; if so, the dialog uses its own query hook over
-      `fetchExplorerListing`.
-- [ ] Exact shape of a file result from `fetchExplorerListing` (to detect the "file" state).
+      `fetchExplorerListing`. **Resolved:** no own hook needed. `useExplorer(path, { enabled,
+      keepPrevious })` takes the option per call, `placeholderData` is per observer, so the explorer
+      panel's queries are unaffected; the query also sets `retry: false`.
+- [x] Exact shape of a file result from `fetchExplorerListing` (to detect the "file" state). **Resolved:** the daemon returns `{ok:true, kind:"text"|"binary", resolvedPath, content/metadata}` with no `entries`; `fetchExplorerListing` currently maps that to an empty listing (indistinguishable from an empty folder), so the dialog's own query must carry `kind` (task-002) -> `PickerListing.kind: "file"`. Errors are `Error(code)` with code `not_found` / `unreadable` / `unsupported` / `empty_path`.
+
+## Live check (2026-12-14)
+
+Dev daemon + web client in a headless WebKit browser. Card bounding box was 640 × 560 at (430, 195) for an
+empty folder, 10 folders, 800 folders, a file path, a missing path and `~`; the path input (479, 257) and the
+footer buttons (843/921, 712) never moved, with or without the New-folder editor. With the daemon paused
+(`SIGSTOP`) the previous 800 rows stayed, dimmed, under a centred spinner and Open was disabled. **Not checked:**
+the desktop app (Tauri window).

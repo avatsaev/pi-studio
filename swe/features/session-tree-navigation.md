@@ -1,13 +1,14 @@
 # Feature — Session Tree Navigation (Pi `/tree` in the web-client)
 
 > Part of: [../MAIN-SCOPE.md](../MAIN-SCOPE.md)
-> Dependencies: [conversation-fork.md](conversation-fork.md) (the `agent_timeline_reset` broadcast,
-> `resetTimeline`, timeline-refetch client plumbing — this feature REUSES all three),
+> Dependencies: [conversation-fork.md](conversation-fork.md) (fork now creates a new session and no longer
+> emits `agent_timeline_reset`; this feature must bring its own reset broadcast and client handling,
+> see "Reused surfaces"),
 > `agent-providers.md` (provider contract), `timeline-streaming.md` (hydration mapper),
 > `composer-ui.md` (prefill), `ui-components.md` (Dialog, toast), `workspace-split-panes.md` (pane
 > tabs, tab identity), `websocket-protocol` architecture
-> Note: this is the in-place ("same session file") half of conversation time-travel; fork is the
-> new-file half. File time-travel is out of scope for both (see conversation-fork.md § Non-goals).
+> Note: this is the in-place ("same session file") half of conversation time-travel; fork (a new
+> session) is the new-file half. File time-travel is out of scope for both (see conversation-fork.md § Non-goals).
 
 ## Purpose
 
@@ -197,13 +198,12 @@ snapshotActiveBranch?(): Promise<TimelineRow[]>;   // live-process timeline rebu
 Pi implements all three; mock ships small static stubs (dev-daemon E2E, per the fork/extension-UI
 convention).
 
-### Reused surfaces (from conversation-fork.md — no duplicates)
+### Surfaces to build (conversation-fork.md no longer provides them)
 
-- `agent_timeline_reset` broadcast, with `reason: "tree_navigate"` (the reason string was left
-  open for exactly this).
-- `agent-service.ts` `resetTimeline(agentId, rows)`.
-- The web-client's reset listener (drop rows + cursors, refetch from scratch) — one code path
-  serves fork and tree-navigate.
+Sprint 188 removed the `agent_timeline_reset` broadcast, `resetTimeline`, `TimelineRegistry.reset`
+and the SDK's reset handling together with the in-place fork. Navigation needs all of them again:
+the broadcast (`reason: "tree_navigate"`), a daemon-side timeline reset, and a client listener that
+drops rows and cursors and refetches from scratch. They are new work here, not reuse.
 - Composer prefill rule: `editorText` fills the composer **only when it is empty**. Known
   tradeoff, accepted deliberately: for a user-message rewind, `editorText` is the *sole* carrier
   of the rewound text, so a non-empty composer drops it — never clobber a user's draft. The text
@@ -285,8 +285,8 @@ return result
   live subscription, no polling.
 - Phase-1 actions: none in-place. A user-message node on the **active branch** exposes
   "Fork from here" (Pi's `fork` only accepts active-branch user messages) — wired to the fork
-  confirm flow conversation-fork.md shipped (sprints 071/072), pre-targeted so its picker step is
-  skipped.
+  flow conversation-fork.md ships (a click forks at once into a new session; there is no confirm
+  step), pre-targeted at that entry.
 
 ### web-client: navigation (Phase 2)
 
@@ -382,7 +382,7 @@ to wire it into the UI casually.
 | Draft / dead / archived agent | Menu item hidden (no live session); RPC would return the standard no-session error |
 | Old client + new daemon | Extra flags ignored; nothing rendered — additive by construction |
 | `summarize: true` with no model selected | Pi throws "No model available for summarization" before moving the leaf → summary-failed toast; nothing moved |
-| A fork happens while a tree pane is open | The fork's `agent_timeline_reset` broadcast must also refetch any open tree pane for that agent — the fork rebinds to a new session file, so the old tree is entirely wrong |
+| A fork happens while a tree pane is open | The source session is unchanged, so its tree stays valid; the fork is a new session with its own tree |
 | Tree pane open on an agent that is archived/deleted | Pane shows the fetch-failure state (in-pane, not a toast — visual spec § 07, `- Pane`); tab stays closable |
 | Tree tab persisted in a layout, reopened after reload | Rebuilt from tab identity like `file:`/`diff:` tabs and refetched on mount; a session that no longer exists lands in the fetch-failure state |
 
@@ -411,7 +411,6 @@ Phase 1:
 - [ ] Fold defaults hold: abandoned branches folded, active path expanded and not foldable shut.
 - [ ] Keyboard model works end to end (↑↓ ← → ⏎ F C Home End), one tab stop, `aria-current` on
       exactly one row; active path readable with color forced off.
-- [ ] A fork performed elsewhere refetches an open tree pane for that agent.
 - [ ] Feature invisible against a daemon lacking `sessionTree`.
 
 Phase 2:

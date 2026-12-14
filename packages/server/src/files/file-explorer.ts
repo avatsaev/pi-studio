@@ -1,19 +1,25 @@
 import { randomUUID } from "node:crypto";
+import { constants as fsConstants } from "node:fs";
 import {
   chmod,
+  copyFile,
   lstat,
   mkdir,
   open,
   readdir,
+  readlink,
   realpath,
   rename,
   rm,
   stat,
+  symlink,
   writeFile as writeFileFs,
 } from "node:fs/promises";
+import type { Stats } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 
+import { copyName } from "./copy-name.js";
 import { MAX_INLINE_FILE_READ_BYTES } from "./limits.js";
 import { expandHome } from "./resolve-path.js";
 
@@ -114,8 +120,92 @@ export class FileExplorerService {
       ...(await this.moveEntry(
         String(ctx.message.path ?? ""),
         String(ctx.message.destination ?? ""),
+        ctx.message.overwrite === true,
       )),
     }));
+
+    registry.register("file_copy_request", async (ctx) => ({
+      type: "file_copy_response",
+      ...(await this.copyEntry(
+        String(ctx.message.path ?? ""),
+        String(ctx.message.destinationDir ?? ""),
+      )),
+    }));
+  }
+
+  /**
+   * Copy `inputPath` into the folder `inputDestinationDir` under a VS Code duplicate name
+   * (`copyName`). Like `moveEntry`, only the source's *parent* is `realpath`-resolved, so a symlink
+   * is copied as a link. The chosen name is claimed with an exclusive create; a name taken in the
+   * meantime moves on to the next candidate instead of overwriting. A failed copy removes what it
+   * created.
+   */
+  async copyEntry(
+    inputPath: string,
+    inputDestinationDir: string,
+  ): Promise<{ ok: true; path: string; destination: string } | { ok: false; error: string }> {
+    if (!inputPath || !inputDestinationDir) return { ok: false, error: "empty_path" };
+    const sourceInput = resolve(expandHome(inputPath));
+    let source: string;
+    let destinationDir: string;
+    try {
+      source = join(await realpath(dirname(sourceInput)), basename(sourceInput));
+    } catch {
+      return { ok: false, error: "not_found" };
+    }
+    let sourceInfo;
+    try {
+      sourceInfo = await lstat(source);
+    } catch {
+      return { ok: false, error: "not_found" };
+    }
+    try {
+      destinationDir = await realpath(resolve(expandHome(inputDestinationDir)));
+      if (!(await stat(destinationDir)).isDirectory())
+        return { ok: false, error: "not_a_directory" };
+    } catch {
+      return { ok: false, error: "not_found" };
+    }
+    const home = await realpath(homedir()).catch(() => homedir());
+    if (source === "/" || source === home) return { ok: false, error: "protected_path" };
+    const isDirectory = sourceInfo.isDirectory();
+    if (isDirectory && (destinationDir === source || destinationDir.startsWith(`${source}/`))) {
+      return { ok: false, error: "into_descendant" };
+    }
+    if (!isDirectory && !sourceInfo.isFile() && !sourceInfo.isSymbolicLink()) {
+      return { ok: false, error: "unsupported" };
+    }
+
+    let existing: Set<string>;
+    try {
+      existing = new Set(await readdir(destinationDir));
+    } catch {
+      return { ok: false, error: "failed" };
+    }
+    const base = basename(source);
+    for (;;) {
+      const name = copyName(base, isDirectory, (n) => existing.has(n));
+      const destination = join(destinationDir, name);
+      let claimed = false;
+      try {
+        await copyNode(source, destination, sourceInfo, () => {
+          claimed = true;
+        });
+        return { ok: true, path: source, destination };
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        if (code === "EEXIST" && !claimed) {
+          existing.add(name);
+          continue;
+        }
+        // Only reached with a destination this call created: remove the partial copy.
+        if (claimed) await rm(destination, { recursive: true, force: true }).catch(() => undefined);
+        if (code === "EACCES" || code === "EPERM") return { ok: false, error: "unreadable" };
+        if (code === "ENOENT") return { ok: false, error: "not_found" };
+        if (code === "EUNSUPPORTED") return { ok: false, error: "unsupported" };
+        return { ok: false, error: "failed" };
+      }
+    }
   }
 
   /**
@@ -179,6 +269,7 @@ export class FileExplorerService {
   async moveEntry(
     inputPath: string,
     inputDestination: string,
+    overwrite = false,
   ): Promise<{ ok: true; path: string; destination: string } | { ok: false; error: string }> {
     if (!inputPath || !inputDestination) return { ok: false, error: "empty_path" };
 
@@ -237,11 +328,25 @@ export class FileExplorerService {
       return { ok: false, error: "into_descendant" };
     }
 
+    let destinationExists = true;
     try {
       await lstat(destination);
-      return { ok: false, error: "exists" };
     } catch {
-      // Destination absent — good, proceed.
+      destinationExists = false;
+    }
+    if (destinationExists) {
+      if (!overwrite) return { ok: false, error: "exists" };
+      // Replacing (VS Code: delete, then move). Never delete `/`, home, or an ancestor of the
+      // source, which would take the source with it.
+      const home = await realpath(homedir()).catch(() => homedir());
+      if (destination === "/" || destination === home)
+        return { ok: false, error: "protected_path" };
+      if (source.startsWith(`${destination}/`)) return { ok: false, error: "into_descendant" };
+      try {
+        await rm(destination, { recursive: true });
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : "move_failed" };
+      }
     }
 
     try {
@@ -460,6 +565,36 @@ export class FileExplorerService {
     } catch {
       return [];
     }
+  }
+}
+
+/**
+ * Create `destination` as a copy of `source` (file, symlink or folder, recursively). The first
+ * create is exclusive (`EEXIST` if the name is taken) and `onClaimed` runs right after it.
+ */
+async function copyNode(
+  source: string,
+  destination: string,
+  info: Stats,
+  onClaimed?: () => void,
+): Promise<void> {
+  if (info.isSymbolicLink()) {
+    await symlink(await readlink(source), destination);
+    onClaimed?.();
+  } else if (info.isDirectory()) {
+    await mkdir(destination);
+    onClaimed?.();
+    for (const name of await readdir(source)) {
+      const child = join(source, name);
+      await copyNode(child, join(destination, name), await lstat(child));
+    }
+    await chmod(destination, info.mode & 0o7777);
+  } else if (info.isFile()) {
+    await copyFile(source, destination, fsConstants.COPYFILE_EXCL);
+    onClaimed?.();
+    await chmod(destination, info.mode & 0o7777);
+  } else {
+    throw Object.assign(new Error("unsupported"), { code: "EUNSUPPORTED" });
   }
 }
 

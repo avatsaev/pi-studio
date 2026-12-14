@@ -1,46 +1,8 @@
-/* ForkDialog — one dialog, two steps (visual spec § 05·06·07). */
+/* ForkDialog — the "Fork from…" picker (visual spec § 07). */
 
 /* `Dialog`'s own `.body` carries no padding (`Dialog.module.css`) — every dialog body supplies
    its own, matching `LoginDialog.module.css`/`SettingsDialog.module.css`/
    `OpenWorkspaceDialog.module.css`'s `--pi-spacing-14` horizontal edge convention. */
-
-/* ─── Confirm step (§ 05/§ 06) ────────────────────────────────────────────── */
-
-.confirmContent {
-  padding: var(--pi-spacing-14);
-}
-
-.preview {
-  background: var(--pi-color-surface0);
-  border-left: 2px solid var(--pi-color-accentBright);
-  border-radius: 0;
-  padding: var(--pi-spacing-11) var(--pi-spacing-12);
-  font-size: var(--pi-font-size-sm);
-  margin-bottom: var(--pi-spacing-14);
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-/* Matches `rows.module.css`'s `.userPendingRow` precedent — a one-off dim, not a discrete
-   opacity rung (the token ladder only covers 0/50/100). */
-.previewPending {
-  opacity: 0.7;
-}
-
-.copy {
-  font-size: var(--pi-font-size-2xs);
-  color: var(--pi-color-foregroundMuted);
-}
-
-/* Pushes `‹ Back` to the far left of the footer row while Cancel/Confirm stay right-aligned
-   (visual spec § 07: "a `‹ Back` control appears at the left of the button row"). */
-.backButton {
-  margin-right: auto;
-}
-
-/* ─── Picker step (§ 07) ──────────────────────────────────────────────────── */
 
 .pickerList {
   display: flex;

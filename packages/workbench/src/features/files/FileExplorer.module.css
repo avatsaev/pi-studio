@@ -63,6 +63,11 @@
   overflow-y: auto;
   position: relative;
 }
+/* The scroll container takes keyboard focus (Ctrl/Cmd+C/X/V/A, Delete, Escape); the focused row
+   carries the focus mark instead of a ring around the whole list. */
+.list:focus {
+  outline: none;
+}
 .item {
   height: 28px;
   padding-right: var(--pi-spacing-8);
@@ -86,8 +91,15 @@
   border-radius: var(--pi-radius-none);
 }
 .item.selected {
-  background: var(--pi-color-surface0);
+  background: color-mix(in srgb, var(--pi-color-accent) 20%, transparent);
   border-radius: var(--pi-radius-none);
+}
+.item.focused {
+  outline: 1px solid var(--pi-color-accent);
+  outline-offset: -1px;
+}
+.item.cut {
+  opacity: 0.5;
 }
 .item.dropTarget {
   background: color-mix(in srgb, var(--pi-color-accent) 22%, transparent);
@@ -167,6 +179,13 @@
 .item.hiddenEntry.selected,
 .item.hiddenEntry.dropTarget {
   opacity: 1;
+}
+.item.hiddenEntry.cut,
+.item.hiddenEntry.cut:hover,
+.item.hiddenEntry.cut.active,
+.item.hiddenEntry.cut.selected,
+.item.hiddenEntry.cut.dropTarget {
+  opacity: 0.5;
 }
 .statusRow {
   height: 28px;

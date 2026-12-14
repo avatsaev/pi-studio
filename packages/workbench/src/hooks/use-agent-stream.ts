@@ -11,8 +11,7 @@
  * What the session already holds goes along as `known`: a tab closed and opened again, on an
  * agent nothing happened to meanwhile, gets `unchanged` and keeps its rows as they are. That is
  * also what brings a session up to date that had no mounted tab: nothing is subscribed for it, its
- * window goes stale and the next mount's `known` no longer matches. After a reconnect or a fork
- * (`agent_timeline_reset`) the SDK subscribes again by itself, with `known` or without, and the
+ * window goes stale and the next mount's `known` no longer matches. After a reconnect the SDK subscribes again by itself, with `known` or without, and the
  * answer reaches the same `onSnapshot`.
  *
  * By design, a deferred draft's `agentId` is bound before any turn can start (at tab-open time

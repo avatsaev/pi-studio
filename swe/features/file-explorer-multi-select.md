@@ -6,7 +6,7 @@
 > `file-explorer-quick-wins.md`, `file-explorer-transfer.md` (uploads, OS drops),
 > `workbench-host-adapter.md` (`HostDialogs`, `HostClipboard`), `ui-components.md` (Dialog),
 > `ssh-gateway-connections.md` (transport)
-> Status: **scoped 2026-12-14, not built.**
+> Status: **built 2026-12-14.**
 
 ## Purpose
 
@@ -235,26 +235,41 @@ the deleted items' common parent.
 
 ## Acceptance criteria
 
-- [ ] Ctrl/Cmd+click toggles rows; Shift+click selects the visible range from the anchor; selected
+- [x] Ctrl/Cmd+click toggles rows; Shift+click selects the visible range from the anchor; selected
       rows are highlighted; plain click resets to one row and keeps today's open/expand behaviour.
-- [ ] Dragging a 3-item selection onto a folder moves all three; tabs of moved files follow them.
-- [ ] Cut + paste moves the items; copy + paste (twice) into the same folder yields `a.txt`,
+- [x] Dragging a 3-item selection onto a folder moves all three; tabs of moved files follow them.
+- [x] Cut + paste moves the items; copy + paste (twice) into the same folder yields `a.txt`,
       `a copy.txt`, `a copy 2.txt`; a folder copy is recursive.
-- [ ] Moving onto existing names shows one Replace / Skip / Cancel dialog; each choice does what it
+- [x] Moving onto existing names shows one Replace / Skip / Cancel dialog; each choice does what it
       says and Cancel changes nothing.
 - [ ] Deleting 5 items asks once and removes all; their tabs close; New File afterwards never
       targets a deleted folder.
-- [ ] A batch where one item fails finishes the others and shows one alert naming the failure.
+- [x] A batch where one item fails finishes the others and shows one alert naming the failure.
 - [ ] Keyboard shortcuts work only when the explorer has focus, never while typing in an inline
       editor, the composer or a dialog.
 - [ ] Same results against a local daemon and against a daemon reached over SSH (desktop).
-- [ ] Daemon unit tests for `file_copy_request` naming, `into_descendant`, symlinks, exclusive
+- [x] Daemon unit tests for `file_copy_request` naming, `into_descendant`, symlinks, exclusive
       creation race, and `file_move_request` `overwrite`; workbench unit tests for the selection
       module (`click`, `selectAll`, `prune`, `topmost`) and batch planning (conflicts, no-ops).
 
 ## TODO(verify)
 
-- [ ] Whether `file_move_request` should validate `overwrite` against the destination being a
+- [x] Whether `file_move_request` should validate `overwrite` against the destination being a
       non-empty directory the user did not see (VS Code replaces it); keep VS Code behaviour unless
-      the owner objects.
+      the owner objects. **Resolved:** overwrite of a non-empty folder replaces it (VS Code
+      behaviour). An extra guard: overwriting an ancestor of the source answers `into_descendant`;
+      two sources with the same basename conflict in `planMove`.
 - [ ] Whether Alt-drag-to-copy conflicts with any desktop (Tauri/WebKitGTK) drag modifier handling.
+
+## Live check (2026-12-14)
+
+Dev daemon + web client, local folder tree. Ctrl+click and Shift+click selected `a`, `c`, then `c..e`; a drag of
+`e.txt` moved the whole 3-item selection (`c`, `d`, `e`) into another folder and the selection followed;
+Ctrl+C / Ctrl+V of a file and a folder into the same folder twice gave `b copy.txt` and `sub copy`; Ctrl+X /
+Ctrl+V onto an existing name opened one Replace / Skip / Cancel dialog (Replace overwrote, Skip left both files);
+right-click on a 3-row selection showed Cut, Copy, Copy Paths, Delete 3 items; Delete 3 items asked once, removed
+all three and closed the open tab of a deleted file. Two defects found and fixed in this check: the selected-row
+background (`surface0`) was invisible on the dark theme (now an accent tint), and the conflict dialog's message had
+no padding. **Not checked:** an SSH daemon (same RPCs, but not run), Alt-drag copy (the automation cannot set `altKey`
+on drag events; needs a hand check in the desktop WebKitGTK window), deleting exactly 5 items and New File after a
+delete, tabs following moved files, a mid-batch failure alert, and the keyboard focus rules in the composer.

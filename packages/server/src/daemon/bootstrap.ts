@@ -41,7 +41,8 @@ import { registerAgentUiHandlers } from "../agent/agent-ui/agent-ui-rpc.js";
 import { AgentUiService } from "../agent/agent-ui/agent-ui-service.js";
 import { registerAgentTodosHandlers } from "../agent/agent-todos/agent-todos-rpc.js";
 import { AgentTodosService } from "../agent/agent-todos/agent-todos-service.js";
-import { AgentManager, hasHistory } from "../agent/agent-manager.js";
+import { agentListEntry } from "../agent/agent-list-entry.js";
+import { AgentManager } from "../agent/agent-manager.js";
 import { AgentService } from "../agent/agent-service.js";
 import { registerAgentStreamHandlers } from "../agent/agent-stream-rpc.js";
 import { AgentStreamSubscriptions } from "../agent/agent-stream-subscriptions.js";
@@ -494,7 +495,6 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
     service: agentService,
     broadcast,
     logger,
-    onTimelineReset: (agentId) => agentTodosService.reconcile(agentId),
   });
   slashCommandOps.registerHandlers(registry, getActiveSessions);
 
@@ -585,20 +585,7 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
   registry.register("list_agents_request", (ctx) => ({
     type: "list_agents_response",
     requestId: ctx.requestId ?? "",
-    agents: manager.list().map((m) => ({
-      agentId: m.record.id,
-      status: m.record.lastStatus,
-      title: m.record.labels?.["title"] ?? m.record.title ?? undefined,
-      cwd: m.record.cwd,
-      labels: m.record.labels ?? {},
-      lastActivity: new Date(m.record.updatedAt).getTime(),
-      hasHistory: hasHistory(m.record),
-      provider: m.record.provider,
-      model: m.session?.getRuntimeInfo().model ?? m.record.config?.model,
-      modelProvider: m.record.config?.modelProvider,
-      // Live wins over pinned, same shape as `model` one line above (sprint-070/task-003).
-      thinkingLevel: m.session?.getRuntimeInfo().thinkingLevel ?? m.record.config?.thinkingOptionId,
-    })),
+    agents: manager.list().map(agentListEntry),
   }));
 
   // ── Archive (soft delete) / delete (hard delete) — real remote deletion for clients ──────────
@@ -985,7 +972,7 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
     void recovered.then((ok) => {
       if (!ok || closing !== undefined) return;
       void sweepFigures(home, {
-        hasAgent: (agentId) => manager.get(agentId) !== undefined,
+        hasAgent: (agentId) => manager.keepsFigures(agentId),
         stopped: () => closing !== undefined,
         logger,
       });

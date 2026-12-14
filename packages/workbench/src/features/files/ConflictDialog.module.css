@@ -1,0 +1,6 @@
+.message {
+  margin: 0;
+  padding: var(--pi-spacing-12) var(--pi-spacing-14);
+  font-size: var(--pi-font-size-sm);
+  color: var(--pi-color-foreground);
+}

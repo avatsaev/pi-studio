@@ -99,7 +99,7 @@ Anything not listed is private. A deep import must fail to resolve.
 | `PaneArea` | The split-pane and tab area (today's `TabPanelHost`) |
 | `RightSidebar` | Right sidebar content (files, git) |
 | `StatusBar` | Bottom bar |
-| `OpenWorkspaceDialog` | Workspace picker dialog |
+| `OpenWorkspaceDialog` | Workspace picker dialog (fixed-size card, stable while browsing) |
 | `SettingsDialog` | The settings dialog, so a custom top bar can open it |
 
 `Workbench` is exactly `WorkbenchProvider` + `WorkbenchBoot` + `WorkspaceShell`. A consumer that

@@ -5,6 +5,7 @@ import {
   planInsertion,
   refRoot,
   relativeRefPath,
+  splitPathRefs,
   type ComposerDropInput,
 } from "./composer-path-drop.js";
 
@@ -187,5 +188,37 @@ describe("decideComposerDrop", () => {
     const stale = { text: "seeded draft", selStart: 0, selEnd: 0 };
     expect(insertOf({ ...stale, neverFocused: true })).toMatchObject({ start: 12, end: 12 });
     expect(insertOf({ ...stale, neverFocused: false })).toMatchObject({ start: 0, end: 0 });
+  });
+});
+
+describe("multi-path drops", () => {
+  it("splits a newline-joined value, dropping blank lines", () => {
+    expect(splitPathRefs("/r/a.ts\n\n/r/src/\n")).toEqual(["/r/a.ts", "/r/src/"]);
+  });
+
+  it("inserts every path, space separated", () => {
+    const d = decideComposerDrop({
+      refValue: "/repo/a.ts\n/repo/my dir/\n/repo/b.ts",
+      compacting: false,
+      root: "/repo",
+      text: "",
+      selStart: 0,
+      selEnd: 0,
+      neverFocused: false,
+    });
+    expect(d.kind === "insert" && d.plan.insert).toBe("a.ts `my dir/` b.ts ");
+  });
+
+  it("refuses the whole drop when one path is outside the workspace", () => {
+    const d = decideComposerDrop({
+      refValue: "/repo/a.ts\n/other/b.ts",
+      compacting: false,
+      root: "/repo",
+      text: "",
+      selStart: 0,
+      selEnd: 0,
+      neverFocused: false,
+    });
+    expect(d).toEqual({ kind: "refuse" });
   });
 });

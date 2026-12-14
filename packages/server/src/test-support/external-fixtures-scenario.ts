@@ -6,7 +6,6 @@ import { PassThrough } from "node:stream";
 import { encodeFileTransferFrame } from "@av-pi-studio/protocol";
 
 import type { MockAgentSession } from "../agent/providers/mock/mock-provider.js";
-import { MOCK_REBIND_ENTRY_ID } from "../agent/providers/mock/mock-provider.js";
 import type { DevBootstrapHandle } from "../daemon/dev-bootstrap.js";
 import { LogTap } from "../logging/log-tap.js";
 import { createLogger, type Logger } from "../logging/logger.js";
@@ -108,7 +107,6 @@ export function variantKey(frame: WireFrame): string | undefined {
     case "agent_prompt_response":
     case "agent_deleted":
     case "agent_stream_unsubscribe_response":
-    case "agent_timeline_reset":
     case "fetch_agent_timeline_response":
     case "agent_session_stats_response":
     case "interrupt_response":
@@ -388,10 +386,6 @@ export async function runExternalFixtureScenario(
   // A session-less draft: the model switch is broadcast as `agent_update {model, modelProvider}`.
   const draftId = await createAgent();
   await rpc("agent_set_model_request", { agentId: draftId, provider: "mock", modelId: "mock-2" });
-
-  // Timeline reset: the mock rebinds its persistence handle, so `handleFork` runs for real.
-  await rpc("agent_fork_request", { agentId, entryId: MOCK_REBIND_ENTRY_ID });
-  await waitFor(isType("agent_timeline_reset"));
 
   // Unknown message type with a requestId → rpc_error.
   await rpc("scenario_no_such_type");

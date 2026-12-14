@@ -97,8 +97,8 @@ fixtures/external-clients/                Published external-client wire fixture
 
 **`agent.rewind.*` schemas are retained but unread (sprint-071/task-001).** The daemon-side
 `registerRewindHandler`/`rewind-rpc.ts` handler and `AgentTimelineStore.truncateBeforeMessage`
-(its only caller) were deleted — Pi's native `fork` (`agent.fork.*`) replaces conversation rewind
-provider-natively (`swe/features/conversation-fork.md` § Relationship to the rewind RPC). The
+(its only caller) were deleted — `agent_fork_request` (fork into a new session) replaces conversation rewind
+(`swe/features/conversation-fork.md`). The
 three schemas above stay exported per this package's append-only rule; nothing in the daemon
 registers a handler for `agent.rewind.request` anymore, so a client that still sends one gets
 `unknown_message_type`. The `rewind` `SERVER_FEATURES` key was removed in the same task (see
@@ -198,26 +198,15 @@ multi-client RPC response.
 
 **`viewer_settings_update` — real union member, deliberately NOT a passthrough push
 (sprint-073/task-001).** Unlike `provider_auth_flow_event`/`checkout_status_update`/
-`file_changed`/`agent_timeline_reset` above, this push is a member of `sessionMessageSchema`
-itself. Those four are per-session progress notices about state that lives elsewhere (a flow,
-a git status poll, a filesystem watch, a fork rebind); `viewer_settings_update` instead carries
+`file_changed` above, this push is a member of `sessionMessageSchema`
+itself. Those three are per-session progress notices about state that lives elsewhere (a flow,
+a git status poll, a filesystem watch); `viewer_settings_update` instead carries
 the same durable multi-client document `viewer_settings_get_response`/`viewer_settings_set_response`
 do, and every client parses it on a hot path (the tab-layout replay gate,
 `swe/architecture/viewer-plugin-system.md` § Prerequisite). That combination — durable document,
 hot parse path — is the same posture that earned `provider_auth_*`'s five RPC pairs real schema
 entries; it extends to this push too, where `provider_auth_flow_event` (ephemeral, UI-progress-only)
 did not need one.
-
-**`agent_timeline_reset` — passthrough push, deliberately no union entry (sprint-071/task-003).**
-`{ type: "agent_timeline_reset", agentId, reason: "fork" }` follows the same
-`sessionMessageBaseSchema` structural fallback as `provider_auth_flow_event`/
-`checkout_status_update`/`file_changed` above and `terminals_update`
-(`packages/server/AGENTS.md`'s Terminal subsystem section) — broadcast to **every** active
-session (including relay sessions), no subscribe RPC. `reason` is an open string so `/new`,
-`/resume`, `/clone`, and `switch_session` can reuse the same push for their own rebind family
-later without a schema change; only `"fork"` is emitted today. Receipt semantics belong entirely
-to the client: drop the cached timeline for `agentId` and refetch from scratch (a post-fork row
-carries fresh epoch/seq numbering, so any held cursor is meaningless).
 
 **`agent_ui_*` — real union members, not a passthrough push.** Unlike every family above,
 `agentUiRequestSchema`/`agentUiResolvedSchema`/`agentUiRespondRequestSchema`/`-ResponseSchema`/
@@ -233,7 +222,7 @@ the envelope fields (`requestId`, `agentId`, `method`, `expectsResponse`, option
 | Export | Description |
 |--------|-------------|
 | `CLIENT_CAPS` | `custom_mode_icons`, `reasoning_merge_enum`, `terminal_reflowable_snapshot`, `inline_image_markdown`, `file_link_markdown`, `mermaid_diagram_markdown`, `svg_diagram_markdown` — flags the client advertises in `hello.capabilities` |
-| `SERVER_FEATURES` | `providersSnapshot`, `checkoutGithubSetAutoMerge`, `daemonStatusRpc`, `terminal-restore-modes`, `checkoutRefresh`, `extensionPacks`, `providerAuth`, `extensionUi`, `thinkingLevels`, `viewerSettings`, `forkTimelineSync`, `compactionEvents`, `skills`, `agentTodos`, `daemonObservability`, `fileTransferAck` — features the daemon advertises in `server_info.features` (`fileTransferAck` (sprint-096): `file_upload_request.ack: true` is honoured and answered with a `file_upload_complete` push; `compactionEvents`: the daemon emits `compaction` stream events for manual and automatic compactions and rejects `agent_compact_request` with `busy` while the agent is running or already compacting; `daemonObservability` (sprint-085): gates the read-only `daemon_status_*` and `daemon_logs_*` / `daemon_log_lines` families (`daemonStatusRpc` stays advertised with no handler); `agentTodos` (sprint-079): gates the `agent_todos_*` family; `skills` (sprint-075/task-001): gates the `skills_*` RPC family — list + toggle Agent Skills, see `swe/architecture/pi-resource-management.md`) |
+| `SERVER_FEATURES` | `providersSnapshot`, `checkoutGithubSetAutoMerge`, `daemonStatusRpc`, `terminal-restore-modes`, `checkoutRefresh`, `extensionPacks`, `providerAuth`, `extensionUi`, `thinkingLevels`, `viewerSettings`, `forkNewSession`, `compactionEvents`, `skills`, `agentTodos`, `daemonObservability`, `fileTransferAck`, `fileCopy` — features the daemon advertises in `server_info.features` (`fileCopy` (sprint-189, added 0.3.28): `file_copy_request {path, destinationDir}` is answered with `file_copy_response` and `file_move_request` honours the optional `overwrite` flag; the file RPCs are untyped records handled in `packages/server/src/files/file-explorer.ts`, so the flag is the only protocol-side artefact; `fileTransferAck` (sprint-096): `file_upload_request.ack: true` is honoured and answered with a `file_upload_complete` push; `compactionEvents`: the daemon emits `compaction` stream events for manual and automatic compactions and rejects `agent_compact_request` with `busy` while the agent is running or already compacting; `daemonObservability` (sprint-085): gates the read-only `daemon_status_*` and `daemon_logs_*` / `daemon_log_lines` families (`daemonStatusRpc` stays advertised with no handler); `agentTodos` (sprint-079): gates the `agent_todos_*` family; `skills` (sprint-075/task-001): gates the `skills_*` RPC family — list + toggle Agent Skills, see `swe/architecture/pi-resource-management.md`) |
 | `SERVER_FEATURES.daemonUpdate` | feature key | Added 0.0.130: the `daemon_update_*` family and `daemon_update_status` broadcast are spoken. Says nothing about whether the install can update; `DaemonUpdateStatus.state` does |
 | `supports(caps, flag)` | Returns `true` iff `flag` is in `caps` (handles Set, array, object, undefined) |
 
@@ -340,6 +329,13 @@ again and never trusts the client's reading).
   decode without errors on older clients.
 - **`rpcName()` for new RPCs.** New handlers must use the dotted `domain.provider.operation.direction`
   convention. Legacy flat names are accepted via aliases but never generated.
+- **`agent_fork_request` creates a new session (sprint 188).** `agentForkResponseSchema.payload` is
+  `{text, agent, images?}`: `agent` is required and parsed by `agentListEntrySchema` (the
+  `list_agents_response.agents[]` entry, keyed by `agentId`, passthrough), `text` is the selected
+  message's text, `images` its `{mimeType, data}[]`. The old `cancelled` field and the
+  `agent_timeline_reset` push are gone; `SERVER_FEATURES.forkNewSession` replaced `forkTimelineSync`
+  and gates the fork UI. Failures are `rpc_error` with code `not_found`, `busy`, `not_forkable` or
+  `invalid_entry`. External fixtures are at `formatVersion` 5.
 - **Not every RPC has a schema here.** `list_agents_request`/`list_agents_response` is a real,
   actively-used daemon RPC (`agentId`/`status`/`title`/`cwd`/`labels`/`lastActivity`/`hasHistory`/
   `provider`/`model`; `hasHistory` — a prompt was accepted or the record has a persistence handle —

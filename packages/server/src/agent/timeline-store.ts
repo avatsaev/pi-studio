@@ -258,7 +258,7 @@ export class AgentTimelineStore {
     this.lastUsed = at;
   }
 
-  /** Names this store's numbering: random per store, replaced by `replaceRows`, kept by `append`. */
+  /** Names this store's numbering: random per store. */
   get id(): string {
     return this.storeId;
   }
@@ -278,24 +278,6 @@ export class AgentTimelineStore {
 
   rowCount(): number {
     return this.rows.length;
-  }
-
-  /**
-   * Unconditionally replace the entire row set (fork resync — features/conversation-fork.md §
-   * Daemon: post-fork resync). Unlike the constructor's `initialRows` seeding, this always
-   * replaces, including when the store is already populated, and accepts an empty array as a
-   * legitimate result (forking to before the first user message). Epoch/seq continue from the
-   * installed rows' maximum so the next `startEpoch()`/`append()` never collides with or rewinds
-   * below them; an empty replacement resets both back to their initial state. The store gets a new
-   * `id`: the rows are renumbered.
-   */
-  replaceRows(rows: TimelineRow[]): void {
-    this.lastUsed = this.clock();
-    this.storeId = this.newId();
-    this.rows = [...rows];
-    const last = this.rows[this.rows.length - 1];
-    this.epoch = last?.epoch ?? 0;
-    this.nextSeq = last ? last.seqEnd + 1 : 0;
   }
 
   /**

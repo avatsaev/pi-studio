@@ -222,7 +222,7 @@ export interface PiStudioAgentTimelineHandle {
    * subscribed: the first local subscriber of an agent subscribes on the daemon (one
    * subscription per agent, shared), and the last `unsubscribe` ends it. The subscription is made
    * again after a reconnect (with what was last seen as `known`; an unchanged timeline answers
-   * with no rows) and after `agent_timeline_reset` (without `known`; a page answers). `opts`:
+   * with no rows). `opts`:
    * `limit` rows wanted in snapshots (default 0, live frames only), `known` (what the caller
    * holds) and `onSnapshot` (each page answered for this subscriber, delivered before any later
    * frame). A refusal rejects `ready` with `AgentStreamError`; the handler never fires.
@@ -298,7 +298,10 @@ export interface PiStudioAgentActions {
   newSession(): Promise<AgentNewSessionResponse["payload"]>;
   /** `/resume` — load a different session file in place. */
   switchSession(sessionPath: string): Promise<AgentSwitchSessionResponse["payload"]>;
-  /** `/fork` — create a new branch from a previous user message. */
+  /**
+   * `/fork` — fork a new session from a previous user message. The source agent is untouched; the
+   * payload carries the new `agent`, and the message's `text` and `images` for the composer.
+   */
   fork(entryId: string): Promise<AgentForkResponse["payload"]>;
   /** Fork picker — user messages available to fork from. */
   forkMessages(): Promise<AgentForkMessagesResponse["payload"]>;
