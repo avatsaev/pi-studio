@@ -1,7 +1,7 @@
 # Task 007 — Docs, changelog, live check, gates, spec close
 
 - **Sprint:** sprints/sprint-192-auto-maintenance-settings
-- **Status:** backlog
+- **Status:** done            # backlog | in_progress | blocked | done — MUST match the folder the file is in
 - **Type:** test + docs
 - **Area:** cross-package
 - **Priority:** P1
@@ -28,7 +28,7 @@ feature's spec is closed.
 - Spec status → built; PLAN.md coverage and sprint note.
 
 ## Acceptance criteria
-- [ ] Full gates green; live results recorded with what was not run.
+- [x] Full gates green; live results recorded with what was not run.
 
 ## Test / verification plan
 - Full gates from `swe/av-swe.config.json`; the live check above.

@@ -1,7 +1,7 @@
 # Task 007 — Docs, changelog, live check with real Pi, gates, spec status
 
 - **Sprint:** sprints/sprint-191-manual-shake
-- **Status:** backlog
+- **Status:** done            # backlog | in_progress | blocked | done — MUST match the folder the file is in
 - **Type:** test + docs
 - **Area:** cross-package
 - **Priority:** P1
@@ -27,8 +27,8 @@ Manual shake is documented, live-checked with a real model, and the sprint gates
 - Spec status line updated; PLAN.md sprint note.
 
 ## Acceptance criteria
-- [ ] `npm run build`, `npm run typecheck`, `npm run lint`, `npm test` green.
-- [ ] Live results recorded, including what was not run.
+- [x] `npm run build`, `npm run typecheck`, `npm run lint`, `npm test` green.
+- [x] Live results recorded, including what was not run.
 
 ## Test / verification plan
 - Full gates from `swe/av-swe.config.json`; the live check above.

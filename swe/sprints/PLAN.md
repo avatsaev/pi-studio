@@ -4556,7 +4556,7 @@ t001 beside t002 and t003; t004 beside t005; t006; t007; t008.
 t001 beside t002; t003; t004; t005; t006.
 
 ### sprint-190-context-shake-engine
-> **What it ships.** Nothing user-visible yet: the tested shake engine (plan + spill store) both the daemon and a Pi extension can load.
+> **What it ships.** Nothing user-visible yet: the tested shake engine (plan + spill store) both the daemon and a Pi extension can load. **Done 2026-12-14.**
 
 | Task | Title | Type | Depends on | Covers |
 |------|-------|------|------------|--------|
@@ -4569,7 +4569,7 @@ t001 beside t002; t003; t004; t005; t006.
 t001 beside t004; t002; t003; t005.
 
 ### sprint-191-manual-shake
-> **What it ships.** A Shake button in the context meter and `/shake` shrink an idle session's context without a model call; a divider shows what was saved.
+> **What it ships.** A Shake button in the context meter and `/shake` shrink an idle session's context without a model call; a divider shows what was saved. **Done 2026-12-14**, live-checked on Anthropic and OpenAI (`packages/server/docs/context-shake-live-results.md`).
 
 | Task | Title | Type | Depends on | Covers |
 |------|-------|------|------------|--------|
@@ -4584,7 +4584,7 @@ t001 beside t004; t002; t003; t005.
 t001 beside t002; t003 beside t004, t005, t006; t007.
 
 ### sprint-192-auto-maintenance-settings
-> **What it ships.** Sessions shake automatically when context reaches the threshold and summarize only when that is not enough; Settings → Context sets Auto-Compact, method order and the threshold like omp.
+> **What it ships.** Sessions shake automatically when context reaches the threshold and summarize only when that is not enough; Settings → Context sets Auto-Compact, method order and the threshold like omp. **Done 2026-12-14**, live-checked (T8 measured).
 
 | Task | Title | Type | Depends on | Covers |
 |------|-------|------|------------|--------|
