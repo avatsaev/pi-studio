@@ -5,6 +5,7 @@ import type { AgentTodoList } from "../../provider-contract.js";
 import type { TimelineRow } from "../../timeline-store.js";
 import { mapToolCall } from "./event-mapper.js";
 import { customMessageEvent, imagesOf, textOf } from "./message-content.js";
+import { SHAKE_MARKER_TYPE } from "./session-shake.js";
 import { replayTodosFromBranch } from "./todos.js";
 
 /**
@@ -20,9 +21,6 @@ import { replayTodosFromBranch } from "./todos.js";
  * Row timestamps are taken from the originating session entry (Pi-owned replay time), matching the
  * "daemon-owned, provider-may-supply-original-replay-timestamps" rule in timeline-streaming.md.
  */
-
-/** Custom session entry type a context shake writes last (see swe/features/context-shake.md). */
-const SHAKE_MARKER_TYPE = "pi-studio-shake";
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : {};

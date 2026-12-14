@@ -1,7 +1,7 @@
 # Task 002 — Provider contract `shakeSession` and the Pi implementation
 
 - **Sprint:** sprints/sprint-191-manual-shake
-- **Status:** backlog
+- **Status:** done            # backlog | in_progress | blocked | done — MUST match the folder the file is in
 - **Type:** feature
 - **Area:** server / agent providers
 - **Priority:** P1

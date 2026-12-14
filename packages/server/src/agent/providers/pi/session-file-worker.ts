@@ -10,5 +10,5 @@ import { answerSessionFileRequest, type SessionFileRequest } from "./session-fil
 const port = parentPort;
 if (!port) throw new Error("the session file worker must run as a worker thread");
 port.on("message", (request: SessionFileRequest) => {
-  port.postMessage(answerSessionFileRequest(request), []);
+  void answerSessionFileRequest(request).then((response) => port.postMessage(response, []));
 });

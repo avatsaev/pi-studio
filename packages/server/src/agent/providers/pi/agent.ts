@@ -11,29 +11,32 @@ import type {
 import { piCommand } from "../../../runtime/self.js";
 import { createLimiter } from "../../../util/concurrency.js";
 import { HeldEvents } from "../../held-events.js";
-import type {
-  AgentClient,
-  AgentCommandDefinition,
-  AgentCompactResult,
-  AgentCycleModelResult,
-  AgentForkMessage,
-  AgentModelDefinition,
-  AgentSession,
-  AgentSessionStats,
-  AgentTodoList,
-  CreateSessionOptions,
-  ForkSessionOptions,
-  ForkSessionResult,
-  ImportSessionArgs,
-  ImportSessionResult,
-  LaunchContext,
-  PersistenceHandle,
-  ProviderRuntimeInfo,
-  ProviderUiRequest,
-  ProviderUiResponse,
-  RunOptions,
-  SteerResult,
-  Unsubscribe,
+import {
+  ShakeError,
+  type AgentClient,
+  type AgentCommandDefinition,
+  type AgentCompactResult,
+  type AgentCycleModelResult,
+  type AgentForkMessage,
+  type AgentModelDefinition,
+  type AgentSession,
+  type AgentSessionStats,
+  type AgentTodoList,
+  type CreateSessionOptions,
+  type ForkSessionOptions,
+  type ForkSessionResult,
+  type ImportSessionArgs,
+  type ImportSessionResult,
+  type LaunchContext,
+  type PersistenceHandle,
+  type ProviderRuntimeInfo,
+  type ProviderUiRequest,
+  type ProviderUiResponse,
+  type RunOptions,
+  type ShakeSessionOptions,
+  type ShakeSessionResult,
+  type SteerResult,
+  type Unsubscribe,
 } from "../../provider-contract.js";
 import type { TimelineRow } from "../../timeline-store.js";
 import { createChildProcessCheck } from "./child-processes.js";
@@ -1028,6 +1031,19 @@ export class PiAgentClient implements AgentClient {
     if (!sessionFile) throw new Error("the source session has no session file to fork");
     const { file, text, images } = await this.sessionFiles.forkSession(sessionFile, entryId, opts);
     return { handle: file ? { provider: this.provider, nativeHandle: file } : null, text, images };
+  }
+
+  /**
+   * Shake the stored session (`session-shake.ts`): appends `context_edit` entries and the
+   * `pi-studio-shake` marker to its file; never spawns `pi`. The caller has closed any attached process.
+   */
+  async shakeSession(
+    source: PersistenceHandle,
+    opts: ShakeSessionOptions,
+  ): Promise<ShakeSessionResult> {
+    const sessionFile = sessionFileOf(source);
+    if (!sessionFile) throw new ShakeError("not_shakeable", "not_shakeable: no session file yet");
+    return this.sessionFiles.shakeSession(sessionFile, opts);
   }
 
   /** The user messages of the source's active branch, read from its session file; never spawns `pi`. */

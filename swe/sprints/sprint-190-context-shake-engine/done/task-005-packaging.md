@@ -1,7 +1,7 @@
 # Task 005 — Ship the shake modules in npm and the single binary
 
 - **Sprint:** sprints/sprint-190-context-shake-engine
-- **Status:** backlog
+- **Status:** done            # backlog | in_progress | blocked | done — MUST match the folder the file is in
 - **Type:** chore
 - **Area:** server build / scripts
 - **Priority:** P1

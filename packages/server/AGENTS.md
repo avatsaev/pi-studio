@@ -334,7 +334,10 @@ src/
                                    Optional `AgentClient.forkSession(source, entryId, {cwd,
                                    title})` / `forkMessages(source)` (sprint 188: branch or list a
                                    session file with no process) and `ForkError` (code
-                                   `invalid_entry`).
+                                   `invalid_entry`). Optional
+                                   `shakeSession(source, {agentId, home})` (sprint 191: manual
+                                   context shake of a stored session, no process) and
+                                   `ShakeError` (codes `not_shakeable`, `cap_exceeded`).
     pi-home.ts                    resolvePiAgentDir(config) — the shared pi-home derivation, used
                                    by both the spawn path (provider-registry.ts, which re-exports
                                    it) and extensions/extensions-state.ts's effectivePiHomeKey /
@@ -505,10 +508,18 @@ src/
                                    `createBranchedSession(parentId)`, `appendSessionInfo(title)`.
                                    Runs in the session-file worker. `session-fork.test.ts` uses
                                    real temp JSONL files.
+        session-shake.ts         `shakeSessionFile` (sprint 191) + `SHAKE_MARKER_TYPE`
+                                   (`pi-studio-shake`, imported by session-hydration.ts): MIRRORS
+                                   Pi's `context_edit` storage — `planShake(MANUAL_PRESET)` over
+                                   `SessionManager.open(file).getBranch()`, `writeSpill` first,
+                                   one `appendContextEdit` per edit, `appendCustomEntry` marker
+                                   last; nothing written when nothing is eligible. Runs in the
+                                   session-file worker. `session-shake.test.ts`: real temp JSONL.
         session-file-protocol.ts  Request/response of the session-file worker (`rows` | `todos` |
-                                   `fork` | `fork_messages`, matched by `id`) and
-                                   `answerSessionFileRequest` (the functions above; an
-                                   `ok:false` answer, with the error's `code` for a `ForkError`).
+                                   `fork` | `fork_messages` | `shake`, matched by `id`) and the
+                                   async `answerSessionFileRequest` (the functions above; an
+                                   `ok:false` answer, with the error's `code` for a `ForkError`
+                                   or `ShakeError`).
         session-file-worker.ts    The worker thread's entry: answers every request through
                                    `answerSessionFileRequest`. In the single binary it is an extra
                                    entry of `scripts/build-binary.mjs` (found at
