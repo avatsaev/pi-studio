@@ -165,7 +165,10 @@ afterAll(async () => {
 });
 
 const outputs = manifest.messages.filter((e) => e.direction !== "client_to_server");
-const inputs = manifest.messages.filter((e) => e.direction === "client_to_server");
+/** A request fixture with a manifest `exception` has no daemon handler yet, like its answer. */
+const inputs = manifest.messages.filter(
+  (e) => e.direction === "client_to_server" && e.exception === undefined,
+);
 
 describe("daemon output matches the fixtures", () => {
   it("every output fixture has a scenario producer or a documented exception", () => {

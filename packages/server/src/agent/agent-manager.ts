@@ -7,6 +7,7 @@ import {
 import type { AgentRecord } from "../persistence/entity-schemas.js";
 import type { Logger } from "../logging/logger.js";
 import { removeAgentFigures } from "./figure-store.js";
+import { removeAgentShake } from "./shake-store.js";
 import { PI_KILL_GRACE_MS } from "./providers/pi/rpc-transport.js";
 import type { AgentSession } from "./provider-contract.js";
 import { SteeringQueues } from "./steering-queue.js";
@@ -461,8 +462,8 @@ export class AgentManager {
   }
 
   /**
-   * Whether `<home>/figures/<agentId>` must stay: some tracked agent (archived included) is that agent or lists it
-   * in `figureSources`.
+   * Whether `<home>/figures/<agentId>` and `<home>/shake/<agentId>` must stay: some tracked agent (archived
+   * included) is that agent or lists it in `figureSources` (a fork's copied history still names its files).
    */
   keepsFigures(agentId: string): boolean {
     for (const { record } of this.agents.values()) {
@@ -595,7 +596,10 @@ export class AgentManager {
     // The agent is gone either way: a figures folder that cannot be removed is logged, and the start-up sweep
     // takes it at the next start. A fork's copied history may still show this agent's figures: the folder then
     // waits for the sweep too.
-    if (!this.keepsFigures(id)) await removeAgentFigures(this.deps.home, id, this.deps.logger);
+    if (!this.keepsFigures(id)) {
+      await removeAgentFigures(this.deps.home, id, this.deps.logger);
+      await removeAgentShake(this.deps.home, id, this.deps.logger);
+    }
     this.broadcastDeleted(id);
 
     // Cascade to non-detached children (those whose parent label == this id) — snapshot first,

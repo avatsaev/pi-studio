@@ -221,3 +221,14 @@ idle agent instead: `agent_fork_response.payload` gains `agent` (the new agent's
 `images`, and the daemon advertises `forkNewSession`. Migration: drop the handler for `agent_timeline_reset`; after a
 fork, open the agent in `payload.agent` and use `payload.text` and `payload.images` as its draft; the source session
 is unchanged.
+
+## Additive — 2026-12-14 (formatVersion stays 5)
+
+Context shake (pi-studio 0.3.32, `requiresFeature: "contextShake"`): `agent_shake_request.json` →
+`agent_shake_response.json` (`payload.outcome` `shaken` or `nothing_to_shake`, `tokensBefore`, and on
+`shaken` `shakeId`, `estimatedTokensAfter`, `regions`; refusals are `rpc_error`) and
+`agent_stream.compaction.shake.json` (the existing `compaction` stream event gains optional `method`
+`"shake"` or `"summary"` and `regions`; a shake carries no `summary`). New files only; no existing
+fixture changed a leaf path or type, so no migration. A reader that ignores `method` shows a shake as
+an ordinary compaction row. The three manifest entries carry an `exception` until the daemon handler
+ships.

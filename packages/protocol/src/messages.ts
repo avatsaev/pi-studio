@@ -410,12 +410,19 @@ export const agentStreamEventSchema = z.discriminatedUnion("kind", [
    * `failed` only. Rows rebuilt from Pi's session file (hydration) are a lone `completed` carrying
    * `tokensBefore` + `summary` — Pi persists neither `reason` nor `estimatedTokensAfter`.
    * Deliberately NOT `kind: "error"`: a failed compaction must not flip an agent to `error`.
+   *
+   * A context shake (heavy old content replaced by placeholders, no model call) rides the same
+   * event with `method: "shake"` and `regions` (how many regions were replaced); it carries no
+   * `summary`. `method` is absent on rows from before shake existed, which are summaries; a client
+   * that does not know the field shows a shake as an ordinary compaction divider.
    */
   z.object({
     kind: z.literal("compaction"),
     compactionId: z.string(),
     phase: z.enum(["started", "completed", "failed", "canceled"]),
     reason: z.enum(["manual", "threshold", "overflow"]).optional(),
+    method: z.enum(["shake", "summary"]).optional(),
+    regions: z.number().optional(),
     tokensBefore: z.number().optional(),
     estimatedTokensAfter: z.number().optional(),
     summary: z.string().optional(),
@@ -718,6 +725,45 @@ export const agentCompactResponseSchema = z
   })
   .passthrough();
 export type AgentCompactResponse = z.infer<typeof agentCompactResponseSchema>;
+
+/**
+ * Context shake — replace heavy old content (large tool results, large fenced blocks) with short
+ * placeholders that name a saved copy of the original; no model call. Refused with `rpc_error`
+ * (`not_found`, `busy` while running or compacting, `unsupported`, `not_shakeable`, `cap_exceeded`).
+ * An optional `mode` is reserved for later presets and rides `.passthrough()`.
+ */
+export const agentShakeRequestSchema = z
+  .object({
+    type: z.literal("agent_shake_request"),
+    requestId: z.string(),
+    agentId: z.string(),
+  })
+  .passthrough();
+export type AgentShakeRequest = z.infer<typeof agentShakeRequestSchema>;
+
+export const agentShakeOutcomeSchema = z.enum(["shaken", "nothing_to_shake"]);
+export type AgentShakeOutcome = z.infer<typeof agentShakeOutcomeSchema>;
+
+export const agentShakeResponseSchema = z
+  .object({
+    type: z.literal("agent_shake_response"),
+    requestId: z.string(),
+    payload: z
+      .object({
+        /** `nothing_to_shake`: nothing eligible, so nothing was written and `shakeId` is absent. */
+        outcome: agentShakeOutcomeSchema,
+        /** Names the saved-copy file (`shake/<agentId>/<shakeId>.log`); only on `shaken`. */
+        shakeId: z.string().optional(),
+        tokensBefore: z.number(),
+        /** Estimate of the context size after the shake; only on `shaken`. */
+        estimatedTokensAfter: z.number().optional(),
+        /** Regions replaced; only on `shaken`. */
+        regions: z.number().optional(),
+      })
+      .passthrough(),
+  })
+  .passthrough();
+export type AgentShakeResponse = z.infer<typeof agentShakeResponseSchema>;
 
 /** `/new` — mirrors Pi RPC `new_session`. */
 export const agentNewSessionRequestSchema = z
@@ -2715,6 +2761,8 @@ export const sessionMessageUnionSchema = z.discriminatedUnion("type", [
   agentSessionStatsResponseSchema,
   agentCompactRequestSchema,
   agentCompactResponseSchema,
+  agentShakeRequestSchema,
+  agentShakeResponseSchema,
   agentNewSessionRequestSchema,
   agentNewSessionResponseSchema,
   agentSwitchSessionRequestSchema,

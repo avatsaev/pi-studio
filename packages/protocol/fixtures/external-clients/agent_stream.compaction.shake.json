@@ -1,0 +1,35 @@
+{
+  "type": "agent_stream",
+  "direction": "server_to_client",
+  "description": "A completed context shake, shown as a compaction row: method \"shake\" and regions, no summary. method is absent on a summary compaction (the compaction fixture), so a reader that ignores it shows a shake as a plain compaction.",
+  "since": "0.3.32",
+  "stage": 1,
+  "requiresFeature": "contextShake",
+  "volatile": [
+    "/message/agentId",
+    "/message/seq",
+    "/message/timestamp",
+    "/message/event/compactionId",
+    "/message/event/tokensBefore",
+    "/message/event/estimatedTokensAfter",
+    "/message/event/regions"
+  ],
+  "frame": {
+    "type": "session",
+    "message": {
+      "type": "agent_stream",
+      "agentId": "00000000-0000-4000-8000-000000000001",
+      "seq": 27,
+      "timestamp": "2026-01-01T00:00:00.000Z",
+      "event": {
+        "kind": "compaction",
+        "compactionId": "00000000-0000-4000-8000-000000000002",
+        "phase": "completed",
+        "method": "shake",
+        "regions": 12,
+        "tokensBefore": 84000,
+        "estimatedTokensAfter": 31000
+      }
+    }
+  }
+}

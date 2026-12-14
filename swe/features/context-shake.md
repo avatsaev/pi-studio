@@ -140,6 +140,79 @@ format. It is a port, not a copy: omp's message, entry and artifact types differ
     control compacted right after the tool-call turn, before the model's next request. Automatic
     shake must therefore run on the `turn_end` of the turn that crosses the trigger (as
     § Automatic maintenance does); acting only when the run ends is too late.
+- **P3 (T7) — a `turn_end` draft reaches RPC clients live (throwaway proof, 2026-12-14, Pi 1.9.1).**
+  Same isolated harness as P1 (fake provider, `pi --mode rpc --offline -ne -ns -nc -e <test
+  extension>`). The extension's `turn_end` handler returned `{entries: [...event.entries, {type:
+  "custom", customType, data}]}` on every turn, plus one `context_edit` draft (a tool result
+  replaced by a placeholder). Results:
+  - Every committed draft produced one `entry_appended` RPC event carrying the full entry (`id`,
+    `parentId`, `type`, `customType`, `data`; for the edit `targetId`, `replacement`). The ids match
+    the session file lines. Source: `_commitBoundaryDrafts` emits `entry_appended` per appended entry.
+  - Order on the wire: the turn's `message_end` events, then `entry_appended` (custom, then the
+    context edit, in draft order), then the RPC `turn_end`, then the next `turn_start`. The entries
+    chain after the turn's `toolResult` entry.
+  - No extension error, nothing on stderr. **No session-file read is needed**: the daemon's recorder
+    can map the `pi-studio-shake` marker from `entry_appended`, as § Automatic maintenance assumed.
+- **P4 (T10) — an extension cancel of a threshold compaction (throwaway proof, 2026-12-14).** The
+  extension returned `{cancel: true}` from `session_before_compact` when `reason == "threshold"`
+  (window 14,000, reserve 4,000; two prompts, the first with a ~10k-token tool result). Observed per
+  cancel, in order: `compaction_start {reason: "threshold"}` → (hook runs, same millisecond) →
+  `compaction_end {reason: "threshold", aborted: true, willRetry: false}` with **no `result` and
+  no `errorMessage`**; the extension's `session_compact_failed` hook fires with `aborted: true`,
+  `errorMessage` unset. Nothing else follows: no `auto_retry`, no error event, no summary request
+  to the provider, no `compaction` entry, and the run completes normally (`agent_end`,
+  `agent_settled {aborted: false}`).
+  - **Pi repeats the cancelled attempt at every check, not once.** Over the two prompts it emitted
+    5 start/end pairs: after the crossing turn (before the next model request), after `agent_end`,
+    once more **between `agent_settled` and the next prompt** (Pi's pre-prompt check), and the same
+    again for the second prompt. Each pair would be a "Compaction canceled" divider, so the daemon
+    must drop them (T10's concern is confirmed).
+  - The `compaction_end` of a cancel is indistinguishable from one a user ended with
+    `abort_compaction` (both `aborted: true`, no result, no message), so the daemon cannot recognise
+    it from the pair alone.
+  - **In-band marker works.** `ctx.ui.setStatus("pi-studio-maintenance", "cancelled-threshold")`
+    called from the cancel branch arrived as an `extension_ui_request {method: "setStatus",
+    statusKey, statusText}` **between** `compaction_start` and `compaction_end` of that pair (RPC
+    stdout is ordered). It is ephemeral (nothing written to the session file).
+- **P5 (T11) — `ctx.compact()` from `agent_settled` (throwaway proof, 2026-12-14).** Window 40,000,
+  reserve 6,000 (Pi's point 34,000), `keepRecentTokens` 8,000; three 7k-token prompts to fill the
+  context, then a last prompt. The test extension set a pending flag at a `turn_end` at or above
+  its trigger and called `ctx.compact()` from `agent_settled` when the context was still above 80 %
+  of the trigger. Results:
+  - **Starts cleanly.** The run had already settled (`agent_end` came first; `ctx.isIdle()` was true
+    in the handler); no `abort`, no aborted `agent_end`/`agent_settled`, no error event. The
+    compaction runs as `reason: "manual"` (`compaction_start {reason: "manual"}` → `compaction_end
+    {reason: "manual", result: {summary, firstKeptEntryId, tokensBefore: 30380,
+    estimatedTokensAfter: 8406, …}, aborted: false, willRetry: false}`), writes one `compaction`
+    entry, and the extension's `onComplete` receives the same result. The delay was the fake
+    provider's 1.5 s summary reply.
+  - **Event order quirk.** `compaction_start` reached the RPC client **before** that run's
+    `agent_settled` event (Pi emits `agent_settled` to extensions first; `ctx.compact()` begins
+    emitting synchronously), and `agent_settled` and a `queue_update` arrived during the
+    compaction. The daemon must not treat that `agent_settled` as "idle": compaction is still
+    running.
+  - **State while it runs.** `get_state` → `isCompacting: true`, `isStreaming: false`. `prompt` is
+    refused with `Cannot submit a prompt while compaction is in progress. Wait for compaction to
+    finish and retry.` (also with `streamingBehavior: "steer"`). `follow_up` is **accepted**
+    (`disposition: "queued"`) and **not delivered** after the compaction ended
+    (`pendingMessageCount` stayed 1), so the daemon must keep refusing sends while compacting
+    (D2/`busy`) rather than rely on Pi.
+  - **When trigger = Pi's point, the settle-time summary is unnecessary.** Pi compacted by itself
+    after the crossing turn's `turn_end`, before the next model request (`reason: "threshold"`,
+    one compaction, two summary requests: history plus the split-turn prefix); at `agent_settled`
+    the context was 14,302 (below the band), so the handler skipped. **When the trigger is lower**
+    and Pi's own point is not crossed, Pi does nothing and only the settle-time `ctx.compact()`
+    summarizes. **When both are crossed in one run** (trigger lower, Pi's point crossed too), Pi's
+    mid-run compaction runs first and the settle handler skips; there is still exactly one
+    compaction.
+  - **`getContextUsage().tokens === null` right after a compaction.** A first harness run called
+    `ctx.compact()` at settle although the tokens were `null`; Pi had just compacted (fixture whose
+    kept tail was one 10k-token message left the context above its point, so Pi compacted twice) and the
+    manual compaction ended with `compaction_end {reason: "manual", aborted: false, errorMessage: …}`
+    (message text not captured; Pi throws "Already compacted" when the branch ends with a compaction).
+    A `null` reading must therefore mean "skip", not "above the band".
+  - `ctx.getContextUsage()` at a tool-call turn's `turn_end` already counts that turn's tool results
+    (estimated), so the crossing is visible on that turn, not one turn late.
 
 ## Behavior
 
@@ -201,12 +274,17 @@ on turn_end(event, ctx):                                         every completed
     summarizePending ← true                                      next method, once the run settles
 
 on agent_settled(event, ctx):
-  if summarizePending and current tokens ≥ recoveryBand: ctx.compact()   idle: nothing to abort
-  summarizePending ← false
+  tokens ← ctx.getContextUsage().tokens
+  if summarizePending and tokens != null and tokens ≥ recoveryBand: ctx.compact()
+                                                                 idle: nothing to abort (P5)
+  summarizePending ← false                                       null = just compacted: skip
 
-on session_before_compact(event):
-  if event.reason == "threshold" and (not enabled or tokens < trigger):
-    return {cancel: true}                                        Pi Studio's trigger governs (D11)
+on session_before_compact(event, ctx):
+  if event.reason == "threshold":
+    if not enabled or tokens < trigger:
+      ctx.ui.setStatus("pi-studio-maintenance", "cancel")        in-band marker (P4)
+      return {cancel: true}                                      Pi Studio's trigger governs (D11)
+    ctx.ui.setStatus("pi-studio-maintenance", "proceed")         Pi's compaction goes ahead
   overflow and manual: never touched
 ```
 
@@ -223,9 +301,26 @@ on session_before_compact(event):
 - **Prompt cache.** Every shake changes earlier messages, so the next request misses the provider's
   prompt cache from the first edited message on (T8).
 - **Live divider.** The daemon's session recorder sees the committed `pi-studio-shake` entry
-  (`entry_appended`, T7) and records a `compaction` row with `method: "shake"` and
-  `reason: "threshold"`; hydration maps the same entry after a restart. A summary started by
-  `ctx.compact()` arrives as an ordinary compaction and shows as one.
+  (`entry_appended`, proven by P3: it arrives before the turn's RPC `turn_end`, so no session-file
+  read is needed) and records a `compaction` row with `method: "shake"` and `reason: "threshold"`;
+  hydration maps the same entry after a restart. A summary started by `ctx.compact()` arrives as an
+  ordinary compaction with `reason: "manual"` (P5) and shows as one.
+- **Cancelled compactions are not dividers (P4).** Pi announces `compaction_start` before the
+  extension's cancel and repeats the attempt at every turn boundary, after `agent_end` and before
+  the next prompt, so one cancelled crossing produces several start/end pairs. The daemon holds a
+  `threshold` `compaction_start` until the extension's `setStatus` marker for `pi-studio-maintenance`
+  arrives (it follows within the same millisecond): `cancel` drops the start and its
+  `compaction_end {aborted: true}`; `proceed` releases the start so the real compaction shows as
+  usual. The marker is the only reliable signal: a cancel's `compaction_end` looks exactly like a
+  user-aborted one. A `threshold` start with no marker (extension not loaded) is released at the
+  next event.
+- **Settle-time summary is a no-op in the common cases (P5).** With the trigger at Pi's point Pi
+  compacts mid-run itself and the settle handler finds the context under the band; with a lower
+  trigger and Pi's point not crossed, the settle-time `ctx.compact()` is the only compaction; if
+  both are crossed Pi's runs first. `compaction_start` for it can precede that run's
+  `agent_settled` on the wire; while it runs `isCompacting` is true, `prompt` is refused and
+  `follow_up` is queued but never delivered, so the daemon keeps the agent `busy` from
+  `compaction_start` to `compaction_end` (D2) and refuses sends.
 - **Busy state.** A shake runs inside a turn, so it never claims the agent and never shows
   "Shaking context…"; only its completed divider appears.
 
@@ -286,7 +381,7 @@ target wins, so edits must be cumulative per entry, including over an earlier sh
 - **Fork** (`agent_fork_request`) copies the branch, including its `context_edit` and
   `pi-studio-shake` entries, so the fork keeps the reduced context; its placeholders point at the
   source agent's spill files. Spill folders follow the figure rule: removed with the agent unless a
-  fork lists the source folder (as `figureSources` does for figures). TODO(verify) T3.
+  fork lists the source folder (as `figureSources` does for figures). T3 resolved (sprint 190/004): a fork lists the source folder via `figureSources`.
 - **Delete** removes `shake/<agentId>/`; orphans are swept at daemon start, like `figures/`.
 - **Archive** keeps it.
 
@@ -398,28 +493,23 @@ exercise the UI.
   keeps blocks a provider still replays natively. Prove per provider before D4 changes.
 - **T2 — real providers.** P1 used an OpenAI-compatible fake. Repeat P1 against Anthropic and an
   OpenAI Responses model with a real credential, including prompt-cache behavior after the edit.
-- **T3 — fork and spill paths.** Confirm the fork copy keeps every edit and that the figure-style
-  source listing covers spill folders.
+- **T3 — fork and spill paths.** DONE (sprint 190/004): a fork's `figureSources` entry keeps the source's spill folder; delete and sweep share the rule.
 - **T4 — old-client rendering** of a `compaction` row without `reason`/`summary`.
-- **T5 — omp `shake.ts` full read.** Only the header, configuration and type section (first 300 of
-  ~1,650 lines) and `shake-text.ts` were read during scoping. Read the planner and region scanner
-  before planning; the port may be larger than this spec implies.
+- **T5 — omp `shake.ts` full read.** DONE (sprint 190/001): `shake.ts` is ~1,650 lines with four stages and five region kinds (toolResult, toolExchange, block, prose, thinking); the planner and region scanner (tasks 002–003) are the bulk of the port. See the sprint 190/001 summary.
 - **T6 — context usage after resume.** Confirm Pi's `get_session_stats` / `getContextUsage` reports
   the reduced size after the first post-shake response.
-- **T7 — live event for boundary entries.** Confirm that entries an extension commits from a
-  `turn_end` draft reach RPC clients as `entry_appended` (the live divider depends on it); otherwise
-  the daemon reads the new marker from the session file at turn end.
+- ~~**T7 — live event for boundary entries.**~~ Done 2026-12-14 (§ Ground truth, P3): drafts reach
+  RPC clients as `entry_appended`, before the turn's `turn_end`; no session-file read needed.
 - **T8 — prompt-cache cost.** Measure the extra uncached tokens of the first request after an
   automatic shake on Anthropic and OpenAI.
 - ~~**T9 — exercise the threshold interplay.**~~ Done 2026-12-14 (§ Ground truth, P2).
-- **T10 — cancelled threshold compactions.** Pi emits `compaction_start` before
-  `session_before_compact`, so each cancel (D11) would otherwise show a "Compaction canceled"
-  divider. Confirm what Pi emits on an extension cancel and have the daemon drop those rows (it
-  knows its own settings, so a cancelled `threshold` compaction while Pi Studio's trigger is not
-  met is its own).
-- **T11 — summary at `agent_settled`.** Confirm `ctx.compact()` from an `agent_settled` handler
-  starts cleanly (no aborted turn, prompts refused `busy` while it runs) and that the daemon shows
-  it as a normal compaction row.
+- ~~**T10 — cancelled threshold compactions.**~~ Done 2026-12-14 (§ Ground truth, P4): a cancel
+  emits `compaction_start` + `compaction_end {aborted: true}` (no result, no error), repeated at
+  every check; the daemon drops them using the extension's `setStatus` marker (§ Automatic
+  maintenance).
+- ~~**T11 — summary at `agent_settled`.**~~ Done 2026-12-14 (§ Ground truth, P5): starts cleanly as a
+  `manual` compaction, prompts are refused while it runs, and it shows as a normal compaction row;
+  `null` context usage must skip the summary.
 
 ## Acceptance criteria
 

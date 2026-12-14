@@ -33,6 +33,22 @@
       "/message/type": "string",
       "/type": "string"
     },
+    "agent_shake_request.json": {
+      "/message/agentId": "string",
+      "/message/requestId": "string",
+      "/message/type": "string",
+      "/type": "string"
+    },
+    "agent_shake_response.json": {
+      "/message/payload/estimatedTokensAfter": "number",
+      "/message/payload/outcome": "string",
+      "/message/payload/regions": "number",
+      "/message/payload/shakeId": "string",
+      "/message/payload/tokensBefore": "number",
+      "/message/requestId": "string",
+      "/message/type": "string",
+      "/type": "string"
+    },
     "agent_status.json": {
       "/message/agentId": "string",
       "/message/status": "string",
@@ -56,6 +72,20 @@
       "/message/event/kind": "string",
       "/message/event/phase": "string",
       "/message/event/reason": "string",
+      "/message/seq": "number",
+      "/message/timestamp": "string",
+      "/message/type": "string",
+      "/type": "string"
+    },
+    "agent_stream.compaction.shake.json": {
+      "/message/agentId": "string",
+      "/message/event/compactionId": "string",
+      "/message/event/estimatedTokensAfter": "number",
+      "/message/event/kind": "string",
+      "/message/event/method": "string",
+      "/message/event/phase": "string",
+      "/message/event/regions": "number",
+      "/message/event/tokensBefore": "number",
       "/message/seq": "number",
       "/message/timestamp": "string",
       "/message/type": "string",

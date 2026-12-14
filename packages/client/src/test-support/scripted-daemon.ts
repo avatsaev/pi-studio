@@ -304,6 +304,20 @@ export function makeScriptedDaemon(opts?: {
         });
         return;
       }
+      case "agent_shake_request": {
+        reply({
+          type: "agent_shake_response",
+          requestId,
+          payload: {
+            outcome: "shaken",
+            shakeId: "shake-1",
+            tokensBefore: 84000,
+            estimatedTokensAfter: 31000,
+            regions: 12,
+          },
+        });
+        return;
+      }
       case "agent_list_commands_request": {
         reply({
           type: "agent_list_commands_response",

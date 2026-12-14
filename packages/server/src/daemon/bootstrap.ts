@@ -53,6 +53,7 @@ import { registerSteeringControlHandlers } from "../agent/steering-controls.js";
 import { SlashCommandOperationsService } from "../agent/slash-command-operations.js";
 import { registerTimelineHandler } from "../agent/timeline-rpc.js";
 import { figuresDir, sweepFigures } from "../agent/figure-store.js";
+import { sweepShake } from "../agent/shake-store.js";
 import { ProviderRegistry, resolveProviderClient } from "../agent/provider-registry.js";
 import { builtinExtensionPaths } from "../agent/providers/pi/builtin-extensions/paths.js";
 import { SessionFileReader } from "../agent/providers/pi/session-file-reader.js";
@@ -972,6 +973,11 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
     void recovered.then((ok) => {
       if (!ok || closing !== undefined) return;
       void sweepFigures(home, {
+        hasAgent: (agentId) => manager.keepsFigures(agentId),
+        stopped: () => closing !== undefined,
+        logger,
+      });
+      void sweepShake(home, {
         hasAgent: (agentId) => manager.keepsFigures(agentId),
         stopped: () => closing !== undefined,
         logger,

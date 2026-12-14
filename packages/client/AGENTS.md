@@ -313,6 +313,7 @@ a whole connection. A request that can legitimately take longer names a constant
 | Constant | Value | Requests |
 | --- | --- | --- |
 | `COMPACT_TIMEOUT_MS` | 10 min | `compact()` |
+| `SHAKE_TIMEOUT_MS` | 5 min | `shake()` (the daemon closes the agent's Pi process and waits for its exit before it writes the session file; no model call) |
 | `SESSION_START_TIMEOUT_MS` | 150 s | requests that may spawn the agent's Pi process first: `resume()`, `importAgentSession`, `fork()`, `forkMessages()`, `clone()`, `listCommands()` (daemon bound: 60 s per Pi request) |
 | `PI_COMMAND_TIMEOUT_MS` | 90 s | one slow Pi command: `interrupt()`, `newSession()`, `switchSession()` |
 | `EXTENSION_PACKS_SYNC_TIMEOUT_MS` | 15 min | `setExtensionPacks()`, `syncExtensionPacks()` (the response follows the sync; `opts.timeoutMs` overrides) |
@@ -343,6 +344,7 @@ file transfers are not bounded by the request timeout. A timeout fails only that
 | `timeline.fetch(opts?)`        | `fetch_agent_timeline_request` — **one bounded page** (≤ `limit`, server default 200); refetch from `endCursor` while `hasNewer` to get the whole history                                                           |
 | `timeline.subscribe(handler, opts?)` | Receive this agent's `agent_stream` events — `handler(event, meta)`, `meta.timestamp`/`meta.seq` forward the daemon-stamped row metadata. Returns `{ ready, unsubscribe }`; see § Agent stream subscriptions |
 | `sessionStats()`               | `agent_session_stats_request` (`/session` — tokens/cost/context-window usage)                                                                                                                                       |
+| `shake()`                      | `agent_shake_request` (`contextShake`) — replace heavy old content with placeholders, no model call; resolves `{outcome: "shaken" \| "nothing_to_shake", tokensBefore, shakeId?, estimatedTokensAfter?, regions?}`; `rpc_error` `busy` while running/compacting; waits up to `SHAKE_TIMEOUT_MS` |
 | `compact(customInstructions?)` | `agent_compact_request` (`/compact`)                                                                                                                                                                                |
 | `newSession()`                 | `agent_new_session_request` (`/new`)                                                                                                                                                                                |
 | `switchSession(sessionPath)`   | `agent_switch_session_request` (`/resume`)                                                                                                                                                                          |

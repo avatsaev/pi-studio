@@ -16,6 +16,7 @@ import {
   PREVIEW_SKILL_SOURCE_TIMEOUT_MS,
   REMOVE_SKILL_TIMEOUT_MS,
   SESSION_START_TIMEOUT_MS,
+  SHAKE_TIMEOUT_MS,
   UPDATE_ALL_SKILLS_TIMEOUT_MS,
   WORKTREE_TIMEOUT_MS,
   isAgentArchived,
@@ -299,6 +300,24 @@ describe("PiStudioClient — slash-command operations (sprint-037)", () => {
     expect(result).toEqual({ summary: "compacted", tokensBefore: 1000, estimatedTokensAfter: 100 });
     const req = fake.sent.find((m) => m.type === "agent_compact_request");
     expect(req?.customInstructions).toBe("focus on code");
+  });
+
+  it("shake sends the agent id and returns the mapped payload", async () => {
+    const { client, fake } = await makeFacade();
+    const created = await client.createAgent({
+      config: { provider: "mock", cwd: "/w" },
+      labels: {},
+    });
+    const result = await client.agent(created.agentId).shake();
+    expect(result).toEqual({
+      outcome: "shaken",
+      shakeId: "shake-1",
+      tokensBefore: 84000,
+      estimatedTokensAfter: 31000,
+      regions: 12,
+    });
+    const req = fake.sent.find((m) => m.type === "agent_shake_request");
+    expect(req?.agentId).toBe(created.agentId);
   });
 
   describe("compact timeout", () => {
@@ -1555,6 +1574,7 @@ describe("PiStudioClient — per-request timeouts", () => {
   type Call = (client: PiStudioClient, daemon: DaemonClient) => Promise<unknown>;
   const longRequests: Array<[method: string, type: string, call: Call, timeoutMs: number]> = [
     ["compact", "agent_compact_request", (c) => c.agent(AGENT_ID).compact(), COMPACT_TIMEOUT_MS],
+    ["shake", "agent_shake_request", (c) => c.agent(AGENT_ID).shake(), SHAKE_TIMEOUT_MS],
     ["interrupt", "interrupt_agent", (c) => c.agent(AGENT_ID).interrupt(), PI_COMMAND_TIMEOUT_MS],
     [
       "newSession",
@@ -1691,6 +1711,7 @@ describe("PiStudioClient — per-request timeouts", () => {
       PREVIEW_SKILL_SOURCE_TIMEOUT_MS,
       REMOVE_SKILL_TIMEOUT_MS,
       SESSION_START_TIMEOUT_MS,
+      SHAKE_TIMEOUT_MS,
       UPDATE_ALL_SKILLS_TIMEOUT_MS,
       WORKTREE_TIMEOUT_MS,
     ]) {

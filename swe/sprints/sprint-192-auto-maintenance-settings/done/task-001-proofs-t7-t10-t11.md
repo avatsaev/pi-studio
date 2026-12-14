@@ -1,7 +1,7 @@
 # Task 001 — Proofs: live boundary entries (T7), cancelled compactions (T10), summary at settle (T11)
 
 - **Sprint:** sprints/sprint-192-auto-maintenance-settings
-- **Status:** backlog
+- **Status:** done            # backlog | in_progress | blocked | done — MUST match the folder the file is in
 - **Type:** test
 - **Area:** research (throwaway harness)
 - **Priority:** P1

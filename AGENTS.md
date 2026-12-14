@@ -268,6 +268,7 @@ viewer-settings.json   Per-viewer kill switch + opaque config
 package-filters.json   Filters of packages switched off in Settings → Extensions
 pending-uploads.json   Temp `.part` files of in-flight uploads; the next daemon removes them at start
 figures/<agentId>/     show_figure snapshots; removed with the agent unless a fork's `figureSources` lists it, orphans at next start
+shake/<agentId>/       Context-shake spill files (`<shakeId>.log`, originals of shaken regions); same removal, fork and sweep rules as figures/
 python/                Managed Python (only when the host lacks the packages): uv/, interpreters/, envs/, current, state.json
 agents/<sanitized-cwd>/<agentId>.json   Agent record (no timeline rows)
 projects/projects.json, workspaces.json Registries

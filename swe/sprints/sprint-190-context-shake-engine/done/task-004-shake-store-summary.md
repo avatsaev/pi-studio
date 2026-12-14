@@ -1,0 +1,3 @@
+# Summary — task-004-shake-store
+
+`agent/shake-store.ts`: `SHAKE_DIR_ENV`, `shakeDir`, `agentShakeDir`, `writeSpill` (temp file + rename, `===== region N — label =====`, 500 MiB cap → `ShakeCapExceededError`), `removeAgentShake`, `sweepShake`. `deleteAgent` removes the folder under the same `!keepsFigures` guard; the start-up sweep runs `sweepShake`. T3 resolved: a fork's `figureSources` entry keeps the source's shake folder. 9 tests. Docs: root and server `AGENTS.md`. Callers must put tool name + args summary into each item's `label`. Wave gate on the combined tree: `npm run build`, `npm run typecheck`, `npm run lint` (0 errors) and `npm test` (472 files / 7172 tests) green.

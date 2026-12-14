@@ -85,6 +85,11 @@ export const SERVER_FEATURES = {
    * `file_move_request` honours `overwrite`.
    */
   fileCopy: "fileCopy",
+  /**
+   * `agent_shake_request` is answered (replace heavy old content with placeholders, no model call)
+   * and a shake is shown as a `compaction` stream event with `method: "shake"`.
+   */
+  contextShake: "contextShake",
 } as const;
 
 export type ServerFeatureKey = keyof typeof SERVER_FEATURES;
@@ -144,6 +149,8 @@ export const SERVER_FEATURE_COMPAT: Record<ServerFeatureKey, CompatTag> = {
   steeringControls: COMPAT({ name: "steeringControls", addedIn: "0.3.28", removeBy: "TBD" }),
   // COMPAT(fileCopy): added 0.3.28, remove by TBD
   fileCopy: COMPAT({ name: "fileCopy", addedIn: "0.3.28", removeBy: "TBD" }),
+  // COMPAT(contextShake): added 0.3.32, remove by TBD
+  contextShake: COMPAT({ name: "contextShake", addedIn: "0.3.32", removeBy: "TBD" }),
 };
 
 // ---------------------------------------------------------------------------

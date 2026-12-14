@@ -474,7 +474,9 @@ src/
         builtin-extensions/       The daemon's own Pi extensions, loaded into every session with `-e`
                                    (see "Timeline figures"): `figures.ts` (`show_figure`), `paths.ts`
                                    (`builtinExtensionPaths`: beside the module on Node, in the version folder in
-                                   the binary), tests beside them.
+                                   the binary), tests beside them. `shake/text.ts`: pure context-shake text helpers
+                                   (block ranges, structural compaction, placeholder formatters; omp port, imports
+                                   only `node:` and relative files).
         rpc-transport.ts          Spawn + JSONL RPC transport (stdin/stdout): per-request timeouts,
                                    `close()` SIGTERM→SIGKILL, UTF-8 decoding across chunks;
                                    `pid` of the spawned process. A spawn `ENOENT` names the
@@ -2404,6 +2406,12 @@ loads itself; the workbench renders its result as a figure row (sprint 180).
   succeeded, never after shutdown began): every entry of `figures/` that no live or archived agent owns is removed,
   one at a time, each judged by `manager.get` at the moment it is reached; a failure is logged and not retried in
   that process. Test: `figure-store.test.ts`, `daemon/figures-cleanup-e2e.test.ts`.
+- **Shake spill store** (`agent/shake-store.ts`): `<home>/shake/<agentId>/<shakeId>.log`, one `region N — label` section per
+  elided region. `writeSpill(home, agentId, shakeId, items)` writes a temp name then renames (complete or absent) and throws
+  `ShakeCapExceededError` (`code: "cap_exceeded"`, nothing written) past 500 MiB per agent; `SHAKE_DIR_ENV` is
+  `PI_STUDIO_SHAKE_DIR`. `deleteAgent` removes the folder with the figures (`removeAgentShake`) and the start-up sweep
+  (`sweepShake`) uses the same `keepsFigures` test, so a fork's `figureSources` also keeps the source's spill folder.
+  Test: `shake-store.test.ts`.
 - **The look never reaches a client:** `mapToolCall` carries neither `images` nor `imagesOmitted` for `show_figure`
   (`NO_IMAGE_TOOLS`), live and hydrated alike; the text and `details` stay.
 - **Mock:** `#figure [live | png | many | wide | missing | bad | help]` (`providers/mock/figure-script.ts`) writes its

@@ -1,7 +1,7 @@
 # Task 001 — Protocol and SDK: `agent_shake_*`, shake fields on `compaction`, `contextShake`
 
 - **Sprint:** sprints/sprint-191-manual-shake
-- **Status:** backlog
+- **Status:** done            # backlog | in_progress | blocked | done — MUST match the folder the file is in
 - **Type:** feature
 - **Area:** protocol / client
 - **Priority:** P1

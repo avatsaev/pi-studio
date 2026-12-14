@@ -12,6 +12,7 @@ import type {
   AgentSetModelResponse,
   AgentSetSessionNameResponse,
   AgentSetThinkingResponse,
+  AgentShakeResponse,
   AgentStreamEvent,
   AgentSwitchSessionResponse,
   AgentThinkingLevelsResponse,
@@ -95,6 +96,13 @@ export { detectSkillSource } from "@av-pi-studio/protocol";
  * this call (`rpcTimeoutMs ≠ socket death`); compaction progress keeps following the stream.
  */
 export const COMPACT_TIMEOUT_MS = 10 * 60_000;
+
+/**
+ * RPC timeout for `agent_shake_request`. The daemon first closes the agent's Pi process and waits for
+ * it to exit, then plans and writes on the session file in its file worker; a very large session can
+ * outlast the 30 s default. No model call runs. A timeout fails only this call (the socket stays up).
+ */
+export const SHAKE_TIMEOUT_MS = 5 * 60_000;
 
 /**
  * RPC timeout for `skills_remove_request`. The daemon bounds its own spawn at 600 s
@@ -294,6 +302,11 @@ export interface PiStudioAgentActions {
   sessionStats(): Promise<AgentSessionStatsResponse["payload"]>;
   /** `/compact` — manually compact conversation context. */
   compact(customInstructions?: string): Promise<AgentCompactResponse["payload"]>;
+  /**
+   * Context shake — replace heavy old content with placeholders that name a saved copy, no model
+   * call. Refused with `rpc_error` `busy` while the agent is running or compacting.
+   */
+  shake(): Promise<AgentShakeResponse["payload"]>;
   /** `/new` — start a fresh session in place. */
   newSession(): Promise<AgentNewSessionResponse["payload"]>;
   /** `/resume` — load a different session file in place. */
@@ -1518,6 +1531,10 @@ class AgentHandle implements PiStudioAgentActions {
       { agentId: this.agentId, customInstructions },
       COMPACT_TIMEOUT_MS,
     );
+  }
+
+  shake(): Promise<AgentShakeResponse["payload"]> {
+    return this.daemon.request("agent_shake_request", { agentId: this.agentId }, SHAKE_TIMEOUT_MS);
   }
 
   newSession(): Promise<AgentNewSessionResponse["payload"]> {

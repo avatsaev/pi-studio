@@ -1,7 +1,7 @@
 # Task 004 — Shake store: spill files, cap, cleanup, fork sources
 
 - **Sprint:** sprints/sprint-190-context-shake-engine
-- **Status:** backlog
+- **Status:** done            # backlog | in_progress | blocked | done — MUST match the folder the file is in
 - **Type:** feature
 - **Area:** server / agent
 - **Priority:** P1
