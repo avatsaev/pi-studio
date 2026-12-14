@@ -4,6 +4,8 @@ import { stripAnsi } from "@av-pi-studio/protocol";
 import type { AgentStreamEvent, ToolCallDetail } from "@av-pi-studio/protocol";
 
 import { customMessageEvent, imagesOf, textOf } from "./message-content.js";
+import { SHAKE_MARKER_TYPE } from "./session-shake.js";
+import { shakeDividerEvent } from "./shake-divider.js";
 import { pickImages, trimJson } from "./tool-arguments.js";
 
 /**
@@ -358,6 +360,17 @@ export function createPiEventMapper(): PiEventMapper {
             phase: "failed",
             ...(cause ? { error: cause } : {}),
           };
+        }
+
+        // ── Entries an extension's turn-end drafts commit ──
+        // Pi announces each committed draft as one `entry_appended` with the full entry, before the turn's
+        // `turn_end` (swe/features/context-shake.md § Ground truth, P3). The only one that is a row is the
+        // marker an automatic shake writes last: its divider, as hydration rebuilds it from the file.
+        // `compaction` entries are not announced this way (`compaction_start` / `compaction_end` are).
+        case "entry_appended": {
+          const entry = asRecord(event.entry);
+          if (entry.type !== "custom" || entry.customType !== SHAKE_MARKER_TYPE) return null;
+          return shakeDividerEvent(str(entry.id), entry.data);
         }
 
         // ── Ignored (handled elsewhere / not surfaced as timeline events) ──

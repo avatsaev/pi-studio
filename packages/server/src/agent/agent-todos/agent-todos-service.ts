@@ -107,7 +107,8 @@ export class AgentTodosService {
           event.kind === "turn_completed" ||
           event.kind === "turn_failed" ||
           event.kind === "turn_canceled" ||
-          (event.kind === "compaction" && event.phase === "completed")
+          // A shake only edits the model's context: the todo list in the session file is as it was.
+          (event.kind === "compaction" && event.phase === "completed" && event.method !== "shake")
         ) {
           this.reconcile(agentId);
         }

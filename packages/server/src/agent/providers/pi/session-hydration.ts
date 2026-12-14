@@ -6,6 +6,7 @@ import type { TimelineRow } from "../../timeline-store.js";
 import { mapToolCall } from "./event-mapper.js";
 import { customMessageEvent, imagesOf, textOf } from "./message-content.js";
 import { SHAKE_MARKER_TYPE } from "./session-shake.js";
+import { shakeDividerEvent } from "./shake-divider.js";
 import { replayTodosFromBranch } from "./todos.js";
 
 /**
@@ -123,19 +124,8 @@ function mapEntry(entry: SessionEntry): AgentStreamEvent[] {
   // A context shake's marker (written last, so only complete shakes have one). Its `context_edit`
   // entries stay unmapped: the timeline keeps the original messages and shows this divider.
   if (entry.type === "custom" && entry.customType === SHAKE_MARKER_TYPE) {
-    const data = asRecord(entry.data);
-    return [
-      {
-        kind: "compaction",
-        phase: "completed",
-        compactionId: typeof data.shakeId === "string" ? data.shakeId : entry.id,
-        method: "shake",
-        reason: data.auto === true ? "threshold" : "manual",
-        ...(typeof data.tokensBefore === "number" ? { tokensBefore: data.tokensBefore } : {}),
-        ...(typeof data.tokensAfter === "number" ? { estimatedTokensAfter: data.tokensAfter } : {}),
-        ...(typeof data.regions === "number" ? { regions: data.regions } : {}),
-      },
-    ];
+    const divider = shakeDividerEvent(entry.id, entry.data);
+    return divider ? [divider] : [];
   }
   return [];
 }

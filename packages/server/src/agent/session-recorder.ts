@@ -29,6 +29,14 @@ import type { AgentTimelineStore } from "./timeline-store.js";
  * - **Turns Pi starts on its own.** A `turn_started` with no client turn in `run()` opens a
  *   provider turn: it takes the agent's claim, so the agent is `running` and a client's send is
  *   refused `busy`, and its terminal event settles the status, with one `agent_update` each way.
+ * - **Compactions Pi starts on its own.** A threshold or overflow compaction, or one an extension asks for
+ *   with `ctx.compact()` once the run settled, can outlive the turn that was running when it began (Pi
+ *   reports `agent_settled` while the summary runs, and refuses a prompt until it ends). The agent stays
+ *   claimed as `compacting` from its `started` row to its terminal row: the claim is taken at once when
+ *   no turn holds it, or in the turn's place when the turn's claim is released (`holdOpenCompaction`).
+ * - **Shake dividers.** The completed row of an automatic shake arrives as one `compaction` event carrying
+ *   the shake's id; a store that already holds a row with that id (seeded from a file that had the marker)
+ *   does not get a second one.
  */
 
 /** The deliveries the recorder makes; `AgentService` supplies them. */
@@ -71,6 +79,8 @@ interface Recorder {
   providerTurn?: ProviderTurn;
   /** The compaction between its `started` and terminal rows, if any. */
   openCompactionId?: string;
+  /** Releases the `compaction` claim this recorder holds for that compaction, if it took one (`holdCompaction`). */
+  releaseCompactionClaim?: () => void;
 }
 
 /** A provider event that ends a turn. */
@@ -142,6 +152,8 @@ export class SessionRecorder {
     recorder.unsubscribe();
     this.chain(agentId, recorder, () => {
       recorder.batcher.flush();
+      // A compaction the session was running ends with it.
+      this.releaseCompaction(recorder);
       // Clients were shown a queue this session held: it is gone with the session.
       const cleared = recorder.steering.end();
       if (cleared && recorder.timeline) this.deps.append(agentId, recorder.timeline, cleared);
@@ -163,6 +175,17 @@ export class SessionRecorder {
   /** Whether a run Pi started on its own is open for `agentId` (its claim is held, or about to be). */
   hasProviderTurn(agentId: string): boolean {
     return this.recorders.get(agentId)?.providerTurn !== undefined;
+  }
+
+  /**
+   * A turn's claim on `agentId` was just released: when the session is still compacting on its own
+   * account (a `started` row with no terminal row), claim the agent as `compacting` in the same step, so
+   * it is never free while Pi would refuse a prompt. Nothing when no compaction is open, or another claim
+   * (a compaction the daemon runs, a session operation) holds the agent.
+   */
+  holdOpenCompaction(agentId: string): void {
+    const recorder = this.recorders.get(agentId);
+    if (recorder) this.holdCompaction(agentId, recorder);
   }
 
   /**
@@ -225,6 +248,7 @@ export class SessionRecorder {
     await this.chain(agentId, recorder, () => {
       const compactionId = recorder.openCompactionId;
       recorder.openCompactionId = undefined;
+      this.releaseCompaction(recorder);
       if (compactionId === undefined || !recorder.timeline) return;
       this.deps.append(agentId, recorder.timeline, {
         kind: "compaction",
@@ -249,6 +273,25 @@ export class SessionRecorder {
   private async drain(recorder: Recorder): Promise<void> {
     await recorder.queue;
     recorder.batcher.flush();
+  }
+
+  /** Claim `agentId` as compacting while the compaction Pi runs on its own is open and nothing else holds it. */
+  private holdCompaction(agentId: string, recorder: Recorder): void {
+    if (
+      recorder.openCompactionId === undefined ||
+      recorder.releaseCompactionClaim ||
+      this.deps.manager.isClaimed(agentId) ||
+      this.isClosed(agentId)
+    ) {
+      return;
+    }
+    recorder.releaseCompactionClaim = this.deps.manager.claim(agentId, "compaction");
+  }
+
+  private releaseCompaction(recorder: Recorder): void {
+    const release = recorder.releaseCompactionClaim;
+    recorder.releaseCompactionClaim = undefined;
+    release?.();
   }
 
   private isClosed(agentId: string): boolean {
@@ -321,8 +364,18 @@ export class SessionRecorder {
       if (!update) return;
       recorded = update;
     }
-    if (event.kind === "compaction") {
+    if (event.kind === "compaction" && event.method === "shake") {
+      // A shake is one completed row inside a turn, never an open compaction. Hydration of the marker
+      // carries the same id: a store seeded from a file that already had it keeps that row.
+      const id = event.compactionId;
+      const known = timeline
+        ?.allRows()
+        .some((row) => row.event.kind === "compaction" && row.event.compactionId === id);
+      if (known) return;
+    } else if (event.kind === "compaction") {
       recorder.openCompactionId = event.phase === "started" ? event.compactionId : undefined;
+      if (event.phase === "started") this.holdCompaction(agentId, recorder);
+      else this.releaseCompaction(recorder);
     }
     if (event.kind === "turn_started" && !clientOwned && !this.isClosed(agentId)) {
       await this.openProviderTurn(agentId, recorder, timeline);
@@ -410,6 +463,7 @@ export class SessionRecorder {
         );
       } finally {
         turn.release?.();
+        this.holdOpenCompaction(agentId);
       }
     })();
   }

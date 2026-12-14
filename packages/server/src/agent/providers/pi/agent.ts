@@ -50,6 +50,7 @@ import {
 } from "./rpc-transport.js";
 import { SessionFileReader, startInlineSessionFileWorker } from "./session-file-reader.js";
 import { deriveThinkingLevels } from "./thinking-levels.js";
+import { createThresholdCompactionGate } from "./threshold-compaction-gate.js";
 import { toAgentTodos, todoDetailsFromFrame } from "./todos.js";
 import { createToolOutputCoalescer } from "./tool-output-coalescer.js";
 
@@ -246,6 +247,8 @@ class PiAgentSession implements AgentSession {
   private readonly selectOriginals = new Map<string, Map<string, string>>();
   private readonly todoSubscribers = new Set<(list: AgentTodoList) => void>();
   private readonly eventMapper = createPiEventMapper();
+  /** Drops the compactions the maintenance extension cancelled and consumes its marker (`threshold-compaction-gate.ts`). */
+  private readonly compactionGate = createThresholdCompactionGate();
   /** Owns ephemeral `partial: true` tool output: throttled, tail-capped, kept out of the live-delivery path's replay. */
   private readonly partialOutput = createToolOutputCoalescer({
     deliver: (event) => this.fanOut(event),
@@ -298,28 +301,34 @@ class PiAgentSession implements AgentSession {
         this.handleProcessExit(typeof rec.error === "string" ? rec.error : "pi process failed");
         return;
       }
-      if (rec?.type === "extension_ui_request") {
-        // Forward to the daemon's UI channel — write no response here; the daemon answers, or
-        // nobody does (features/extension-ui-rpc.md § Behavior & algorithms).
-        this.forwardUiRequest(rec);
-        return;
-      }
-      // Agent todos (features/agent-todos.md § Pi adapter: live updates) — runs IN ADDITION to
-      // the mapping below; the timeline row for the same frame is unchanged. Pi announces a
-      // `todo` change twice (`entry_appended` then `tool_execution_end`); the service, not this
-      // adapter, dedupes the pair. No `parentToolCallId` filter on purpose: a nested call (e.g.
-      // `ctx.executeTool`/`codemode`) runs in the same session and mutates the same list, so it
-      // is a legitimate snapshot too.
-      const details = todoDetailsFromFrame(raw);
-      if (details) {
-        const list = toAgentTodos(details);
-        for (const cb of this.todoSubscribers) cb(list);
-      }
-      if (rec?.type === "agent_start") this.runActive = true;
-      else if (rec?.type === "agent_settled") this.runActive = false;
-      const event = this.eventMapper.map(raw);
-      if (event) this.emit(event);
+      for (const frame of this.compactionGate.accept(raw)) this.handleFrame(frame);
     });
+  }
+
+  /** One frame Pi wrote, after the compaction gate: a UI request, or an event to map. */
+  private handleFrame(raw: unknown): void {
+    const rec = raw as Record<string, unknown>;
+    if (rec?.type === "extension_ui_request") {
+      // Forward to the daemon's UI channel — write no response here; the daemon answers, or
+      // nobody does (features/extension-ui-rpc.md § Behavior & algorithms).
+      this.forwardUiRequest(rec);
+      return;
+    }
+    // Agent todos (features/agent-todos.md § Pi adapter: live updates) — runs IN ADDITION to
+    // the mapping below; the timeline row for the same frame is unchanged. Pi announces a
+    // `todo` change twice (`entry_appended` then `tool_execution_end`); the service, not this
+    // adapter, dedupes the pair. No `parentToolCallId` filter on purpose: a nested call (e.g.
+    // `ctx.executeTool`/`codemode`) runs in the same session and mutates the same list, so it
+    // is a legitimate snapshot too.
+    const details = todoDetailsFromFrame(raw);
+    if (details) {
+      const list = toAgentTodos(details);
+      for (const cb of this.todoSubscribers) cb(list);
+    }
+    if (rec?.type === "agent_start") this.runActive = true;
+    else if (rec?.type === "agent_settled") this.runActive = false;
+    const event = this.eventMapper.map(raw);
+    if (event) this.emit(event);
   }
 
   /**
