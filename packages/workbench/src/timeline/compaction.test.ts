@@ -44,6 +44,55 @@ describe("compactionLabel", () => {
   });
 });
 
+describe("compactionLabel — shake", () => {
+  const shake = (over: Partial<CompactionRow>): CompactionRow =>
+    row({ method: "shake", phase: "completed", ...over });
+
+  it("completed reads before → ~after and the region count", () => {
+    expect(
+      compactionLabel(shake({ tokensBefore: 84_000, estimatedTokensAfter: 31_000, regions: 12 })),
+    ).toBe("Context shaken · 84k → ~31k · 12 regions");
+    expect(
+      compactionLabel(shake({ tokensBefore: 84_000, estimatedTokensAfter: 31_000, regions: 1 })),
+    ).toBe("Context shaken · 84k → ~31k · 1 region");
+  });
+
+  it("marks an automatic shake, and omits what the row does not carry", () => {
+    expect(
+      compactionLabel(
+        shake({
+          reason: "threshold",
+          tokensBefore: 92_000,
+          estimatedTokensAfter: 64_000,
+          regions: 9,
+        }),
+      ),
+    ).toBe("Context shaken · 92k → ~64k · 9 regions (auto)");
+    expect(compactionLabel(shake({}))).toBe("Context shaken");
+    expect(compactionLabel(shake({ tokensBefore: 84_000, regions: 3 }))).toBe(
+      "Context shaken · 84k before · 3 regions",
+    );
+  });
+
+  it("started, failed and canceled name the shake, not a compaction", () => {
+    expect(compactionLabel(shake({ phase: "started" }))).toBe("Shaking context…");
+    expect(compactionLabel(shake({ phase: "started", reason: "threshold" }))).toBe(
+      "Shaking context… (auto)",
+    );
+    expect(compactionLabel(shake({ phase: "failed", error: "busy" }))).toBe("Shake failed: busy");
+    expect(compactionLabel(shake({ phase: "canceled" }))).toBe("Shake canceled");
+  });
+
+  it("a summary row without reason or summary renders cleanly, and method summary is a compaction", () => {
+    expect(compactionLabel(row({ phase: "completed", tokensBefore: 10_000 }))).toBe(
+      "Context compacted · 10k before",
+    );
+    expect(compactionLabel(row({ method: "summary", phase: "completed" }))).toBe(
+      "Context compacted",
+    );
+  });
+});
+
 describe("isCompactionPending", () => {
   it("is true exactly while a started row exists", () => {
     expect(isCompactionPending([])).toBe(false);

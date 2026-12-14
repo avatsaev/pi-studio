@@ -1733,6 +1733,74 @@ export const viewerSettingsUpdateSchema = z
 export type ViewerSettingsUpdate = z.infer<typeof viewerSettingsUpdateSchema>;
 
 // ===========================================================================
+// Context settings — daemon-wide automatic-compaction policy (`contextSettings`). `thresholdPercent`
+// is -1 (use Pi's own default) or 10-95; `thresholdTokens` is -1 (off) or 25,000-500,000. Both
+// RPCs answer the EFFECTIVE values; an out-of-range set is `rpc_error invalid`. The
+// `context_settings_update` broadcast carries the same document to every session.
+// ===========================================================================
+
+export const contextMethodOrderSchema = z.enum(["shake_then_summarize", "summarize_only"]);
+export type ContextMethodOrder = z.infer<typeof contextMethodOrderSchema>;
+
+const thresholdPercentSchema = z.union([z.literal(-1), z.number().int().min(10).max(95)]);
+const thresholdTokensSchema = z.union([z.literal(-1), z.number().int().min(25_000).max(500_000)]);
+
+export const contextCompactionSettingsSchema = z
+  .object({
+    enabled: z.boolean(),
+    methodOrder: contextMethodOrderSchema,
+    thresholdPercent: thresholdPercentSchema,
+    thresholdTokens: thresholdTokensSchema,
+  })
+  .passthrough();
+export type ContextCompactionSettings = z.infer<typeof contextCompactionSettingsSchema>;
+
+export const contextCompactionSettingsPatchSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    methodOrder: contextMethodOrderSchema.optional(),
+    thresholdPercent: thresholdPercentSchema.optional(),
+    thresholdTokens: thresholdTokensSchema.optional(),
+  })
+  .passthrough();
+export type ContextCompactionSettingsPatch = z.infer<typeof contextCompactionSettingsPatchSchema>;
+
+export const contextSettingsRequestSchema = z
+  .object({
+    type: z.literal("context_settings_request"),
+    requestId: z.string(),
+  })
+  .passthrough();
+export type ContextSettingsRequest = z.infer<typeof contextSettingsRequestSchema>;
+
+export const contextSettingsResponseSchema = z
+  .object({
+    type: z.literal("context_settings_response"),
+    requestId: z.string(),
+    payload: z.object({ compaction: contextCompactionSettingsSchema }).passthrough(),
+  })
+  .passthrough();
+export type ContextSettingsResponse = z.infer<typeof contextSettingsResponseSchema>;
+
+export const contextSettingsSetRequestSchema = z
+  .object({
+    type: z.literal("context_settings_set_request"),
+    requestId: z.string(),
+    compaction: contextCompactionSettingsPatchSchema,
+  })
+  .passthrough();
+export type ContextSettingsSetRequest = z.infer<typeof contextSettingsSetRequestSchema>;
+
+/** Broadcast, no `requestId` — every connected client refreshes its cached settings. */
+export const contextSettingsUpdateSchema = z
+  .object({
+    type: z.literal("context_settings_update"),
+    compaction: contextCompactionSettingsSchema,
+  })
+  .passthrough();
+export type ContextSettingsUpdate = z.infer<typeof contextSettingsUpdateSchema>;
+
+// ===========================================================================
 // Daemon status (swe/features/daemon-status-rpc.md) — read-only process observability:
 // one-shot `daemon_status_request`, plus a per-session subscription that pushes
 // `daemon_status_update` every 5 s to subscribers only. The gating flag
@@ -2822,6 +2890,10 @@ export const sessionMessageUnionSchema = z.discriminatedUnion("type", [
   viewerSettingsSetRequestSchema,
   viewerSettingsSetResponseSchema,
   viewerSettingsUpdateSchema,
+  contextSettingsRequestSchema,
+  contextSettingsResponseSchema,
+  contextSettingsSetRequestSchema,
+  contextSettingsUpdateSchema,
   daemonStatusRequestSchema,
   daemonStatusResponseSchema,
   daemonStatusSubscribeRequestSchema,

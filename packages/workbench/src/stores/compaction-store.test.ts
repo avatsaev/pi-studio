@@ -9,9 +9,14 @@ import { useCompactionStore } from "./compaction-store.js";
 interface Fake {
   compact: ReturnType<typeof vi.fn>;
   interrupt: ReturnType<typeof vi.fn>;
+  shake: ReturnType<typeof vi.fn>;
 }
 
-function install(opts: { compactionEvents: boolean; compact?: Fake["compact"] }): Fake {
+function install(opts: {
+  compactionEvents: boolean;
+  compact?: Fake["compact"];
+  shake?: Fake["shake"];
+}): Fake {
   const fake: Fake = {
     compact:
       opts.compact ??
@@ -19,6 +24,7 @@ function install(opts: { compactionEvents: boolean; compact?: Fake["compact"] })
         .fn()
         .mockResolvedValue({ summary: "s", tokensBefore: 168_000, estimatedTokensAfter: 14_000 }),
     interrupt: vi.fn().mockResolvedValue(undefined),
+    shake: opts.shake ?? vi.fn().mockResolvedValue({ outcome: "shaken", regions: 12 }),
   };
   useConnectionStore.setState({
     status: "open",
@@ -42,7 +48,11 @@ function session(over: Partial<SessionEntry> = {}): SessionEntry {
 }
 
 beforeEach(() => {
-  useCompactionStore.setState({ pendingBySession: {}, lastErrorBySession: {} });
+  useCompactionStore.setState({
+    pendingBySession: {},
+    shakingBySession: {},
+    lastErrorBySession: {},
+  });
   useStatsStore.setState({ bySession: {} });
   useSessionStore.setState({ sessions: { s1: session() }, order: ["s1"], activeSessionId: "s1" });
 });
@@ -89,6 +99,57 @@ describe("compactSession preconditions", () => {
     expect(await first).toEqual({ ok: true });
     expect(fake.compact).toHaveBeenCalledTimes(1);
     expect(fake.compact).toHaveBeenCalledWith("focus");
+  });
+});
+
+describe("shakeSession", () => {
+  it("refuses with the compact preconditions and sends nothing", async () => {
+    const fake = install({ compactionEvents: true });
+    const store = useCompactionStore.getState();
+
+    useConnectionStore.setState({ status: "closed" });
+    expect(await store.shakeSession("s1")).toEqual({ ok: false, reason: "disconnected" });
+    useConnectionStore.setState({ status: "open" });
+    useSessionStore.setState({ sessions: { s1: session({ agentId: null }) } });
+    expect(await store.shakeSession("s1")).toEqual({ ok: false, reason: "no-agent" });
+    useSessionStore.setState({ sessions: { s1: session({ status: "running" }) } });
+    expect(await store.shakeSession("s1")).toEqual({ ok: false, reason: "running" });
+    useSessionStore.setState({ sessions: { s1: session() } });
+    useCompactionStore.setState({ pendingBySession: { s1: true } });
+    expect(await store.shakeSession("s1")).toEqual({ ok: false, reason: "compacting" });
+
+    expect(fake.shake).not.toHaveBeenCalled();
+  });
+
+  it("marks the session pending and shaking while the RPC runs, refuses a compact meanwhile, and clears both", async () => {
+    let release!: (v: unknown) => void;
+    const fake = install({
+      compactionEvents: true,
+      shake: vi.fn().mockReturnValue(new Promise((r) => (release = r))),
+    });
+    const pending = useCompactionStore.getState().shakeSession("s1");
+    expect(useCompactionStore.getState().pendingBySession["s1"]).toBe(true);
+    expect(useCompactionStore.getState().shakingBySession["s1"]).toBe(true);
+    expect(await useCompactionStore.getState().compactSession("s1")).toEqual({
+      ok: false,
+      reason: "compacting",
+    });
+    release({ outcome: "nothing_to_shake", tokensBefore: 1000 });
+    expect(await pending).toEqual({ ok: true, outcome: "nothing_to_shake" });
+    expect(useCompactionStore.getState().pendingBySession).toEqual({});
+    expect(useCompactionStore.getState().shakingBySession).toEqual({});
+    expect(fake.shake).toHaveBeenCalledTimes(1);
+  });
+
+  it("a failure stores the daemon's message and clears the flags", async () => {
+    install({ compactionEvents: true, shake: vi.fn().mockRejectedValue(new Error("busy")) });
+    expect(await useCompactionStore.getState().shakeSession("s1")).toEqual({
+      ok: false,
+      reason: "failed",
+      message: "busy",
+    });
+    expect(useCompactionStore.getState().lastErrorBySession["s1"]).toBe("busy");
+    expect(useCompactionStore.getState().pendingBySession).toEqual({});
   });
 });
 

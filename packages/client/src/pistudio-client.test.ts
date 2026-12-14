@@ -574,6 +574,40 @@ describe("PiStudioClient — viewer settings (sprint-073)", () => {
   });
 });
 
+describe("PiStudioClient — context settings", () => {
+  it("getContextSettings / setContextSettings return the response's compaction document", async () => {
+    const { client, fake } = await makeFacade();
+    expect((await client.getContextSettings()).methodOrder).toBe("shake_then_summarize");
+    const next = await client.setContextSettings({ thresholdPercent: 70 });
+    expect(next.thresholdPercent).toBe(70);
+    expect(fake.sent.find((m) => m.type === "context_settings_set_request")).toEqual({
+      type: "context_settings_set_request",
+      requestId: expect.any(String),
+      compaction: { thresholdPercent: 70 },
+    });
+  });
+
+  it("onContextSettingsUpdate fires only for context_settings_update pushes; unsubscribe stops delivery", async () => {
+    const { client, fake } = await makeFacade();
+    const seen: unknown[] = [];
+    const unsubscribe = client.onContextSettingsUpdate((c) => seen.push(c));
+    const compaction = {
+      enabled: false,
+      methodOrder: "summarize_only",
+      thresholdPercent: 80,
+      thresholdTokens: -1,
+    };
+    fake.push({ type: "agent_update", agentId: "a1", status: "idle" });
+    fake.push({ type: "context_settings_update", compaction });
+    await flushProviderAuthMicrotasks();
+    expect(seen).toEqual([compaction]);
+    unsubscribe();
+    fake.push({ type: "context_settings_update", compaction });
+    await flushProviderAuthMicrotasks();
+    expect(seen).toHaveLength(1);
+  });
+});
+
 describe("PiStudioClient — daemon update", () => {
   it("hasDaemonUpdateCapability reflects the daemonUpdate flag", async () => {
     const { client: withFlag } = await makeFacade({ features: { daemonUpdate: true } });

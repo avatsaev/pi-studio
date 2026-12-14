@@ -13,6 +13,10 @@ import type {
   AgentSetSessionNameResponse,
   AgentSetThinkingResponse,
   AgentShakeResponse,
+  ContextCompactionSettings,
+  ContextCompactionSettingsPatch,
+  ContextSettingsResponse,
+  ContextSettingsUpdate,
   AgentStreamEvent,
   AgentSwitchSessionResponse,
   AgentThinkingLevelsResponse,
@@ -1083,6 +1087,38 @@ export class PiStudioClient {
     return this.daemon.onSessionMessage((msg) => {
       if ((msg as { type?: string }).type === "viewer_settings_update") {
         handler((msg as unknown as ViewerSettingsUpdate).settings);
+      }
+    });
+  }
+
+  // ─── Context settings (context_settings_*) ─────────────────────────────────
+
+  /** Reads the daemon-wide automatic-compaction settings (`contextSettings`). */
+  async getContextSettings(): Promise<ContextCompactionSettings> {
+    const payload = await this.daemon.request<ContextSettingsResponse["payload"]>(
+      "context_settings_request",
+      {},
+    );
+    return payload.compaction;
+  }
+
+  /** Patches the settings; resolves to the EFFECTIVE values. An out-of-range value rejects
+   *  (`rpc_error invalid`). */
+  async setContextSettings(
+    compaction: ContextCompactionSettingsPatch,
+  ): Promise<ContextCompactionSettings> {
+    const payload = await this.daemon.request<ContextSettingsResponse["payload"]>(
+      "context_settings_set_request",
+      { compaction },
+    );
+    return payload.compaction;
+  }
+
+  /** Subscribe to the `context_settings_update` broadcast — every change, including this client's own. */
+  onContextSettingsUpdate(handler: (compaction: ContextCompactionSettings) => void): () => void {
+    return this.daemon.onSessionMessage((msg) => {
+      if ((msg as { type?: string }).type === "context_settings_update") {
+        handler((msg as unknown as ContextSettingsUpdate).compaction);
       }
     });
   }

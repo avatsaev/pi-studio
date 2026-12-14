@@ -109,6 +109,9 @@ import {
   viewerSettingsSetRequestSchema,
   viewerSettingsSetResponseSchema,
   viewerSettingsUpdateSchema,
+  contextCompactionSettingsSchema,
+  contextSettingsSetRequestSchema,
+  contextSettingsUpdateSchema,
 } from "./messages.js";
 
 describe("send_agent_prompt and its answer", () => {
@@ -2514,5 +2517,65 @@ describe("custom_message and tool stream details", () => {
     expect(ok({ kind: "tool" })).toBe(false);
     expect(ok({ kind: "fetch" })).toBe(false);
     expect(ok({ kind: "task" })).toBe(false);
+  });
+});
+
+describe("context settings", () => {
+  const base = {
+    enabled: true,
+    methodOrder: "shake_then_summarize",
+    thresholdPercent: -1,
+    thresholdTokens: -1,
+  };
+
+  it("accepts the sentinel and in-range thresholds", () => {
+    for (const [thresholdPercent, thresholdTokens] of [
+      [-1, -1],
+      [10, 25_000],
+      [95, 500_000],
+    ]) {
+      expect(
+        contextCompactionSettingsSchema.safeParse({ ...base, thresholdPercent, thresholdTokens })
+          .success,
+      ).toBe(true);
+    }
+  });
+
+  it("rejects out-of-range thresholds and unknown method orders", () => {
+    for (const bad of [
+      { thresholdPercent: 9 },
+      { thresholdPercent: 96 },
+      { thresholdPercent: 0 },
+      { thresholdTokens: 24_999 },
+      { thresholdTokens: 500_001 },
+      { methodOrder: "shake_only" },
+    ]) {
+      expect(contextCompactionSettingsSchema.safeParse({ ...base, ...bad }).success).toBe(false);
+      expect(
+        contextSettingsSetRequestSchema.safeParse({
+          type: "context_settings_set_request",
+          requestId: "r",
+          compaction: bad,
+        }).success,
+      ).toBe(false);
+    }
+  });
+
+  it("set request accepts a partial patch; update carries the full document", () => {
+    expect(
+      contextSettingsSetRequestSchema.safeParse({
+        type: "context_settings_set_request",
+        requestId: "r",
+        compaction: { enabled: false },
+      }).success,
+    ).toBe(true);
+    expect(
+      contextSettingsUpdateSchema.safeParse({ type: "context_settings_update", compaction: base })
+        .success,
+    ).toBe(true);
+    expect(
+      contextSettingsUpdateSchema.safeParse({ type: "context_settings_update", compaction: {} })
+        .success,
+    ).toBe(false);
   });
 });

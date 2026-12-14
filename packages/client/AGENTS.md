@@ -243,6 +243,8 @@ const client = new PiStudioClient(daemonClient);
 | `getViewerSettings()`         | `Promise<ViewerSettings>`        | `viewer_settings_get_request` RPC (sprint-073)                                                                  |
 | `setViewerSettings(patch)`    | `Promise<ViewerSettings>`        | `viewer_settings_set_request` RPC — resolves to the EFFECTIVE post-merge document, never an echo of `patch`     |
 | `onViewerSettingsUpdate(h)`   | unsubscribe fn                   | Subscribe to `viewer_settings_update` broadcasts                                                                |
+| `getContextSettings()` / `setContextSettings(patch)` | `Promise<ContextCompactionSettings>` | `context_settings_request` / `context_settings_set_request` RPCs (`contextSettings`) — daemon-wide auto-compaction settings; set resolves to the EFFECTIVE values and rejects on out-of-range (`rpc_error invalid`) |
+| `onContextSettingsUpdate(h)` | unsubscribe fn | Subscribe to `context_settings_update` broadcasts |
 | `hasViewerSettingsCapability()` | `boolean`                       | Whether the daemon advertised `viewerSettings` — `false` means "every viewer takes its client default" (molecule off, others on), never "no viewers" |
 | `hasDaemonUpdateCapability()`   | `boolean`                        | Whether the daemon advertised `daemonUpdate` |
 | `getDaemonUpdateStatus()`       | `Promise<DaemonUpdateStatus>`    | `daemon_update_status_request` RPC |

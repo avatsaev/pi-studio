@@ -1,7 +1,7 @@
 # Task 006 — Workbench: Shake button, `/shake`, divider label
 
 - **Sprint:** sprints/sprint-191-manual-shake
-- **Status:** backlog
+- **Status:** done            # backlog | in_progress | blocked | done — MUST match the folder the file is in
 - **Type:** feature
 - **Area:** workbench
 - **Priority:** P1

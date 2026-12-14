@@ -21,6 +21,9 @@ import { replayTodosFromBranch } from "./todos.js";
  * "daemon-owned, provider-may-supply-original-replay-timestamps" rule in timeline-streaming.md.
  */
 
+/** Custom session entry type a context shake writes last (see swe/features/context-shake.md). */
+const SHAKE_MARKER_TYPE = "pi-studio-shake";
+
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
 }
@@ -116,6 +119,23 @@ function mapEntry(entry: SessionEntry): AgentStreamEvent[] {
         compactionId: entry.id,
         tokensBefore: entry.tokensBefore,
         summary: entry.summary,
+      },
+    ];
+  }
+  // A context shake's marker (written last, so only complete shakes have one). Its `context_edit`
+  // entries stay unmapped: the timeline keeps the original messages and shows this divider.
+  if (entry.type === "custom" && entry.customType === SHAKE_MARKER_TYPE) {
+    const data = asRecord(entry.data);
+    return [
+      {
+        kind: "compaction",
+        phase: "completed",
+        compactionId: typeof data.shakeId === "string" ? data.shakeId : entry.id,
+        method: "shake",
+        reason: data.auto === true ? "threshold" : "manual",
+        ...(typeof data.tokensBefore === "number" ? { tokensBefore: data.tokensBefore } : {}),
+        ...(typeof data.tokensAfter === "number" ? { estimatedTokensAfter: data.tokensAfter } : {}),
+        ...(typeof data.regions === "number" ? { regions: data.regions } : {}),
       },
     ];
   }

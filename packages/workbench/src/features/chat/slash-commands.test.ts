@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   applyCommand,
+  clientBuiltins,
   commandOptions,
   knownCommandSpan,
   moveHighlight,
@@ -191,6 +192,28 @@ describe("parseBuiltinInvocation", () => {
       name: "compact",
       args: "line one\nline two",
     });
+  });
+
+  it("/shake is recognised only when the daemon supports it", () => {
+    expect(parseBuiltinInvocation("/shake")).toBeNull();
+    expect(parseBuiltinInvocation("/shake", false)).toBeNull();
+    expect(parseBuiltinInvocation("/shake", true)).toEqual({ name: "shake", args: undefined });
+    expect(parseBuiltinInvocation("/shakes", true)).toBeNull();
+    expect(parseBuiltinInvocation("/compact", true)).toEqual({ name: "compact", args: undefined });
+  });
+
+  it("lists /shake beside /compact only with shakeEnabled, shadowing a Pi command of that name", () => {
+    const pi = [{ name: "shake", source: "extension" as const }];
+    const off = commandOptions(pi, { running: false });
+    expect(off.options.map((o) => o.value)).toEqual(["compact", "shake"]);
+    expect(off.options[1]).toMatchObject({ kind: "extension" });
+    const on = commandOptions(pi, { running: false, shakeEnabled: true });
+    expect(on.options.map((o) => o.value)).toEqual(["compact", "shake"]);
+    expect(on.options[1]).toMatchObject({
+      kind: "builtin",
+      description: "Shake: remove old tool output, no model call",
+    });
+    expect(clientBuiltins(true).map((c) => c.name)).toEqual(["compact", "shake"]);
   });
 
   it("is case-sensitive and whole-token", () => {

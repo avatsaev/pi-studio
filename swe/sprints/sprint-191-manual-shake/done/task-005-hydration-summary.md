@@ -1,0 +1,3 @@
+# Summary — task-005-hydration
+
+`session-hydration.ts` maps a `custom` entry with `customType` `"pi-studio-shake"` to a completed `compaction` row (`method:"shake"`, `compactionId` from the marker's `shakeId` or the entry id, `reason` "threshold" when `auto`, else "manual", `tokensBefore`/`estimatedTokensAfter` from `tokensAfter`/`regions` when numeric). `context_edit` entries stay unmapped (D3). The marker string is a local constant; task 191/002 (the writer) should export it and replace it. Test added; 15 hydration tests pass. Docs: `packages/server/AGENTS.md` has no hydration entry that changed. Wave gate on the combined tree: `npm run build`, `npm run typecheck`, `npm run lint` (0 errors), `fmt` on changed files and `npm test` (474 files / 7233 tests) green.

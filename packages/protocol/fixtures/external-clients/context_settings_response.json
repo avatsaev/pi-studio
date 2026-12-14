@@ -1,0 +1,26 @@
+{
+  "type": "context_settings_response",
+  "direction": "server_to_client",
+  "description": "The effective automatic-compaction settings. thresholdPercent and thresholdTokens are -1 (default / off) or in range.",
+  "since": "0.3.32",
+  "stage": 1,
+  "requiresFeature": "contextSettings",
+  "volatile": [
+    "/message/requestId"
+  ],
+  "frame": {
+    "type": "session",
+    "message": {
+      "type": "context_settings_response",
+      "requestId": "req-1",
+      "payload": {
+        "compaction": {
+          "enabled": true,
+          "methodOrder": "shake_then_summarize",
+          "thresholdPercent": -1,
+          "thresholdTokens": -1
+        }
+      }
+    }
+  }
+}

@@ -232,3 +232,12 @@ Context shake (pi-studio 0.3.32, `requiresFeature: "contextShake"`): `agent_shak
 fixture changed a leaf path or type, so no migration. A reader that ignores `method` shows a shake as
 an ordinary compaction row. The three manifest entries carry an `exception` until the daemon handler
 ships.
+
+## Additive — 2026-12-14 (formatVersion stays 5)
+
+Context settings (pi-studio 0.3.32, `requiresFeature: "contextSettings"`): `context_settings_request.json`
+and `context_settings_set_request.json` → `context_settings_response.json`
+(`payload.compaction` `{enabled, methodOrder, thresholdPercent, thresholdTokens}`; an invalid set is
+`rpc_error`), plus the `context_settings_update.json` broadcast (`compaction`, same shape). New files
+only; no existing fixture changed, so no migration. The four manifest entries carry an `exception`
+until the daemon handler ships.

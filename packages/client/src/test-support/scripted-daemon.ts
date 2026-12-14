@@ -450,6 +450,23 @@ export function makeScriptedDaemon(opts?: {
         });
         return;
       }
+      case "context_settings_request":
+      case "context_settings_set_request": {
+        reply({
+          type: "context_settings_response",
+          requestId,
+          payload: {
+            compaction: {
+              enabled: true,
+              methodOrder: "shake_then_summarize",
+              thresholdPercent: -1,
+              thresholdTokens: -1,
+              ...(msg.compaction as object | undefined),
+            },
+          },
+        });
+        return;
+      }
       case "daemon_update_status_request": {
         reply({
           type: "daemon_update_status_response",

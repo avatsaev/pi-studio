@@ -1,0 +1,21 @@
+{
+  "type": "context_settings_update",
+  "direction": "server_to_client",
+  "description": "Broadcast to every session after the settings change.",
+  "since": "0.3.32",
+  "stage": 1,
+  "requiresFeature": "contextSettings",
+  "volatile": [],
+  "frame": {
+    "type": "session",
+    "message": {
+      "type": "context_settings_update",
+      "compaction": {
+        "enabled": true,
+        "methodOrder": "shake_then_summarize",
+        "thresholdPercent": -1,
+        "thresholdTokens": -1
+      }
+    }
+  }
+}

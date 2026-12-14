@@ -2170,7 +2170,11 @@ client`'s `parsePairingUrl` and switches to `createRelayTransport` when the link
   `started`, danger tone on `failed`, collapsed-by-default summary disclosure on `completed`).
   `timeline/compaction.ts`'s `isCompactionPending` is the selector composer/meter gating reads;
   never derive "compacting" from anything else. The window holds the newest rows, which is where a
-  pending compaction is.
+  pending compaction is. **A context shake is the same row** (sprint-191/task-006): the event's
+  optional `method: "shake"` and `regions` ride onto `CompactionRow` (the reducer copies every
+  carried field), and `compactionLabel` reads `Context shaken · 84k → ~31k · 12 regions`
+  (`(auto)` when `reason: "threshold"`; `Shaking context…`, `Shake failed`, `Shake canceled`).
+  Rows without `method`/`reason`/`summary` keep the compaction wording.
 - **Live tool output tail (sprint-058, `swe/features/tool-output-streaming.md`).** The daemon streams
   ephemeral `tool_call` events with `partial: true` (accumulated output so far, no `seq`) while a
   tool runs. `reducer.ts`'s `onToolCall` upserts the row by `callId` exactly as before — while
@@ -3610,6 +3614,20 @@ typecheck` never covers it; only the full `npm run build` (which runs `vite buil
     whose state is `compact-action.ts`'s priority table — compacting → Cancel; else disabled with a
     note (not connected / no `agentId` / agent running); else Compact now. It stays open while
     compacting so Cancel is reachable.
+  - **Shake (sprint-191/task-006), gated on `server_info.features.contextShake`.** The popover
+    gets an outlined **Shake** button beside Compact now plus the line "Remove heavy old tool
+    output, no model call" (`shakeAction` in `compact-action.ts`: hidden without the flag,
+    disabled whenever Compact now is not offered, so never while running/compacting). A shake in
+    progress (`compactAction`'s `shaking` input: the store's `shakingBySession` flag or a started
+    row with `method: "shake"`) disables Compact now with "Shaking…" instead of offering Cancel —
+    a shake is not interruptible. `compaction-store`'s `shakeSession(sessionId)` shares
+    `compactSession`'s preconditions and `pendingBySession` (so the two never overlap, and
+    `useIsCompacting` locks the composer), returns `{ok: true, outcome}` or a typed refusal; the
+    meter's `~estimatedTokensAfter` comes from the live `compaction` event, exactly as for a
+    compaction. `nothing_to_shake` shows an inline popover note, and for `/shake` a toast
+    (`chat/shake-result.ts`). `/shake` is a client built-in (`clientBuiltins(shake)`,
+    `parseBuiltinInvocation(text, shake)`, `commandOptions({shakeEnabled})`,
+    `canSubmitDraft({shake})`): recognised only with the flag, gated like `/compact`, args ignored.
 - **Timeline bottom anchor: only a gesture detaches, only proximity re-attaches.** Following the
   live agent output is split in two along the line of what an effect can actually do.
   - **Staying pinned while existing content grows is the virtualizer's job** — `Timeline.tsx`

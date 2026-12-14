@@ -1,0 +1,24 @@
+{
+  "type": "context_settings_set_request",
+  "direction": "client_to_server",
+  "description": "Patch the automatic-compaction settings (any subset of enabled, methodOrder, thresholdPercent -1 or 10-95, thresholdTokens -1 or 25000-500000). Answered with context_settings_response carrying the effective values; an invalid value is rpc_error invalid.",
+  "since": "0.3.32",
+  "stage": 1,
+  "requiresFeature": "contextSettings",
+  "volatile": [
+    "/message/requestId"
+  ],
+  "frame": {
+    "type": "session",
+    "message": {
+      "type": "context_settings_set_request",
+      "requestId": "req-1",
+      "compaction": {
+        "enabled": true,
+        "methodOrder": "shake_then_summarize",
+        "thresholdPercent": -1,
+        "thresholdTokens": -1
+      }
+    }
+  }
+}

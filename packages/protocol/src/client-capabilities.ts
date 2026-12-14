@@ -90,6 +90,11 @@ export const SERVER_FEATURES = {
    * and a shake is shown as a `compaction` stream event with `method: "shake"`.
    */
   contextShake: "contextShake",
+  /**
+   * `context_settings_request` / `context_settings_set_request` are answered (daemon-wide automatic
+   * compaction policy) and `context_settings_update` is broadcast after a change.
+   */
+  contextSettings: "contextSettings",
 } as const;
 
 export type ServerFeatureKey = keyof typeof SERVER_FEATURES;
@@ -151,6 +156,8 @@ export const SERVER_FEATURE_COMPAT: Record<ServerFeatureKey, CompatTag> = {
   fileCopy: COMPAT({ name: "fileCopy", addedIn: "0.3.28", removeBy: "TBD" }),
   // COMPAT(contextShake): added 0.3.32, remove by TBD
   contextShake: COMPAT({ name: "contextShake", addedIn: "0.3.32", removeBy: "TBD" }),
+  // COMPAT(contextSettings): added 0.3.32, remove by TBD
+  contextSettings: COMPAT({ name: "contextSettings", addedIn: "0.3.32", removeBy: "TBD" }),
 };
 
 // ---------------------------------------------------------------------------

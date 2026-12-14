@@ -476,7 +476,11 @@ src/
                                    (`builtinExtensionPaths`: beside the module on Node, in the version folder in
                                    the binary), tests beside them. `shake/text.ts`: pure context-shake text helpers
                                    (block ranges, structural compaction, placeholder formatters; omp port, imports
-                                   only `node:` and relative files).
+                                   only `node:` and relative files). `shake/regions.ts`: pure region collection and
+                                   scoring over a Pi branch (`projectBranch` applies the latest compaction boundary and
+                                   latest `context_edit` per entry, `collectRegions` yields tool-result / tool-exchange /
+                                   block regions with `deadWeight` `useless` (empty or failed result) or `superseded`,
+                                   `scoreRegions` ranks them in [0, 1]; imports Pi types only).
         rpc-transport.ts          Spawn + JSONL RPC transport (stdin/stdout): per-request timeouts,
                                    `close()` SIGTERM→SIGKILL, UTF-8 decoding across chunks;
                                    `pid` of the spawned process. A spawn `ENOENT` names the

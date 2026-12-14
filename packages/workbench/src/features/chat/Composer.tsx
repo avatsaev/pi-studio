@@ -100,6 +100,7 @@ import {
   type HistoryBrowse,
 } from "./prompt-history.js";
 import { QueueBar } from "./QueueBar.js";
+import { announceShake } from "./shake-result.js";
 import { StatusLine } from "./StatusLine.js";
 import { switchModel } from "./switch-model.js";
 import { escStop } from "./status-line.js";
@@ -107,7 +108,7 @@ import { ThinkingMenu } from "./ThinkingMenu.js";
 import { levelsForModel } from "./thinking-level-source.js";
 import {
   applyCommand,
-  CLIENT_BUILTIN_COMMANDS,
+  clientBuiltins,
   commandOptions,
   knownCommandSpan,
   moveHighlight,
@@ -309,6 +310,8 @@ export function Composer({ sessionId, workspaceCwd, owningPaneId }: ComposerProp
   const compacting = useIsCompacting(sessionId);
   const compactError = useCompactionStore((s) => s.lastErrorBySession[sessionId]);
   const compactSession = useCompactionStore((s) => s.compactSession);
+  const shakeSession = useCompactionStore((s) => s.shakeSession);
+  const shakeSupported = Boolean(serverInfo?.features?.["contextShake"]);
   const cancelCompaction = useCompactionStore((s) => s.cancelCompaction);
   const clearCompactError = useCompactionStore((s) => s.clearError);
   const hasAgent = Boolean(session?.agentId);
@@ -331,6 +334,7 @@ export function Composer({ sessionId, workspaceCwd, owningPaneId }: ComposerProp
     hasAgent,
     text,
     hasImages: images.length > 0,
+    shake: shakeSupported,
   });
 
   // Read-through cached exactly like `use-provider-models.ts` (see the hook's own docstring):
@@ -340,10 +344,11 @@ export function Composer({ sessionId, workspaceCwd, owningPaneId }: ComposerProp
   const { options, hiddenExtensionCount } = commandOptions(commands, {
     running,
     builtinsDisabled: !canCompact({ running, compacting, hasAgent }),
+    shakeEnabled: shakeSupported,
   });
   const token = parseSlashToken(text);
   const filtered = token ? filterOptions(options, token.name) : options;
-  const commandNames = [...CLIENT_BUILTIN_COMMANDS, ...commands].map((c) => c.name);
+  const commandNames = [...clientBuiltins(shakeSupported), ...commands].map((c) => c.name);
   // The span to highlight in the textarea — only a token Pi will actually recognize as a command.
   const span = knownCommandSpan(text, commandNames);
 
@@ -606,12 +611,18 @@ export function Composer({ sessionId, workspaceCwd, owningPaneId }: ComposerProp
     // Client built-ins run here and never reach `send`/`steer`: no optimistic user row. The draft
     // clears up front like an ordinary send — the RPC resolves only when the compaction ends, and
     // the composer's compacting state, not a lingering `/compact`, is what says it is running.
-    const builtin = parseBuiltinInvocation(trimmed);
+    const builtin = parseBuiltinInvocation(trimmed, shakeSupported);
     if (builtin) {
       setMenuOpen(false);
       setDraftText(sessionId, "");
       if (textareaRef.current) autoResize(textareaRef.current);
-      const result = await compactSession(sessionId, builtin.args);
+      let result;
+      if (builtin.name === "shake") {
+        result = await shakeSession(sessionId);
+        announceShake(result);
+      } else {
+        result = await compactSession(sessionId, builtin.args);
+      }
       if (shouldRestoreCompactDraft(result, useDraftStore.getState().drafts[sessionId] ?? "")) {
         setDraftText(sessionId, text);
         if (textareaRef.current) autoResize(textareaRef.current);

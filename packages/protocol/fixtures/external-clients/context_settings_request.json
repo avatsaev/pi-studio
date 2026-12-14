@@ -1,0 +1,18 @@
+{
+  "type": "context_settings_request",
+  "direction": "client_to_server",
+  "description": "Read the daemon-wide automatic-compaction settings.",
+  "since": "0.3.32",
+  "stage": 1,
+  "requiresFeature": "contextSettings",
+  "volatile": [
+    "/message/requestId"
+  ],
+  "frame": {
+    "type": "session",
+    "message": {
+      "type": "context_settings_request",
+      "requestId": "req-1"
+    }
+  }
+}

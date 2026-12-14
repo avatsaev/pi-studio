@@ -302,6 +302,65 @@ describe("hydrateTimelineFromSessionFile — compaction entries", () => {
   });
 });
 
+describe("hydrateTimelineFromSessionFile — shake markers", () => {
+  it("keeps original messages and maps each marker to a shake divider", () => {
+    const sm = makeSessionManager();
+    sm.appendMessage({ role: "user", content: "one", timestamp: 1000 });
+    const a1 = sm.appendMessage({
+      role: "assistant",
+      content: [{ type: "text", text: "a" }],
+      api: "x",
+      provider: "p",
+      model: "m",
+      usage: USAGE,
+      stopReason: "stop",
+      timestamp: 2000,
+    });
+    sm.appendCustomEntry("context_edit", { targetId: a1, replacement: { content: "elided" } });
+    sm.appendCustomEntry("pi-studio-shake", {
+      shakeId: "s1",
+      tokensBefore: 9000,
+      tokensAfter: 3000,
+      regions: 2,
+      spill: "/x/s1.log",
+    });
+    sm.appendMessage({ role: "user", content: "two", timestamp: 3000 });
+    sm.appendCustomEntry("pi-studio-shake", { shakeId: "s2", auto: true, regions: 1 });
+
+    const events = hydrateTimelineFromSessionFile(sm.getSessionFile() as string).map(
+      (r) => r.event,
+    );
+    expect(events.map((e) => e.kind)).toEqual([
+      "user_message",
+      "turn_started",
+      "assistant_message",
+      "compaction",
+      "turn_completed",
+      "user_message",
+      "turn_started",
+      "compaction",
+      "turn_completed",
+    ]);
+    expect(events[2]).toMatchObject({ kind: "assistant_message", text: "a" });
+    expect(events[3]).toEqual({
+      kind: "compaction",
+      phase: "completed",
+      compactionId: "s1",
+      method: "shake",
+      reason: "manual",
+      tokensBefore: 9000,
+      estimatedTokensAfter: 3000,
+      regions: 2,
+    });
+    expect(events[7]).toMatchObject({
+      compactionId: "s2",
+      method: "shake",
+      reason: "threshold",
+      regions: 1,
+    });
+  });
+});
+
 describe("hydrateTimelineFromSessionFile — custom messages", () => {
   const assistant = (text: string, timestamp: number, stopReason = "stop") => ({
     role: "assistant" as const,

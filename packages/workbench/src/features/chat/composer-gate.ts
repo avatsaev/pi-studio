@@ -5,7 +5,7 @@
  * what happens to a `/compact` draft once the compaction settles.
  */
 
-import type { CompactResult } from "../../stores/compaction-store.js";
+import type { CompactResult, ShakeResult } from "../../stores/compaction-store.js";
 import { parseBuiltinInvocation } from "./slash-commands.js";
 
 export interface CompactAvailability {
@@ -25,7 +25,10 @@ export function canCompact({ running, compacting, hasAgent }: CompactAvailabilit
  * so a retry is one keystroke. A user cancel is the requested outcome, not something to retry, and
  * a draft written meanwhile (e.g. a `set_editor_text` effect) is never clobbered.
  */
-export function shouldRestoreCompactDraft(result: CompactResult, currentDraft: string): boolean {
+export function shouldRestoreCompactDraft(
+  result: CompactResult | ShakeResult,
+  currentDraft: string,
+): boolean {
   return !result.ok && result.reason !== "canceled" && currentDraft === "";
 }
 
@@ -36,17 +39,19 @@ export interface SubmitGateInput extends CompactAvailability {
   /** Draft text (untrimmed) — decides whether it is a built-in invocation. */
   text: string;
   hasImages: boolean;
+  /** The daemon advertises `contextShake`: `/shake` is a built-in, not ordinary text. */
+  shake: boolean;
 }
 
 /**
  * Whether Send/Enter may act on this draft:
  * - compacting blocks every draft (Pi rejects prompts during compaction);
- * - a `/compact` draft needs `canCompact` — in particular it is never routed to steer while
+ * - a `/compact` (or, with `shake`, `/shake`) draft needs `canCompact` — in particular it is never routed to steer while
  *   running, which would send the literal text to the model mid-turn.
  */
 export function canSubmitDraft(input: SubmitGateInput): boolean {
   const hasContent = input.text.trim().length > 0 || input.hasImages;
   if (!input.hasClient || !hasContent || input.busy || input.compacting) return false;
-  if (parseBuiltinInvocation(input.text) !== null) return canCompact(input);
+  if (parseBuiltinInvocation(input.text, input.shake) !== null) return canCompact(input);
   return true;
 }

@@ -1,7 +1,7 @@
 # Task 002 — Region collection and scoring over a Pi branch
 
 - **Sprint:** sprints/sprint-190-context-shake-engine
-- **Status:** backlog
+- **Status:** done            # backlog | in_progress | blocked | done — MUST match the folder the file is in
 - **Type:** feature
 - **Area:** server / agent providers / built-in extensions (pure)
 - **Priority:** P1

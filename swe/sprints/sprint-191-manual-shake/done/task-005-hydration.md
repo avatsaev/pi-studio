@@ -1,7 +1,7 @@
 # Task 005 — Hydration: `pi-studio-shake` marker becomes a divider row
 
 - **Sprint:** sprints/sprint-191-manual-shake
-- **Status:** backlog
+- **Status:** done            # backlog | in_progress | blocked | done — MUST match the folder the file is in
 - **Type:** feature
 - **Area:** server / Pi provider
 - **Priority:** P1

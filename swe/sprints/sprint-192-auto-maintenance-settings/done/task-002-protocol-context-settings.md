@@ -1,7 +1,7 @@
 # Task 002 — Protocol and SDK: `context_settings_*`, `contextSettings`
 
 - **Sprint:** sprints/sprint-192-auto-maintenance-settings
-- **Status:** backlog
+- **Status:** done            # backlog | in_progress | blocked | done — MUST match the folder the file is in
 - **Type:** feature
 - **Area:** protocol / client
 - **Priority:** P1
