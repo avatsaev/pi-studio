@@ -89,7 +89,7 @@ describe("compactSession preconditions", () => {
       compactionEvents: true,
       compact: vi.fn().mockReturnValue(new Promise((r) => (release = r))),
     });
-    const first = useCompactionStore.getState().compactSession("s1", "focus");
+    const first = useCompactionStore.getState().compactSession("s1");
     expect(useCompactionStore.getState().pendingBySession["s1"]).toBe(true);
     expect(await useCompactionStore.getState().compactSession("s1")).toEqual({
       ok: false,
@@ -98,7 +98,7 @@ describe("compactSession preconditions", () => {
     release({ summary: "s", tokensBefore: 1 });
     expect(await first).toEqual({ ok: true });
     expect(fake.compact).toHaveBeenCalledTimes(1);
-    expect(fake.compact).toHaveBeenCalledWith("focus");
+    expect(fake.compact).toHaveBeenCalledWith();
   });
 });
 

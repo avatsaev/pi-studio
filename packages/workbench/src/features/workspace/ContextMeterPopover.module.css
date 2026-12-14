@@ -32,17 +32,6 @@
   font-size: var(--pi-font-size-xs);
 }
 
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: var(--pi-spacing-4);
-}
-
-.fieldLabel {
-  color: var(--pi-color-foregroundMuted);
-  font-size: var(--pi-font-size-xs);
-}
-
 .error {
   color: var(--pi-color-statusDanger);
   font-size: var(--pi-font-size-xs);

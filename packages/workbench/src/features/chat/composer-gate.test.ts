@@ -39,7 +39,7 @@ describe("canSubmitDraft", () => {
     expect(canSubmitDraft({ ...idle, hasAgent: false })).toBe(true);
   });
 
-  it("/compact on an idle agent is submittable, with or without instructions", () => {
+  it("/compact on an idle agent is submittable, with or without trailing text", () => {
     expect(canSubmitDraft({ ...idle, text: "/compact" })).toBe(true);
     expect(canSubmitDraft({ ...idle, text: "/compact focus on X" })).toBe(true);
   });

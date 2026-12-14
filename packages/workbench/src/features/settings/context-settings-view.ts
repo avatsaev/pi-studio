@@ -14,15 +14,10 @@ import type {
   ContextCompactionSettingsPatch,
   ContextMethodOrder,
 } from "@av-pi-studio/protocol";
+import { DEFAULT_VALUE, percentTrigger } from "../../lib/compaction-trigger.js";
 
 /** The window the "compaction starts at" line is worked out for. */
 export const REFERENCE_WINDOW_TOKENS = 200_000;
-
-/** Pi's `compaction.reserveTokens` default: what "Default" leaves free below the window. */
-export const DEFAULT_RESERVE_TOKENS = 16_384;
-
-/** The "use the default" value of both numeric settings. */
-export const DEFAULT_VALUE = -1;
 
 export interface ContextOption {
   /** The select's value (a string: `-1`, `70`, `shake_then_summarize`). */
@@ -171,10 +166,7 @@ export function triggerText(
         : `; the token limit overrides the ${settings.thresholdPercent}% threshold`;
     return `${window}, compaction starts at ${limit} tokens${override}.`;
   }
-  const start =
-    settings.thresholdPercent === DEFAULT_VALUE
-      ? windowTokens - DEFAULT_RESERVE_TOKENS
-      : Math.floor((windowTokens * settings.thresholdPercent) / 100);
+  const start = percentTrigger(settings.thresholdPercent, windowTokens);
   return `${window}, compaction starts at ${formatTokens(Math.round(start / 1000) * 1000)} tokens.`;
 }
 

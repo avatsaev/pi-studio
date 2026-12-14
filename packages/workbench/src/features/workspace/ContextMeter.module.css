@@ -14,12 +14,12 @@
   width: auto;
 }
 
+/* Not clipped: the trigger tick is taller than the track. The rail inside clips the fills. */
 .track {
   position: relative;
   display: inline-block;
-  width: 80px;
+  width: 160px;
   height: 6px;
-  overflow: hidden;
   border-radius: var(--pi-radius-full);
   background: var(--pi-color-surface3);
 }
@@ -27,6 +27,39 @@
 .trackUnknown {
   background: transparent;
   border: 1px dashed var(--pi-color-foregroundMuted);
+}
+
+.rail {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+}
+
+/* The compaction zone: everything past the trigger, hatched. */
+.zone {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  background-image: repeating-linear-gradient(
+    135deg,
+    transparent 0 2px,
+    color-mix(in srgb, var(--pi-color-foregroundMuted) 40%, transparent) 2px 4px
+  );
+}
+
+/* The trigger mark: a hairline reaching past both edges of the track. */
+.tick {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 1.5px;
+  margin-left: -0.75px;
+  border-radius: 1px;
+  background: var(--pi-color-foreground);
+  opacity: 0.7;
+  pointer-events: none;
 }
 
 .fill {

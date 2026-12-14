@@ -181,25 +181,19 @@ describe("client built-ins", () => {
 });
 
 describe("parseBuiltinInvocation", () => {
-  it("matches the bare command and the command with instructions", () => {
-    expect(parseBuiltinInvocation("/compact")).toEqual({ name: "compact", args: undefined });
-    expect(parseBuiltinInvocation("/compact   ")).toEqual({ name: "compact", args: undefined });
-    expect(parseBuiltinInvocation("/compact focus on X")).toEqual({
-      name: "compact",
-      args: "focus on X",
-    });
-    expect(parseBuiltinInvocation("/compact line one\nline two")).toEqual({
-      name: "compact",
-      args: "line one\nline two",
-    });
+  it("matches the bare command and the command followed by text, which is ignored", () => {
+    expect(parseBuiltinInvocation("/compact")).toEqual({ name: "compact" });
+    expect(parseBuiltinInvocation("/compact   ")).toEqual({ name: "compact" });
+    expect(parseBuiltinInvocation("/compact focus on X")).toEqual({ name: "compact" });
+    expect(parseBuiltinInvocation("/compact line one\nline two")).toEqual({ name: "compact" });
   });
 
   it("/shake is recognised only when the daemon supports it", () => {
     expect(parseBuiltinInvocation("/shake")).toBeNull();
     expect(parseBuiltinInvocation("/shake", false)).toBeNull();
-    expect(parseBuiltinInvocation("/shake", true)).toEqual({ name: "shake", args: undefined });
+    expect(parseBuiltinInvocation("/shake", true)).toEqual({ name: "shake" });
     expect(parseBuiltinInvocation("/shakes", true)).toBeNull();
-    expect(parseBuiltinInvocation("/compact", true)).toEqual({ name: "compact", args: undefined });
+    expect(parseBuiltinInvocation("/compact", true)).toEqual({ name: "compact" });
   });
 
   it("lists /shake beside /compact only with shakeEnabled, shadowing a Pi command of that name", () => {

@@ -48,7 +48,7 @@ interface CompactionStoreState {
   shakingBySession: Record<string, true>;
   lastErrorBySession: Record<string, string>;
   /** Compact the session's agent. Resolves (never rejects) with a typed result. */
-  compactSession(sessionId: string, instructions?: string): Promise<CompactResult>;
+  compactSession(sessionId: string): Promise<CompactResult>;
   /**
    * Shake the session's agent (no model call). Same preconditions and shared `pendingBySession`
    * as `compactSession`, so the two can never overlap. Resolves (never rejects). The meter's
@@ -70,7 +70,7 @@ export const useCompactionStore = create<CompactionStoreState>()((set, get) => (
   shakingBySession: {},
   lastErrorBySession: {},
 
-  async compactSession(sessionId, instructions) {
+  async compactSession(sessionId) {
     const { client, status, serverInfo } = useConnectionStore.getState();
     if (!client || status !== "open") return { ok: false, reason: "disconnected" };
     const session = useSessionStore.getState().sessions[sessionId];
@@ -85,7 +85,7 @@ export const useCompactionStore = create<CompactionStoreState>()((set, get) => (
       lastErrorBySession: without(s.lastErrorBySession, sessionId),
     }));
     try {
-      const payload = await client.agent(session.agentId).compact(instructions);
+      const payload = await client.agent(session.agentId).compact();
       if (!serverInfo?.features?.["compactionEvents"] && payload.estimatedTokensAfter != null) {
         applyCompactionEstimate(sessionId, payload.estimatedTokensAfter);
       }

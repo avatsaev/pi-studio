@@ -1,7 +1,7 @@
 /**
  * ContextMeterPopover — the status bar's context segment as an interactive control (sprint-074):
- * the meter is the trigger of a popover showing exact usage, an optional instructions field, and
- * one button — **Cancel** while compacting, otherwise **Compact now** (disabled with a reason
+ * the meter is the trigger of a popover showing exact usage, when Auto-Compact starts, and one
+ * button — **Cancel** while compacting, otherwise **Compact now** (disabled with a reason
  * while the agent is running / not yet created / the daemon is unreachable). All sending goes
  * through `compaction-store`'s `compactSession`, the same action the composer's `/compact` uses.
  * With the daemon's `contextShake` an outlined **Shake** button sits beside Compact now (the
@@ -12,7 +12,8 @@
  */
 
 import { useState } from "react";
-import { Button, Popover, PopoverContent, TextArea } from "@av-pi-studio/ui-library";
+import { Button, Popover, PopoverContent } from "@av-pi-studio/ui-library";
+import { useContextSettings } from "../../hooks/use-context-settings.js";
 import { useIsCompacting } from "../../hooks/use-is-compacting.js";
 import { useConnectionStore } from "../../lib/connection/connection-store.js";
 import { useCompactionStore } from "../../stores/compaction-store.js";
@@ -20,7 +21,13 @@ import { useSessionStore } from "../../stores/session-store.js";
 import type { SessionStats } from "../../stores/stats-store.js";
 import { compactionLabel, pendingCompaction } from "../../timeline/compaction.js";
 import { ContextMeter } from "./ContextMeter.js";
-import { meterState, meterText, meterTitle } from "./context-meter.js";
+import {
+  meterState,
+  meterText,
+  meterTitle,
+  meterTrigger,
+  meterTriggerNote,
+} from "./context-meter.js";
 import {
   compactAction,
   NOTHING_TO_SHAKE_NOTE,
@@ -35,8 +42,8 @@ export interface ContextMeterPopoverProps {
 }
 
 export function ContextMeterPopover({ sessionId, stats }: ContextMeterPopoverProps) {
-  const [instructions, setInstructions] = useState("");
   const [nothingToShake, setNothingToShake] = useState(false);
+  const { settings } = useContextSettings();
   const compacting = useIsCompacting(sessionId);
   const connected = useConnectionStore((s) => s.status === "open");
   const agentId = useSessionStore((s) => s.sessions[sessionId]?.agentId ?? null);
@@ -55,6 +62,8 @@ export function ContextMeterPopover({ sessionId, stats }: ContextMeterPopoverPro
   const cancelCompaction = useCompactionStore((s) => s.cancelCompaction);
 
   const state = meterState(stats, compacting);
+  const trigger = meterTrigger(settings, stats?.contextWindow);
+  const triggerNote = meterTriggerNote(settings, trigger, stats?.contextWindow);
   const action = compactAction({
     compacting,
     shaking,
@@ -65,11 +74,6 @@ export function ContextMeterPopover({ sessionId, stats }: ContextMeterPopoverPro
   const shake = shakeAction({ supported: shakeSupported, compact: action });
   const note =
     action.kind === "cancel" ? (started ? compactionLabel(started) : "Compacting…") : action.note;
-
-  async function handleCompact(): Promise<void> {
-    const result = await compactSession(sessionId, instructions.trim() || undefined);
-    if (result.ok) setInstructions(""); // cleared on success, kept on failure so it can be retried
-  }
 
   async function handleShake(): Promise<void> {
     setNothingToShake(false);
@@ -85,29 +89,24 @@ export function ContextMeterPopover({ sessionId, stats }: ContextMeterPopoverPro
           className={styles.trigger}
           aria-label="Context usage — open compaction options"
         >
-          <ContextMeter stats={stats} compacting={compacting} />
+          <ContextMeter
+            stats={stats}
+            compacting={compacting}
+            trigger={trigger}
+            triggerNote={triggerNote}
+          />
         </button>
       </Popover.Trigger>
       <PopoverContent width={320} aria-label="Compact context">
         <div className={styles.body}>
           <div className={styles.heading}>Context</div>
-          <ContextMeter stats={stats} compacting={compacting} wide />
+          <ContextMeter stats={stats} compacting={compacting} trigger={trigger} wide />
           <div className={styles.detail}>
             {state.kind === "value"
               ? `${meterTitle(stats, state)} (${meterText(state)})`
               : meterTitle(stats, state)}
           </div>
-
-          <label className={styles.field}>
-            <span className={styles.fieldLabel}>Instructions (optional)</span>
-            <TextArea
-              value={instructions}
-              rows={3}
-              placeholder="e.g. focus on the auth refactor"
-              disabled={compacting}
-              onChange={(e) => setInstructions(e.target.value)}
-            />
-          </label>
+          {triggerNote && <div className={styles.detail}>{triggerNote}</div>}
 
           {error && !compacting && (
             <div role="alert" className={styles.error}>
@@ -142,7 +141,7 @@ export function ContextMeterPopover({ sessionId, stats }: ContextMeterPopoverPro
                 variant="default"
                 size="sm"
                 disabled={action.kind === "disabled"}
-                onClick={() => void handleCompact()}
+                onClick={() => void compactSession(sessionId)}
               >
                 Compact now
               </Button>

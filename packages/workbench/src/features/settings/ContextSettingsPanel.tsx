@@ -2,20 +2,17 @@
  * ContextSettingsPanel — the Settings dialog's Context category (`swe/features/context-shake.md`
  * § Settings). Present only when the daemon has the `contextSettings` capability
  * (`settings-categories.ts`). Draws `contextSettingsView` for the daemon-wide compaction settings:
- * loaded when the panel opens, saved on every change (the new value shows at once, a failure
- * toasts and reverts) and refreshed by the `context_settings_update` broadcast, so a change in
- * another window shows in an open dialog. The decisions are in `context-settings-view.ts` and
- * `context-settings-actions.ts`.
+ * loaded when the panel opens (`useContextSettings`, which also applies the
+ * `context_settings_update` broadcast, so a change in another window shows in an open dialog),
+ * saved on every change (the new value shows at once, a failure toasts and reverts). The
+ * decisions are in `context-settings-view.ts` and `context-settings-actions.ts`.
  */
 
-import { useEffect, useRef, useState } from "react";
-import type {
-  ContextCompactionSettings,
-  ContextCompactionSettingsPatch,
-  ContextMethodOrder,
-} from "@av-pi-studio/protocol";
+import { useState } from "react";
+import type { ContextCompactionSettingsPatch, ContextMethodOrder } from "@av-pi-studio/protocol";
 import { EmptyState, Select, Spinner, Switch, useToastStore } from "@av-pi-studio/ui-library";
 import { useClient } from "../../lib/connection/connection-store.js";
+import { useContextSettings } from "../../hooks/use-context-settings.js";
 import { saveContextSettings, withoutPatch } from "./context-settings-actions.js";
 import {
   contextSettingsView,
@@ -52,33 +49,8 @@ function SelectRow({ name, view, disabled, onChange }: SelectRowProps) {
 
 export function ContextSettingsPanel() {
   const client = useClient();
-  const [settings, setSettings] = useState<ContextCompactionSettings | null>(null);
+  const { settings, setSettings, loadError } = useContextSettings();
   const [pending, setPending] = useState<ContextCompactionSettingsPatch>({});
-  const [loadError, setLoadError] = useState<string | null>(null);
-  // A broadcast that arrives before the first answer is newer than it.
-  const updated = useRef(false);
-
-  useEffect(() => {
-    if (!client) return;
-    updated.current = false;
-    const unsubscribe = client.onContextSettingsUpdate((next) => {
-      updated.current = true;
-      setSettings(next);
-    });
-    let live = true;
-    client.getContextSettings().then(
-      (next) => {
-        if (live && !updated.current) setSettings(next);
-      },
-      (error: unknown) => {
-        if (live) setLoadError(error instanceof Error ? error.message : String(error));
-      },
-    );
-    return () => {
-      live = false;
-      unsubscribe();
-    };
-  }, [client]);
 
   if (loadError) {
     return (

@@ -45,16 +45,15 @@ export function clientBuiltins(shake: boolean): readonly SlashCommand[] {
   return shake ? [...CLIENT_BUILTIN_COMMANDS, SHAKE_BUILTIN_COMMAND] : CLIENT_BUILTIN_COMMANDS;
 }
 
-/** A draft that invokes a client built-in; `args` is the trimmed remainder, `undefined` if none. */
+/** A draft that invokes a client built-in; any text after the name is ignored. */
 export interface BuiltinInvocation {
   name: "compact" | "shake";
-  args: string | undefined;
 }
 
 /**
  * `null` unless the whole draft is a built-in invocation under Pi's exact grammar
  * (`^\/([^\s]+)(?:\s+([\s\S]*))?$`) and case-sensitive name match: `/compact` and
- * `/compact focus on X` match; `/Compact`, `/compactx` and `/compact/x` do not. `/shake` matches
+ * `/compact anything` match; `/Compact`, `/compactx` and `/compact/x` do not. `/shake` matches
  * only with `shake` true (the daemon supports it); otherwise it is ordinary text.
  */
 export function parseBuiltinInvocation(text: string, shake = false): BuiltinInvocation | null {
@@ -62,8 +61,7 @@ export function parseBuiltinInvocation(text: string, shake = false): BuiltinInvo
   const name = match?.[1];
   if (name !== "compact" && name !== "shake") return null;
   if (name === "shake" && !shake) return null;
-  const args = match?.[2]?.trim();
-  return { name, args: args ? args : undefined };
+  return { name };
 }
 
 /** Leading `/token` of a composer draft; `end` is the index just past the token. */

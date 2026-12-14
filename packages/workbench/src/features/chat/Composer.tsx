@@ -621,7 +621,7 @@ export function Composer({ sessionId, workspaceCwd, owningPaneId }: ComposerProp
         result = await shakeSession(sessionId);
         announceShake(result);
       } else {
-        result = await compactSession(sessionId, builtin.args);
+        result = await compactSession(sessionId);
       }
       if (shouldRestoreCompactDraft(result, useDraftStore.getState().drafts[sessionId] ?? "")) {
         setDraftText(sessionId, text);
