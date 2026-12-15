@@ -96,6 +96,7 @@ import {
   skillsPreviewResponseSchema,
   skillsRemoveRequestSchema,
   skillsRemoveResponseSchema,
+  skillsSetCategoriesRequestSchema,
   skillsSetEnabledRequestSchema,
   skillsSetEnabledResponseSchema,
   skillsUpdateAllRequestSchema,
@@ -1660,6 +1661,53 @@ describe("skills (sprint-075/task-001)", () => {
       const result = sessionMessageSchema.safeParse(message);
       expect(result.success, `${type} should parse`).toBe(true);
     }
+  });
+
+  it("skill categories: list fields optional, set_categories request/response parse via the union", () => {
+    const category = {
+      id: "qm",
+      label: "Quantum chemistry",
+      always: false,
+      default: true,
+      enabled: false,
+      skillCount: 3,
+    };
+    const withCategories = {
+      ...fullPackage,
+      skillCategories: { setup: "Run init.", categories: [category] },
+    };
+    expect(piPackageInfoSchema.safeParse(fullPackage).success).toBe(true);
+    expect(piPackageInfoSchema.safeParse(withCategories).success).toBe(true);
+    expect(skillInfoSchema.safeParse({ ...fullSkill, category: "qm" }).success).toBe(true);
+    expect(
+      piPackageInfoSchema.safeParse({
+        ...fullPackage,
+        skillCategories: { categories: [{ ...category, skillCount: "3" }] },
+      }).success,
+    ).toBe(false);
+    const request = {
+      type: "skills_set_categories_request",
+      requestId: "r1",
+      source: "npm:pi-pack",
+      enabled: { qm: false },
+    };
+    expect(sessionMessageSchema.safeParse(request).success).toBe(true);
+    expect(
+      sessionMessageSchema.safeParse({
+        type: "skills_set_categories_response",
+        requestId: "r1",
+        ok: false,
+        error: "invalid_category",
+        skills: [],
+        packages: [withCategories],
+      }).success,
+    ).toBe(true);
+    expect(
+      skillsSetCategoriesRequestSchema.safeParse({ ...request, enabled: { qm: "no" } }).success,
+    ).toBe(false);
+    expect(
+      skillsSetCategoriesRequestSchema.safeParse({ ...request, source: undefined }).success,
+    ).toBe(false);
   });
 
   it("a set_enabled request without path or enabled is rejected", () => {
