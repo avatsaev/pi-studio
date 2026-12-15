@@ -361,8 +361,10 @@ recovery band as `targetTokens` (§ Automatic maintenance). Presets are constant
    stops as soon as the estimate reaches the target.
 4. **Never touched:** the newest user message, the latest assistant reply, anything in the
    protected tail, user-message text outside fenced/XML blocks, image blocks, results of the
-   protected tools (`skill` and reads of skill files), and anything already replaced by a shake
-   placeholder (a second shake does not re-shake its own output).
+   protected tools (`skill` and reads of skill files), expanded `/skill:` blocks
+   (`<skill name=… location=…>`), a region whose placeholder would not be smaller than it, and
+   anything already replaced by a shake placeholder or compacted (a compacted block's footer
+   follows its closing line; a second shake does not re-shake its own output).
 
 Placeholders and footers use omp's exact wording so a model trained on either reads them the same:
 

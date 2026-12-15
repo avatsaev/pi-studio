@@ -4,7 +4,6 @@ import { mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import {
   estimateTokens,
-  getAgentDir,
   SettingsManager,
   type ExtensionAPI,
   type ExtensionContext,
@@ -220,11 +219,15 @@ export async function writeSpill(
   return finalPath;
 }
 
-/** Pi's `compaction.reserveTokens` for the session's folder and model; Pi's default when it cannot be read. */
-function readPiReserveTokens(ctx: ExtensionContext): number {
+/**
+ * Pi's `compaction.reserveTokens` for the session's model, resolved the way Pi does (model override, then the
+ * ordinary setting, then Pi's default) from the effective settings Pi holds in memory: no file is read or
+ * locked. Pi's default when they are invalid.
+ */
+function readPiReserveTokens(pi: ExtensionAPI, ctx: ExtensionContext): number {
   try {
     const model = ctx.model;
-    return SettingsManager.create(ctx.cwd, getAgentDir()).getCompactionReserveTokens(
+    return SettingsManager.inMemory(pi.getSettings()).getCompactionReserveTokens(
       model ? { provider: model.provider, id: model.id } : undefined,
     );
   } catch (err) {
@@ -237,7 +240,7 @@ function readPiReserveTokens(ctx: ExtensionContext): number {
 }
 
 export interface MaintenanceOptions {
-  /** Pi's reserve (`compaction.reserveTokens`) for the session; read from Pi's settings by default. */
+  /** Pi's reserve (`compaction.reserveTokens`) for the session; read from Pi's in-memory settings by default. */
   piReserveTokens?: (ctx: ExtensionContext) => number;
 }
 
@@ -283,8 +286,15 @@ function createSettingsReader(path: string | undefined): () => CompactionSetting
 export function createMaintenanceExtension(
   options: MaintenanceOptions = {},
 ): (pi: ExtensionAPI) => void {
-  const reserveOf = options.piReserveTokens ?? readPiReserveTokens;
   return (pi: ExtensionAPI): void => {
+    const reserveOf =
+      options.piReserveTokens ?? ((ctx: ExtensionContext) => readPiReserveTokens(pi, ctx));
+    /** The trigger; Pi's reserve is looked up only when the trigger is Pi's own point (both thresholds on Default). */
+    const triggerFor = (
+      settings: CompactionSettings,
+      contextWindow: number,
+      ctx: ExtensionContext,
+    ): number => triggerTokens(settings, contextWindow, usesPiPoint(settings) ? reserveOf(ctx) : 0);
     const settingsPath = process.env[CONTEXT_SETTINGS_ENV];
     const shakeRoot = process.env[SHAKE_DIR_ENV];
     const agentId = process.env[AGENT_ID_ENV];
@@ -300,7 +310,7 @@ export function createMaintenanceExtension(
         if (!settings.enabled) return undefined;
         const usage = ctx.getContextUsage();
         if (!usage || !(usage.contextWindow > 0)) return undefined;
-        const trigger = triggerTokens(settings, usage.contextWindow, reserveOf(ctx));
+        const trigger = triggerFor(settings, usage.contextWindow, ctx);
         // `null` right after a compaction, before the next response: use the estimate of the context to be sent.
         const tokens =
           usage.tokens ??
@@ -384,7 +394,7 @@ export function createMaintenanceExtension(
         const usage = ctx.getContextUsage();
         // `null` means Pi has just compacted: nothing left to summarize (a second compaction would fail).
         if (!usage || usage.tokens === null || !(usage.contextWindow > 0)) return;
-        const band = recoveryBand(triggerTokens(settings, usage.contextWindow, reserveOf(ctx)));
+        const band = recoveryBand(triggerFor(settings, usage.contextWindow, ctx));
         if (usage.tokens < band) return;
         ctx.compact({
           onError: (error) => logOnce("compact", `summary failed: ${describeError(error)}`),
@@ -401,7 +411,7 @@ export function createMaintenanceExtension(
         const usage = ctx.getContextUsage();
         const window = usage?.contextWindow ?? ctx.model?.contextWindow ?? 0;
         const tokens = usage?.tokens ?? event.preparation.tokensBefore;
-        const trigger = triggerTokens(settings, window, reserveOf(ctx));
+        const trigger = triggerFor(settings, window, ctx);
         if (shouldCancelThreshold(settings, tokens, trigger)) {
           ctx.ui.setStatus(MAINTENANCE_STATUS_KEY, STATUS_CANCEL);
           return { cancel: true };

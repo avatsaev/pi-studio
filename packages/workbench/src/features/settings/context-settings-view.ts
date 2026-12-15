@@ -14,7 +14,7 @@ import type {
   ContextCompactionSettingsPatch,
   ContextMethodOrder,
 } from "@av-pi-studio/protocol";
-import { DEFAULT_VALUE, percentTrigger } from "../../lib/compaction-trigger.js";
+import { compactionTrigger, DEFAULT_VALUE } from "../../lib/compaction-trigger.js";
 
 /** The window the "compaction starts at" line is worked out for. */
 export const REFERENCE_WINDOW_TOKENS = 200_000;
@@ -155,9 +155,11 @@ export function triggerText(
   if (!settings.enabled)
     return "Automatic compaction is off; context is only compacted on request.";
   const window = `On a ${formatTokens(windowTokens)} window`;
+  // The meter's tick and the daemon's trigger come from the same rule.
+  const start = compactionTrigger(settings, windowTokens);
   if (settings.thresholdTokens !== DEFAULT_VALUE) {
     const limit = formatTokens(settings.thresholdTokens);
-    if (settings.thresholdTokens >= windowTokens) {
+    if (start === null) {
       return `${window}, a token limit of ${limit} is never reached, so automatic compaction does not start.`;
     }
     const override =
@@ -166,8 +168,7 @@ export function triggerText(
         : `; the token limit overrides the ${settings.thresholdPercent}% threshold`;
     return `${window}, compaction starts at ${limit} tokens${override}.`;
   }
-  const start = percentTrigger(settings.thresholdPercent, windowTokens);
-  return `${window}, compaction starts at ${formatTokens(Math.round(start / 1000) * 1000)} tokens.`;
+  return `${window}, compaction starts at ${formatTokens(Math.round((start ?? 0) / 1000) * 1000)} tokens.`;
 }
 
 /**

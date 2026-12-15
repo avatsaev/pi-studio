@@ -520,7 +520,10 @@ src/
                                    returns `{items, drafts, tokensBefore, tokensAfter, savedTokens}` — items are the
                                    regions for the spill file (numbered from 1), drafts one cumulative `context_edit`
                                    per entry (an exchange collapse yields two); empty when nothing qualifies or the
-                                   saving is under `minSavings`. `shake/index.ts` re-exports the public surface.
+                                   saving is under `minSavings`. A region is elided only when its placeholder is
+                                   smaller than it (and than its compaction); `savedTokens` is the signed sum.
+                                   Expanded `/skill:` blocks and a block followed by its compaction footer are never
+                                   regions. `shake/index.ts` re-exports the public surface.
         rpc-transport.ts          Spawn + JSONL RPC transport (stdin/stdout): per-request timeouts,
                                    `close()` SIGTERM→SIGKILL, UTF-8 decoding across chunks;
                                    `pid` of the spawned process. A spawn `ENOENT` names the
@@ -2502,8 +2505,10 @@ loads itself; the workbench renders its result as a figure row (sprint 180).
   that the close would lose, the idle reaper's rule), `not_shakeable` (no session file yet). The work runs in
   `manager.runExclusive(id, "shake")`: `timelineFor` seeds the timeline first (so hydration cannot see this shake's
   marker), the live process, if any, is closed with `manager.closeSession` and its exit awaited (what it emitted is
-  recorded first, its retained extension UI released), then `client.shakeSession(handle, {agentId, home})` edits the
-  file. The next prompt resumes lazily (`switch_session`), unchanged. A `ShakeError` becomes `rpc_error` with its code
+  recorded first, its retained extension UI released; the close runs even when saving the handle fails), then
+  `client.shakeSession(handle, {agentId, home})` edits the file. Nothing may spawn a process meanwhile:
+  `agent_list_commands_request`, the one spawn path that takes no claim, is refused `busy` under a `shake` claim. The
+  next prompt resumes lazily (`switch_session`), unchanged. A `ShakeError` becomes `rpc_error` with its code
   (`not_shakeable`, `cap_exceeded`) and no row; any other failure after a process was closed records one `failed`
   `compaction` row (`method: "shake"`) and rethrows. `shaken` appends ONE `completed` `compaction` row
   (`compactionId` = `shakeId`, the id hydration gives the marker; `method: "shake"`, `regions`, `tokensBefore`,
@@ -2549,8 +2554,10 @@ loads itself; the workbench renders its result as a figure row (sprint 180).
   § Automatic maintenance): loaded with `-e` beside `figures.js`; imports only `node:`, Pi and `./shake/*`. Settings come
   from `PI_STUDIO_CONTEXT_SETTINGS`, re-read when the file's mtime/size/inode changes (so a change applies at the next
   turn of a running process); a missing file is the defaults, an unreadable one keeps the last good values and is logged
-  once. Trigger = token limit, else percent × window, else window − Pi's `compaction.reserveTokens` (read with Pi's
-  `SettingsManager`); a token limit above the window never triggers; recovery band = 0.8 × trigger.
+  once. Trigger = token limit, else percent × window, else window − Pi's `compaction.reserveTokens` (looked up only in
+  that last case, from Pi's in-memory effective settings via `pi.getSettings()` + `SettingsManager.inMemory`, model
+  override first: no settings file is read or locked); a token limit above the window never triggers; recovery band =
+  0.8 × trigger.
   - `turn_end` (completed turns only, mid-run too): at or above the trigger with "Shake, then summarize", it plans
     `planShake(branch, AUTO_PRESET, {targetTokens: band − overhead})` (overhead = Pi's usage figure − the planner's own
     estimate, so the target is on the model's scale); a saving ≥ 4,000 writes `<PI_STUDIO_SHAKE_DIR>/<agentId>/<shakeId>.log`

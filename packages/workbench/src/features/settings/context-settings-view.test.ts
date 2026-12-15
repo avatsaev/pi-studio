@@ -40,12 +40,15 @@ describe("triggerText (200K reference window)", () => {
     );
   });
 
-  it("a token limit at or above the window never triggers", () => {
-    for (const limit of [200_000, 300_000, 500_000]) {
+  it("a token limit above the window never triggers; one equal to it does, as in the daemon", () => {
+    for (const limit of [300_000, 500_000]) {
       expect(triggerText(settings({ thresholdPercent: 70, thresholdTokens: limit }))).toContain(
         "is never reached",
       );
     }
+    expect(triggerText(settings({ thresholdTokens: 200_000 }))).toBe(
+      "On a 200K window, compaction starts at 200K tokens.",
+    );
   });
 
   it("follows the window it is given", () => {

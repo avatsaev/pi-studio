@@ -1505,7 +1505,8 @@ src/
                             @tanstack/react-virtual, keyed by file-tree.ts's `rowKey` — see
                             AGENTS.md § Invariants "Files tree root row"; the workspace cwd is
                             the tree's own first row, collapsible, with children at depth 1,
-                            pinned above the scroller (only the rows after it are virtualized)
+                            pinned above the scroller (only the rows after it are virtualized;
+                            a click on it focuses the list, which owns the keyboard)
                             and carrying the New file / New folder / Upload icon buttons;
                             upload targets the workspace root;
                             `ActivityLines` (sprint-119) draws the transfer-activity-store's

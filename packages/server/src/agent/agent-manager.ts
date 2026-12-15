@@ -392,15 +392,19 @@ export class AgentManager {
    * Like `closeIdleSession`, but resolves only once the process has exited, and a failed close
    * rejects: the caller is about to write the agent's session file (a context shake) and nothing
    * may append to it meanwhile. The session is detached, and the handle saved, before the close
-   * starts, so a failed close still leaves the agent resumable. No-op without a live session.
+   * starts, so a failed close still leaves the agent resumable. The close runs even when the save
+   * fails: a detached session nothing closes would keep its process. No-op without a live session.
    */
   async closeSession(id: string): Promise<void> {
     const detached = this.detachForClose(id);
     if (!detached) return;
     const { managed, session, handle } = detached;
     this.notifyObservers("detached", id, session);
-    if (handle) await this.save(managed.record);
-    await session.close();
+    try {
+      if (handle) await this.save(managed.record);
+    } finally {
+      await session.close();
+    }
   }
 
   /**

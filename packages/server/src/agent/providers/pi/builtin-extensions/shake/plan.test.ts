@@ -183,6 +183,45 @@ describe("planShake", () => {
     expect(draft.replacement.content).toEqual([expect.objectContaining({ type: "text" }), image]);
   });
 
+  it("leaves results smaller than their placeholder alone and reports the real saving", () => {
+    // ~20 tokens: a region, but smaller than a placeholder naming a real spill path (~40 tokens).
+    const small =
+      "src/a.ts src/b.ts src/c.ts src/d.ts src/e.ts src/f.ts src/g.ts src/h.ts src/i.ts";
+    const spillPath =
+      "/home/someone/.pi-studio/shake/0b9d4c1e-5f7a-4c2b-9e0d-3a1f6b7c8d9e/7e6d5c4b-3a2f-4e1d-8c0b-9a8f7e6d5c4b.log";
+    const entries = [
+      user("u1", "go"),
+      assistant("a1", [call("c1", "bash", { command: "ls" })]),
+      result("r1", "c1", "bash", [text(small)]),
+      assistant("a2", [call("c2", "bash", { command: "ls -R" })]),
+      result("r2", "c2", "bash", [text(small)]),
+      assistant("a3", [call("c3", "bash", { command: "npm test" })]),
+      result("r3", "c3", "bash", [text(lines(300))]),
+      user("u2", TAIL),
+      assistant("a4", [text("done")]),
+    ];
+    const shaken = planShake(entries, SMALL, estimate, { spillPath });
+    expect(shaken.drafts.map((draft) => draft.targetId)).toEqual(["r3"]);
+    const after = projectBranch(applyDrafts(entries, shaken.drafts), estimate).totalTokens;
+    expect(shaken.tokensAfter).toBe(after);
+  });
+
+  it("does not shake a compacted block again on the next pass", () => {
+    // Three regions: the manual shake keeps the top one compacted and elides the others.
+    const entries = [
+      user("u1", "go"),
+      assistant("a1", [text(`one\n${fenced(400, "first code line with some width")}\nend`)]),
+      assistant("a2", [text(`two\n${fenced(400, "second code line with some width")}\nend`)]),
+      assistant("a3", [text(`three\n${fenced(400, "third code line with some width")}\nend`)]),
+      user("u2", TAIL),
+      assistant("a4", [text("done")]),
+    ];
+    const first = plan(entries);
+    expect(first.items.map((item) => item.action)).toContain("compact");
+    const second = plan(applyDrafts(entries, first.drafts));
+    expect(second.drafts).toEqual([]);
+  });
+
   it("returns an empty plan below the preset's minimum saving", () => {
     const entries = fixture();
     const shaken = plan(entries, { ...SMALL, minSavings: 1_000_000 });

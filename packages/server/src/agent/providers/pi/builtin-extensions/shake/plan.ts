@@ -143,12 +143,9 @@ export function planShake(
     if (region.kind === "toolResult" && collapsedCallIds.has(region.toolCallId)) return false;
     const previous = decisions.get(region);
     if (previous?.action === "elide") return false;
-    const saved = Math.max(
-      0,
-      region.tokens - estimate(shakenPlaceholder(region.tokens, options.spillPath, 1)),
-    );
-    if ((previous !== undefined || target !== undefined) && saved <= (previous?.saved ?? 0))
-      return false;
+    const saved = region.tokens - estimate(shakenPlaceholder(region.tokens, options.spillPath, 1));
+    // A placeholder no smaller than the region (or than its compaction) only loses content.
+    if (saved <= (previous?.saved ?? 0)) return false;
     decide(region, { action: "elide", saved });
     return true;
   };
@@ -272,7 +269,8 @@ export function planShake(
         action = "elide";
         replacement = shakenPlaceholder(region.tokens, options.spillPath, number);
       }
-      savedTokens += Math.max(0, region.tokens - estimate(replacement));
+      // Signed: the total is what the context really loses.
+      savedTokens += region.tokens - estimate(replacement);
     }
     if (region.kind === "block") {
       editOf(region.entryIndex).blocks.push({

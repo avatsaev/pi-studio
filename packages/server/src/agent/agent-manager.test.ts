@@ -391,6 +391,32 @@ describe("closeAll (daemon shutdown)", () => {
   });
 });
 
+describe("closeSession (context shake)", () => {
+  it("still closes the process when saving the resume handle fails, then rejects with the save error", async () => {
+    let failSave = false;
+    const { mgr } = makeManager({
+      saveAgent: () => (failSave ? Promise.reject(new Error("disk full")) : Promise.resolve()),
+    });
+    const agent = await mgr.add(record());
+    const close = vi.fn(() => Promise.resolve());
+    const session = {
+      close,
+      describePersistence: () => ({ provider: "mock", nativeHandle: "/s.jsonl" }),
+    } as unknown as AgentSession;
+    mgr.attachSession(agent.record.id, session);
+    failSave = true;
+
+    await expect(mgr.closeSession(agent.record.id)).rejects.toThrow("disk full");
+
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(mgr.get(agent.record.id)?.session).toBeNull();
+    expect(mgr.get(agent.record.id)?.record.persistence).toEqual({
+      provider: "mock",
+      nativeHandle: "/s.jsonl",
+    });
+  });
+});
+
 describe("runExclusive (one turn, compaction or session operation at a time)", () => {
   it("refuses a second claim with the reason of the first, and starts nothing for it", async () => {
     const { mgr } = makeManager();

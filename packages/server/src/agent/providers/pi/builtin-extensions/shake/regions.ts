@@ -46,6 +46,8 @@ const CALL_FRAMING_TOKENS = 14;
 const PROTECTED_TOOLS: ReadonlySet<string> = new Set(["skill"]);
 const SKILL_URL_PREFIX = "skill://";
 const SKILL_FILE = /(?:^|[\\/])SKILL\.md$/i;
+/** The `<skill name=… location=…>` wrapper Pi expands `/skill:name` into (`parseSkillBlock` must still match it). */
+const SKILL_BLOCK = /^<skill[\s>]/;
 const SUMMARY_MAX_CHARS = 120;
 
 type Content = ContextEditableContent;
@@ -367,8 +369,9 @@ function hasOversizedArgument(
 /**
  * Every shakeable region of the projected branch, in document order (a tool result's region precedes its
  * exchange). Never a region: anything in the newest `protectTokens`, the newest user message, the latest
- * assistant reply, image blocks, `skill` results and reads of skill files, anything already holding a shake
- * placeholder, and user text outside fenced or XML blocks.
+ * assistant reply, image blocks, `skill` results, reads of skill files and expanded `/skill:` blocks, anything
+ * already holding a shake placeholder (a compacted block's footer follows it), and user text outside fenced or
+ * XML blocks.
  */
 export function collectRegions(
   branch: ProjectedBranch,
@@ -511,7 +514,11 @@ function pushBlocks(
 ): void {
   for (const range of blockRanges(text, config.fenceMinTokens, estimate)) {
     const slice = text.slice(range.start, range.end);
-    if (isShakePlaceholder(slice)) continue;
+    if (range.kind === "xml" && SKILL_BLOCK.test(slice)) continue;
+    // A compacted block keeps its delimiters and puts its footer on the line right after the closing one.
+    const followingEnd = text.indexOf("\n", range.end + 1);
+    const following = text.slice(range.end + 1, followingEnd < 0 ? text.length : followingEnd);
+    if (isShakePlaceholder(slice) || isShakePlaceholder(following)) continue;
     out.push({
       kind: "block",
       entryId,

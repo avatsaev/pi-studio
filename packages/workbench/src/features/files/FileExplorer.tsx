@@ -608,7 +608,17 @@ export function FileExplorer() {
       }}
       onDrop={(e) => handleDrop(e)}
     >
-      {rootRow && <div className={styles.pinnedRoot}>{renderRow(rootRow)}</div>}
+      {rootRow && (
+        // The pinned row sits outside the focusable list that owns the keyboard (copy, cut, paste,
+        // delete, Escape, arrows): a click on it hands focus back to the list. Its action buttons
+        // stop their clicks before they get here (`TreeNode` `rootActions`).
+        <div
+          className={styles.pinnedRoot}
+          onClick={() => scrollRef.current?.focus({ preventScroll: true })}
+        >
+          {renderRow(rootRow)}
+        </div>
+      )}
       <input
         ref={fileInputRef}
         type="file"

@@ -9,7 +9,7 @@ import {
   type Region,
   type RegionConfig,
 } from "./regions.js";
-import { shakenPlaceholder } from "./text.js";
+import { compactedFooter, shakenPlaceholder } from "./text.js";
 
 const estimate = (value: string): number => Math.ceil(value.length / 4);
 const CONFIG: RegionConfig = { protectTokens: 400, fenceMinTokens: 100, toolCallArgMinTokens: 200 };
@@ -277,6 +277,37 @@ describe("collectRegions", () => {
     expect(summary(regionsOf(entries, { ...CONFIG, protectTokens: 0 }))).toEqual([
       "toolExchange:r1:useless",
     ]);
+  });
+
+  it("skips an expanded /skill: block in a user message", () => {
+    const skill = `<skill name="x" location="/home/u/.pi/skills/x/SKILL.md">\nReferences are relative to /home/u/.pi/skills/x.\n\n${lines(200)}\n</skill>\n\ndo it`;
+    const entries = [
+      user("u1", skill),
+      assistant("a1", [text("ok")]),
+      user("u2", `again\n<notes>\n${lines(200, "n")}\n</notes>`),
+      assistant("a2", [text("ok")]),
+      user("u3", "next"),
+      assistant("a3", [text("done")]),
+    ];
+    // The control: a non-skill XML block of the same size is a region.
+    expect(regionsOf(entries, { ...CONFIG, protectTokens: 0 }).map((r) => r.entryId)).toEqual([
+      "u2",
+    ]);
+  });
+
+  it("skips a block a shake already compacted (its footer follows the closing fence)", () => {
+    const block = `\`\`\`ts\n${lines(30, "kept code line with some width")}\n\`\`\``;
+    const footer = compactedFooter(400, 5_000, "/home/x/shake/a/s1.log", 1);
+    const withFooter = (body: string): SessionEntry[] => [
+      user("u1", "go"),
+      assistant("a1", [text(body)]),
+      user("u2", "next"),
+      assistant("a2", [text("done")]),
+    ];
+    const config = { ...CONFIG, protectTokens: 0 };
+    expect(regionsOf(withFooter(`plan\n${block}\nafter`), config)).toHaveLength(1);
+    expect(regionsOf(withFooter(`plan\n${block}\n${footer}\nafter`), config)).toEqual([]);
+    expect(regionsOf(withFooter(`plan\n${block}\n${footer}`), config)).toEqual([]);
   });
 
   it("skips skill results and reads of skill files", () => {

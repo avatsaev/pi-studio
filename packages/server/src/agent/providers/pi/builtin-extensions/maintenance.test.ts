@@ -297,6 +297,56 @@ describe("maintenance extension", () => {
     rmSync(root, { recursive: true, force: true });
   });
 
+  it("looks up Pi's reserve only when the trigger is Pi's own point", async () => {
+    const reserve = vi.fn(() => 16_384);
+    const found: Record<string, unknown> = {};
+    createMaintenanceExtension({ piReserveTokens: reserve })({
+      on: (event: string, handler: unknown) => void (found[event] = handler),
+      registerCommand: () => {},
+    } as never);
+    const own = found as unknown as Handlers;
+    write({ thresholdTokens: 30_000 });
+    await own.turn_end(turnEnd(), fakeContext({ tokens: 29_000 }).ctx);
+    own.session_before_compact(
+      { reason: "threshold", preparation: { tokensBefore: 29_000 } },
+      fakeContext({ tokens: 29_000 }).ctx,
+    );
+    expect(reserve).not.toHaveBeenCalled();
+    write({});
+    await own.turn_end(turnEnd(), fakeContext({ tokens: 29_000 }).ctx);
+    expect(reserve).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads Pi's reserve from the effective settings Pi holds, model override first", async () => {
+    const loadWith = (piSettings: Raw): Handlers => {
+      const found: Record<string, unknown> = {};
+      createMaintenanceExtension()({
+        on: (event: string, handler: unknown) => void (found[event] = handler),
+        getSettings: () => piSettings,
+        registerCommand: () => {},
+      } as never);
+      return found as unknown as Handlers;
+    };
+    write({});
+    const shakes = async (own: Handlers): Promise<boolean> => {
+      const result = await own.turn_end(turnEnd(), fakeContext({ tokens: 60_000 }).ctx);
+      return (result?.entries ?? []).some((e) => e["customType"] === SHAKE_MARKER_TYPE);
+    };
+    // Pi's default reserve puts the trigger at 83,616 of the 100,000 window: 60,000 is under it.
+    expect(await shakes(loadWith({}))).toBe(false);
+    // A 50,000 reserve for this model moves it to 50,000.
+    expect(
+      await shakes(
+        loadWith({
+          compaction: {
+            reserveTokens: 10_000,
+            modelOverrides: { "p/m": { reserveTokens: 50_000 } },
+          },
+        }),
+      ),
+    ).toBe(true);
+  });
+
   it("does nothing under the trigger", async () => {
     write({ thresholdTokens: 30_000 });
     const fake = fakeContext({ tokens: 29_999 });
