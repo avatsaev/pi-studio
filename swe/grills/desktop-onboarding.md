@@ -5,7 +5,9 @@
 > Specs: [../features/desktop-onboarding.md](../features/desktop-onboarding.md),
 > [../features/extension-packs-settings.md](../features/extension-packs-settings.md),
 > [../features/molecule-viewer-default.md](../features/molecule-viewer-default.md) (written 2026-11-30).
-> Started: 2026-11-30   Last updated: 2026-11-30   Rounds: 5
+> Round 7 (2026-12-15): D35–D38, the owner's decisions on the PM's change request; **D28–D30 are superseded by
+> D35**, D31 and D32 stay (spec: `features/desktop-onboarding.md` § Addition 2026-12-15, `features/skill-categories.md`).
+> Started: 2026-11-30   Last updated: 2026-12-15   Rounds: 7
 > Engineer: avatsaev   Agent: Claude (omp)
 
 ## Raw idea
@@ -116,6 +118,10 @@ Variants:
 | D32 | timing | The science step while the pack is still installing | It waits with "Installing science tools…"; no Skip | Engineer, against the agent's proposal of a Skip during the wait | 6 |
 | D33 | delivery | Where the change lands | On the open onboarding pull request (#75) | Engineer, as recommended | 6 |
 | D34 | branding | The app's name after "Scientist" | The toolbar and the window title read "MolAgent" instead of "Pi Studio". Stored by the app when the onboarding ends with "Scientist", kept across launches and daemons; "Coding" stores "Pi Studio". No setting changes it later: only another onboarding run does. A narrow exception to D14: the name is stored, not the persona | Engineer: stored (not derived from the daemon's packs), no Appearance switch, window title included | 6 |
+| D35 | scope (round 7) | The PM's change request: replace the chat-style science step | A native "Your research interests" step of checkboxes, one per skill category from the installed package's catalog, writing Pi skill filters through the daemon. pi-molagent's `/molagent:onboarding`, its profile and the temporary agent go. Supersedes D28–D30 | Owner, 2026-12-15, after review | 7 |
+| D36 | content | The PM's "Choose your workspace" wording | Kept, although "workspace" also names project workspaces in the app | Owner, against the agent's suggestion | 7 |
+| D37 | content | Empty categories (no skills yet) on the step | Shown, without counts | Owner, 2026-12-15 | 7 |
+| D38 | architecture | Coupling between Pi Studio and pi-molagent | As loose as possible: a generic skill-category contract declared in the package's `package.json`; no pi-molagent name, source or command in Pi Studio's logic | Owner, 2026-12-15 | 7 |
 
 ### Proposed by the agent (confirmed at the readout)
 
@@ -269,6 +275,7 @@ Variants:
 | 5 | edge cases & constraints | Images and animated images only (D24); nothing new in the usage data (D25); an unreachable existing daemon ends the onboarding into the workbench (D26); no "Choose another" during a wait (D27, against the agent's recommendation). P11–P18 shown, no objection. Happy path, integration points, edge cases, constraints and acceptance written |
 | readout | confirmation | The engineer confirmed D1–D27 and P1–P18, and the four derived consequences shown with the readout (D27's wait with no total limit, removal of an unconnected entry at the next start, the lost "Scientist" choice on a quit at the moment of connection, no alias for `molagent`) |
 | 6 | science work step, branding (2026-12-06) | `/molagent:onboarding` runs inside the onboarding through a temporary agent, deleted afterwards (D28, D29); molagent's sharing question as is (D30); `/molagent:init` stays in a chat (D31); no Skip while the pack installs (D32); on PR #75 (D33); "Scientist" renames the app to "MolAgent" in the toolbar and the window title, stored, no later switch (D34). Built in sprint 164 (2026-12-06). Spec: `features/desktop-onboarding.md` § Addition 2026-12-06 |
+| 7 | research interests (2026-12-15) | The PM's request reviewed: native category step instead of molagent's command (D35), PM wording kept (D36), empty categories shown (D37), loose coupling (D38). Planned in sprints 193–197. Spec: `features/desktop-onboarding.md` § Addition 2026-12-15, `features/skill-categories.md` |
 
 ## Handoff to scope
 (Confirmed with the readout on 2026-11-30.)

@@ -4,7 +4,8 @@
 > items of § Acceptance still open are marked there (SSH choice, the Help menu's tour end to end, the provider
 > step with a credential, the release's `update-check`, Windows/macOS runners, usage data). **Addition
 > 2026-12-06** (§ Addition: the science work step and the app name, grill round 6 D28–D34): built
-> 2026-12-06 (sprint 164), checked live on Linux. From the grill
+> 2026-12-06 (sprint 164), checked live on Linux. **Addition 2026-12-15** (§ Addition 2026-12-15: research
+> interests, grill round 7 D35–D38): planned in sprints 193–197; it replaces S1–S9 and the summary rows of S8. From the grill
 > [../grills/desktop-onboarding.md](../grills/desktop-onboarding.md) (5 rounds, confirmed by the owner on
 > 2026-11-30): D1–D27 are the owner's, P1–P18 were proposed by the agent and confirmed at the readout.
 > O1–O16 are proposed in this document; where one refines a D or P decision the table says so. C1 corrects a
@@ -172,10 +173,11 @@ works from the window's minimum size (480 × 320) up, scrolling its content when
 | Step | `data-onboarding-step` | Content | Primary | Other |
 |------|------------------------|---------|---------|-------|
 | Welcome 1–5 | `welcome-1` … `welcome-5` | headline, image, 2–4 sentences, five dots | Continue (last: "Get started") | "Skip intro" → persona; dots and ←/→ move between screens |
-| Persona | `persona` | two cards, "Coding" preselected | Continue | Back |
+| Persona | `persona` | "Choose your workspace": two cards, "Coding" preselected (R11) | Continue | Back |
 | Daemon | `daemon` | four cards; then the chosen kind's form (address, link, SSH) or nothing (this machine); then progress | Connect (Continue for "This machine") | Back before a choice is submitted; Retry and "Choose another" after a failure (D21, D27) |
 | Provider | `provider` | the provider list with its login buttons | Continue (enabled once one provider is configured) | Skip |
-| Summary | `summary` | the daemon (name, kind, version), the provider state, for "Scientist" the pack's state | "Start using Pi Studio" | Retry on a failed pack |
+| Interests | `interests` | Scientist only: the wait, then the research-interest checkboxes (R1–R10) | Continue | — |
+| Summary | `summary` | the daemon (name, connection, version), the provider state, for "Scientist" the pack's state and the categories (R9) | "Start using <app name>" (R9) | Retry on a failed pack |
 
 Welcome topics (D23; texts are placeholders the owner replaces, D4):
 
@@ -185,11 +187,11 @@ Welcome topics (D23; texts are placeholders the owner replaces, D4):
 4. Your models: providers, thinking levels, skills and extensions.
 5. Anywhere: this machine, a server over SSH, or a pairing link.
 
-Persona cards:
+Persona cards (texts as of the addition 2026-12-15, R11; the internal ids stay `coding` and `scientist`):
 
-- **Coding** — agentic coding with Pi. Changes nothing on the daemon.
-- **Scientist** — adds the science tools (pi-molagent: molecular simulation skills) and turns the molecule
-  viewer on, for this daemon.
+- **Coding** (`</>` icon) — AI-assisted software development and general-purpose coding.
+- **Computational Chemistry - MolAgent** (atom icon) — AI-assisted molecular simulations, computational chemistry
+  and materials research.
 
 Daemon cards:
 
@@ -317,6 +319,8 @@ close it. It reads no host state and sends nothing.
 
 ## Addition 2026-12-06 — the science work step and the app name (grill round 6: D28–D34)
 
+> **S1–S9 are superseded by R1–R12 (§ Addition 2026-12-15).** N1–N5 (the app name) stay in force.
+
 pi-molagent 2.0 added `/molagent:onboarding`. It asks the kinds of work the user does (`select`
 dialogs: one kind at a time, then "Done"; "Something else" asks an `input`; then a sharing question) and
 writes `profile` and `sharing` into the user's `molagent.json` in Pi's agent folder (a backup first), then
@@ -350,6 +354,31 @@ agent went `idle` (the inline command's end signal). `delete()` while a dialog w
 | N3 | Where it shows | The window title (set by the app at window creation from the setting, so no "Pi Studio" flash, and at once when the command runs) and the toolbar's brand: `boot.app.title` is "MolAgent" or "Pi Studio"; the workbench keeps the shown title in `ui-store` (`appTitle`, initialised from `host.app.title`) and the onboarding sets it when the command resolves. The macOS application menu and the installed app's name stay "Pi Studio" (bundle names) | D34 "the toolbar and the window title" |
 | N4 | Host contract | `HostOnboarding.setAppName(name: "pi-studio" \| "molagent"): Promise<void>`; the desktop host calls `onboarding_app_name`. The browser host has no `onboarding` member | One member, desktop only |
 | N5 | Automation | `ui.inspect.settings` shows `appName` like the other settings | Checkable in a scripted run |
+
+## Addition 2026-12-15 — research interests (grill round 7: D35–D38)
+
+pi-molagent drops `/molagent:onboarding` and its work profile; its skills are grouped into **skill categories**, a
+generic package contract ([skill-categories.md](skill-categories.md)). The science step S1–S9 is replaced by a
+native screen of checkboxes, one per category, that sets Pi's skill filters through the daemon. Nothing is sent
+anywhere and nothing is written to `molagent.json`. The step knows packs, packages and categories only: no
+command, file or source of pi-molagent is named in its logic (skill-categories K1).
+
+### Decisions
+
+| # | Point | Decision | Why |
+|---|-------|----------|-----|
+| R1 | Where | A step `interests` (`data-onboarding-step="interests"`) after the provider step (or where the provider step is skipped), before the summary: where `science` was. Not in the tour replay | D35 |
+| R2 | When it is entered | The persona's plan adds packs (`personaPlan(...).packsAdded` not empty: "Scientist"), the onboarding's daemon is connected (never on a D26 hand-over) and advertises `skillCategories`. Otherwise the provider step goes to the summary; the summary's outcome is then `skipped` for "Scientist" (no flag) | The flag is the only capability the step needs (no `extensionUi`, no home folder) |
+| R3 | The wait | As S3: while the persona's pack request (`pack-install-store`) is in flight, "Installing science tools…" with a progress indicator, no buttons, no time limit of its own | D32, kept |
+| R4 | Install failed | `scienceWait` (renamed `packWait`) says failed: the step ends by itself, outcome `unavailable` | Nothing to set |
+| R5 | What it lists | Once installed: `listSkills()`; the packages of the persona's packs (identities from the pack request's answer) that carry `skillCategories` with at least one category that is not `always` and are not switched off (skill-categories K22). None, or the list fails: the step ends, outcome `skipped`. Categories are listed in catalog order, package after package (one package today), labels only | skill-categories K1, K3, K11 |
+| R6 | The screen | Title "Your research interests"; question "Which areas are relevant to your research?"; subtitle "<app name> turns on the skills of the areas you select. You can change this anytime in Settings → Skills." (app name from `app-name.ts`: "MolAgent"). One panel: a **Select all** checkbox (checked when all are, unchecked when none, mixed otherwise) with "<n> selected" on the right, a divider, then one native checkbox per category. Initial ticks: each category's `default`, except for a package where a category that is not `always` is already off: there each category's current state (skill-categories K22). No counts, no "No skills yet", no free text, no consent | PM; D36, D37 |
+| R7 | Buttons | Continue only (no Back, no Skip). Continue sends one `setSkillCategories(source, {id: ticked, …})` per package, naming every non-`always` category; the button reads "Saving…" and is disabled until the answers arrive; the step then ends whatever they say | PM |
+| R8 | Outcome | `saved` (every request answered `ok`) with the ticked labels; `save_failed` (a rejection or `{ok:false}`); `unavailable` (R4); `skipped` (R2, R5). Nothing ticked is a valid `saved` with no labels, without a warning | Summary row R9 |
+| R9 | The summary (Scientist) | Labels: "Kind" → "Connection", "Model provider" → "Model providers", the pack row → "MolAgent science tools" (the persona's `packLabel`). Row "Kind of work" removed. Row "Skill categories": `saved` → the ticked labels joined with ", ", or "None (<always labels> only)" ("None (Core only)") when none; `skipped` → "All. Change them in Settings → Skills"; `save_failed` → "Not saved. Set them in Settings → Skills" (warning tone); `unavailable` → no row. Row "Machine setup": the catalog's `setup` text when the step read one (`saved`, `save_failed`), else no row. Button "Start using <app name>" ("Start using MolAgent"; "Coding" keeps "Start using Pi Studio"). Daemon, Version, prerequisites, the outdated-daemon warning and Retry unchanged | PM; skill-categories K13 |
+| R10 | Connection lost | During the wait: as S9, the wait goes on. During saving: a rejected request is `save_failed` | Today's behaviour |
+| R11 | Workspace screen | Heading "Choose your workspace" (radio group label "Your workspace"); the cards of § 4 with a small icon above each title (`</>` for Coding, an atom for MolAgent). Back, Continue, the default and what each choice applies unchanged | PM; D36 |
+| R12 | Removed | The temporary-agent run and its dialogs (S5–S7, S9's agent part), `ScienceOutcome`, `ScienceStep.tsx`, `science-step.ts`, `science-work-store.ts`, `science-agents.ts`, `science-leftovers.ts`, `use-science-leftovers.ts` and the session list's filter of the `pi-studio.purpose` label; no cleanup of leftovers made by older builds (no compatibility code, 2026-11-22) | D35 |
 
 ## Data & persistence touchpoints
 
@@ -479,6 +508,23 @@ Addition 2026-12-06 (S1–S9, N1–N5):
   science step and the title stays "Pi Studio". **Not seen:** an install failure skipping the step (S4,
   unit-tested only).
 
+Addition 2026-12-15 (R1–R12):
+
+- [x] Unit (2026-12-15): the reducer enters `interests` only under R2 and leaves it only on its outcome; no buttons during the
+  wait (R3); `unavailable` on a failed install (R4), `skipped` without categories (R5); Select all's three states,
+  the count and the initial ticks (R6); the requests Continue builds (R7); the summary rows and button for each
+  outcome and for "Coding" (R9).
+- [~] Live (2026-12-15, **browser harness with a stand-in host, not the desktop app**; `desktop/docs/platform-checks.md`
+  O-L12 to O-L14, `packages/server/docs/skill-categories-live-results.md`). Seen: "Scientist": the eight checkboxes
+  (Core is not listed; the PM's "nine categories" counts Core) with Molecular dynamics and Quantum chemistry and DFT
+  ticked, Select all mixed; Continue with Quantum unticked writes `!packs/quantum-chemistry/**` and the six other off
+  categories' rules, nothing else; the summary reads as R9 and "Start using MolAgent"; "Coding" summary unchanged but
+  for the two renamed rows; keyboard: Tab order, Space on Select all. **Not seen:** the real desktop app (Rust
+  commands, native menu, WebView), the wait on screen (the pack was already installed), nothing ticked →
+  "None (Core only)", a daemon without `skillCategories` or a pack without a catalog → no step and "All. Change them
+  in Settings → Skills", a new chat without the Gaussian skills, no agent created.
+- [x] The workspace screen shows R11's heading, cards and icons (seen 2026-12-15 in the same harness).
+
 ## TODO(verify)
 
 - [ ] C1 — confirm with the owner that direct and relay daemons older than the minimum keep connecting with
@@ -492,5 +538,8 @@ Addition 2026-12-06 (S1–S9, N1–N5):
   Built as: the connection store's `error` is a message without a code; the daemon step maps it (refused,
   unreachable, `auth_failed`, `certificate_rejected`, `host_not_allowed`; anything else shown as written).
   Seen live: "Cannot connect to 127.0.0.1:6999: connection refused…".
+- [x] Addition 2026-12-15: whether the pack request's answer always names the identities of the persona's packs once
+  installed: yes, both the set and the list answers carry `packs[].packages[].identity` (s196/t001, unit-tested;
+  the live harness run read them).
 - [ ] pi-molagent's repository is public before the release that carries this feature (D9) — owner. It was
   readable from the development machine and installed in the live check (2026-11-30).

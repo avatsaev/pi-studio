@@ -1,0 +1,7 @@
+# Summary — Task 001: Category manifest
+
+- **Model:** orchestrator (opus).
+- **Changed:** `skill-categories.ts` rewritten: `CategoryManifest`/`ManifestCategory` with `folders` (1–16 per category, ≤ 64 total, segment allowlist `[A-Za-z0-9._-]`, no duplicate or nested folder); `readCategoryManifest(root)` over real fs, real-path containment only, one size check, no `mtimeMs`; pure `planCategoryWrite` (not_found → no_categories → invalid_category with `message` → package_off) and `reconcileEntries`. Removed `CatalogField`, `categoryFolders`, `findInvalidCategory`, `CatalogIo`. `skill-catalog.ts`: `readManifests(configured, onInvalid)` reads from Pi's `installedPath`; `categoryManifest`/`onInvalidManifest` renames. Warn memo keyed on root + reason.
+- **Tests:** `skill-categories.test.ts` rewritten on temp dirs (no fake I/O): every invalid-folder case incl. `packs/@(a|b)`, `a b`, empty folders, duplicates, nesting; symlink inside/outside; planner and reconcile cases. Fixtures in `skill-catalog.test.ts`, `resource-service.test.ts`, `bootstrap.test.ts` moved to `folders`; warn-once test added.
+- **Verification (shared, after the last edit):** `npx tsc -b packages/server` clean; `npx vitest run packages/server/src/resources packages/server/src/daemon/bootstrap.test.ts` 11 files / 267 tests passed; oxfmt + oxlint clean on the 8 changed files; the real pi-molagent `catalog.json` (commit 8aaba1f) reads `ok` with 9 categories.
+- **Acceptance:** all ✓.

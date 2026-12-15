@@ -123,7 +123,8 @@ Expected failures are **domain** `{ok:false, error, message?}`, never `rpc_error
 | `skills_list_request` | — | `{ok, error?, skills: SkillInfo[], packages: PiPackageInfo[]}` |
 | `skills_preview_request` | `source` | `{ok, error?, kind, source, skills: PreviewSkill[]}` — `skills_repo` and `local_path` only; package kinds answer `{ok:false, error:"pi_package_source"}` |
 | `skills_install_request` | `source`, `skills?: string[]` (picked names, `skills_repo` only), `replace?: boolean` | `{ok, error?, results: ItemResult[], skills, packages}` |
-| `skills_set_enabled_request` | `path`, `enabled` | `{ok, error?, skills, packages}` |
+| `skills_set_enabled_request` | `path`, `enabled` | `{ok, error?, skills, packages}` (`category_off` for a skill of a category that is off) |
+| `skills_set_categories_request` (flag `skillCategories`) | `source`, `enabled: Record<id, boolean>` | `{ok, error?, message?, skills, packages}` — [skill-categories.md](../features/skill-categories.md) |
 | `skills_remove_request` | `path` | `{ok, error?, stderr?, skills, packages}` |
 | `skills_update_all_request` | — | `{ok, error?, results: ItemResult[], skills, packages}` (one result per engine; today only `agent-skills`) |
 | `skills_changed` (push, every session) | — | `{type:"skills_changed", reason:"mutation"\|"external"}` |
@@ -131,10 +132,12 @@ Expected failures are **domain** `{ok:false, error, message?}`, never `rpc_error
 ```
 SkillInfo      { name, description?, path, enabled, origin, originLabel, packageSource?,
                  shadowedBy?: path, symlinkTarget?, provenance?: {source, sourceUrl?, installedAt?},
-                 disableModelInvocation?, warnings?: string[], removable: boolean }
+                 disableModelInvocation?, warnings?: string[], removable: boolean,
+                 category?: string }                                   (skillCategories)
   origin ∈ "agent_dir" | "agents_dir" | "package" | "settings_path"   (plain string on the wire)
 PiPackageInfo  { source, kind:"npm"|"git"|"local", identity, pinned, curated, filtered, skillCount,
-                 enabled, resources: {extensions, skills, prompts, themes} }
+                 enabled, resources: {extensions, skills, prompts, themes},
+                 skillCategories?: {setup?, categories: SkillCategoryInfo[]} }   (skillCategories)
 PreviewSkill   { name, description?, relPath, warnings?: string[], valid: boolean, exists: boolean }
 ItemResult     { target, ok, error?, stderr? }
 ```
@@ -195,6 +198,10 @@ list():
 ```
 
 ### Toggle (immediate, outside the queue — D21)
+
+> Since 2026-12-15 (skill-categories K18) the toggle's read-modify-write runs under the daemon-wide Pi packages
+> lock: still outside the FIFO queue, but it waits for a running `pi install`/`pi update` and never interleaves with a
+> category switch or the reconcile. `settings_unreadable` is Pi's own load error, not a separate read.
 
 ```
 setEnabled(path, enabled):
@@ -342,7 +349,8 @@ had when switched off (per Pi home and identity), so switching it on puts them b
 |-----------|-------------------|
 | Corrupt `settings.json` | `settings_unreadable` on list and every mutation; file never rewritten |
 | Same name in `<agentDir>/skills` and `~/.agents/skills` | Both listed, loser `shadowedBy`; one shared filter pattern toggles both (Pi semantics; panel tooltip) |
-| Toggle on a curated package skill | Allowed; entry becomes object form ⇒ curated planner reports `user_modified` (D24); `pi update --extensions` unaffected |
+| Toggle on a curated package skill | Allowed; entry becomes object form with only `skills` ⇒ the curated planner still reports `installed` (skill-categories K8, 2026-12-15; D24's `user_modified` superseded); `pi update --extensions` unaffected |
+| Category switch | `!<folder>/**` rules in the package's `skills` array, written like a toggle; reconciled after daemon-run syncs and updates and at start ([skill-categories.md](../features/skill-categories.md) § Storage algorithm) |
 | Switching a package off when the settings write fails | The kept filters were written first; the entry is unchanged and the answer fails |
 | `skills add` installs 2 of 3 picked | Per-name results from post-spawn existence check |
 | Picked name exists, no `replace` | `name_exists` per item; client offers Replace and resubmits |
