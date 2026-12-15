@@ -95,6 +95,11 @@ export const SERVER_FEATURES = {
    * compaction policy) and `context_settings_update` is broadcast after a change.
    */
   contextSettings: "contextSettings",
+  /**
+   * `skills_set_categories_request` is answered, and `skills_list_response` carries
+   * `skillCategories` on packages with a valid catalog and `category` on their skills.
+   */
+  skillCategories: "skillCategories",
 } as const;
 
 export type ServerFeatureKey = keyof typeof SERVER_FEATURES;
@@ -158,6 +163,8 @@ export const SERVER_FEATURE_COMPAT: Record<ServerFeatureKey, CompatTag> = {
   contextShake: COMPAT({ name: "contextShake", addedIn: "0.3.32", removeBy: "TBD" }),
   // COMPAT(contextSettings): added 0.3.32, remove by TBD
   contextSettings: COMPAT({ name: "contextSettings", addedIn: "0.3.32", removeBy: "TBD" }),
+  // COMPAT(skillCategories): added 0.3.33, remove by TBD
+  skillCategories: COMPAT({ name: "skillCategories", addedIn: "0.3.33", removeBy: "TBD" }),
 };
 
 // ---------------------------------------------------------------------------

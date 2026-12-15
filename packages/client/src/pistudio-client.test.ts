@@ -725,6 +725,19 @@ describe("PiStudioClient — skills (sprint-075)", () => {
     });
   });
 
+  it("setSkillCategories sends skills_set_categories_request with source/enabled and resolves the typed response", async () => {
+    const { client, fake } = await makeFacade();
+    const payload = await client.setSkillCategories("npm:pi-pack", { qm: false, md: true });
+    expect(payload.ok).toBe(true);
+    const sent = fake.sent.find((m) => m.type === "skills_set_categories_request");
+    expect(sent).toEqual({
+      type: "skills_set_categories_request",
+      requestId: expect.any(String),
+      source: "npm:pi-pack",
+      enabled: { qm: false, md: true },
+    });
+  });
+
   it("onSkillsChanged fires only for skills_changed pushes; unsubscribe stops delivery", async () => {
     const { client, fake } = await makeFacade();
     const seen: string[] = [];

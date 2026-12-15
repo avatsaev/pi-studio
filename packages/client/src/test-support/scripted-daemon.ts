@@ -538,6 +538,16 @@ export function makeScriptedDaemon(opts?: {
         });
         return;
       }
+      case "skills_set_categories_request": {
+        reply({
+          type: "skills_set_categories_response",
+          requestId,
+          ok: true,
+          skills: [],
+          packages: [],
+        });
+        return;
+      }
       case "skills_remove_request": {
         reply({
           type: "skills_remove_response",

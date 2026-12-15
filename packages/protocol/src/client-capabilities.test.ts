@@ -43,6 +43,7 @@ describe("capability flag sets", () => {
         "steeringControls",
         "viewerSettings",
         "skills",
+        "skillCategories",
       ].toSorted(),
     );
   });

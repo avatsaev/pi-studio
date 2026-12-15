@@ -52,6 +52,7 @@ import type {
   SkillsListResponse,
   SkillsPreviewResponse,
   SkillsRemoveResponse,
+  SkillsSetCategoriesResponse,
   SkillsSetEnabledResponse,
   SkillsUpdateAllResponse,
   SteerForceResponse,
@@ -1314,6 +1315,20 @@ export class PiStudioClient {
   async setSkillEnabled(path: string, enabled: boolean): Promise<SkillsSetEnabledResponse> {
     return this.daemon.request<SkillsSetEnabledResponse>("skills_set_enabled_request", {
       path,
+      enabled,
+    });
+  }
+
+  /** Turns skill categories of one package on/off — `skills_set_categories_request` (feature
+   *  `skillCategories`). `enabled` maps category id → state; ids not named stay as they are.
+   *  Resolves to the full post-mutation `{skills, packages}` document (domain `{ok:false, error}`
+   *  on failure, never thrown). */
+  async setSkillCategories(
+    source: string,
+    enabled: Record<string, boolean>,
+  ): Promise<SkillsSetCategoriesResponse> {
+    return this.daemon.request<SkillsSetCategoriesResponse>("skills_set_categories_request", {
+      source,
       enabled,
     });
   }

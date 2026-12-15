@@ -2164,6 +2164,8 @@ export const skillInfoSchema = z
     disableModelInvocation: z.boolean().optional(),
     warnings: z.array(z.string()).optional(),
     removable: z.boolean(),
+    /** Category id; only on skills of a package with a valid skill-category catalog. */
+    category: z.string().optional(),
   })
   .passthrough();
 export type SkillInfo = z.infer<typeof skillInfoSchema>;
@@ -2178,6 +2180,23 @@ export const piPackageResourcesSchema = z
   })
   .passthrough();
 export type PiPackageResources = z.infer<typeof piPackageResourcesSchema>;
+
+/**
+ * One skill category of a package's catalog. `enabled` is true when the category is `always` or
+ * none of its folders carries its filter rule; `skillCount` counts the listed skills of the
+ * category whatever their own switch.
+ */
+export const skillCategoryInfoSchema = z
+  .object({
+    id: z.string(),
+    label: z.string(),
+    always: z.boolean(),
+    default: z.boolean(),
+    enabled: z.boolean(),
+    skillCount: z.number(),
+  })
+  .passthrough();
+export type SkillCategoryInfo = z.infer<typeof skillCategoryInfoSchema>;
 
 /**
  * One `settings.json` `packages[]` entry resolved against disk. `kind` is how Pi treats the
@@ -2195,6 +2214,14 @@ export const piPackageInfoSchema = z
     skillCount: z.number(),
     enabled: z.boolean(),
     resources: piPackageResourcesSchema,
+    /** Only for a package with a valid skill-category catalog (feature `skillCategories`). */
+    skillCategories: z
+      .object({
+        setup: z.string().optional(),
+        categories: z.array(skillCategoryInfoSchema),
+      })
+      .passthrough()
+      .optional(),
   })
   .passthrough();
 export type PiPackageInfo = z.infer<typeof piPackageInfoSchema>;
@@ -2247,6 +2274,35 @@ export const skillsSetEnabledResponseSchema = z
   })
   .passthrough();
 export type SkillsSetEnabledResponse = z.infer<typeof skillsSetEnabledResponseSchema>;
+
+/**
+ * Turns skill categories of one package on or off (feature `skillCategories`). `source` is as
+ * listed in `packages[]`; `enabled` maps category id to its new state, ids not named are left
+ * alone. Domain errors (`ok:false`): `not_found`, `no_categories`, `invalid_category`,
+ * `package_off`, `settings_unreadable`.
+ */
+export const skillsSetCategoriesRequestSchema = z
+  .object({
+    type: z.literal("skills_set_categories_request"),
+    requestId: z.string(),
+    source: z.string(),
+    enabled: z.record(z.string(), z.boolean()),
+  })
+  .passthrough();
+export type SkillsSetCategoriesRequest = z.infer<typeof skillsSetCategoriesRequestSchema>;
+
+export const skillsSetCategoriesResponseSchema = z
+  .object({
+    type: z.literal("skills_set_categories_response"),
+    requestId: z.string(),
+    ok: z.boolean(),
+    error: z.string().optional(),
+    message: z.string().optional(),
+    skills: z.array(skillInfoSchema),
+    packages: z.array(piPackageInfoSchema),
+  })
+  .passthrough();
+export type SkillsSetCategoriesResponse = z.infer<typeof skillsSetCategoriesResponseSchema>;
 
 /**
  * Broadcast, no `requestId` — every connected client re-lists. `reason` is a plain string
@@ -2919,6 +2975,8 @@ export const sessionMessageUnionSchema = z.discriminatedUnion("type", [
   skillsListResponseSchema,
   skillsSetEnabledRequestSchema,
   skillsSetEnabledResponseSchema,
+  skillsSetCategoriesRequestSchema,
+  skillsSetCategoriesResponseSchema,
   skillsChangedSchema,
   extensionPacksChangedSchema,
   skillsRemoveRequestSchema,
