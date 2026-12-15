@@ -1,7 +1,7 @@
 /**
  * Turns `skills_list`/`skills_set_enabled`'s `{skills, packages}` document into what
  * `SkillsPanel.tsx` renders — grouped/ordered rows, row badges/mute/disable state, package header
- * badges, the search filter, and error-string → message mapping. Pure — no React, no store
+ * badges, the search (applied before grouping), and error-string → message mapping. Pure — no React, no store
  * access — per this package's no-jsdom testing convention (AGENTS.md § "Framework-free testing
  * convention: no jsdom"): `SkillsPanel.tsx` only binds this to the DOM, every branch here is
  * covered by `skills-presentation.test.ts`.
@@ -13,6 +13,7 @@ import type {
   DetectedSkillSource,
   PiPackageInfo,
   PreviewSkill,
+  SkillCategoryInfo,
   SkillInfo,
   SkillsInstallResponse,
   SkillSourceKind,
@@ -41,13 +42,102 @@ export interface PackageHeaderBadge {
   variant: StatusBadgeVariant;
 }
 
+/** One category of a package's catalog (swe/features/skill-categories.md § Settings → Skills). */
+export interface CategoryRow {
+  id: string;
+  /** "<label> (always on)" for an `always` category. */
+  label: string;
+  always: boolean;
+  enabled: boolean;
+  skillCount: number;
+  /** The category's skills (the matching ones while searching), sorted by name. */
+  skills: SkillRowState[];
+  /** "No skills yet." — enabled and nothing to list; never while searching. */
+  emptyText: string | null;
+  /** "18 skills" for an off category and for `always`; "<n> matches" while an off category is
+   *  searched. */
+  countText: string | null;
+}
+
 export interface SkillGroup {
   /** Stable group id: the origin string, or `package:<source>` for a package group. */
   id: string;
   label: string;
+  /** Every skill row of the group (categorized or not); the matching ones while searching. */
   rows: SkillRowState[];
+  /** Package with a skill-category catalog: its categories in catalog order; while searching,
+   *  only those with a match. */
+  categories?: CategoryRow[];
+  /** With `categories`: the skills of the package that have no `category`. */
+  otherSkills?: SkillRowState[];
+  /** With `categories`: the package is switched off in Settings → Extensions, so its category
+   *  switches are disabled (swe/features/skill-categories.md K21). */
+  categoriesLocked?: boolean;
   /** Present for `origin === "package"` groups — the resolved package row for the header. */
   packageInfo?: PiPackageInfo;
+}
+
+const NO_SKILLS_TEXT = "No skills yet.";
+
+function pluralize(count: number, singular: string, plural: string): string {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
+function compareByName(a: SkillRowState, b: SkillRowState): number {
+  return a.skill.name.localeCompare(b.skill.name);
+}
+
+function categoryCountText(
+  info: SkillCategoryInfo,
+  matchCount: number,
+  searching: boolean,
+): string | null {
+  if (info.always) return pluralize(info.skillCount, "skill", "skills");
+  if (info.enabled) return null;
+  return searching
+    ? pluralize(matchCount, "match", "matches")
+    : pluralize(info.skillCount, "skill", "skills");
+}
+
+/** `rows` are the package's rows, already narrowed to the search matches when `searching`. */
+function buildCategoryRow(
+  info: SkillCategoryInfo,
+  rows: SkillRowState[],
+  searching: boolean,
+): CategoryRow {
+  const skills = rows.filter((r) => r.skill.category === info.id).toSorted(compareByName);
+  return {
+    id: info.id,
+    label: info.always ? `${info.label} (always on)` : info.label,
+    always: info.always,
+    enabled: info.enabled,
+    skillCount: info.skillCount,
+    skills,
+    emptyText: !searching && info.enabled && skills.length === 0 ? NO_SKILLS_TEXT : null,
+    countText: categoryCountText(info, skills.length, searching),
+  };
+}
+
+/** A package group; with a catalog it also carries `categories`/`otherSkills`/`categoriesLocked`.
+ *  While searching, categories without a match are left out. */
+function buildPackageGroup(
+  pkg: PiPackageInfo,
+  rows: SkillRowState[],
+  searching: boolean,
+): SkillGroup {
+  const group: SkillGroup = {
+    id: `package:${pkg.source}`,
+    label: pkg.source,
+    rows,
+    packageInfo: pkg,
+  };
+  const catalog = pkg.skillCategories;
+  if (!catalog) return group;
+  const categories = catalog.categories.map((info) => buildCategoryRow(info, rows, searching));
+  group.categories = searching ? categories.filter((c) => c.skills.length > 0) : categories;
+  group.otherSkills = rows.filter((r) => !r.skill.category);
+  group.categoriesLocked = pkg.enabled === false;
+  return group;
 }
 
 const ORIGIN_LABELS: Record<string, string> = {
@@ -121,11 +211,28 @@ export function packageHeaderBadges(pkg: PiPackageInfo): PackageHeaderBadge[] {
  * after the known packages. An unrecognized `origin` string (the wire's open-string append-only
  * rule) gets its own group, keyed and labeled on the raw string, appended at the end — skills are
  * never silently dropped.
+ *
+ * `query` is the search box's text: a case-insensitive name/description substring filter applied
+ * to the skills **before** grouping, so a group (and, in a package with a catalog, a category)
+ * left without a match is omitted by the same empty-group rule. Row state (shadow badge, shared-
+ * pattern tooltip) is still derived from the whole list.
  */
-export function buildSkillGroups(skills: SkillInfo[], packages: PiPackageInfo[]): SkillGroup[] {
-  const skillsByPath = new Map(skills.map((s) => [s.path, s]));
+export function buildSkillGroups(
+  skills: SkillInfo[],
+  packages: PiPackageInfo[],
+  query: string = "",
+): SkillGroup[] {
+  const q = query.trim().toLowerCase();
+  const searching = q !== "";
+  const allSkills = skills;
+  if (searching) {
+    skills = allSkills.filter(
+      (s) => s.name.toLowerCase().includes(q) || (s.description ?? "").toLowerCase().includes(q),
+    );
+  }
+  const skillsByPath = new Map(allSkills.map((s) => [s.path, s]));
   const rowState = (skill: SkillInfo): SkillRowState =>
-    buildSkillRowState(skill, skills, skillsByPath);
+    buildSkillRowState(skill, allSkills, skillsByPath);
 
   const groups: SkillGroup[] = [];
 
@@ -144,9 +251,7 @@ export function buildSkillGroups(skills: SkillInfo[], packages: PiPackageInfo[])
   for (const pkg of packages) {
     knownSources.add(pkg.source);
     const rows = packageSkills.filter((s) => s.packageSource === pkg.source).map(rowState);
-    if (rows.length > 0) {
-      groups.push({ id: `package:${pkg.source}`, label: pkg.source, rows, packageInfo: pkg });
-    }
+    if (rows.length > 0) groups.push(buildPackageGroup(pkg, rows, searching));
   }
   const unknownSources = Array.from(
     new Set(
@@ -181,31 +286,6 @@ export function buildSkillGroups(skills: SkillInfo[], packages: PiPackageInfo[])
   return groups;
 }
 
-/** Client-side name/description substring filter (case-insensitive); groups left with no
- *  matching rows are dropped, matching the empty-group-hidden rule above. */
-export function filterSkillGroups(groups: SkillGroup[], query: string): SkillGroup[] {
-  const q = query.trim().toLowerCase();
-  if (!q) return groups;
-  return groups
-    .map((group) => ({
-      ...group,
-      rows: group.rows.filter(
-        (row) =>
-          row.skill.name.toLowerCase().includes(q) ||
-          (row.skill.description ?? "").toLowerCase().includes(q),
-      ),
-    }))
-    .filter((group) => group.rows.length > 0);
-}
-
-/** True iff toggling this skill is the curated-package case that needs a confirm — the skill
- *  belongs to a `package`-origin group whose resolved `PiPackageInfo.curated` is true. */
-export function requiresCuratedConfirm(skill: SkillInfo, packages: PiPackageInfo[]): boolean {
-  if (skill.origin !== "package" || !skill.packageSource) return false;
-  const pkg = packages.find((p) => p.source === skill.packageSource);
-  return Boolean(pkg?.curated);
-}
-
 /**
  * Confirm text for a single removable row's Remove button, by origin — swe/features/
  * skills-manager.md § Remove. A symlinked entry takes priority over origin since any origin can
@@ -231,6 +311,10 @@ export function skillRemoveConfirmText(skill: SkillInfo): string {
 export const UPDATE_ALL_CONFIRM_TEXT =
   "Updates every Agent Skills skill; may take several minutes. Pi packages, and the skills they bring, are updated from Settings → Extensions.";
 
+/** Shown above the disabled category switches of a switched-off package, and for the daemon's
+ *  `package_off` answer (swe/features/skill-categories.md § Settings → Skills). */
+export const PACKAGE_OFF_NOTE = "This package is switched off in Settings → Extensions.";
+
 /** Shown inside an expanded package group: the package itself is managed elsewhere. */
 export const PACKAGE_UPDATE_NOTE =
   "This package is updated, switched off and uninstalled from Settings → Extensions.";
@@ -253,6 +337,9 @@ const KNOWN_ERROR_MESSAGES: Record<string, string> = {
   not_removable: "That skill can't be removed from here.",
   spawn_failed: "Could not run the skills command.",
   timeout: "Timed out.",
+  category_off: "Turn its category on first.",
+  package_off: PACKAGE_OFF_NOTE,
+  no_categories: "This package no longer lists skill categories.",
 };
 
 /**

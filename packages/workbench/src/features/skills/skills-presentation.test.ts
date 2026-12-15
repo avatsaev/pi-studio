@@ -13,13 +13,11 @@ import {
   asListDocument,
   hasItemResults,
   detectedSourceLabel,
-  filterSkillGroups,
   hasNoPickedSkills,
   installDialogStep,
   isPackageSourceKind,
   packageHeaderBadges,
   pickedSkillsNeedReplace,
-  requiresCuratedConfirm,
   resolvePickedSkillNames,
   skillErrorMessage,
   skillRemoveConfirmText,
@@ -44,6 +42,8 @@ function pkg(overrides: Partial<PiPackageInfo> & Pick<PiPackageInfo, "source">):
     curated: false,
     filtered: true,
     skillCount: 1,
+    enabled: true,
+    resources: { extensions: 0, skills: 1, prompts: 0, themes: 0 },
     ...overrides,
   };
 }
@@ -276,7 +276,7 @@ describe("packageHeaderBadges", () => {
   });
 });
 
-describe("filterSkillGroups", () => {
+describe("buildSkillGroups — search", () => {
   const skills: SkillInfo[] = [
     skill({
       name: "alpha",
@@ -296,69 +296,166 @@ describe("filterSkillGroups", () => {
   ];
   const groups = buildSkillGroups(skills, []);
 
+  const search = (query: string) => buildSkillGroups(skills, [], query);
+
   it("an empty query returns every group unchanged", () => {
-    expect(filterSkillGroups(groups, "")).toEqual(groups);
-    expect(filterSkillGroups(groups, "   ")).toEqual(groups);
+    expect(search("")).toEqual(groups);
+    expect(search("   ")).toEqual(groups);
   });
 
   it("matches name case-insensitively", () => {
-    const filtered = filterSkillGroups(groups, "ALPHA");
+    const filtered = search("ALPHA");
     expect(filtered.flatMap((g) => g.rows.map((r) => r.skill.name))).toEqual(
       expect.arrayContaining(["alpha", "gamma"]),
     );
   });
 
   it("matches description too, and drops groups left with no rows", () => {
-    const filtered = filterSkillGroups(groups, "helper");
+    const filtered = search("helper");
     expect(filtered).toHaveLength(1);
     expect(filtered[0]!.id).toBe("agents_dir");
     expect(filtered[0]!.rows.map((r) => r.skill.name)).toEqual(["gamma"]);
   });
 
   it("no matches yields no groups", () => {
-    expect(filterSkillGroups(groups, "nope")).toEqual([]);
+    expect(search("nope")).toEqual([]);
+  });
+
+  it("a matching row keeps the state derived from the whole list", () => {
+    const shadowed = skill({
+      name: "dup",
+      path: "/agent/dup",
+      origin: "agent_dir",
+      originLabel: "Pi skills",
+      description: "needle",
+      shadowedBy: "/agents/dup",
+    });
+    const shadowing = skill({
+      name: "dup",
+      path: "/agents/dup",
+      origin: "agents_dir",
+      originLabel: "Agent Skills",
+    });
+    const row = buildSkillGroups([shadowed, shadowing], [], "needle")[0]!.rows[0]!;
+    expect(row.badges).toContainEqual({ label: "shadowed by Agent Skills", variant: "warning" });
+    expect(row.sharedPatternTooltip).not.toBeNull();
   });
 });
 
-describe("requiresCuratedConfirm", () => {
-  it("true only for a package-origin skill whose resolved package is curated", () => {
-    const curatedPkg = pkg({ source: "npm:curated", curated: true });
-    const plainPkg = pkg({ source: "npm:plain", curated: false });
-    const curatedSkill = skill({
-      name: "a",
-      path: "/p/a",
-      origin: "package",
-      originLabel: "pkg",
-      packageSource: "npm:curated",
-    });
-    const plainSkill = skill({
-      name: "b",
-      path: "/p/b",
-      origin: "package",
-      originLabel: "pkg",
-      packageSource: "npm:plain",
-    });
-    const nonPackageSkill = skill({
-      name: "c",
-      path: "/agent/c",
-      origin: "agent_dir",
-      originLabel: "Pi skills",
-    });
+const cat = (
+  id: string,
+  over: Partial<{ always: boolean; enabled: boolean; skillCount: number }> = {},
+) => ({
+  id,
+  label: id.toUpperCase(),
+  always: false,
+  default: true,
+  enabled: true,
+  skillCount: 0,
+  ...over,
+});
 
-    expect(requiresCuratedConfirm(curatedSkill, [curatedPkg, plainPkg])).toBe(true);
-    expect(requiresCuratedConfirm(plainSkill, [curatedPkg, plainPkg])).toBe(false);
-    expect(requiresCuratedConfirm(nonPackageSkill, [curatedPkg])).toBe(false);
+describe("category groups", () => {
+  const pkgSkill = (name: string, category?: string): SkillInfo =>
+    skill({
+      name,
+      path: `/p/${name}`,
+      origin: "package",
+      originLabel: "pkg",
+      packageSource: "npm:cat",
+      category,
+    });
+  const catPkg = pkg({
+    source: "npm:cat",
+    skillCategories: {
+      categories: [
+        cat("core", { always: true, skillCount: 2 }),
+        cat("bio", { skillCount: 1 }),
+        cat("chem", { enabled: false, skillCount: 18 }),
+        cat("empty", { skillCount: 0 }),
+        cat("one", { enabled: false, skillCount: 1 }),
+      ],
+    },
+  });
+  const skills = [
+    pkgSkill("zeta", "core"),
+    pkgSkill("alpha", "core"),
+    pkgSkill("dna", "bio"),
+    pkgSkill("benzene", "chem"),
+    pkgSkill("loose"),
+  ];
+  const group = (query?: string) => buildSkillGroups(skills, [catPkg], query)[0]!;
+
+  it("builds categories in catalog order with sorted skills and other skills", () => {
+    const g = group();
+    expect(g.categories!.map((c) => c.id)).toEqual(["core", "bio", "chem", "empty", "one"]);
+    expect(g.categories![0]!.skills.map((r) => r.skill.name)).toEqual(["alpha", "zeta"]);
+    expect(g.otherSkills!.map((r) => r.skill.name)).toEqual(["loose"]);
+    expect(g.rows).toHaveLength(5);
   });
 
-  it("false for a package skill whose source isn't in the packages list", () => {
-    const orphanSkill = skill({
-      name: "a",
-      path: "/p/a",
-      origin: "package",
-      originLabel: "pkg",
-      packageSource: "npm:missing",
-    });
-    expect(requiresCuratedConfirm(orphanSkill, [])).toBe(false);
+  it("always row: label suffix, count text", () => {
+    const core = group().categories![0]!;
+    expect(core.label).toBe("CORE (always on)");
+    expect(core.countText).toBe("2 skills");
+  });
+
+  it("on category has no count; empty on shows emptyText", () => {
+    const [, bio, , empty] = group().categories!;
+    expect(bio!.countText).toBeNull();
+    expect(bio!.emptyText).toBeNull();
+    expect(empty!.emptyText).toBe("No skills yet.");
+  });
+
+  it("off category is collapsed with a count text, singular for one", () => {
+    const [, , chem, , one] = group().categories!;
+    expect(chem!.countText).toBe("18 skills");
+    expect(chem!.emptyText).toBeNull();
+    expect(one!.countText).toBe("1 skill");
+  });
+
+  it("packages without categories stay flat", () => {
+    const g = buildSkillGroups([pkgSkill("a")], [pkg({ source: "npm:cat" })])[0]!;
+    expect(g.categories).toBeUndefined();
+    expect(g.otherSkills).toBeUndefined();
+    expect(g.rows).toHaveLength(1);
+  });
+
+  it("search keeps matching skills, hides categories without a match", () => {
+    const filtered = group("dna");
+    expect(filtered.categories!.map((c) => c.id)).toEqual(["bio"]);
+    expect(filtered.categories![0]!.countText).toBeNull();
+    expect(filtered.otherSkills).toEqual([]);
+    expect(filtered.rows.map((r) => r.skill.name)).toEqual(["dna"]);
+  });
+
+  it("search in an off category shows a match count", () => {
+    const filtered = group("benz");
+    const chem = filtered.categories![0]!;
+    expect(chem.id).toBe("chem");
+    expect(chem.countText).toBe("1 match");
+    expect(chem.skills.map((r) => r.skill.name)).toEqual(["benzene"]);
+  });
+
+  it("search matching only other skills drops all categories", () => {
+    const filtered = group("loose");
+    expect(filtered.categories).toEqual([]);
+    expect(filtered.otherSkills!.map((r) => r.skill.name)).toEqual(["loose"]);
+  });
+
+  it("search in an always category keeps its skill count", () => {
+    const core = group("zeta").categories![0]!;
+    expect(core.id).toBe("core");
+    expect(core.countText).toBe("2 skills");
+    expect(core.emptyText).toBeNull();
+    expect(core.skills.map((r) => r.skill.name)).toEqual(["zeta"]);
+  });
+
+  it("a switched-off package's group says its categories are locked", () => {
+    expect(group().categoriesLocked).toBe(false);
+    const off = buildSkillGroups(skills, [{ ...catPkg, enabled: false }])[0]!;
+    expect(off.categoriesLocked).toBe(true);
+    expect(off.categories!.map((c) => c.id)).toEqual(["core", "bio", "chem", "empty", "one"]);
   });
 });
 
@@ -376,6 +473,22 @@ describe("skillErrorMessage", () => {
   it("maps a known error code to a friendlier message when no message is given", () => {
     expect(skillErrorMessage("settings_unreadable")).toMatch(/settings\.json/);
     expect(skillErrorMessage("timeout")).toBe("Timed out.");
+  });
+
+  it("maps the skill-category error codes to their texts", () => {
+    expect(skillErrorMessage("category_off")).toBe("Turn its category on first.");
+    expect(skillErrorMessage("package_off")).toBe(
+      "This package is switched off in Settings → Extensions.",
+    );
+    expect(skillErrorMessage("no_categories")).toBe(
+      "This package no longer lists skill categories.",
+    );
+  });
+
+  it("invalid_category shows the daemon's message", () => {
+    expect(skillErrorMessage("invalid_category", "Unknown category 'x'.")).toBe(
+      "Unknown category 'x'.",
+    );
   });
 
   it("renders an unknown error string verbatim", () => {

@@ -2,8 +2,8 @@
  * The onboarding's decisions, with no React (`swe/features/desktop-onboarding.md` § 4, § Behavior,
  * O10–O12; grill D16, D20, D21, D26, D27, P4, P5): the steps and their transitions as a reducer, the
  * daemon step's outcome and time limits, the action the daemon step runs by itself or on Retry, the
- * provider step's skip rule, the science step (entered only when the page says it is eligible, left
- * only by its outcome) and the persona's plan.
+ * provider step's skip rule, the research-interests step (entered only when the page says it is
+ * eligible, left only by its outcome) and the persona's plan.
  *
  * The page owns the effects. It feeds `daemonOutcome` the host's states and the clock, dispatches the
  * result as `stateChanged`, runs `daemonAutoAction`'s action once per run and state, runs the failed
@@ -46,14 +46,25 @@ export type OnboardingStep =
   | "persona"
   | "daemon"
   | "provider"
-  | "science"
+  | "interests"
   | "summary";
 
 /**
- * How the science step ended (S6): `answered` (the run ended and no dialog was dismissed),
- * `dismissed`, `unavailable` (the pack did not install, or the command is missing) or `failed`.
+ * How the research-interests step ended (R8): `saved` (every request answered `ok`: the ticked
+ * category labels, the labels of the categories that are always on, and the catalog's `setup` text),
+ * `save_failed` (a rejection or `{ok:false}`; `setup` as for `saved`), `unavailable` (the pack did
+ * not install: R4) or `skipped` (R2, R5: not entered, or nothing to choose).
  */
-export type ScienceOutcome = "answered" | "dismissed" | "unavailable" | "failed";
+export type InterestsOutcome =
+  | {
+      kind: "saved";
+      labels: readonly string[];
+      alwaysLabels: readonly string[];
+      setup?: string | undefined;
+    }
+  | { kind: "save_failed"; setup?: string | undefined }
+  | { kind: "unavailable" }
+  | { kind: "skipped" };
 
 export type Persona = "coding" | "scientist";
 
@@ -115,10 +126,11 @@ export interface OnboardingState {
    */
   exit: "finished" | "handover" | null;
   /**
-   * The science step (S1–S6). `eligible` is S2, decided by the page and set by `scienceEligibility`
-   * before the provider step is left; `outcome` is what `scienceEnded` stored.
+   * The research-interests step (R1–R8). `eligible` is R2, decided by the page and set by
+   * `interestsEligibility` before the provider step is left; `outcome` is what `interestsEnded`
+   * stored (`null` when the step did not end: the summary reads that as `skipped`).
    */
-  science: { eligible: boolean; outcome: ScienceOutcome | null };
+  interests: { eligible: boolean; outcome: InterestsOutcome | null };
 }
 
 export type OnboardingEvent =
@@ -137,10 +149,10 @@ export type OnboardingEvent =
   | { type: "stateChanged"; outcome: DaemonOutcome }
   /** At the provider step, the answer of `shouldShowProviderStep`. */
   | { type: "providersChecked"; show: boolean }
-  /** S2, from the page: whether the step is entered after the provider step. Sent before that step is left. */
-  | { type: "scienceEligibility"; eligible: boolean }
-  /** S6: the science step ended; the summary follows. */
-  | { type: "scienceEnded"; outcome: ScienceOutcome }
+  /** R2, from the page: whether the step is entered after the provider step. Sent before that step is left. */
+  | { type: "interestsEligibility"; eligible: boolean }
+  /** R8: the research-interests step ended; the summary follows. */
+  | { type: "interestsEnded"; outcome: InterestsOutcome }
   | { type: "retry" }
   | { type: "chooseAnother" }
   | { type: "finish" };
@@ -160,7 +172,7 @@ export function initialOnboardingState(stage: OnboardingRunStage): OnboardingSta
         : { phase: "cards" },
     providers: null,
     exit: null,
-    science: { eligible: false, outcome: null },
+    interests: { eligible: false, outcome: null },
   };
 }
 
@@ -168,9 +180,9 @@ function welcomeIndex(step: OnboardingStep): number {
   return (WELCOME_STEPS as readonly OnboardingStep[]).indexOf(step);
 }
 
-/** Leaves the provider step: the science step when eligible (S1, S2), else the summary. */
+/** Leaves the provider step: the research-interests step when eligible (R1, R2), else the summary. */
 function leaveProviders(state: OnboardingState): OnboardingState {
-  return { ...state, step: state.science.eligible ? "science" : "summary", providers: null };
+  return { ...state, step: state.interests.eligible ? "interests" : "summary", providers: null };
 }
 
 /** Moves on when the daemon is connected, or hands over when an existing install's daemon failed (D26). */
@@ -260,12 +272,12 @@ export function onboardingReducer(state: OnboardingState, event: OnboardingEvent
     case "providersChecked":
       if (state.step !== "provider" || state.providers !== "checking") return state;
       return event.show ? { ...state, providers: "list" } : leaveProviders(state);
-    case "scienceEligibility":
-      return { ...state, science: { ...state.science, eligible: event.eligible } };
-    case "scienceEnded":
-      // The only way out of the step (D32); an outcome sent elsewhere is not the step's.
-      return state.step === "science"
-        ? { ...state, step: "summary", science: { ...state.science, outcome: event.outcome } }
+    case "interestsEligibility":
+      return { ...state, interests: { ...state.interests, eligible: event.eligible } };
+    case "interestsEnded":
+      // The only way out of the step (R8); an outcome sent elsewhere is not the step's.
+      return state.step === "interests"
+        ? { ...state, step: "summary", interests: { ...state.interests, outcome: event.outcome } }
         : state;
     case "retry": {
       const { daemon } = state;
@@ -558,11 +570,17 @@ export interface PersonaPlan {
   viewersOn: readonly string[];
   /** Pack slugs to add to the daemon's selection. */
   packsAdded: readonly string[];
+  /** The summary's label for the packs' row (R9); `null` when the plan adds none. */
+  packLabel: string | null;
 }
 
 const PERSONA_PLANS: Record<Persona, PersonaPlan> = {
-  coding: { viewersOn: [], packsAdded: [] },
-  scientist: { viewersOn: ["molviewer"], packsAdded: ["science"] },
+  coding: { viewersOn: [], packsAdded: [], packLabel: null },
+  scientist: {
+    viewersOn: ["molviewer"],
+    packsAdded: ["science"],
+    packLabel: "MolAgent science tools",
+  },
 };
 
 /** "Coding" changes nothing; "Scientist" turns the molecule viewer on and adds `science`: additions only. */

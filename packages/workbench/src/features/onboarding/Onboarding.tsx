@@ -11,12 +11,11 @@
  */
 
 import { useEffect } from "react";
-import { useScienceLeftovers } from "../../hooks/use-science-leftovers.js";
 import { type OnboardingRunStage, WELCOME_STEPS } from "./onboarding-flow.js";
 import { useOnboardingStore } from "./onboarding-store.js";
 import { STEP_COMPONENTS } from "./onboarding-steps.js";
 import { useDaemonFollower } from "./use-daemon-step.js";
-import { useScienceEligibility } from "./use-science-eligibility.js";
+import { useInterestsEligibility } from "./use-interests-eligibility.js";
 import { welcomeMoves } from "./welcome-moves.js";
 import { WelcomeScreens } from "./WelcomeScreens.js";
 import styles from "./Onboarding.module.css";
@@ -44,11 +43,8 @@ export function Onboarding({ stage, onEnd }: OnboardingProps) {
   // welcome screens are read.
   useDaemonFollower(flow, dispatch);
 
-  // Tells the flow whether the science step is entered; before the provider step can be left.
-  useScienceEligibility(flow, dispatch);
-
-  // Deletes the science step's temporary agents a closed window left behind, on each open.
-  useScienceLeftovers();
+  // Tells the flow whether the research-interests step is entered; before the provider step can be left.
+  useInterestsEligibility(flow, dispatch);
 
   if (flow === null) return null;
 

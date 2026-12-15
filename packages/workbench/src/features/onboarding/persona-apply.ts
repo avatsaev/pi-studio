@@ -27,8 +27,8 @@ import {
 } from "./onboarding-flow.js";
 import { usePackInstallStore } from "./pack-install-store.js";
 
-/** The steps after the persona has been chosen; the science step waits for the pack request this starts. */
-const AFTER_PERSONA: readonly OnboardingStep[] = ["daemon", "provider", "science", "summary"];
+/** The steps after the persona has been chosen; the interests step waits for the pack request this starts. */
+const AFTER_PERSONA: readonly OnboardingStep[] = ["daemon", "provider", "interests", "summary"];
 
 /**
  * The persona to apply now: the chosen daemon is connected and the persona step is past; `null`

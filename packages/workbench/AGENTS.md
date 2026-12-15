@@ -530,8 +530,7 @@ src/
                            window and the list's `hasHistory`, nothing fetched or subscribed for a
                            session with no mounted tab,
                            reopens EVERY hydrated chat a persisted pane still claims (falling back to
-                           the most recent one when nothing is claimed; the science step's labelled
-                           temporary agent is never hydrated — `withoutScienceAgents`),
+                           the most recent one when nothing is claimed; hydrated as listed),
                            + a connection-lifetime `agent_update` listener (`applyAgentUpdate`, exported
                            for tests) that keeps session-store.model live on an explicit `/model` set
                            and applies the update's `status` through `applyStatusSignalByAgentId`), use-session-stats
@@ -1102,7 +1101,7 @@ src/
                             and a toolbar Install skill… button opening `InstallSkillDialog` —
                             mounted unconditionally (its own `open` prop toggles, see
                             InstallSkillDialog.tsx below) — none of these remove/update/install
-                            RPCs patch the cache optimistically, see use-skills.ts below),
+                            RPCs patch the cache optimistically, see use-skills.ts below; `useSkillCategoryToggle` + `applyOptimisticCategoryToggle` switch a category through `setSkillCategories`),
                             InstallSkillDialog.tsx (+ module.css — sprint-077/task-007: source →
                             (preview & pick for `skills_repo`/`local_path`) → running → results,
                             step derived purely by `skills-presentation.ts#installDialogStep` from
@@ -1114,9 +1113,11 @@ src/
                             badge when invalid, an `exists` row needs its own "Already installed —
                             replace" checkbox before `resolvePickedSkillNames` includes it; results
                             render per `ItemResult` with collapsible `stderr`, "Done" dismisses and
-                            closes), skills-presentation.ts (+ test — pure:
-                            `buildSkillGroups`/`filterSkillGroups` grouping+ordering+search,
-                            `packageHeaderBadges`, `requiresCuratedConfirm`, `skillErrorMessage` —
+                            closes), skills-presentation.ts (+ test — pure: category rows and groups (`CategoryRow`) and their search;
+                            `buildSkillGroups(skills, packages, query)` search-then-group in one pass
+                            (`SkillGroup.categoriesLocked` when the package is switched off: the panel
+                            disables its category switches and says so, K21),
+                            `packageHeaderBadges`, `skillErrorMessage` —
                             error-string → message, unknown strings verbatim —, `skillRemoveConfirmText`
                             (origin-specific Remove confirm text), `UPDATE_ALL_CONFIRM_TEXT` (Agent
                             Skills only; points to Settings → Extensions for Pi packages),
@@ -1135,8 +1136,7 @@ src/
                             `useSkillsQuery` (`rpcKeys.skillsList()`, invalidated by
                             `onSkillsChanged`), `useSkillToggle` (optimistic `setSkillEnabled`,
                             exact-prior-value rollback + per-row `rowErrors` on a domain failure or
-                            thrown error — never a toast, see § Invariants "Skills panel toggle +
-                            curated confirm"), `useSkillRemove` (`skills_remove_request` for one
+                            thrown error — never a toast, see § Invariants "Skills panel toggle"), `useSkillRemove` (`skills_remove_request` for one
                             top-level skill, keyed by `path`; NEVER optimistic — on success the response's
                             `{skills, packages}` wholesale-replaces the cache, a domain failure or
                             thrown error surfaces as `errors[path]`), `useSkillUpdateAll`
@@ -1153,14 +1153,16 @@ src/
                             convention as `login-flow.ts`.
     onboarding/             onboarding-flow.ts (+ test — the desktop onboarding's decisions, no React,
                             `swe/features/desktop-onboarding.md`: `onboardingReducer` over the steps
-                            `welcome-1..5 | persona | daemon | provider | science | summary` (events continue,
+                            `welcome-1..5 | persona | daemon | provider | interests | summary` (events continue,
                             back, skipIntro, choosePersona, chooseKind, submitted, stateChanged,
-                            providersChecked, scienceEligibility, scienceEnded, retry, chooseAnother,
+                            providersChecked, interestsEligibility, interestsEnded, retry, chooseAnother,
                             finish; the existing stage waits for its own daemon instead of choosing one,
-                            and `exit: "handover"` is D26; the provider step is left for `science` only when
-                            `state.science.eligible` — S2, set by the page with `scienceEligibility` —
-                            else for the summary; in `science` only `scienceEnded{outcome:
-                            ScienceOutcome}` leaves, every other event is ignored, D32),
+                            and `exit: "handover"` is D26; the provider step is left for `interests` only when
+                            `state.interests.eligible` — R2, set by the page with `interestsEligibility` —
+                            else for the summary; in `interests` only `interestsEnded{outcome:
+                            InterestsOutcome}` (`saved{labels, alwaysLabels, setup?} | save_failed{setup?} |
+                            unavailable | skipped`, R8) leaves, every other event is ignored; `null` outcome
+                            reads as `skipped`),
                             `daemonOutcome` (`waiting{text}` | `failed{reason, retry}` | `connected` from
                             the local/remote states, a coded transport failure and the run's clock:
                             15 s `DIAL_LIMIT_MS` from the first dial for an address or pairing link and
@@ -1170,7 +1172,8 @@ src/
                             here: `remoteOutcome` narrows a failed state's first action to `DaemonAction`'s
                             `start | refresh | install | update`, and `stopping` waits with "Stopping…"),
                             `canChooseAnother` (a failed new-stage attempt only, D27),
-                            `shouldShowProviderStep` (P5), `personaPlan`, `packSelectionWith`),
+                            `shouldShowProviderStep` (P5), `personaPlan` (`viewersOn`, `packsAdded`, `packLabel`: the summary's
+                            pack row label, "MolAgent science tools" for `scientist`), `packSelectionWith`),
                             welcome-screens.ts (+ welcome-assets.test.ts — the five welcome topics'
                             placeholder texts, alt text and imported `assets/welcome-<n>.webp` stills
                             (1440 × 810 screenshots of the app on a demo project, the project's own, see
@@ -1203,15 +1206,17 @@ src/
                             (the host call is made once per run: `recordAppName(persona)`, called with
                             `finishHost` when the chosen daemon connects so a quit after "done" keeps the
                             name; the exit calls it again only after a failure), then clears `useDaemonsStore.open`, or sets it on `"handover"` (D26), then
-                            `ended`; `begin` also resets the persona run and the science run and an exit calls `endPersonaRun`),
-                            onboarding-steps.tsx (`STEP_COMPONENTS`: persona, daemon, provider, science, summary),
+                            `ended`; `begin` also resets the persona run and an exit calls `endPersonaRun`),
+                            onboarding-steps.tsx (`STEP_COMPONENTS`: persona, daemon, provider, interests, summary),
                             step-props.ts (`StepProps` `{flow, dispatch}`), StepFrame.tsx (+ `.module.css`:
                             the frame of a non-welcome step: `data-onboarding-step` root, title focused on
                             entry, scrolling content, footer with `actions`, Back and the primary button —
                             no footer when a step passes none, and `primary` is optional —;
                             Enter and Alt+Left via step-keys.ts (+ test: `stepKeyAction`, `stepKeyTarget` —
-                            a radio card is not a text field)), PersonaStep.tsx (+ `.module.css`: two cards
-                            as a native radio group, "Coding" preselected), DaemonStep.tsx (+ `.module.css`:
+                            a radio card is not a text field)), PersonaStep.tsx (+ `.module.css`: "Choose your
+                            workspace" — two cards, "Coding" and "Computational Chemistry - MolAgent", each
+                            with a decorative lucide icon (`Code`, `Atom`) above its title, as a native
+                            radio group, "Coding" preselected; card texts live in the component, R11), DaemonStep.tsx (+ `.module.css`:
                             the daemon step — four cards as a radio group, each input carrying
                             `data-onboarding-choice="local|ssh|direct|relay"` and, when disabled (no
                             `localDownloadBytes`, P8), `aria-disabled="true"`; below them the chosen kind's
@@ -1256,58 +1261,52 @@ src/
                             answer from an earlier run is dropped; a request settling after `markEnded`
                             gives a toast with "Open Settings" → `useUiStore.openSettingsAt("extensions")`),
                             pack-install.ts (+ test; the summary's line per `PackState` and the toast),
-                            science-agents.ts (+ test; pure decisions on the science step's temporary agent:
-                            `SCIENCE_AGENT_LABEL` `{key: "pi-studio.purpose", value: "onboarding-science"}`,
-                            `isScienceAgent`, `withoutScienceAgents` — the sessions filter, applied by
-                            `use-session-restore.ts` —, `leftoverScienceAgents(agents, runningId)`, and
-                            `wasDismissed(resolved)`: a run's resolved dialog that ended other than answered,
-                            or a select/confirm answered with no value, i.e. cancelled; a cancelled `input`
-                            reads as answered because the SDK never retains an input's answer),
-                            science-work-store.ts (+ test; module-level zustand, reset per run:
-                            `run(client, homeDir)` creates a labelled `pi` agent in the home folder,
-                            `listCommands`, `send("/molagent:onboarding")`, waits for the agent's settle —
-                            `agent_update` idle/error, archive/delete notice, or after a reconnect the
-                            daemon's list — and sets `outcome` `answered | dismissed | unavailable | failed`
-                            (`phase` `idle | starting | asking | ending | ended`, `agentId` for the dialogs
-                            by `useAgentUiPending`); the agent is deleted in every outcome (a failed delete
-                            is only logged); one run at a time; `reset` deletes a run still going and reports
-                            nothing; re-exports `SCIENCE_AGENT_LABEL`), science-leftovers.ts (+ test;
-                            `deleteScienceLeftovers(client)` lists agents and deletes the labelled ones
-                            except the running step's, logging failures; hooks/use-science-leftovers.ts runs
-                            it on each connection open, mounted by `Onboarding` and `WorkbenchBoot`),
                             provider-step.ts (+ test; `providerStepShows` = P5's skip rule + pending/error,
                             `providerConfigured`, `providerLine`), ProviderStep.tsx (+ `.module.css`: checks
                             the list, then `ModelProvidersPanel` + its own `LoginDialog` — Settings is not
                             mounted —, Continue once a provider is configured, Skip; a login in flight is
-                            cancelled on leaving), summary-step.ts (+ test; `summaryView`: daemon name, kind,
-                            version, provider, the pack's line for "Scientist" followed by S8's "Kind of
-                            work" and "Machine setup" rows from `input.science` (`ScienceOutcome | null`),
-                            and C1's outdated-daemon warning from
-                            `outdatedDaemonNotice(app.minDaemonVersion, version)`; `scienceWait` maps the
-                            pack request to `installing | ready | failed` for the science step, S3/S4; an
+                            cancelled on leaving), summary-step.ts (+ test; `summaryView`: rows "Daemon",
+                            "Connection", "Version", "Model providers", the persona's `packLabel` row with its
+                            line for "Scientist" followed by the prerequisites and R9's "Skill categories"
+                            (`saved` → ticked labels or "None (<always labels> only)"; `skipped`/`null` → "All.
+                            Change them in Settings → Skills"; `save_failed` → warning; `unavailable` → no row)
+                            and "Machine setup" (the catalog's `setup`, only for `saved`/`save_failed`) rows
+                            from `input.interests` (`InterestsOutcome | null`), and C1's outdated-daemon warning
+                            from `outdatedDaemonNotice(app.minDaemonVersion, version)`; `packWait` maps the
+                            pack request to `installing | ready | failed` for the interests step, R3/R4; an
                             answered request whose entries are still pending is `failed`, the store having
-                            waited out a running sync) and
-                            SummaryStep.tsx (+ `.module.css`: "Start using Pi Studio" = `finish`, Retry on a
-                            failed pack or a failed prerequisite (`syncExtensionPacks`), `science:
-                            flow.science.outcome` and the live pack list's `prerequisites`
+                            waited out a running sync; `summaryButtonLabel(persona)` = "Start using <app
+                            title>" from `app-name.ts`) and
+                            SummaryStep.tsx (+ `.module.css`: `summaryButtonLabel(persona)` = `finish`, Retry on a
+                            failed pack or a failed prerequisite (`syncExtensionPacks`), `interests:
+                            flow.interests.outcome` and the live pack list's `prerequisites`
                             (`useExtensionPacksQuery`) into `summaryView`, which adds a "Python for
-                            plots" row under "Science tools"), science-step.ts
-                            (+ test; pure: `scienceEligible` — S2: persona "Scientist", the daemon connected
-                            and not after an exit, `extensionUi`, a known `homeDir` —, `scienceEligibilityToSend`
-                            — the answer to dispatch, only on the daemon and provider steps, so a dropped
-                            connection in the step does not end it (S9) —, `scienceStepPlan(pack, phase,
-                            outcome)` → `installing | start | run | end`: a run that began or ended decides
-                            first, else `scienceWait`: installing, failed → `end unavailable` (S4), ready →
-                            `start`), use-science-eligibility.ts (`useScienceEligibility`, mounted by
-                            `Onboarding`: dispatches `scienceEligibility` in a layout effect, so the answer is
-                            in the flow before ProviderStep's own effect can leave it) and ScienceStep.tsx
-                            (+ `.module.css`: `data-onboarding-step="science"`, "Your science work"; no
-                            footer at all — no Skip, Back, Continue, and Enter does nothing (D32) —; the
-                            plan's text with a spinner while installing or between questions; once the pack
-                            is installed it calls `useScienceWorkStore.run(client, homeDir)` once (re-read
-                            `phase === "idle"` in the effect) and shows the temporary agent's first pending
-                            dialog as an `AskCard` (`sessionTitle` "MolAgent", focused, keyed by request id,
-                            `connector` false); at `phase: "ended"` it dispatches `scienceEnded`).
+                            plots" row under the pack's), interests-step.ts
+                            (+ test; pure: `interestsEligible` — R2: the persona's plan adds packs, the
+                            daemon connected and not after an exit, `server_info.features.skillCategories` —,
+                            `interestsEligibilityToSend` — the answer to dispatch, only on the daemon and
+                            provider steps, so a dropped connection in the step does not end it (R10) —,
+                            `interestsPlan(pack)` → `installing | unavailable | ready` from `packWait`,
+                            `packIdentities(pack)` — the identities the pack request's answer names —,
+                            `categoriesFor(identities, skillsList)` → one `InterestsGroup{source, setup,
+                            categories}` per package whose categories include one that is not `always` (R5),
+                            a switched-off package yields no group; the checkbox model over `InterestsTicks`
+                            (`initialTicks` — defaults, or the current states for a package where a
+                            non-`always` category is already off (K22) —, `toggleCategory`,
+                            `selectAllState` `checked | unchecked | mixed`, `toggleAll`, `selectedText`;
+                            `always` categories are listed but have no switch and are not counted),
+                            `requestsFor` — one `{source, enabled}` per package naming every non-`always`
+                            id (R7) — and `interestsOutcome(groups, ticks, answers)` (R8)), and InterestsStep.tsx
+                            (+ `.module.css`: `data-onboarding-step="interests"`; the wait ("Installing science
+                            tools…", no footer) drives `interestsPlan` — `unavailable` dispatches `interestsEnded`;
+                            when `ready` it calls `listSkills()` once and `categoriesFor(packIdentities(pack), list)`,
+                            empty or failed → `skipped`; then question, subtitle, Select all (native checkbox,
+                            `indeterminate` for mixed) with "<n> selected", a divider and one native checkbox per
+                            non-`always` category; Continue only, "Saving…" while `setSkillCategories` runs per
+                            `requestsFor` (a rejection counts as not ok), then `interestsEnded`), and
+                            use-interests-eligibility.ts (`useInterestsEligibility`, mounted by `Onboarding`: a
+                            layout effect dispatching `interestsEligibility` from `interestsEligibilityToSend`
+                            and the `skillCategories` feature flag).
     chat/                   ChatPanel, Timeline (+ timeline-empty.ts — pure `emptyTimelineView`:
                             "Loading conversation…" vs "No messages yet" from `hasHistory` +
                             `timeline.loaded`; older-pages.ts — pure `shouldRequestOlderPage` and
@@ -3934,18 +3933,17 @@ typecheck` never covers it; only the full `npm run build` (which runs `vite buil
     daemon's message or "Couldn't fork. Try again."; the slot is freed so a retry works.
   - **Other windows** do not show the new session until they reconnect (`applyAgentUpdate` ignores
     unknown agents): existing behaviour for any new agent.
-- **Skills panel toggle + curated confirm (sprint-075/task-006).** `use-skills.ts#useSkillToggle`
+- **Skills panel toggle (sprint-075/task-006).** `use-skills.ts#useSkillToggle`
   is optimistic: it patches `rpcKeys.skillsList()`'s cached `{skills, packages}` document before
   `setSkillEnabled` resolves, and rolls back to the exact prior cached value — never a derived
   "flip it back" — on a domain `{ok:false}` or a thrown transport error, surfacing the failure as
   that row's `rowErrors[path]` (an inline, dismissible row error) rather than a toast; this
   deliberately diverges from `viewer-settings-store.ts`'s toast-based rollback, since this panel's
   spec calls for an inline error (swe/features/skills-manager.md § Error handling: "Toggle fails |
-  Row rolls back; inline error"). Toggling ON a `package`-origin skill whose resolved
-  `PiPackageInfo.curated` is true asks for a `window.confirm` ("Pi-Studio will stop managing this
-  package's updates.") the FIRST time per `packageSource` in a panel session
-  (`SkillsPanel.tsx`'s own `confirmedCurated` state, not persisted) — `requiresCuratedConfirm`
-  (`skills-presentation.ts`) is the pure predicate; a declined confirm is a no-op, no RPC sent.
+  Row rolls back; inline error"). There is no confirmation for a skill of a recommended (curated) package:
+  the daemon keeps such a package "Installed" when only its `skills` filter differs
+  (`swe/features/skill-categories.md` K8), so a switch stops nothing. Category switches use
+  `useSkillCategoryToggle` (same rollback, row error keyed by category id).
 - **Skills panel Remove / Update all (sprint-076/task-007).**
   `use-skills.ts#useSkillRemove`/`useSkillUpdateAll` are deliberately NOT optimistic, unlike
   `useSkillToggle` above — swe/features/skills-manager.md § Data flow: "install/remove/update

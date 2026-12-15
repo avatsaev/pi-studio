@@ -7,7 +7,7 @@
  * The page's effects belong to the steps and the follower (162/t004, t005): they `dispatch` events,
  * read `flow`, call `finishHost()` when the chosen daemon's connection opened (O6) and apply the
  * persona (`persona-apply.ts`). This store only runs what is the frame's: `begin` (which also starts
- * a new persona run and a new science run), the existing stage's connection and the hand-over (which tells the persona run
+ * a new persona run), the existing stage's connection and the hand-over (which tells the persona run
  * the onboarding ended: the pack toast, and the D26 wait for the daemon).
  *
  * Nothing here is imported by the shell outside the lazy `Onboarding` chunk, so the browser bundle
@@ -29,7 +29,6 @@ import {
   onboardingReducer,
 } from "./onboarding-flow.js";
 import { currentDaemonId, endPersonaRun, resetPersonaRun } from "./persona-apply.js";
-import { useScienceWorkStore } from "./science-work-store.js";
 
 interface OnboardingStoreState {
   /** `null` until `begin`. Kept after the hand-over. */
@@ -73,7 +72,6 @@ export const useOnboardingStore = create<OnboardingStoreState>()((set, get) => (
   begin(stage) {
     if (get().flow !== null) return;
     resetPersonaRun();
-    useScienceWorkStore.getState().reset();
     appNameCall = null;
     set({ flow: initialOnboardingState(stage), ended: false });
     if (stage === "existing") void useDaemonsStore.getState().connectCurrent();
@@ -165,6 +163,5 @@ export function resetOnboardingStoreForTests(): void {
   finishCall = null;
   appNameCall = null;
   resetPersonaRun();
-  useScienceWorkStore.getState().reset();
   useOnboardingStore.setState({ ...INITIAL });
 }

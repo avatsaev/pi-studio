@@ -1,8 +1,9 @@
 /**
- * The summary's content (`swe/features/desktop-onboarding.md` § 4, O12, C1, S8; grill P6, D31): the daemon
+ * The summary's content (`swe/features/desktop-onboarding.md` § 4, O12, C1, R9; grill P6, D31): the daemon
  * (name, kind, version) with the outdated-daemon warning, the provider state and, for "Scientist", the
- * pack's state and the science step's two rows. Also the science step's wait (S3, S4), read from the same
- * pack request. Pure: the component reads the stores and binds the rows. No React.
+ * pack's state and the research-interests step's two rows. Also the interests step's wait (R3, R4), read
+ * from the same pack request, and the primary button's label. Pure: the component reads the stores and
+ * binds the rows. No React.
  */
 
 import type { PrerequisiteState } from "@av-pi-studio/protocol";
@@ -13,10 +14,11 @@ import {
   packState,
 } from "../extensions/extensions-presentation.js";
 import { prerequisiteLine } from "../extensions/prerequisite-line.js";
+import { appNameOf, appTitleOf } from "./app-name.js";
 import {
   type DaemonKind,
+  type InterestsOutcome,
   type Persona,
-  type ScienceOutcome,
   personaPlan,
 } from "./onboarding-flow.js";
 import { type PackLine, type PackTone, packLine } from "./pack-install.js";
@@ -55,10 +57,10 @@ export interface SummaryInput {
   persona: Persona;
   pack: PackRequestView;
   /**
-   * How the science step ended; `null` when it did not run (not eligible), which reads as not chosen
-   * with no known command.
+   * How the research-interests step ended; `null` when it did not run (not entered), which reads as
+   * `skipped` (R2).
    */
-  science: ScienceOutcome | null;
+  interests: InterestsOutcome | null;
   /** The persona's pack's prerequisites from the live pack list (`ExtensionPackInfo.prerequisites`). */
   prerequisites: readonly PrerequisiteState[];
 }
@@ -91,51 +93,74 @@ export function summaryPackLine(request: PackRequestView): PackLine {
 }
 
 /**
- * What the science step waits for (S3, S4): `installing` while the request is in flight (or has not
- * answered); `ready` once the pack is installed; `failed` for anything that leaves nothing to run: a
- * failed or rejected request, a pack not selected, or entries that stay pending with automatic installs off.
+ * What the research-interests step waits for (R3, R4): `installing` while the request is in flight (or
+ * has not answered); `ready` once the pack is installed; `failed` for anything that leaves nothing to
+ * set: a failed or rejected request, a pack not selected, or entries that stay pending with automatic
+ * installs off.
  */
-export function scienceWait(request: PackRequestView): "installing" | "ready" | "failed" {
+export function packWait(request: PackRequestView): "installing" | "ready" | "failed" {
   const state = requestState(request);
   if (state.kind === "installing") return "installing";
   return state.kind === "installed" ? "ready" : "failed";
 }
 
-const KIND_OF_WORK_ANSWERED = "Chosen. MolAgent loads the skills for it";
-const KIND_OF_WORK_NOT_CHOSEN = "Not chosen. Run /molagent:onboarding in any chat";
-const MACHINE_SETUP = "Run /molagent:init in a chat to set up this machine's programs and cluster";
+/** R9: the primary button, "Start using <app title>" (the persona's: "MolAgent" or "Pi Studio"). */
+export function summaryButtonLabel(persona: Persona): string {
+  return `Start using ${appTitleOf(appNameOf(persona))}`;
+}
 
-/** S8: the rows after the pack's; "Machine setup" only when the command existed (it ran). */
-function scienceRows(science: ScienceOutcome | null): SummaryRow[] {
-  const rows: SummaryRow[] = [
-    {
-      label: "Kind of work",
-      text: science === "answered" ? KIND_OF_WORK_ANSWERED : KIND_OF_WORK_NOT_CHOSEN,
-      tone: science === "answered" ? "success" : "muted",
-    },
-  ];
-  if (science === "answered" || science === "dismissed") {
-    rows.push({ label: "Machine setup", text: MACHINE_SETUP, tone: "muted" });
+const SKILLS_SKIPPED = "All. Change them in Settings → Skills";
+const SKILLS_NOT_SAVED = "Not saved. Set them in Settings → Skills";
+
+/** R9: the category row's text and tone; `null` (no row) when the pack did not install. */
+function categoriesRow(outcome: InterestsOutcome): SummaryRow | null {
+  const label = "Skill categories";
+  switch (outcome.kind) {
+    case "saved": {
+      if (outcome.labels.length > 0) {
+        return { label, text: outcome.labels.join(", "), tone: "success" };
+      }
+      const always =
+        outcome.alwaysLabels.length > 0 ? ` (${outcome.alwaysLabels.join(", ")} only)` : "";
+      return { label, text: `None${always}`, tone: "muted" };
+    }
+    case "save_failed":
+      return { label, text: SKILLS_NOT_SAVED, tone: "warning" };
+    case "skipped":
+      return { label, text: SKILLS_SKIPPED, tone: "muted" };
+    case "unavailable":
+      return null;
+  }
+}
+
+/** R9: the rows after the pack's; "Machine setup" only when the step read the catalog's text. */
+function interestsRows(interests: InterestsOutcome | null): SummaryRow[] {
+  const outcome = interests ?? ({ kind: "skipped" } as const);
+  const rows: SummaryRow[] = [];
+  const categories = categoriesRow(outcome);
+  if (categories !== null) rows.push(categories);
+  if ((outcome.kind === "saved" || outcome.kind === "save_failed") && outcome.setup !== undefined) {
+    rows.push({ label: "Machine setup", text: outcome.setup, tone: "muted" });
   }
   return rows;
 }
 
 export function summaryView(input: SummaryInput): SummaryView {
   const { entry } = input;
+  const { packLabel } = personaPlan(input.persona);
   const rows: SummaryRow[] = [
     { label: "Daemon", text: entry?.name ?? input.hostname ?? "Unnamed", tone: null },
   ];
-  if (entry !== null) rows.push({ label: "Kind", text: KIND_LABELS[entry.kind], tone: null });
+  if (entry !== null) rows.push({ label: "Connection", text: KIND_LABELS[entry.kind], tone: null });
   rows.push({ label: "Version", text: input.version ?? "Not reported", tone: null });
 
   const provider = providerLine(input.providerAuth, input.providers);
-  rows.push({ label: "Model provider", text: provider.text, tone: provider.tone });
+  rows.push({ label: "Model providers", text: provider.text, tone: provider.tone });
 
-  const pack =
-    personaPlan(input.persona).packsAdded.length > 0 ? summaryPackLine(input.pack) : null;
+  const pack = packLabel === null ? null : { label: packLabel, line: summaryPackLine(input.pack) };
   const prerequisites = pack === null ? [] : input.prerequisites.map(prerequisiteLine);
   if (pack !== null) {
-    rows.push({ label: "Science tools", text: pack.text, tone: pack.tone });
+    rows.push({ label: pack.label, text: pack.line.text, tone: pack.line.tone });
     for (const line of prerequisites) {
       rows.push({
         label: line.label,
@@ -143,12 +168,12 @@ export function summaryView(input: SummaryInput): SummaryView {
         tone: line.tone === "neutral" ? null : line.tone,
       });
     }
-    rows.push(...scienceRows(input.science));
+    rows.push(...interestsRows(input.interests));
   }
 
   return {
     rows,
     warning: outdatedDaemonNotice(input.minDaemonVersion, input.version),
-    packRetry: (pack?.retry ?? false) || prerequisites.some((line) => line.retry),
+    packRetry: (pack?.line.retry ?? false) || prerequisites.some((line) => line.retry),
   };
 }

@@ -29,8 +29,8 @@
  * Error handling.
  */
 
-import { useState } from "react";
-import { AlertTriangle, ChevronRight, Trash2 } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { AlertTriangle, ChevronRight, Lock, Trash2 } from "lucide-react";
 import type { SkillInfo, SkillsUpdateAllResponse } from "@av-pi-studio/protocol";
 import {
   Button,
@@ -46,37 +46,51 @@ import { getHost } from "../../host/install.js";
 import { InstallSkillDialog } from "./InstallSkillDialog.js";
 import {
   buildSkillGroups,
-  filterSkillGroups,
   packageHeaderBadges,
+  PACKAGE_OFF_NOTE,
   PACKAGE_UPDATE_NOTE,
-  requiresCuratedConfirm,
   skillErrorMessage,
   skillRemoveConfirmText,
   UPDATE_ALL_CONFIRM_TEXT,
   updateAllTargetLabel,
+  type CategoryRow,
   type SkillRowState,
 } from "./skills-presentation.js";
-import { useSkillRemove, useSkillsQuery, useSkillToggle, useSkillUpdateAll } from "./use-skills.js";
+import {
+  useSkillCategoryToggle,
+  useSkillRemove,
+  useSkillsQuery,
+  useSkillToggle,
+  useSkillUpdateAll,
+} from "./use-skills.js";
 import styles from "./SkillsPanel.module.css";
 
 export function SkillsPanel() {
   const { data, isLoading, isError, error } = useSkillsQuery();
   const { rowErrors, pending, toggle, clearRowError } = useSkillToggle();
+  const categoryToggle = useSkillCategoryToggle();
   const removeSkills = useSkillRemove();
   const updateAll = useSkillUpdateAll();
   const [query, setQuery] = useState("");
+  const [expandedCategories, setExpandedCategories] = useState<Set<string>>(() => new Set());
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
   const [installDialogOpen, setInstallDialogOpen] = useState(false);
-  // Session-local: packageSources already confirmed for a curated first toggle, so repeat
-  // toggles on the same package's skills don't re-prompt (swe/features/skills-manager.md §
-  // Toggle: "First toggle on a curated package's skill shows an inline confirm").
-  const [confirmedCurated, setConfirmedCurated] = useState<Set<string>>(() => new Set());
 
   function toggleGroupCollapsed(groupId: string) {
     setCollapsedGroups((prev) => {
       const next = new Set(prev);
       if (next.has(groupId)) next.delete(groupId);
       else next.add(groupId);
+      return next;
+    });
+  }
+
+  function setCategoryExpanded(key: string, expanded: boolean) {
+    setExpandedCategories((prev) => {
+      if (prev.has(key) === expanded) return prev;
+      const next = new Set(prev);
+      if (expanded) next.add(key);
+      else next.delete(key);
       return next;
     });
   }
@@ -107,19 +121,27 @@ export function SkillsPanel() {
     );
   }
 
-  const groups = filterSkillGroups(buildSkillGroups(data.skills, data.packages), query);
+  const groups = buildSkillGroups(data.skills, data.packages, query);
 
-  async function handleRowToggle(skill: SkillInfo, enabled: boolean) {
-    if (enabled && skill.packageSource && requiresCuratedConfirm(skill, data!.packages)) {
-      if (!confirmedCurated.has(skill.packageSource)) {
-        const ok = await getHost().dialogs.confirm(
-          "Pi-Studio will stop managing this package's updates.",
-        );
-        if (!ok) return;
-        setConfirmedCurated((prev) => new Set(prev).add(skill.packageSource!));
-      }
-    }
+  function handleRowToggle(skill: SkillInfo, enabled: boolean) {
     void toggle(skill, enabled);
+  }
+
+  function renderSkillRow(row: SkillRowState) {
+    return (
+      <SkillRow
+        key={row.skill.path}
+        row={row}
+        error={rowErrors[row.skill.path]}
+        pending={Boolean(pending[row.skill.path])}
+        removeError={removeSkills.errors[row.skill.path]}
+        removePending={Boolean(removeSkills.pending[row.skill.path])}
+        onToggle={(enabled) => handleRowToggle(row.skill, enabled)}
+        onDismissError={() => clearRowError(row.skill.path)}
+        onRemove={() => handleRemoveSkill(row.skill)}
+        onDismissRemoveError={() => removeSkills.clearError(row.skill.path)}
+      />
+    );
   }
 
   async function handleRemoveSkill(skill: SkillInfo) {
@@ -198,20 +220,55 @@ export function SkillsPanel() {
                 {!isCollapsed && (
                   <div className={styles.rows}>
                     {pkg && <p className={styles.packageNote}>{PACKAGE_UPDATE_NOTE}</p>}
-                    {group.rows.map((row) => (
-                      <SkillRow
-                        key={row.skill.path}
-                        row={row}
-                        error={rowErrors[row.skill.path]}
-                        pending={Boolean(pending[row.skill.path])}
-                        removeError={removeSkills.errors[row.skill.path]}
-                        removePending={Boolean(removeSkills.pending[row.skill.path])}
-                        onToggle={(enabled) => handleRowToggle(row.skill, enabled)}
-                        onDismissError={() => clearRowError(row.skill.path)}
-                        onRemove={() => handleRemoveSkill(row.skill)}
-                        onDismissRemoveError={() => removeSkills.clearError(row.skill.path)}
-                      />
-                    ))}
+                    {categoryToggle.available && group.categories && pkg ? (
+                      <>
+                        {group.categoriesLocked && (
+                          <p className={styles.packageNote}>{PACKAGE_OFF_NOTE}</p>
+                        )}
+                        {categoryToggle.errors[pkg.source] && (
+                          <button
+                            type="button"
+                            className={styles.rowError}
+                            onClick={() => categoryToggle.clearError(pkg.source)}
+                          >
+                            {categoryToggle.errors[pkg.source]}
+                          </button>
+                        )}
+                        {group.categories.map((category) => {
+                          const key = `${group.id}\u0000${category.id}`;
+                          const expanded = category.enabled && expandedCategories.has(key);
+                          return (
+                            <CategorySection
+                              key={category.id}
+                              category={category}
+                              expanded={expanded}
+                              switchDisabled={
+                                Boolean(group.categoriesLocked) ||
+                                Boolean(categoryToggle.pending[pkg.source])
+                              }
+                              onExpandedChange={(next) => setCategoryExpanded(key, next)}
+                              onToggle={(enabled) => {
+                                if (!enabled) setCategoryExpanded(key, false);
+                                void categoryToggle.toggleCategory(
+                                  pkg.source,
+                                  category.id,
+                                  enabled,
+                                );
+                              }}
+                              renderSkillRow={renderSkillRow}
+                            />
+                          );
+                        })}
+                        {group.otherSkills && group.otherSkills.length > 0 && (
+                          <>
+                            <p className={styles.packageNote}>Other skills</p>
+                            {group.otherSkills.map(renderSkillRow)}
+                          </>
+                        )}
+                      </>
+                    ) : (
+                      group.rows.map(renderSkillRow)
+                    )}
                   </div>
                 )}
               </div>
@@ -221,6 +278,74 @@ export function SkillsPanel() {
       )}
       <p className={styles.footnote}>Changes apply to newly started agent sessions.</p>
       <InstallSkillDialog open={installDialogOpen} onOpenChange={setInstallDialogOpen} />
+    </div>
+  );
+}
+
+interface CategorySectionProps {
+  category: CategoryRow;
+  expanded: boolean;
+  /** A category write is in flight for the package, or the package is switched off. */
+  switchDisabled: boolean;
+  onExpandedChange: (expanded: boolean) => void;
+  onToggle: (enabled: boolean) => void;
+  renderSkillRow: (row: SkillRowState) => ReactNode;
+}
+
+function CategorySection({
+  category,
+  expanded,
+  switchDisabled,
+  onExpandedChange,
+  onToggle,
+  renderSkillRow,
+}: CategorySectionProps) {
+  return (
+    <div className={styles.category}>
+      <div className={styles.categoryRow}>
+        {category.enabled ? (
+          <button
+            type="button"
+            className={styles.categoryHeader}
+            aria-expanded={expanded}
+            onClick={() => onExpandedChange(!expanded)}
+          >
+            <Icon
+              icon={ChevronRight}
+              size="xs"
+              className={expanded ? styles.chevronExpanded : undefined}
+            />
+            <span className={styles.categoryLabel}>{category.label}</span>
+          </button>
+        ) : (
+          <span className={styles.categoryHeader}>
+            <span className={styles.categoryArrowSpacer} aria-hidden="true" />
+            <span className={styles.categoryLabelMuted}>{category.label}</span>
+          </span>
+        )}
+        {!expanded && category.countText && (
+          <span className={styles.categoryCount}>{category.countText}</span>
+        )}
+        {category.always ? (
+          <Icon icon={Lock} size="xs" aria-label="Always on" className={styles.categoryLock} />
+        ) : (
+          <Switch
+            checked={category.enabled}
+            disabled={switchDisabled}
+            onCheckedChange={onToggle}
+            aria-label={category.label}
+          />
+        )}
+      </div>
+      {expanded && (
+        <div className={styles.categorySkills}>
+          {category.emptyText ? (
+            <p className={styles.categoryEmpty}>{category.emptyText}</p>
+          ) : (
+            category.skills.map(renderSkillRow)
+          )}
+        </div>
+      )}
     </div>
   );
 }

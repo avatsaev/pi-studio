@@ -1,0 +1,80 @@
+.status {
+  display: flex;
+  align-items: center;
+  gap: var(--pi-spacing-8);
+  font-size: var(--pi-font-size-sm);
+  color: var(--pi-color-foregroundMuted);
+}
+
+.question {
+  margin: 0;
+  font-size: var(--pi-font-size-sm);
+  font-weight: 600;
+  color: var(--pi-color-foreground);
+}
+
+.subtitle {
+  margin: 0;
+  max-width: 640px;
+  font-size: var(--pi-font-size-xs);
+  line-height: 1.5;
+  color: var(--pi-color-foregroundMuted);
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 640px;
+  border: var(--pi-border-width-1) solid var(--pi-color-border);
+  border-radius: var(--pi-radius-md);
+  background: var(--pi-color-surface1);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pi-spacing-8);
+}
+
+.count {
+  flex: none;
+  padding-right: var(--pi-spacing-12);
+  font-size: var(--pi-font-size-xs);
+  color: var(--pi-color-foregroundMuted);
+}
+
+.divider {
+  height: var(--pi-border-width-1);
+  background: var(--pi-color-border);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--pi-spacing-8);
+  min-width: 0;
+  padding: var(--pi-spacing-8) var(--pi-spacing-12);
+  font-size: var(--pi-font-size-sm);
+  color: var(--pi-color-foreground);
+  cursor: pointer;
+}
+
+.row input {
+  flex: none;
+  margin: 0;
+  cursor: pointer;
+}
+
+.row:has(input:focus-visible) {
+  outline: 2px solid var(--pi-color-accentBright);
+  outline-offset: -2px;
+}
+
+.label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
