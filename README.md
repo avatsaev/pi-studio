@@ -115,7 +115,7 @@ and materials work:
 - **Simulation skills.** The Science pack installs [pi-molagent](https://github.com/avatsaev/pi-molagent):
   32 skills for building and analysing structures, OPLS-AA force fields (LigParGen, BOSS, DFT charges,
   dihedral fits), LAMMPS molecular dynamics and Gaussian quantum chemistry. The agent writes the inputs, runs
-  the jobs and reads the results. The onboarding asks which kinds of work you do, so only those skills load.
+  the jobs and reads the results. The onboarding asks which research areas matter to you, and Settings → Skills has one switch per area, so only the skills you need load.
 - **On your cluster.** Add the cluster's login node as an SSH daemon and the app installs the daemon there
   (Linux with glibc 2.17 or newer; CentOS 7 works). In a chat, `/molagent:init` reads the scheduler, your
   accounts and partitions and finds your programs; the agent keeps heavy work in SLURM jobs, off the login
