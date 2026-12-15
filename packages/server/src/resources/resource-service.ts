@@ -33,7 +33,15 @@ import {
   turnPackageOn,
 } from "./package-switch.js";
 import { loadSkillsFromDir, openPiResources } from "./pi-sdk.js";
-import { buildCatalog, classifyPackageSource } from "./skill-catalog.js";
+import {
+  buildCatalog,
+  classifyPackageSource,
+  globalSettingsUnreadable,
+  readManifests,
+  type BuildCatalogResult,
+  type OnInvalidManifest,
+} from "./skill-catalog.js";
+import { planCategoryWrite, reconcileEntries } from "./skill-categories.js";
 import { sanitizeSkillName, skillsArgv, spawnEnv } from "./skills-cli.js";
 import {
   processEnvSnapshot,
@@ -79,6 +87,8 @@ export interface ResourceServiceResult {
   /** Free-form domain error string (e.g. `"settings_unreadable"`, `"not_found"`, or a descriptive
    *  malformed-request message) — never thrown as an `rpc_error`. */
   error?: string;
+  /** Detail of `error` when it has one (`invalid_category` names the id). */
+  message?: string;
   skills: SkillInfo[];
   packages: PiPackageInfo[];
 }
@@ -138,6 +148,19 @@ function resolveLockPath(home: string): string {
   return xdgStateHome
     ? join(xdgStateHome, "skills", ".skill-lock.json")
     : join(home, ".agents", ".skill-lock.json");
+}
+
+/** A domain refusal carrying the list it was decided on. */
+function refusal(
+  error: string,
+  catalog: Extract<BuildCatalogResult, { ok: true }>,
+): ResourceServiceResult {
+  return {
+    ok: false,
+    error,
+    skills: toSkillInfoList(catalog.skills),
+    packages: toPiPackageInfoList(catalog.packages),
+  };
 }
 
 function buildCtx(config: PersistedConfig): ResourceCtx {
@@ -213,6 +236,8 @@ export class ResourceService {
   private readonly broadcastFn: (sessions: Iterable<Session>, message: unknown) => void;
   private readonly getActiveSessions: () => Iterable<Session>;
   private readonly logger: Logger | undefined;
+  /** `<package root>\0<reason>` of every invalid category manifest already warned about. */
+  private readonly warnedManifests = new Set<string>();
   private readonly externalDebounceMs: number;
   private readonly spawnFn: InstallSpawn;
   /** The live children of the default seam; {@link close} stops them. */
@@ -401,25 +426,37 @@ export class ResourceService {
     return { ok: true, kind, source, skills: rows };
   }
 
+  /**
+   * `skills_set_enabled_request`: immediate and outside the FIFO queue (D21), but its
+   * read-modify-write of `settings.json` runs under the Pi packages lock like every other write
+   * (K18). The answer's re-list runs after the lock is released.
+   */
   async setEnabled(path: string, enabled: boolean): Promise<ResourceServiceResult> {
     const ctx = buildCtx(this.config);
     this.ensureWatcher(ctx);
+    const refused = await this.piPackagesLock(() => this.setEnabledLocked(ctx, path, enabled));
+    if (refused !== undefined) return refused;
+    this.broadcastChanged("mutation");
+    return this.loadResult(ctx);
+  }
 
-    const catalog = await buildCatalog({
-      agentDir: ctx.agentDir,
-      home: ctx.home,
-      lockPath: ctx.lockPath,
-    });
+  /** The body of {@link setEnabled}: the refusal, or `undefined` once written. */
+  private async setEnabledLocked(
+    ctx: ResourceCtx,
+    path: string,
+    enabled: boolean,
+  ): Promise<ResourceServiceResult | undefined> {
+    const catalog = await this.buildCatalogFor(ctx);
     if (!catalog.ok) return { ok: false, error: catalog.error, skills: [], packages: [] };
 
     const row = catalog.skills.find((s) => s.path === path);
-    if (!row) {
-      return {
-        ok: false,
-        error: "not_found",
-        skills: toSkillInfoList(catalog.skills),
-        packages: toPiPackageInfoList(catalog.packages),
-      };
+    if (!row) return refusal("not_found", catalog);
+
+    if (row.origin === "package" && row.category !== undefined && row.packageSource !== undefined) {
+      const identity = classifyPackageSource(row.packageSource).identity;
+      const pkg = catalog.packages.find((p) => p.identity === identity);
+      const state = pkg?.skillCategories?.categories.find((c) => c.id === row.category);
+      if (state !== undefined && !state.enabled) return refusal("category_off", catalog);
     }
 
     const { settings } = await openPiResources(ctx.agentDir, ctx.home);
@@ -452,17 +489,105 @@ export class ResourceService {
         { err, path },
         "skills_set_enabled_request: package entry vanished mid-toggle",
       );
-      return {
-        ok: false,
-        error: "not_found",
-        skills: toSkillInfoList(catalog.skills),
-        packages: toPiPackageInfoList(catalog.packages),
-      };
+      return refusal("not_found", catalog);
     }
 
     await settings.flush();
-    this.broadcastChanged("mutation");
+    return undefined;
+  }
+
+  /**
+   * `skills_set_categories_request`: turns the package's skill categories on or off by editing
+   * only its `skills` filter (`planCategoryWrite`). Outside the FIFO queue like {@link setEnabled}
+   * (D21), under the Pi packages lock (K18); reads settings and the package's manifest only, no
+   * skill resolution (K20). Already in the asked state: `ok`, nothing written, nothing broadcast.
+   * Domain errors, never an `rpc_error`: `not_found`, `no_categories`, `invalid_category` (with
+   * `message`), `package_off`, `settings_unreadable`.
+   */
+  async setCategories(
+    source: string,
+    enabled: Readonly<Record<string, boolean>>,
+  ): Promise<ResourceServiceResult> {
+    const ctx = buildCtx(this.config);
+    this.ensureWatcher(ctx);
+
+    const outcome = await this.piPackagesLock(async () => {
+      const { packages, settings } = await openPiResources(ctx.agentDir, ctx.home);
+      if (globalSettingsUnreadable(settings)) return { error: "settings_unreadable" } as const;
+      const requested = redactSource(source);
+      const configured = packages
+        .listConfiguredPackages()
+        .filter((p) => redactSource(p.source) === requested);
+      const manifest = (await readManifests(configured, this.warnInvalidManifest))
+        .values()
+        .next().value;
+      const entries = settings.getPackages();
+      const plan = planCategoryWrite(entries, source, manifest, enabled);
+      if ("error" in plan) return plan;
+      if (plan.entries === entries) return { written: false } as const;
+      this.markOwnWrite();
+      settings.setPackages(plan.entries);
+      await settings.flush();
+      return { written: true } as const;
+    });
+
+    if ("error" in outcome) {
+      const listed = await this.loadResult(ctx);
+      return {
+        ...listed,
+        ok: false,
+        error: outcome.error,
+        ...("message" in outcome && outcome.message !== undefined
+          ? { message: outcome.message }
+          : {}),
+      };
+    }
+    if (outcome.written) this.broadcastChanged("mutation");
     return this.loadResult(ctx);
+  }
+
+  /**
+   * K5 reconcile after a sync or update the daemon ran, and once at start: every package with a
+   * valid manifest and an object entry gets the missing rules of its off categories (a folder an
+   * update added). Reads settings and manifests only (K20). One `SettingsManager` write for all
+   * entries that change, under the Pi packages lock so it never overlaps another write or a
+   * `pi install`/`pi update`; `skills_changed("external")` only when something was written. Never
+   * throws: a failure is logged.
+   */
+  async reconcileCategories(): Promise<void> {
+    if (this.closed) return;
+    try {
+      if (await this.piPackagesLock(() => this.reconcileLocked()))
+        this.broadcastChanged("external");
+    } catch (err) {
+      this.logger?.warn(
+        { err: (err as Error)?.message ?? String(err) },
+        "skill categories: reconcile failed",
+      );
+    }
+  }
+
+  /** The body of {@link reconcileCategories}; `true` when `settings.json` was written. */
+  private async reconcileLocked(): Promise<boolean> {
+    if (this.closed) return false;
+    const ctx = buildCtx(this.config);
+    const { packages, settings } = await openPiResources(ctx.agentDir, ctx.home);
+    if (globalSettingsUnreadable(settings)) return false;
+    const manifests = await readManifests(
+      packages.listConfiguredPackages(),
+      this.warnInvalidManifest,
+    );
+    if (manifests.size === 0) return false;
+    const entries = settings.getPackages();
+    const reconciled = reconcileEntries(entries, (source) =>
+      manifests.get(classifyPackageSource(source).identity),
+    );
+    if (reconciled === entries) return false;
+
+    this.markOwnWrite();
+    settings.setPackages([...reconciled]);
+    await settings.flush();
+    return true;
   }
 
   /**
@@ -660,11 +785,7 @@ export class ResourceService {
    *  a plain directory under `agent_dir`/`agents_dir` whose realpath must stay inside that origin
    *  root. Never follows symlinks; never deletes a package row's files (D9). */
   private async removeByPath(ctx: ResourceCtx, path: string): Promise<MutationOutcome> {
-    const catalog = await buildCatalog({
-      agentDir: ctx.agentDir,
-      home: ctx.home,
-      lockPath: ctx.lockPath,
-    });
+    const catalog = await this.buildCatalogFor(ctx);
     if (!catalog.ok) return { ok: false, error: catalog.error };
 
     const row = catalog.skills.find((s) => s.path === path);
@@ -755,11 +876,7 @@ export class ResourceService {
   }
 
   private async removePackageLocked(ctx: ResourceCtx, source: string): Promise<MutationOutcome> {
-    const catalog = await buildCatalog({
-      agentDir: ctx.agentDir,
-      home: ctx.home,
-      lockPath: ctx.lockPath,
-    });
+    const catalog = await this.buildCatalogFor(ctx);
     if (!catalog.ok) return { ok: false, error: catalog.error };
     // The wire only ever carries redacted sources (`wire.ts`), so the request is matched on its
     // redacted form and the spawn gets the REAL entry from settings — never the client's string.
@@ -807,11 +924,7 @@ export class ResourceService {
     source: string,
     enabled: boolean,
   ): Promise<MutationOutcome> {
-    const catalog = await buildCatalog({
-      agentDir: ctx.agentDir,
-      home: ctx.home,
-      lockPath: ctx.lockPath,
-    });
+    const catalog = await this.buildCatalogFor(ctx);
     if (!catalog.ok) return { ok: false, error: catalog.error };
 
     const { settings } = await openPiResources(ctx.agentDir, ctx.home);
@@ -937,12 +1050,25 @@ export class ResourceService {
     });
   }
 
-  private async loadResult(ctx: ResourceCtx): Promise<ResourceServiceResult> {
-    const catalog = await buildCatalog({
+  /** One warning per package and reason. */
+  private readonly warnInvalidManifest: OnInvalidManifest = ({ packageRoot, reason }) => {
+    const key = `${packageRoot}\0${reason}`;
+    if (this.warnedManifests.has(key)) return;
+    this.warnedManifests.add(key);
+    this.logger?.warn({ packageRoot, reason }, "skill categories: ignoring invalid manifest");
+  };
+
+  private buildCatalogFor(ctx: ResourceCtx): Promise<BuildCatalogResult> {
+    return buildCatalog({
       agentDir: ctx.agentDir,
       home: ctx.home,
       lockPath: ctx.lockPath,
+      onInvalidManifest: this.warnInvalidManifest,
     });
+  }
+
+  private async loadResult(ctx: ResourceCtx): Promise<ResourceServiceResult> {
+    const catalog = await this.buildCatalogFor(ctx);
     if (!catalog.ok) return { ok: false, error: catalog.error, skills: [], packages: [] };
     return {
       ok: true,

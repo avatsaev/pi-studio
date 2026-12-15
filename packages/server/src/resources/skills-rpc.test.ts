@@ -15,6 +15,7 @@ import {
   skillsListResponseSchema,
   skillsPreviewResponseSchema,
   skillsRemoveResponseSchema,
+  skillsSetCategoriesResponseSchema,
   skillsSetEnabledResponseSchema,
   skillsUpdateAllResponseSchema,
   type SkillsInstallResponse,
@@ -244,6 +245,40 @@ describe("skills_list_request", () => {
     const res = await rpcList(registry);
     expect(res.ok).toBe(true);
     expect(res.skills.map((s) => s.name)).toContain("alpha-skill");
+  });
+});
+
+describe("skills_set_categories_request", () => {
+  it("rejects a malformed request as a domain error and echoes the current list", async () => {
+    const fixture = await buildFixture();
+    const { registry } = boot(fixture.config);
+    for (const bad of [
+      {},
+      { source: "/p", enabled: { a: "yes" } },
+      { source: "/p", enabled: [] },
+    ]) {
+      const { response } = await dispatch(registry, {
+        type: "skills_set_categories_request",
+        ...bad,
+      });
+      const parsed = skillsSetCategoriesResponseSchema.parse(response);
+      expect(parsed.ok).toBe(false);
+      expect(parsed.error).toMatch(/invalid request/);
+    }
+  });
+
+  it("answers not_found for an unlisted source as a domain error", async () => {
+    const fixture = await buildFixture();
+    const { registry } = boot(fixture.config);
+    const { response } = await dispatch(registry, {
+      type: "skills_set_categories_request",
+      source: "/nowhere",
+      enabled: { a: false },
+    });
+    expect(skillsSetCategoriesResponseSchema.parse(response)).toMatchObject({
+      ok: false,
+      error: "not_found",
+    });
   });
 });
 

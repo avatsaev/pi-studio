@@ -16,7 +16,10 @@ import { identityOf } from "./pi-source.js";
  * installing over an entry the user already added themselves — pinned, filtered, or otherwise —
  * would silently destroy it. Once an identity enters `offered`, or is found already present before
  * ever being offered, no future plan ever contains an action for it again — `user_removed`/
- * `user_modified` are terminal, reporting-only statuses.
+ * `user_modified` are terminal, reporting-only statuses. The one edit that is not "theirs": an
+ * object entry whose only filter key is `skills` (what Settings → Skills writes for a curated
+ * package) still reads `installed`, so Remove pack uninstalls it; any other key, or a repinned
+ * source, is `user_modified`.
  */
 
 export type EntryStatus =
@@ -93,13 +96,16 @@ function packageSourceString(entry: unknown): string | undefined {
 function findByIdentity(
   settingsPackages: readonly unknown[],
   identity: string,
-): { isObjectForm: boolean; sourceString: string } | undefined {
+): { hasNonSkillsKey: boolean; sourceString: string } | undefined {
   for (const raw of settingsPackages) {
     const sourceString = packageSourceString(raw);
     if (sourceString === undefined) continue;
     try {
       if (identityOf(sourceString) === identity) {
-        return { isObjectForm: typeof raw !== "string", sourceString };
+        const hasNonSkillsKey =
+          typeof raw !== "string" &&
+          Object.keys(raw as Record<string, unknown>).some((k) => k !== "source" && k !== "skills");
+        return { hasNonSkillsKey, sourceString };
       }
     } catch {
       continue; // Not an npm:/git: spec we understand — not one of ours, never examined.
@@ -125,8 +131,8 @@ function offeredStatus(
 ): "installed" | "user_removed" | "user_modified" {
   const match = findByIdentity(settingsPackages, identity);
   if (!match) return "user_removed"; // Offered, absent from settings — a `pi remove` sticks forever.
-  if (match.isObjectForm || match.sourceString !== offered.installedSpec) {
-    return "user_modified"; // Any edit — repin, object-filter form — permanently theirs.
+  if (match.hasNonSkillsKey || match.sourceString !== offered.installedSpec) {
+    return "user_modified"; // Any edit — repin, any filter besides `skills` — permanently theirs.
   }
   return "installed";
 }

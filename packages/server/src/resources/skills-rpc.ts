@@ -3,6 +3,7 @@ import type {
   SkillsListResponse,
   SkillsPreviewResponse,
   SkillsRemoveResponse,
+  SkillsSetCategoriesResponse,
   SkillsSetEnabledResponse,
   SkillsUpdateAllResponse,
 } from "@av-pi-studio/protocol";
@@ -13,7 +14,7 @@ import type { ResourceService } from "./resource-service.js";
 
 /**
  * `skills_list_request`/`skills_set_enabled_request`/`skills_remove_request`/
- * `skills_update_all_request`/`skills_preview_request`/`skills_install_request`
+ * `skills_set_categories_request`/`skills_update_all_request`/`skills_preview_request`/`skills_install_request`
  * (swe/architecture/pi-resource-management.md § Wire family `skills_*`). Thin orchestration only —
  * every decision (catalog resolution, toggle pattern derivation, remove strategy, source
  * detection, spawn/queue/watcher/broadcast) already lives behind `ResourceService`; this module
@@ -63,6 +64,38 @@ export function registerSkillsHandlers(registry: HandlerRegistry, deps: SkillsRp
 
       const result = await service.setEnabled(path, enabled);
       return { type: "skills_set_enabled_response", ...result };
+    },
+  );
+
+  registry.register(
+    "skills_set_categories_request",
+    async (ctx): Promise<Omit<SkillsSetCategoriesResponse, "requestId">> => {
+      const { source, enabled } = ctx.message;
+
+      // Same posture as `skills_set_enabled_request`: only a client bypassing the wire schema
+      // can reach this branch.
+      if (
+        typeof source !== "string" ||
+        typeof enabled !== "object" ||
+        enabled === null ||
+        Array.isArray(enabled) ||
+        !Object.values(enabled).every((value) => typeof value === "boolean")
+      ) {
+        logger?.warn(
+          { message: ctx.message },
+          "skills_set_categories_request: rejecting malformed request",
+        );
+        const result = await service.list();
+        return {
+          type: "skills_set_categories_response",
+          ...result,
+          ok: false,
+          error: "invalid request: expected a string source and a boolean-valued enabled map",
+        };
+      }
+
+      const result = await service.setCategories(source, enabled as Record<string, boolean>);
+      return { type: "skills_set_categories_response", ...result };
     },
   );
 

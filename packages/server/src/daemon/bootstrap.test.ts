@@ -833,6 +833,71 @@ describe("fatal http-server error handling", () => {
   }, 15000);
 });
 
+/** A daemon whose Pi settings hold one catalog package (`categories` of `qc`/`md`, folders `packs/qc`,
+ *  `packs/md`, plus `packs/qc2` in `qc`) with the given `skills` filter; boots with autoSync off. */
+function bootWithCategoryPackage(skills: string[]): {
+  home: string;
+  settingsPath: string;
+  root: string;
+  restoreHome: () => void;
+} {
+  const home = mkdtempSync(join(tmpdir(), "pi-studio-ext-categories-"));
+  writeFileSync(
+    join(home, "config.json"),
+    JSON.stringify({
+      daemon: {
+        piHome: join(home, "pihome"),
+        extensions: { autoSync: false },
+        python: { managed: false },
+      },
+    }),
+    "utf8",
+  );
+  const root = join(home, "pkgs", "cat-pkg");
+  mkdirSync(join(root, "packs", "qc", "one"), { recursive: true });
+  writeFileSync(
+    join(root, "packs", "qc", "one", "SKILL.md"),
+    "---\nname: one\ndescription: one\n---\n",
+    "utf8",
+  );
+  writeFileSync(
+    join(root, "package.json"),
+    JSON.stringify({
+      name: "cat-pkg",
+      piStudio: { skillCategories: "catalog.json" },
+      pi: { skills: ["./packs"] },
+    }),
+    "utf8",
+  );
+  writeFileSync(
+    join(root, "catalog.json"),
+    JSON.stringify({
+      catalog: 2,
+      categories: [
+        { id: "qc", label: "QC", folders: ["packs/qc", "packs/qc2"] },
+        { id: "md", label: "MD", folders: ["packs/md"] },
+      ],
+    }),
+    "utf8",
+  );
+  const agentDir = join(home, "pihome", "agent");
+  mkdirSync(agentDir, { recursive: true });
+  const settingsPath = join(agentDir, "settings.json");
+  writeFileSync(settingsPath, JSON.stringify({ packages: [{ source: root, skills }] }), "utf8");
+  // `ResourceService` resolves `~/.agents/skills` from the environment, not from the config.
+  const previousHome = process.env.HOME;
+  process.env.HOME = home;
+  return {
+    home,
+    settingsPath,
+    root,
+    restoreHome: () => {
+      if (previousHome === undefined) delete process.env.HOME;
+      else process.env.HOME = previousHome;
+    },
+  };
+}
+
 describe("extensions sync (bootstrap fire-and-forget)", () => {
   it("logs readiness before the first extensions-sync log line; extensions never delay it", async () => {
     const home = mkdtempSync(join(tmpdir(), "pi-studio-ext-order-"));
@@ -989,6 +1054,59 @@ describe("extension packs RPC (sprint-057)", () => {
 
     caller.close();
     watcher.close();
+  }, 15000);
+
+  it("a start with autoSync off completes the rules of an off category for a folder the manifest gained", async () => {
+    const { home, settingsPath, root, restoreHome } = bootWithCategoryPackage(["!packs/qc/**"]);
+    try {
+      handle = startDaemon({
+        host: "127.0.0.1",
+        port: 0,
+        home,
+        logger: silentLogger(),
+        extensionsInstallSpawn: succeedAlwaysSpawn,
+        managedPythonSeams: fakePythonSeams(),
+      });
+      await listeningPort(handle.httpServer);
+      await vi.waitFor(
+        () =>
+          expect(JSON.parse(readFileSync(settingsPath, "utf8")).packages).toEqual([
+            { source: root, skills: ["!packs/qc/**", "!packs/qc2/**"] },
+          ]),
+        { timeout: 5000 },
+      );
+    } finally {
+      restoreHome();
+    }
+  }, 15000);
+
+  it("every ended sync pushes skills_changed once and a reconcile with nothing to write adds none", async () => {
+    const { home, settingsPath, restoreHome } = bootWithCategoryPackage([]);
+    try {
+      handle = startDaemon({
+        host: "127.0.0.1",
+        port: 0,
+        home,
+        logger: silentLogger(),
+        extensionsInstallSpawn: succeedAlwaysSpawn,
+        managedPythonSeams: fakePythonSeams(),
+      });
+      const port = await listeningPort(handle.httpServer);
+      const caller = await connect(port);
+      const before = readFileSync(settingsPath, "utf8");
+
+      await caller.rpc({ type: "extension_packs_set_request" });
+      // Every push before the answer has arrived; the boot sync's may or may not be among them.
+      const syncs = packChanges(caller).length;
+      const skillsChanges = caller.received.filter((m) => m.type === "skills_changed");
+      expect(syncs).toBeGreaterThanOrEqual(1);
+      expect(skillsChanges).toHaveLength(syncs);
+      expect(skillsChanges.every((m) => m.reason === "external")).toBe(true);
+      expect(readFileSync(settingsPath, "utf8")).toBe(before);
+      caller.close();
+    } finally {
+      restoreHome();
+    }
   }, 15000);
 
   it("full round trip: list -> set(with packs) -> set(without packs, one seeded failure) -> list (task-006)", async () => {

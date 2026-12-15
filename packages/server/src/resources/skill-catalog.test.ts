@@ -284,3 +284,96 @@ describe("buildCatalog — corrupt settings.json", () => {
     }
   });
 });
+
+describe("buildCatalog — skill categories", () => {
+  async function categoryFixture(
+    catalog: unknown,
+    skillsFilter?: string[],
+  ): Promise<{ home: string; agentDir: string; root: string }> {
+    const home = await mkdtemp(join(tmpdir(), "pi-studio-skill-catalog-cats-"));
+    const agentDir = join(home, "pi-agent");
+    const root = join(home, "pkgs", "cat-pkg");
+    await mkdir(agentDir, { recursive: true });
+    await writeSkill(join(root, "packs", "core", "base", "alpha"), "alpha");
+    await writeSkill(join(root, "packs", "qc", "pack", "beta"), "beta");
+    await writeSkill(join(root, "packs", "misc", "gamma"), "gamma");
+    await writeFile(
+      join(root, "package.json"),
+      JSON.stringify({
+        name: "cat-pkg",
+        pi: { skills: ["./packs"] },
+        piStudio: { skillCategories: "catalog.json" },
+      }),
+      "utf8",
+    );
+    await writeFile(join(root, "catalog.json"), JSON.stringify(catalog), "utf8");
+    const entry = skillsFilter === undefined ? root : { source: root, skills: skillsFilter };
+    await writeFile(join(agentDir, "settings.json"), JSON.stringify({ packages: [entry] }), "utf8");
+    process.env.HOME = home;
+    process.env.PI_CODING_AGENT_DIR = agentDir;
+    return { home, agentDir, root };
+  }
+
+  const catalog = {
+    catalog: 2,
+    categories: [
+      { id: "core", label: "Core", folders: ["packs/core"], always: true },
+      { id: "qc", label: "Quantum chemistry", folders: ["packs/qc"] },
+      { id: "later", label: "Later", folders: ["packs/later"] },
+    ],
+  };
+
+  it("sets category on package skills and derives states from the skills filter", async () => {
+    const { home, agentDir, root } = await categoryFixture(catalog, ["!packs/qc/**"]);
+    try {
+      const result = await buildCatalog({ agentDir, home, lockPath: lockPathFor(home) });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      const byName = Object.fromEntries(result.skills.map((r) => [r.name, r.category]));
+      expect(byName).toEqual({ alpha: "core", beta: "qc", gamma: undefined });
+      const pkg = result.packages.find((p) => p.source === root);
+      expect(pkg?.skillCategories?.categories).toEqual([
+        { id: "core", label: "Core", always: true, default: false, enabled: true, skillCount: 1 },
+        {
+          id: "qc",
+          label: "Quantum chemistry",
+          always: false,
+          default: false,
+          enabled: false,
+          skillCount: 1,
+        },
+        {
+          id: "later",
+          label: "Later",
+          always: false,
+          default: false,
+          enabled: true,
+          skillCount: 0,
+        },
+      ]);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it("reports an invalid catalog once per build and lists the package flat", async () => {
+    const { home, agentDir, root } = await categoryFixture({ ...catalog, catalog: 1 });
+    try {
+      const seen: { packageRoot: string; reason: string }[] = [];
+      const result = await buildCatalog({
+        agentDir,
+        home,
+        lockPath: lockPathFor(home),
+        onInvalidManifest: (info) => seen.push(info),
+      });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(seen).toHaveLength(1);
+      expect(seen[0]?.packageRoot).toBe(root);
+      expect(result.skills.every((r) => !("category" in r) || r.category === undefined)).toBe(true);
+      expect(result.packages[0]).not.toHaveProperty("skillCategories");
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+});

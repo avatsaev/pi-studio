@@ -152,6 +152,37 @@ describe("planSync — terminal, reporting-only statuses", () => {
     expect(plan.entries[0]?.status).toBe("user_modified");
   });
 
+  it("offered + object entry with only source and skills ⇒ installed, no action", () => {
+    const plan = planSync({
+      catalog: singleEntryCatalog,
+      packs: [],
+      state: offeredState,
+      settingsPackages: [{ source: "npm:a", skills: ["+skills/x"] }],
+    });
+    expect(plan.actions).toEqual([]);
+    expect(plan.entries[0]?.status).toBe("installed");
+  });
+
+  it("offered + object entry with every type [] (switched off) ⇒ user_modified", () => {
+    const plan = planSync({
+      catalog: singleEntryCatalog,
+      packs: [],
+      state: offeredState,
+      settingsPackages: [{ source: "npm:a", extensions: [], skills: [], prompts: [], themes: [] }],
+    });
+    expect(plan.entries[0]?.status).toBe("user_modified");
+  });
+
+  it("offered + object entry with skills and a repinned source ⇒ user_modified", () => {
+    const plan = planSync({
+      catalog: singleEntryCatalog,
+      packs: [],
+      state: offeredState,
+      settingsPackages: [{ source: "npm:a@1.2.3", skills: [] }],
+    });
+    expect(plan.entries[0]?.status).toBe("user_modified");
+  });
+
   it("offered + settings entry in object form ⇒ user_modified, no action, even if .source byte-matches", () => {
     const plan = planSync({
       catalog: singleEntryCatalog,
@@ -339,6 +370,15 @@ describe("planRemovals", () => {
     ]);
     expect(plan.kept).toEqual([]);
     expect(plan.forget).toEqual([]);
+  });
+
+  it("a skills-only object entry is removed; a switched-off one is kept", () => {
+    const plan = remove({ offered: { x: offeredX, "github.com/o/y": offeredY }, failures: {} }, [
+      { source: "npm:x", skills: ["-skills/a"] },
+      { source: "git:github.com/o/y", extensions: [], skills: [], prompts: [], themes: [] },
+    ]);
+    expect(plan.removals.map((r) => r.identity)).toEqual(["x"]);
+    expect(plan.kept.map((k) => k.identity)).toEqual(["github.com/o/y"]);
   });
 
   it("a repinned or object-form entry is kept and its records forgotten, never removed", () => {
