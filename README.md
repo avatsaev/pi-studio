@@ -57,7 +57,7 @@ The native app for macOS, Linux and Windows is the main way to use Pi Studio.
 1. **Run the installer** for your system (table above). The builds are not signed with a real identity, so
    macOS and Windows warn before the first open
    ([how to open it anyway](https://pi-studio.docs.buildwithfern.com/quickstart)).
-2. **Open it.** The first launch asks what kind of work you do (Coding or [Scientist](#for-scientists-molagent))
+2. **Open it.** The first launch asks you to choose your workspace (Coding or [Computational Chemistry - MolAgent](#for-scientists-molagent))
    and where the daemon runs: your computer, an SSH host, an address or a pairing link. The "This machine"
    option downloads the app's own `pi-studio` daemon and starts it; there is no Node or npm to install.
    Windows has no local daemon: choose another machine or WSL2.
@@ -109,7 +109,7 @@ box running both the daemon and the model keeps everything on that one machine.
 
 ## For scientists: MolAgent
 
-Choose **Scientist** at the first launch and the app becomes **MolAgent**, set up for computational chemistry
+Choose **Computational Chemistry - MolAgent** at the first launch and the app becomes **MolAgent**, set up for computational chemistry
 and materials work:
 
 - **Simulation skills.** The Science pack installs [pi-molagent](https://github.com/avatsaev/pi-molagent):
@@ -121,8 +121,8 @@ and materials work:
   accounts and partitions and finds your programs; the agent keeps heavy work in SLURM jobs, off the login
   node. Close the laptop: the agents keep working on the cluster.
 - **See the structures.** PDB, mmCIF, MOL and MOL2, XYZ and extended XYZ, GRO, LAMMPS trajectories, XSF and
-  POSCAR/CONTCAR files open in a 3D viewer, which reloads when the agent rewrites the file. Scientist turns it
-  on; otherwise it is in Settings → Viewers.
+  POSCAR/CONTCAR files open in a 3D viewer, which reloads when the agent rewrites the file. Computational Chemistry turns
+  it on; otherwise it is in Settings → Viewers.
 - **Plots in the chat.** Ask for a fit, a scan or an analysis and the agent writes the Matplotlib script, runs it
   and puts the figure right in the conversation, linked to the script and data that made it. It looks at its own
   plot too, so it can catch a covered label or a bad axis and fix it. Each figure stays as it was when shown,

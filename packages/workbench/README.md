@@ -79,8 +79,8 @@ onboarding instead of the shell and the boot sequence until it ends; a host with
 browser) is unaffected. A custom shell does not get the onboarding.
 
 The onboarding (`features/onboarding/`) is the desktop's first launch: five welcome screens, the choice of
-work (Coding or Scientist), where the daemon runs (this machine, SSH, address, pairing link, each started
-only on the person's choice), an optional model-provider step, for "Scientist" a research-interests step (the installed pack's skill categories as checkboxes, saved with `setSkillCategories`), and a summary; the Help menu's "Show the
+workspace (Coding or Computational Chemistry - MolAgent), where the daemon runs (this machine, SSH, address, pairing link, each started
+only on the person's choice), an optional model-provider step, for "Computational Chemistry" a research-interests step (the installed pack's skill categories as checkboxes, saved with `setSkillCategories`), and a summary; the Help menu's "Show the
 Welcome Tour" replays the welcome through `onboarding.onTourRequest`. The persona selects extension packs,
 which Settings → Extensions (`features/extensions/`, shown when the daemon reports the extension-pack
 feature) lists and changes later. It has two cards: Recommended packs (Add pack, Remove pack, the packs'
