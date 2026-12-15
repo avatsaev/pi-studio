@@ -887,7 +887,10 @@ src/
                                     close(). A throwing hook is logged, never propagated. A set
                                     request therefore pushes selection then sync before its answer.
                                     bootstrap.ts also pushes `skills_changed` (`"external"`) after
-                                    an update: it can change the skills a package brings.
+                                    every ended sync (the boot one included) and update: it can change
+                                    the skills a package brings. It then calls
+                                    `ResourceService.reconcileCategories()` (K5, below), which it also
+                                    calls once at start on its own, whatever `autoSync` says (K19).
                                     Python prerequisite (dep `python`, a `PythonPrerequisite`: the `ManagedPython`
                                     slice `ensure|onChange|remove|status|stop`; absent in the CLI and most tests).
                                     `sync()` runs its packages step under `piPackagesLock`, then, outside the lock
@@ -1039,7 +1042,40 @@ src/
                                     `CURATED_PACKS`; `enabled` is false for an entry switched off
                                     (`package-switch.ts`'s `isPackageOff`); `resources` counts the
                                     enabled user-scope extensions/skills/prompts/themes `resolve()`
-                                    reports per package.
+                                    reports per package. Skill categories: for a package whose
+                                    `package.json` declares `piStudio.skillCategories`, the
+                                    category manifest is read (`readManifests(configured,
+                                    onInvalid)`, package root = Pi's `installedPath`, K20) on every
+                                    call; a valid one sets `CatalogSkill.category` and
+                                    `CatalogPackage.skillCategories` (`enabled` derived from the
+                                    package's `skills` filter), packages without one are unchanged.
+                                    An unusable manifest is reported through `onInvalidManifest`;
+                                    `ResourceService` logs one warning per package root and reason.
+                                    `settings_unreadable` is Pi's own drained global load error
+                                    (`globalSettingsUnreadable`; Pi reads under its file lock).
+    skill-categories.ts            Skill-category manifest (version 2, `CategoryManifest`: each
+                                    category lists `folders`, K17), generic over any package:
+                                    `readCategoryManifest(root)` (`package.json` →
+                                    `piStudio.skillCategories` → file, validated per the spec's
+                                    § Package contract: folder segments `[A-Za-z0-9._-]`, none
+                                    nested, real path inside the root, 64 KiB cap;
+                                    `{status: none|invalid|ok}`), `categoryOfSkill(relPath,
+                                    manifest)`, `categoryStates(manifest, skillsFilter, skills)` (a
+                                    category is off only when one of its folders has the exact
+                                    `categoryRule(folder)` = `!<folder>/**`; user globs never
+                                    count). Pure writer rules (K4-K7): `applyCategoryChanges(entry,
+                                    manifest, changes)` adds one `categoryRule` per folder to
+                                    turn a category off (and drops `+p` under its folders; `-p`
+                                    stays) and removes them to turn it on, then
+                                    `reconcileCategoryRules` completes any partly ruled category;
+                                    it returns `undefined` when nothing moves, never leaves
+                                    `skills: []` (key removed) and collapses an entry with no
+                                    filter array to its bare source. `planCategoryWrite(entries,
+                                    source, manifest, changes)` is the whole switch over Pi's
+                                    entries (`not_found`, `no_categories`, `invalid_category` with
+                                    `message`, `package_off`); `reconcileEntries(entries,
+                                    manifestOf)` the whole reconcile; both return the input array
+                                    when nothing moves.
     package-switch.ts              Pure: a whole package off (`turnPackageOff`: every resource type
                                     `[]`, returns the filters to keep) and on (`turnPackageOn`:
                                     drops them, puts the kept ones back, collapses to the bare
@@ -1059,9 +1095,12 @@ src/
                                     `PiPackageInfo`, dropping the internal-only `baseDir`.
     resource-service.ts            `ResourceService` — `list()`/`setEnabled(path, enabled)`
                                     (sprint-075/task-004), both bypassing the FIFO install/remove/
-                                    update-all queue entirely (D21; Pi's own `proper-lockfile`-
-                                    backed `SettingsManager` write already serializes concurrent
-                                    writers at the file level). `setEnabled`: re-resolves the
+                                    update-all queue (D21); every write of Pi's settings
+                                    (`setEnabled`, `setCategories`, the reconcile, every queued
+                                    mutation) runs under `piPackagesLock` (K18), so writes never
+                                    interleave with each other or with a `pi install`/`pi update`,
+                                    and a toggle waits for a running Pi package command; the
+                                    answer's re-list runs after the lock. `setEnabled`: re-resolves the
                                     catalog, finds the row by `path` (absent → `not_found`),
                                     derives the toggle pattern via `toggle-patterns.ts`
                                     (`topLevelPattern` for a top-level skill, `packagePattern` for
@@ -1081,6 +1120,17 @@ src/
                                     `pendingCount`), is folded into that write's/mutation's own
                                     `"mutation"` broadcast instead of producing a second,
                                     redundant `"external"` one.
+                                    `setCategories(source, enabled)`: under the lock, settings +
+                                    that package's manifest only (no skill resolution), then
+                                    `planCategoryWrite`; one list build for the answer.
+                                    `reconcileCategories()` (K5): settings + manifests only,
+                                    `reconcileEntries` completes the rules of an off category (a
+                                    folder an update added); one `SettingsManager` write for all
+                                    entries that change, under the shared `piPackagesLock`,
+                                    `skills_changed("external")` only when it wrote, never throws
+                                    (logs). Triggered by bootstrap.ts once at start and after an
+                                    ended extension sync or update; a `pi update` run outside Pi
+                                    Studio leaves the gap until the next trigger.
 
                                     `runSpawn(command, env, timeoutMs)`/`enqueueMutation(op, kind,
                                     source, fn)` (sprint-076/task-003) are the shared machinery
@@ -1173,7 +1223,8 @@ src/
                                     architecture doc's literal `"+"`-prefixed pseudocode — see the
                                     prose invariant below for why).
     skills-rpc.ts                   `registerSkillsHandlers` — `skills_list_request`/
-                                    `skills_set_enabled_request`/`skills_remove_request`/
+                                    `skills_set_enabled_request`/`skills_set_categories_request`/
+                                    `skills_remove_request`/
                                     `skills_update_all_request`/`skills_preview_request`/
                                     `skills_install_request` (`bootstrap.ts` only;
                                     sprint-075/task-004, sprint-076/tasks 004/005,
@@ -3051,7 +3102,10 @@ recommended extensions (features/preinstalled-extensions.md). Invariants:
   `runSync` returns `noop` before anything is read, so the drop persists and nothing is spawned or
   forgotten. `planRemovals` (planner, pure) applies `planSync`'s own statuses to every
   non-deprecated entry of a dropped pack: offered and byte-matching in `settings.json`
-  (`installed`) → `removals` (`pi remove <offered.installedSpec>`); `user_modified`, or present
+  (`installed`; an object entry whose keys are within `{source, skills}` counts as byte-matching, so
+  switching skills or categories never reads "Changed by you", while any other filter key, a
+  repinned source or a switched-off package with every type `[]` is `user_modified`) →
+  `removals` (`pi remove <offered.installedSpec>`); `user_modified`, or present
   without ever being offered (the person's own) → `kept`; every entry that is not removed →
   `forget`. A deprecated entry is a tombstone and is skipped entirely (records included). The
   executor runs removals BEFORE installs under the same mutex, `piSpawnEnv` and 180 s limit:
@@ -3070,11 +3124,13 @@ recommended extensions (features/preinstalled-extensions.md). Invariants:
   accepts the exact spec `pi install` was given and matches by identity (a pinned or object-form
   entry is removed by the unpinned spec). So on a non-zero exit (not a timeout) the executor
   re-reads `settings.json` and treats "identity absent and the file readable" as removed.
-- **No `skills_changed` from the extensions service.** A `pi remove` (like a sync's `pi install`)
-  rewrites `settings.json`, which `ResourceService`'s watcher (started by the first `skills_*`
-  RPC, so it exists whenever a Skills panel has ever listed) already turns into
-  `skills_changed("external")`: Settings → Skills re-lists without a hook between the services,
-  and a daemon nobody has asked about skills has no panel to update.
+- **No `skills_changed` from inside the extensions service.** A `pi remove` (like a sync's
+  `pi install`) rewrites `settings.json`, which `ResourceService`'s watcher (started by the first
+  `skills_*` RPC, so it exists whenever a Skills panel has ever listed) already turns into
+  `skills_changed("external")`. The daemon (`bootstrap.ts`'s `onChanged`) also pushes one
+  `skills_changed("external")` after every ended sync and update, so an open Settings → Skills
+  follows even when `settings.json` did not change, and runs the category reconcile
+  (`ResourceService.reconcileCategories()`) right after, which broadcasts again only if it wrote.
 - **Never rewrite a corrupt `extensions-state.json`.** `loadExtensionsState` returns the literal
   string `"unreadable"` rather than defaults; every caller's fail-safe is to do nothing and log
   once, never reset the file.
@@ -3107,6 +3163,15 @@ pi-resource-management.md) — skills + the Pi packages that carry them. Invaria
   (`settings_unreadable`), an unresolved `path` (`not_found`), or a malformed
   `skills_set_enabled_request` shape (`ctx.message` is an unvalidated `Record<string, unknown>`)
   as `{ok:false, error}`, mirroring `extensions-rpc.ts`'s `isSlugArray` posture.
+- **Skill categories write only `skills`.** `ResourceService.setCategories(source, enabled)`
+  (`skills_set_categories_request`) is immediate like `setEnabled`: it applies
+  `applyCategoryChanges` to the entry matched by listed `source` and writes through
+  `SettingsManager#setPackages` + `flush`, touching only the `skills` array (never `extensions`,
+  `prompts`, `themes`; never `[]`). A request that moves nothing writes and broadcasts nothing.
+  Errors: `not_found`, `no_categories`, `invalid_category`, `package_off`, `settings_unreadable`.
+  `setEnabled` answers `category_off` (nothing written) for a package skill whose category is off.
+  The `skillCategories` feature is advertised with every `SERVER_FEATURES` key by the production
+  daemon; the dev daemon registers no `skills_*` handlers.
 - **Broadcast before responding.** A successful `setEnabled` broadcasts
   `skills_changed("mutation")` to every active session — the caller included — *before* the RPC
   response is sent (`viewer-settings-rpc.ts`'s established ordering).

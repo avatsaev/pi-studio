@@ -7,7 +7,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1202,5 +1202,320 @@ describe("ResourceService.close", () => {
 
     expect(isAlive(pid)).toBe(false);
     await expect(running).resolves.toMatchObject({ ok: false, exitCode: null });
+  });
+});
+
+describe("ResourceService.setCategories / setEnabled category_off", () => {
+  const QC_SKILL = "packs/qc/sub/qc-one/SKILL.md";
+  const MD_SKILL = "packs/md/sub/md-one/SKILL.md";
+
+  async function categoryFixture(
+    entry: (root: string) => unknown = (root) => root,
+    catalog: unknown = {
+      catalog: 2,
+      categories: [
+        { id: "qc", label: "QC", folders: ["packs/qc"] },
+        { id: "md", label: "MD", folders: ["packs/md"] },
+        { id: "core", label: "Core", folders: ["packs/core"], always: true },
+        { id: "later", label: "Later", folders: ["packs/later"] },
+      ],
+    },
+  ): Promise<{ fixture: Fixture; root: string; settingsPath: string }> {
+    const fixture = await buildFixture();
+    const root = join(fixture.home, "pkgs", "cat-pkg");
+    await writeSkill(join(root, "packs", "qc", "sub", "qc-one"), "qc-one");
+    await writeSkill(join(root, "packs", "md", "sub", "md-one"), "md-one");
+    await mkdir(join(root, "ext"), { recursive: true });
+    await writeFile(join(root, "ext", "index.ts"), "export default function () {}\n", "utf8");
+    await writeFile(
+      join(root, "package.json"),
+      JSON.stringify({
+        name: "cat-pkg",
+        piStudio: { skillCategories: "catalog.json" },
+        pi: { skills: ["./packs"], extensions: ["./ext/index.ts"] },
+      }),
+      "utf8",
+    );
+    await writeFile(join(root, "catalog.json"), JSON.stringify(catalog), "utf8");
+    const settingsPath = join(fixture.agentDir, "settings.json");
+    await writeFile(settingsPath, JSON.stringify({ packages: [entry(root)] }), "utf8");
+    return { fixture, root, settingsPath };
+  }
+
+  it("off writes only the skills rules, on collapses back to the bare source, and a repeat writes nothing", async () => {
+    const { fixture, root, settingsPath } = await categoryFixture();
+    const { calls, broadcast } = makeBroadcastRecorder();
+    const service = makeService(fixture, { broadcast });
+
+    const off = await service.setCategories(root, { qc: false });
+    expect(off.ok).toBe(true);
+    expect(await readSettings(fixture.agentDir)).toEqual({
+      packages: [{ source: root, skills: ["!packs/qc/**"] }],
+    });
+    const pkg = off.packages[0]!;
+    expect(pkg.skillCategories?.categories.find((c) => c.id === "qc")).toMatchObject({
+      enabled: false,
+      skillCount: 1,
+    });
+    expect(off.skills.find((s) => s.path.endsWith(QC_SKILL))?.enabled).toBe(false);
+    expect(off.skills.find((s) => s.path.endsWith(MD_SKILL))?.enabled).toBe(true);
+    const written = await readFile(settingsPath, "utf8");
+    const raw = JSON.parse(written) as { packages: Record<string, unknown>[] };
+    for (const key of ["extensions", "prompts", "themes"])
+      expect(raw.packages[0]).not.toHaveProperty(key);
+
+    const mtime = statSync(settingsPath).mtimeMs;
+    await sleep(20);
+    const again = await service.setCategories(root, { qc: false });
+    expect(again.ok).toBe(true);
+    expect(await readFile(settingsPath, "utf8")).toBe(written);
+    expect(statSync(settingsPath).mtimeMs).toBe(mtime);
+    expect(calls).toHaveLength(1);
+
+    const on = await service.setCategories(root, { qc: true });
+    expect(on.ok).toBe(true);
+    expect((await readSettings(fixture.agentDir)).packages).toEqual([root]);
+    expect(calls).toHaveLength(2);
+  });
+
+  it("turning off drops a per-skill + under the folder and keeps a - through off and on", async () => {
+    const { fixture, root } = await categoryFixture((r) => ({
+      source: r,
+      skills: [`+${QC_SKILL}`, `-${MD_SKILL}`, "keep/**"],
+    }));
+    const service = makeService(fixture);
+
+    await service.setCategories(root, { qc: false, md: false });
+    expect((await readSettings(fixture.agentDir)).packages).toEqual([
+      { source: root, skills: [`-${MD_SKILL}`, "keep/**", "!packs/qc/**", "!packs/md/**"] },
+    ]);
+    await service.setCategories(root, { qc: true, md: true });
+    expect((await readSettings(fixture.agentDir)).packages).toEqual([
+      { source: root, skills: [`-${MD_SKILL}`, "keep/**"] },
+    ]);
+  });
+
+  it("refuses with a domain error and writes nothing", async () => {
+    const { fixture, root, settingsPath } = await categoryFixture();
+    const service = makeService(fixture);
+    const before = await readFile(settingsPath, "utf8");
+
+    expect((await service.setCategories(join(root, "other"), { qc: false })).error).toBe(
+      "not_found",
+    );
+    expect(await service.setCategories(root, { nope: false })).toMatchObject({
+      ok: false,
+      error: "invalid_category",
+      message: "unknown category nope",
+    });
+    expect((await service.setCategories(root, { core: false })).error).toBe("invalid_category");
+    expect(await readFile(settingsPath, "utf8")).toBe(before);
+
+    const off = await service.setPackageEnabled(root, false);
+    expect(off.ok).toBe(true);
+    const offText = await readFile(settingsPath, "utf8");
+    expect((await service.setCategories(root, { qc: false })).error).toBe("package_off");
+    expect(await readFile(settingsPath, "utf8")).toBe(offText);
+  });
+
+  it("answers no_categories for a package without a valid catalog", async () => {
+    const { fixture, root } = await categoryFixture(undefined, { catalog: 1 });
+    const service = makeService(fixture);
+    expect((await service.setCategories(root, { qc: false })).error).toBe("no_categories");
+    expect((await readSettings(fixture.agentDir)).packages).toEqual([root]);
+  });
+
+  it("overlapping writes all land and none answers a false settings_unreadable (K18)", async () => {
+    const { fixture, root } = await categoryFixture();
+    const service = makeService(fixture);
+    const skillPath = join(root, "packs", "md", "sub", "md-one", "SKILL.md");
+    for (let i = 0; i < 20; i++) {
+      const answers = await Promise.all([
+        service.setCategories(root, { qc: false }),
+        service.setCategories(root, { later: false }),
+        service.setEnabled(skillPath, false),
+        service.reconcileCategories().then(() => ({ ok: true })),
+      ]);
+      expect(answers.map((a) => a.ok)).toEqual([true, true, true, true]);
+      expect((await readSettings(fixture.agentDir)).packages).toEqual([
+        { source: root, skills: ["!packs/qc/**", "!packs/later/**", `-${MD_SKILL}`] },
+      ]);
+      const back = await Promise.all([
+        service.setCategories(root, { qc: true }),
+        service.setCategories(root, { later: true }),
+        service.setEnabled(skillPath, true),
+      ]);
+      expect(back.map((a) => a.ok)).toEqual([true, true, true]);
+      // Pi's toggle turns `-p` into `+p`; the next round's off turns it back.
+      expect((await readSettings(fixture.agentDir)).packages).toEqual([
+        { source: root, skills: [`+${MD_SKILL}`] },
+      ]);
+    }
+  });
+
+  it("a toggle and a category switch wait for a Pi package command holding the lock", async () => {
+    const { fixture, root } = await categoryFixture();
+    const lock = createLimiter(1);
+    const service = makeService(fixture, { piPackagesLock: lock });
+    const gate = Promise.withResolvers<void>();
+    const held = lock(() => gate.promise);
+    let settled = 0;
+    const pending = [
+      service.setCategories(root, { qc: false }).then(() => settled++),
+      service.setEnabled(join(root, MD_SKILL), false).then(() => settled++),
+    ];
+    await sleep(100);
+    expect(settled).toBe(0);
+    expect((await readSettings(fixture.agentDir)).packages).toEqual([root]);
+    gate.resolve();
+    await held;
+    await Promise.all(pending);
+    expect(settled).toBe(2);
+  });
+
+  it("warns once per package and reason for an invalid manifest", async () => {
+    const { fixture } = await categoryFixture(undefined, { catalog: 2, categories: [] });
+    const warnings: unknown[] = [];
+    const logger = { ...silentLogger(), warn: (...args: unknown[]) => warnings.push(args) };
+    const service = new ResourceService({
+      config: fixture.config,
+      fileWatchService: makeWatchService(),
+      broadcast: (() => {}) as never,
+      getActiveSessions: () => [],
+      logger: logger as never,
+      externalDebounceMs: TEST_DEBOUNCE_MS,
+      studioHome: fixture.studioHome,
+    });
+    await service.list();
+    await service.list();
+    await service.reconcileCategories();
+    expect(
+      warnings.filter((w) => JSON.stringify(w).includes("ignoring invalid manifest")),
+    ).toHaveLength(1);
+  });
+
+  it("answers settings_unreadable for a corrupt settings.json", async () => {
+    const { fixture, root, settingsPath } = await categoryFixture();
+    await writeFile(settingsPath, "{not json", "utf8");
+    const service = makeService(fixture);
+    expect((await service.setCategories(root, { qc: false })).error).toBe("settings_unreadable");
+    expect(await readFile(settingsPath, "utf8")).toBe("{not json");
+  });
+
+  it("refuses a per-skill toggle in an off category (category_off) and allows it in an on one", async () => {
+    const { fixture, root } = await categoryFixture();
+    const service = makeService(fixture);
+    await service.setCategories(root, { qc: false });
+    const settingsBefore = await readSettings(fixture.agentDir);
+
+    const refused = await service.setEnabled(join(root, QC_SKILL), true);
+    expect(refused).toMatchObject({ ok: false, error: "category_off" });
+    expect(await readSettings(fixture.agentDir)).toEqual(settingsBefore);
+
+    const allowed = await service.setEnabled(join(root, MD_SKILL), false);
+    expect(allowed.ok).toBe(true);
+    expect((await readSettings(fixture.agentDir)).packages).toEqual([
+      { source: root, skills: ["!packs/qc/**", `-${MD_SKILL}`] },
+    ]);
+  });
+
+  describe("reconcileCategories", () => {
+    const CATALOG_PLUS_FOLDER = {
+      catalog: 2,
+      categories: [
+        { id: "qc", label: "QC", folders: ["packs/qc", "packs/qc2"] },
+        { id: "md", label: "MD", folders: ["packs/md", "packs/md2"] },
+      ],
+    };
+
+    it("completes an off category with a folder an update added, leaves an on one alone, and broadcasts once", async () => {
+      const { fixture, root, settingsPath } = await categoryFixture((r) => ({
+        source: r,
+        skills: ["!packs/qc/**", `+${QC_SKILL}`, "keep/**"],
+      }));
+      await writeFile(join(root, "catalog.json"), JSON.stringify(CATALOG_PLUS_FOLDER), "utf8");
+      const { calls, broadcast } = makeBroadcastRecorder();
+      const service = makeService(fixture, { broadcast });
+
+      await service.reconcileCategories();
+
+      expect((await readSettings(fixture.agentDir)).packages).toEqual([
+        { source: root, skills: ["!packs/qc/**", "keep/**", "!packs/qc2/**"] },
+      ]);
+      expect(calls).toEqual([{ type: "skills_changed", reason: "external" }]);
+
+      const written = await readFile(settingsPath, "utf8");
+      const mtime = statSync(settingsPath).mtimeMs;
+      await sleep(20);
+      await service.reconcileCategories();
+      expect(await readFile(settingsPath, "utf8")).toBe(written);
+      expect(statSync(settingsPath).mtimeMs).toBe(mtime);
+      expect(calls).toHaveLength(1);
+    });
+
+    it("writes nothing for a bare entry, an on category, a package that is off or one without a catalog", async () => {
+      const { fixture, root, settingsPath } = await categoryFixture();
+      await writeFile(join(root, "catalog.json"), JSON.stringify(CATALOG_PLUS_FOLDER), "utf8");
+      const { calls, broadcast } = makeBroadcastRecorder();
+      const service = makeService(fixture, { broadcast });
+      const before = await readFile(settingsPath, "utf8");
+
+      await service.reconcileCategories();
+      expect(await readFile(settingsPath, "utf8")).toBe(before);
+
+      await writeFile(
+        settingsPath,
+        JSON.stringify({ packages: [{ source: root, skills: [`-${MD_SKILL}`] }] }),
+        "utf8",
+      );
+      const onOnly = await readFile(settingsPath, "utf8");
+      await service.reconcileCategories();
+      expect(await readFile(settingsPath, "utf8")).toBe(onOnly);
+
+      await writeFile(join(root, "catalog.json"), JSON.stringify({ catalog: 1 }), "utf8");
+      await writeFile(
+        settingsPath,
+        JSON.stringify({ packages: [{ source: root, skills: ["!packs/qc/**"] }] }),
+        "utf8",
+      );
+      const noCatalog = await readFile(settingsPath, "utf8");
+      await service.reconcileCategories();
+      expect(await readFile(settingsPath, "utf8")).toBe(noCatalog);
+      expect(calls).toHaveLength(0);
+    });
+
+    it("waits for the Pi packages lock", async () => {
+      const { fixture, root, settingsPath } = await categoryFixture((r) => ({
+        source: r,
+        skills: ["!packs/qc/**"],
+      }));
+      await writeFile(join(root, "catalog.json"), JSON.stringify(CATALOG_PLUS_FOLDER), "utf8");
+      const piPackagesLock = createLimiter(1);
+      const service = makeService(fixture, { piPackagesLock });
+      const before = await readFile(settingsPath, "utf8");
+
+      const gate = Promise.withResolvers<void>();
+      const held = piPackagesLock(() => gate.promise);
+      const pending = service.reconcileCategories();
+      await vi.waitFor(() => expect(piPackagesLock.pendingCount).toBe(1));
+      expect(await readFile(settingsPath, "utf8")).toBe(before);
+
+      gate.resolve();
+      await held;
+      await pending;
+      expect((await readSettings(fixture.agentDir)).packages).toEqual([
+        { source: root, skills: ["!packs/qc/**", "!packs/qc2/**"] },
+      ]);
+    });
+
+    it("never throws: an unreadable settings.json is left as it is", async () => {
+      const { fixture, settingsPath } = await categoryFixture();
+      await writeFile(settingsPath, "{not json", "utf8");
+      const { calls, broadcast } = makeBroadcastRecorder();
+      const service = makeService(fixture, { broadcast });
+      await expect(service.reconcileCategories()).resolves.toBeUndefined();
+      expect(await readFile(settingsPath, "utf8")).toBe("{not json");
+      expect(calls).toHaveLength(0);
+    });
   });
 });

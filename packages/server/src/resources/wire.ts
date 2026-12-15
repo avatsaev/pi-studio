@@ -39,6 +39,7 @@ export function toSkillInfo(skill: CatalogSkill): SkillInfo {
     disableModelInvocation: skill.disableModelInvocation,
     warnings: skill.warnings,
     removable: skill.removable,
+    category: skill.category,
   };
 }
 
@@ -57,6 +58,10 @@ export function toPiPackageInfo(pkg: CatalogPackage): PiPackageInfo {
     skillCount: pkg.skillCount,
     enabled: pkg.enabled,
     resources: { ...pkg.resources },
+    skillCategories: pkg.skillCategories && {
+      setup: pkg.skillCategories.setup,
+      categories: pkg.skillCategories.categories.map((c) => ({ ...c })),
+    },
   };
 }
 

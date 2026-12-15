@@ -350,7 +350,7 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
   // ── Preinstalled-extensions sync (constructed here; kicked off after the WS server is
   // accepting connections — see the fire-and-forget block right before `return` below). Every
   // persisted selection and every ended sync or update is pushed to all active sessions, like
-  // `skills_changed`; an ended update also pushes `skills_changed`, since it can change the
+  // `skills_changed`; an ended sync or update also pushes `skills_changed`, since it can change the
   // skills a package brings. One lock serializes every change to Pi's packages: this service's
   // syncs and updates and `ResourceService`'s installs, removes and updates.
   const piPackagesLock = createLimiter(1);
@@ -376,8 +376,12 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
       // model list, and a dropped catalogue is one more Pi process at the next request (L12).
       if (reason !== "prerequisite") modelCatalogue.invalidate();
       broadcast(getActiveSessions(), { type: "extension_packs_changed", reason });
-      if (reason === "update") {
+      if (reason === "sync" || reason === "update") {
+        // An ended sync or update can change the skills a package brings, so an open Settings → Skills
+        // follows. Then the category reconcile (K5) completes the rules of an off category for a folder
+        // the run added, under the Pi packages lock; it broadcasts again only if it wrote.
         broadcast(getActiveSessions(), { type: "skills_changed", reason: "external" });
+        void resourceService.reconcileCategories();
       }
     },
   });
@@ -1024,6 +1028,9 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
       "extensions sync failed",
     );
   });
+  // The category reconcile at start (K19), whatever `autoSync` says: it only completes switches the
+  // user made. Never throws; queued behind the boot sync on the Pi packages lock.
+  void resourceService.reconcileCategories();
 
   // After listen, never delays readiness: install kind, `lastResult`, first check, timer.
   void updateService.start();
