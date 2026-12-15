@@ -41,8 +41,11 @@ test("every built-in extension is the compiled form of a source file and lands u
   for (const { from, to } of BUILTIN_EXTENSIONS) {
     const source = from.replace("/dist/", "/src/").replace(/\.js$/, ".ts");
     assert.ok(existsSync(join(root, source)), `${source} is missing`);
-    assert.match(to, /^builtin-extensions\/[^/]+\.js$/);
+    assert.match(to, /^builtin-extensions\/([^/]+\/)?[^/]+\.js$/);
   }
+  const shake = BUILTIN_EXTENSIONS.filter(({ to }) => to.startsWith("builtin-extensions/shake/"));
+  assert.ok(shake.some(({ to }) => to.endsWith("/plan.js")));
+  assert.ok(shake.every(({ to }) => !to.includes(".test.")));
 });
 
 test("the pinned Python's lock is copied from the server's dist (made by its build) to python-set/", () => {

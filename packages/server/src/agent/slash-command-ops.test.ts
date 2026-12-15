@@ -496,6 +496,16 @@ describe("delegation to optional AgentSession methods", () => {
     expect(result).toEqual({ type: "agent_list_commands_response", payload: { commands } });
   });
 
+  it("agent_list_commands_request is refused busy during a context shake and spawns nothing", async () => {
+    const { service, ops, manager } = makeSetup();
+    const agentId = await createDraft(service);
+    const release = manager.claim(agentId, "shake");
+    await expect(ops.handleListCommands({ agentId })).rejects.toMatchObject({ code: "busy" });
+    expect(manager.isSpawning(agentId)).toBe(false);
+    expect(manager.get(agentId)?.session).toBeNull();
+    release();
+  });
+
   it("agent_list_commands_request throws a clear unsupported error when listCommands is absent (sprint-040)", async () => {
     const { service, ops, manager } = makeSetup();
     const agentId = await createAgent(service);

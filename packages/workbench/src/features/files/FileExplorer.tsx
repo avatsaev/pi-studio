@@ -32,6 +32,7 @@ import {
   useState,
   type DragEvent,
   type FocusEvent,
+  type CSSProperties,
   type KeyboardEvent,
   type MouseEvent,
 } from "react";
@@ -39,7 +40,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import type { PiStudioClient } from "@av-pi-studio/client";
 import { useQueryClient } from "@tanstack/react-query";
 import { Upload, FilePlus, FolderPlus } from "lucide-react";
-import { EmptyState } from "@av-pi-studio/ui-library";
+import { EmptyState, IconButton } from "@av-pi-studio/ui-library";
 import { getHost } from "../../host/install.js";
 import { type UploadSource } from "../../host/types.js";
 import { uploadSources } from "./upload-sources.js";
@@ -179,7 +180,11 @@ export function FileExplorer() {
     () => flattenTree(rootPath, expanded, tree, draft, renaming),
     [rootPath, expanded, tree, draft, renaming],
   );
-  // Where the header's "New File"/"New Folder" buttons create their entry: the focused row's
+  // The root row (always `rows[0]`, see `flattenTree`) is pinned above the scroller; the
+  // virtualized list holds everything after it.
+  const rootRow = rows[0];
+  const listRows = useMemo(() => rows.slice(1), [rows]);
+  // Where the root row's "New File"/"New Folder" buttons create their entry: the focused row's
   // folder (a directory itself, a file's parent) — falls back to `rootPath`. The empty-space
   // context menu deliberately does NOT use this — it always targets `rootPath` (right-clicking
   // below the last row means "here, at the root", regardless of what's still focused above).
@@ -209,12 +214,12 @@ export function FileExplorer() {
   const isIgnored = useMemo(() => buildIgnoredMatcher(rootPath, ignored), [rootPath, ignored]);
 
   const virtualizer = useVirtualizer({
-    count: rows.length,
+    count: listRows.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => ROW_HEIGHT_PX,
     overscan: 12,
     getItemKey: (index) => {
-      const row = rows[index];
+      const row = listRows[index];
       return row ? rowKey(row) : index;
     },
   });
@@ -460,6 +465,129 @@ export function FileExplorer() {
     e.dataTransfer.dropEffect = isInternalMove && !(e.altKey && fileCopy) ? "move" : "copy";
   }
 
+  function pickUploads() {
+    const files = getHost().files;
+    if (!files.pickUploads) return fileInputRef.current?.click();
+    void files.pickUploads().then(
+      (sources) => uploadFiles(rootPath, sources),
+      (e: unknown) =>
+        setStatus({
+          text: `Upload failed: ${e instanceof Error ? e.message : "unknown"}`,
+          error: true,
+        }),
+    );
+  }
+
+  const targetName = createTargetDir.split("/").pop() || "/";
+  const rootActions = (
+    <>
+      <IconButton
+        title={focus ? `New file in ${targetName}` : "New file in workspace root"}
+        aria-label="New file"
+        disabled={!rootPath}
+        onClick={() => startDraft(createTargetDir, "file")}
+      >
+        <FilePlus size={16} aria-hidden="true" />
+      </IconButton>
+      <IconButton
+        title={focus ? `New folder in ${targetName}` : "New folder in workspace root"}
+        aria-label="New folder"
+        disabled={!rootPath}
+        onClick={() => startDraft(createTargetDir, "directory")}
+      >
+        <FolderPlus size={16} aria-hidden="true" />
+      </IconButton>
+      <IconButton
+        title="Upload files to the workspace root"
+        aria-label="Upload"
+        disabled={!rootPath}
+        onClick={pickUploads}
+      >
+        <Upload size={16} aria-hidden="true" />
+      </IconButton>
+    </>
+  );
+
+  /** One tree row inside its drop-target wrapper. `style` places it: absolutely, by the
+   *  virtualizer, in the list; none for the pinned root. */
+  function renderRow(row: TreeRow, wrapperStyle?: CSSProperties, index?: number) {
+    const isRootRow = row.path === rootPath && row.kind === "directory";
+    return (
+      <div
+        key={rowKey(row)}
+        data-index={index}
+        style={wrapperStyle}
+        onDragEnter={(e) => {
+          // Gate on `dataTransfer.types`, not just the ref — see `handleDrop`'s comment.
+          if (e.dataTransfer.types.includes(MOVE_MIME)) {
+            const sources = dragSourceRef.current;
+            if (!sources) return;
+            const target = dropTarget(sources, row, rootPath);
+            setDropTargetRowPath(target ? row.path : null);
+            scheduleAutoExpand(row);
+            return;
+          }
+          if (!e.dataTransfer.types.includes(OS_FILE_TYPE)) return;
+          const target = resolveUploadTarget(row, rootPath);
+          setDropTargetRowPath(target ? row.path : null);
+          scheduleAutoExpand(row);
+        }}
+        onDrop={(e) => {
+          e.stopPropagation();
+          handleDrop(e, row);
+        }}
+      >
+        <TreeNode
+          row={row}
+          active={(row.kind === "file" || row.kind === "directory") && row.path === activeFilePath}
+          selected={(row.kind === "file" || row.kind === "directory") && selection.has(row.path)}
+          focused={
+            listFocused && (row.kind === "file" || row.kind === "directory") && row.path === focus
+          }
+          cut={
+            cutPaths !== null &&
+            (row.kind === "file" || row.kind === "directory") &&
+            cutPaths.has(row.path)
+          }
+          gitStatus={
+            !isRootRow && (row.kind === "file" || row.kind === "directory")
+              ? gitStatusOf(row.path)
+              : undefined
+          }
+          hidden={
+            !isRootRow &&
+            (row.kind === "file" || row.kind === "directory") &&
+            (row.name.startsWith(".") || isIgnored(row.path))
+          }
+          isRoot={isRootRow}
+          rootActions={isRootRow ? rootActions : undefined}
+          onRowClick={handleRowClick}
+          onContextMenu={(path, isDirectory, x, y) => {
+            // An unselected row becomes the selection first; a selected one keeps it.
+            const store = useExplorerStore.getState();
+            if (!isRootRow && !store.selection.has(path)) {
+              store.applySelection({
+                selection: new Set([path]),
+                anchor: path,
+                focus: path,
+              });
+            }
+            openFileMenu(path, isDirectory, x, y, isRootRow);
+          }}
+          onSubmitDraft={(parentPath, name) => void submitDraft(parentPath, name)}
+          onCancelDraft={cancelDraft}
+          onSubmitRename={(path, name) => void submitRename(path, name)}
+          onCancelRename={cancelRename}
+          onDragStartRow={handleDragStartRow}
+          onDragEndRow={handleDragEndRow}
+          dropTarget={
+            (row.kind === "file" || row.kind === "directory") && row.path === dropTargetRowPath
+          }
+        />
+      </div>
+    );
+  }
+
   if (!client) {
     return <EmptyState>Connect to browse files</EmptyState>;
   }
@@ -480,65 +608,27 @@ export function FileExplorer() {
       }}
       onDrop={(e) => handleDrop(e)}
     >
-      <div className={styles.header}>
-        <button
-          type="button"
-          className={styles.uploadButton}
-          onClick={() => startDraft(createTargetDir, "file")}
-          disabled={!rootPath}
-          title={
-            focus
-              ? `New file in ${createTargetDir.split("/").pop() || "/"}`
-              : "New file in workspace root"
-          }
+      {rootRow && (
+        // The pinned row sits outside the focusable list that owns the keyboard (copy, cut, paste,
+        // delete, Escape, arrows): a click on it hands focus back to the list. Its action buttons
+        // stop their clicks before they get here (`TreeNode` `rootActions`).
+        <div
+          className={styles.pinnedRoot}
+          onClick={() => scrollRef.current?.focus({ preventScroll: true })}
         >
-          <FilePlus size={14} />
-        </button>
-        <button
-          type="button"
-          className={styles.uploadButton}
-          onClick={() => startDraft(createTargetDir, "directory")}
-          disabled={!rootPath}
-          title={
-            focus
-              ? `New folder in ${createTargetDir.split("/").pop() || "/"}`
-              : "New folder in workspace root"
-          }
-        >
-          <FolderPlus size={14} />
-        </button>
-        <button
-          type="button"
-          className={styles.uploadButton}
-          onClick={() => {
-            const files = getHost().files;
-            if (!files.pickUploads) return fileInputRef.current?.click();
-            void files.pickUploads().then(
-              (sources) => uploadFiles(rootPath, sources),
-              (e: unknown) =>
-                setStatus({
-                  text: `Upload failed: ${e instanceof Error ? e.message : "unknown"}`,
-                  error: true,
-                }),
-            );
-          }}
-          disabled={!rootPath}
-          title="Upload files to the workspace root"
-        >
-          <Upload size={14} />
-          <span>Upload</span>
-        </button>
-        <input
-          ref={fileInputRef}
-          type="file"
-          multiple
-          className={styles.hiddenInput}
-          onChange={(e) => {
-            void uploadFiles(rootPath, Array.from(e.target.files ?? []));
-            e.target.value = "";
-          }}
-        />
-      </div>
+          {renderRow(rootRow)}
+        </div>
+      )}
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        className={styles.hiddenInput}
+        onChange={(e) => {
+          void uploadFiles(rootPath, Array.from(e.target.files ?? []));
+          e.target.value = "";
+        }}
+      />
 
       <ActivityLines />
       {status && (
@@ -560,95 +650,19 @@ export function FileExplorer() {
         {rows.length === 0 && <EmptyState>No files loaded</EmptyState>}
         <div style={{ position: "relative", height: virtualizer.getTotalSize() }}>
           {virtualizer.getVirtualItems().map((virtualRow) => {
-            const row = rows[virtualRow.index];
+            const row = listRows[virtualRow.index];
             if (!row) return null;
-            const isRootRow = row.path === rootPath && row.kind === "directory";
-            return (
-              <div
-                key={virtualRow.key}
-                data-index={virtualRow.index}
-                style={{
-                  position: "absolute",
-                  top: 0,
-                  left: 0,
-                  width: "100%",
-                  height: virtualRow.size,
-                  transform: `translateY(${virtualRow.start}px)`,
-                }}
-                onDragEnter={(e) => {
-                  // Gate on `dataTransfer.types`, not just the ref — see `handleDrop`'s comment.
-                  if (e.dataTransfer.types.includes(MOVE_MIME)) {
-                    const sources = dragSourceRef.current;
-                    if (!sources) return;
-                    const target = dropTarget(sources, row, rootPath);
-                    setDropTargetRowPath(target ? row.path : null);
-                    scheduleAutoExpand(row);
-                    return;
-                  }
-                  if (!e.dataTransfer.types.includes(OS_FILE_TYPE)) return;
-                  const target = resolveUploadTarget(row, rootPath);
-                  setDropTargetRowPath(target ? row.path : null);
-                  scheduleAutoExpand(row);
-                }}
-                onDrop={(e) => {
-                  e.stopPropagation();
-                  handleDrop(e, row);
-                }}
-              >
-                <TreeNode
-                  row={row}
-                  active={
-                    (row.kind === "file" || row.kind === "directory") && row.path === activeFilePath
-                  }
-                  selected={
-                    (row.kind === "file" || row.kind === "directory") && selection.has(row.path)
-                  }
-                  focused={
-                    listFocused &&
-                    (row.kind === "file" || row.kind === "directory") &&
-                    row.path === focus
-                  }
-                  cut={
-                    cutPaths !== null &&
-                    (row.kind === "file" || row.kind === "directory") &&
-                    cutPaths.has(row.path)
-                  }
-                  gitStatus={
-                    !isRootRow && (row.kind === "file" || row.kind === "directory")
-                      ? gitStatusOf(row.path)
-                      : undefined
-                  }
-                  hidden={
-                    !isRootRow &&
-                    (row.kind === "file" || row.kind === "directory") &&
-                    (row.name.startsWith(".") || isIgnored(row.path))
-                  }
-                  isRoot={isRootRow}
-                  onRowClick={handleRowClick}
-                  onContextMenu={(path, isDirectory, x, y) => {
-                    // An unselected row becomes the selection first; a selected one keeps it.
-                    const store = useExplorerStore.getState();
-                    if (!isRootRow && !store.selection.has(path)) {
-                      store.applySelection({
-                        selection: new Set([path]),
-                        anchor: path,
-                        focus: path,
-                      });
-                    }
-                    openFileMenu(path, isDirectory, x, y, isRootRow);
-                  }}
-                  onSubmitDraft={(parentPath, name) => void submitDraft(parentPath, name)}
-                  onCancelDraft={cancelDraft}
-                  onSubmitRename={(path, name) => void submitRename(path, name)}
-                  onCancelRename={cancelRename}
-                  onDragStartRow={handleDragStartRow}
-                  onDragEndRow={handleDragEndRow}
-                  dropTarget={
-                    (row.kind === "file" || row.kind === "directory") &&
-                    row.path === dropTargetRowPath
-                  }
-                />
-              </div>
+            return renderRow(
+              row,
+              {
+                position: "absolute",
+                top: 0,
+                left: 0,
+                width: "100%",
+                height: virtualRow.size,
+                transform: `translateY(${virtualRow.start}px)`,
+              },
+              virtualRow.index,
             );
           })}
         </div>

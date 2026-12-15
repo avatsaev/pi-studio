@@ -185,22 +185,135 @@ describe("ModelCatalogue", () => {
   });
 });
 
+/** Runs every queued microtask (the catalogue's steps when no file is read). */
+function flushMicrotasks(): Promise<void> {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  setImmediate(resolve);
+  return promise;
+}
+
+describe("ModelCatalogue live-session reload", () => {
+  /** `withFiles: false`: no input file, so nothing waits on I/O. */
+  function liveRig(withFiles = true) {
+    const dir = mkdtempSync(join(tmpdir(), "model-catalogue-live-"));
+    const models = join(dir, "models.json");
+    writeFileSync(models, "{}");
+    const seen: Array<string | undefined> = [];
+    const catalogue = new ModelCatalogue({
+      resolveClient: () => scriptedClient().client,
+      inputFiles: (_provider, cwd) => {
+        seen.push(cwd);
+        return withFiles ? [models] : [];
+      },
+    });
+    let reloads = 0;
+    let gate: PromiseWithResolvers<void> | undefined;
+    let failNext = false;
+    const session = {
+      id: "s1",
+      reloadModels: async () => {
+        reloads += 1;
+        await gate?.promise;
+        if (failNext) {
+          failNext = false;
+          throw new Error("process gone");
+        }
+        return true;
+      },
+    } as unknown as AgentSession;
+    return {
+      catalogue,
+      session,
+      models,
+      seen,
+      reloads: () => reloads,
+      hold: () => (gate = Promise.withResolvers<void>()),
+      failNext: () => (failNext = true),
+    };
+  }
+
+  it("reloads a session once when first asked and again only after its files change", async () => {
+    const { catalogue, session, models, reloads, seen } = liveRig();
+    expect(ids(await catalogue.listModels("pi", { cwd: "/w", session }))).toEqual(["live:s1"]);
+    expect(reloads()).toBe(1);
+    expect(seen).toEqual(["/w"]);
+
+    await catalogue.listModels("pi", { cwd: "/w", session });
+    expect(reloads()).toBe(1);
+
+    writeFileSync(models, '{"providers":{}}');
+    await catalogue.listModels("pi", { cwd: "/w", session });
+    expect(reloads()).toBe(2);
+  });
+
+  it("answers concurrent requests after one reload", async () => {
+    const { catalogue, session, reloads, hold } = liveRig(false);
+    const gate = hold();
+    const requests = [1, 2, 3].map(() => catalogue.listModels("pi", { session }));
+    // Every request reaches the running reload before it is let go.
+    await flushMicrotasks();
+    gate.resolve();
+    for (const models of await Promise.all(requests)) expect(ids(models)).toEqual(["live:s1"]);
+    expect(reloads()).toBe(1);
+  });
+
+  it("still answers when a reload fails, and does not retry it until the files change", async () => {
+    const { catalogue, session, models, reloads, failNext } = liveRig();
+    failNext();
+    expect(ids(await catalogue.listModels("pi", { session }))).toEqual(["live:s1"]);
+    await catalogue.listModels("pi", { session });
+    expect(reloads()).toBe(1);
+
+    writeFileSync(models, '{"providers":{"x":{}}}');
+    await catalogue.listModels("pi", { session });
+    expect(reloads()).toBe(2);
+  });
+});
+
 describe("list_provider_models / resolve_default_model handlers", () => {
   function handlers() {
     const scripted = scriptedClient();
-    const session = { id: "s1", provider: "mock" } as AgentSession;
+    const order: string[] = [];
+    const session = {
+      id: "s1",
+      provider: "mock",
+      reloadModels: async () => {
+        order.push("reload");
+        return true;
+      },
+    } as unknown as AgentSession;
     const manager = {
-      get: (id: string) => (id === "a1" ? { session } : undefined),
+      get: (id: string) => (id === "a1" ? { session, record: { cwd: "/agent-cwd" } } : undefined),
     } as unknown as Pick<AgentManager, "get">;
     const registry = new HandlerRegistry();
+    const inputCwds: Array<string | undefined> = [];
     registerModelHandlers(registry, {
       manager,
-      catalogue: new ModelCatalogue({ resolveClient: () => scripted.client, inputFiles: () => [] }),
+      catalogue: new ModelCatalogue({
+        resolveClient: () => scripted.client,
+        inputFiles: (_provider, cwd) => {
+          inputCwds.push(cwd);
+          return [];
+        },
+      }),
+      syncEndpoints: async (provider) => {
+        order.push(`sync:${provider}`);
+      },
     });
     const call = (type: string, message: Record<string, unknown>) =>
       registry.get(type)!({ message, requestId: "r1" } as unknown as RpcHandlerContext);
-    return { ...scripted, call };
+    return { ...scripted, call, order, inputCwds };
   }
+
+  it("syncs endpoints before listing only when asked to refresh, and reloads with the agent's cwd", async () => {
+    const { call, order, inputCwds } = handlers();
+    await call("list_provider_models", { provider: "mock", agentId: "a1" });
+    expect(order).toEqual(["reload"]);
+    expect(inputCwds).toEqual(["/agent-cwd"]);
+
+    await call("list_provider_models", { provider: "mock", agentId: "a1", refresh: true });
+    expect(order).toEqual(["reload", "sync:mock"]);
+  });
 
   it("lists from the agent's live process when it belongs to the requested provider", async () => {
     const { call } = handlers();

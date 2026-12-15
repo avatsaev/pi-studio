@@ -481,3 +481,181 @@ describe("compaction through the recorder", () => {
     expect(rows()).toHaveLength(2);
   });
 });
+
+describe("an automatic shake's divider", () => {
+  const shaken: AgentStreamEvent = {
+    kind: "compaction",
+    compactionId: "shake-1",
+    phase: "completed",
+    method: "shake",
+    reason: "threshold",
+    tokensBefore: 33767,
+    estimatedTokensAfter: 21487,
+    regions: 2,
+  };
+
+  it("is one completed row, and the agent is neither claimed nor given a new status", async () => {
+    const { agentId, manager, session, service, rows, statuses } = await setup();
+    session.emit(shaken);
+    await service.recorded(agentId);
+
+    expect(rows()).toEqual([shaken]);
+    expect(manager.isClaimed(agentId)).toBe(false);
+    expect(statuses()).toEqual([]);
+    expect(manager.get(agentId)?.record.lastStatus).toBe("idle");
+  });
+
+  it("adds no second row when the store already holds that shake (it was seeded from the file)", async () => {
+    const { agentId, manager, session, service, rows } = await setup();
+    // What hydration of the session file puts in a store: the same row, the same id.
+    manager.timelines.getOrCreate(agentId).append(shaken);
+    session.emit(shaken);
+    await service.recorded(agentId);
+
+    expect(rows()).toEqual([shaken]);
+  });
+
+  it("gives each shake its own row", async () => {
+    const { agentId, session, service, rows } = await setup();
+    session.emit(shaken);
+    session.emit({ ...shaken, compactionId: "shake-2" });
+    await service.recorded(agentId);
+
+    expect(rows().map((e) => (e.kind === "compaction" ? e.compactionId : e.kind))).toEqual([
+      "shake-1",
+      "shake-2",
+    ]);
+  });
+
+  it("does not close a compaction that is open", async () => {
+    const { agentId, manager, session, service } = await setup();
+    session.emit({ kind: "compaction", compactionId: "c1", phase: "started", reason: "manual" });
+    session.emit(shaken);
+    await service.recorded(agentId);
+
+    expect(manager.claimKind(agentId)).toBe("compaction");
+  });
+});
+
+describe("a compaction Pi runs on its own account", () => {
+  const started: AgentStreamEvent = {
+    kind: "compaction",
+    compactionId: "c1",
+    phase: "started",
+    reason: "manual",
+  };
+  const completed: AgentStreamEvent = {
+    kind: "compaction",
+    compactionId: "c1",
+    phase: "completed",
+    reason: "manual",
+    tokensBefore: 24275,
+    estimatedTokensAfter: 1367,
+  };
+
+  it("claims an agent nothing holds, from its started row to its terminal row", async () => {
+    const { agentId, manager, session, calls } = await setup();
+    session.emit(started);
+    await vi.waitFor(() => expect(manager.claimKind(agentId)).toBe("compaction"));
+    await expect(calls.send({ agentId, prompt: "x" })).rejects.toThrow("is compacting");
+
+    session.emit(completed);
+    await vi.waitFor(() => expect(manager.isClaimed(agentId)).toBe(false));
+  });
+
+  it.each([
+    ["fails", { kind: "compaction", compactionId: "c1", phase: "failed", error: "x" }],
+    ["is canceled", { kind: "compaction", compactionId: "c1", phase: "canceled" }],
+  ] as const)("frees the agent when it %s", async (_, terminal) => {
+    const { agentId, manager, session } = await setup();
+    session.emit(started);
+    await vi.waitFor(() => expect(manager.isClaimed(agentId)).toBe(true));
+    session.emit(terminal);
+    await vi.waitFor(() => expect(manager.isClaimed(agentId)).toBe(false));
+  });
+
+  it("keeps the agent claimed after the client turn it began in has settled (Pi settles while the summary runs)", async () => {
+    const { agentId, manager, session, service, calls, rows, statuses } = await setup();
+    session.script = (prompt, emit) => {
+      emit({ kind: "turn_started" });
+      emit(user(prompt));
+      emit(started);
+      emit({ kind: "turn_completed" });
+      return Promise.resolve();
+    };
+    await calls.sendSettled({ agentId, prompt: "go" });
+
+    // The turn is over and its claim is released in favour of the compaction's, with no gap.
+    expect(service.hasTurn(agentId)).toBe(false);
+    expect(manager.claimKind(agentId)).toBe("compaction");
+    expect(manager.get(agentId)?.record.lastStatus).toBe("idle");
+    await expect(calls.send({ agentId, prompt: "again" })).rejects.toThrow("is compacting");
+
+    session.emit(completed);
+    await vi.waitFor(() => expect(manager.isClaimed(agentId)).toBe(false));
+    expect(rows().map((e) => (e.kind === "compaction" ? `compaction:${e.phase}` : e.kind))).toEqual(
+      [
+        "user_message",
+        "turn_started",
+        "compaction:started",
+        "turn_completed",
+        "compaction:completed",
+      ],
+    );
+    expect(statuses()).toEqual(["running", "idle"]);
+
+    session.script = (_prompt, emit) => {
+      emit({ kind: "turn_started" });
+      emit({ kind: "turn_completed" });
+      return Promise.resolve();
+    };
+    await calls.sendSettled({ agentId, prompt: "again" });
+  });
+
+  it("keeps the agent claimed after a run Pi started on its own settled while it still runs", async () => {
+    const { agentId, manager, session } = await setup();
+    session.emit({ kind: "turn_started" });
+    await vi.waitFor(() => expect(manager.claimKind(agentId)).toBe("turn"));
+    session.emit(started);
+    session.emit({ kind: "turn_completed" });
+
+    await vi.waitFor(() => expect(manager.get(agentId)?.record.lastStatus).toBe("idle"));
+    await vi.waitFor(() => expect(manager.claimKind(agentId)).toBe("compaction"));
+    session.emit(completed);
+    await vi.waitFor(() => expect(manager.isClaimed(agentId)).toBe(false));
+  });
+
+  it("leaves a compaction that ended inside its turn to the turn", async () => {
+    const { agentId, manager, session, calls } = await setup();
+    session.script = (prompt, emit) => {
+      emit({ kind: "turn_started" });
+      emit(user(prompt));
+      emit(started);
+      emit(completed);
+      emit({ kind: "turn_completed" });
+      return Promise.resolve();
+    };
+    await calls.sendSettled({ agentId, prompt: "go" });
+    expect(manager.isClaimed(agentId)).toBe(false);
+  });
+
+  it("leaves a compaction the daemon runs under that claim, and is not claimed twice", async () => {
+    const { agentId, manager, session, service } = await setup();
+    await manager.runExclusive(agentId, "compaction", async () => {
+      session.emit(started);
+      session.emit(completed);
+      await service.recorded(agentId);
+      expect(manager.claimKind(agentId)).toBe("compaction");
+    });
+    expect(manager.isClaimed(agentId)).toBe(false);
+  });
+
+  it("is released when the session goes away mid-compaction", async () => {
+    const { agentId, manager, session } = await setup();
+    session.emit(started);
+    await vi.waitFor(() => expect(manager.claimKind(agentId)).toBe("compaction"));
+
+    manager.attachSession(agentId, new StubSession());
+    await vi.waitFor(() => expect(manager.isClaimed(agentId)).toBe(false));
+  });
+});

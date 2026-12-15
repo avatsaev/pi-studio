@@ -34,7 +34,7 @@
   background: var(--pi-color-statusDanger);
   color: #fff;
   border: none;
-  border-radius: 50%;
+  border-radius: var(--pi-radius-base);
   font-size: var(--pi-font-size-3xs);
   line-height: 16px;
   text-align: center;

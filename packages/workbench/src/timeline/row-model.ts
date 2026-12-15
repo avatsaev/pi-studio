@@ -153,6 +153,10 @@ export interface CompactionRow {
   compactionId: string;
   phase: "started" | "completed" | "failed" | "canceled";
   reason?: "manual" | "threshold" | "overflow";
+  /** `shake` for a context shake (no model call, no `summary`); absent or `summary` otherwise. */
+  method?: "shake" | "summary";
+  /** Regions a shake replaced with placeholders. */
+  regions?: number;
   tokensBefore?: number;
   /** Pi's own estimate of the context size after compaction — replaced by real stats on the next poll. */
   estimatedTokensAfter?: number;

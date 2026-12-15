@@ -11,29 +11,32 @@ import type {
 import { piCommand } from "../../../runtime/self.js";
 import { createLimiter } from "../../../util/concurrency.js";
 import { HeldEvents } from "../../held-events.js";
-import type {
-  AgentClient,
-  AgentCommandDefinition,
-  AgentCompactResult,
-  AgentCycleModelResult,
-  AgentForkMessage,
-  AgentModelDefinition,
-  AgentSession,
-  AgentSessionStats,
-  AgentTodoList,
-  CreateSessionOptions,
-  ForkSessionOptions,
-  ForkSessionResult,
-  ImportSessionArgs,
-  ImportSessionResult,
-  LaunchContext,
-  PersistenceHandle,
-  ProviderRuntimeInfo,
-  ProviderUiRequest,
-  ProviderUiResponse,
-  RunOptions,
-  SteerResult,
-  Unsubscribe,
+import {
+  ShakeError,
+  type AgentClient,
+  type AgentCommandDefinition,
+  type AgentCompactResult,
+  type AgentCycleModelResult,
+  type AgentForkMessage,
+  type AgentModelDefinition,
+  type AgentSession,
+  type AgentSessionStats,
+  type AgentTodoList,
+  type CreateSessionOptions,
+  type ForkSessionOptions,
+  type ForkSessionResult,
+  type ImportSessionArgs,
+  type ImportSessionResult,
+  type LaunchContext,
+  type PersistenceHandle,
+  type ProviderRuntimeInfo,
+  type ProviderUiRequest,
+  type ProviderUiResponse,
+  type RunOptions,
+  type ShakeSessionOptions,
+  type ShakeSessionResult,
+  type SteerResult,
+  type Unsubscribe,
 } from "../../provider-contract.js";
 import type { TimelineRow } from "../../timeline-store.js";
 import { createChildProcessCheck } from "./child-processes.js";
@@ -47,6 +50,7 @@ import {
 } from "./rpc-transport.js";
 import { SessionFileReader, startInlineSessionFileWorker } from "./session-file-reader.js";
 import { deriveThinkingLevels } from "./thinking-levels.js";
+import { createThresholdCompactionGate } from "./threshold-compaction-gate.js";
 import { toAgentTodos, todoDetailsFromFrame } from "./todos.js";
 import { createToolOutputCoalescer } from "./tool-output-coalescer.js";
 
@@ -67,6 +71,12 @@ const sessionlessPi = createLimiter(1);
 
 /** Built-in extension files already reported missing (`PiAgentClient.usableExtensions`). */
 const missingBuiltinExtensions = new Set<string>();
+
+/** The built-in maintenance extension's hidden command that re-reads `models.json` and the credentials
+ *  (`builtin-extensions/maintenance.ts` `REFRESH_MODELS_COMMAND`; a test keeps the two equal). */
+export const REFRESH_MODELS_COMMAND = "pi-studio-refresh-models";
+
+type PiCommandList = { commands?: Array<{ name?: unknown }> } | undefined;
 
 export const PI_CAPABILITIES: AgentCapabilityFlags = {
   supportsStreaming: true,
@@ -243,6 +253,8 @@ class PiAgentSession implements AgentSession {
   private readonly selectOriginals = new Map<string, Map<string, string>>();
   private readonly todoSubscribers = new Set<(list: AgentTodoList) => void>();
   private readonly eventMapper = createPiEventMapper();
+  /** Drops the compactions the maintenance extension cancelled and consumes its marker (`threshold-compaction-gate.ts`). */
+  private readonly compactionGate = createThresholdCompactionGate();
   /** Owns ephemeral `partial: true` tool output: throttled, tail-capped, kept out of the live-delivery path's replay. */
   private readonly partialOutput = createToolOutputCoalescer({
     deliver: (event) => this.fanOut(event),
@@ -259,6 +271,8 @@ class PiAgentSession implements AgentSession {
   /** Set by `close()`: the exit that follows is requested, so it reports nothing. */
   private closed = false;
   private readonly exitListeners = new Set<(reason: string) => void>();
+  /** Whether the process lists {@link REFRESH_MODELS_COMMAND}; asked once (`reloadModels`). */
+  private hasRefreshCommand: Promise<boolean> | undefined;
   private readonly childProcessCheck: (pid: number | undefined) => Promise<boolean>;
   private readonly sessionFiles: SessionFileReader;
 
@@ -295,28 +309,34 @@ class PiAgentSession implements AgentSession {
         this.handleProcessExit(typeof rec.error === "string" ? rec.error : "pi process failed");
         return;
       }
-      if (rec?.type === "extension_ui_request") {
-        // Forward to the daemon's UI channel — write no response here; the daemon answers, or
-        // nobody does (features/extension-ui-rpc.md § Behavior & algorithms).
-        this.forwardUiRequest(rec);
-        return;
-      }
-      // Agent todos (features/agent-todos.md § Pi adapter: live updates) — runs IN ADDITION to
-      // the mapping below; the timeline row for the same frame is unchanged. Pi announces a
-      // `todo` change twice (`entry_appended` then `tool_execution_end`); the service, not this
-      // adapter, dedupes the pair. No `parentToolCallId` filter on purpose: a nested call (e.g.
-      // `ctx.executeTool`/`codemode`) runs in the same session and mutates the same list, so it
-      // is a legitimate snapshot too.
-      const details = todoDetailsFromFrame(raw);
-      if (details) {
-        const list = toAgentTodos(details);
-        for (const cb of this.todoSubscribers) cb(list);
-      }
-      if (rec?.type === "agent_start") this.runActive = true;
-      else if (rec?.type === "agent_settled") this.runActive = false;
-      const event = this.eventMapper.map(raw);
-      if (event) this.emit(event);
+      for (const frame of this.compactionGate.accept(raw)) this.handleFrame(frame);
     });
+  }
+
+  /** One frame Pi wrote, after the compaction gate: a UI request, or an event to map. */
+  private handleFrame(raw: unknown): void {
+    const rec = raw as Record<string, unknown>;
+    if (rec?.type === "extension_ui_request") {
+      // Forward to the daemon's UI channel — write no response here; the daemon answers, or
+      // nobody does (features/extension-ui-rpc.md § Behavior & algorithms).
+      this.forwardUiRequest(rec);
+      return;
+    }
+    // Agent todos (features/agent-todos.md § Pi adapter: live updates) — runs IN ADDITION to
+    // the mapping below; the timeline row for the same frame is unchanged. Pi announces a
+    // `todo` change twice (`entry_appended` then `tool_execution_end`); the service, not this
+    // adapter, dedupes the pair. No `parentToolCallId` filter on purpose: a nested call (e.g.
+    // `ctx.executeTool`/`codemode`) runs in the same session and mutates the same list, so it
+    // is a legitimate snapshot too.
+    const details = todoDetailsFromFrame(raw);
+    if (details) {
+      const list = toAgentTodos(details);
+      for (const cb of this.todoSubscribers) cb(list);
+    }
+    if (rec?.type === "agent_start") this.runActive = true;
+    else if (rec?.type === "agent_settled") this.runActive = false;
+    const event = this.eventMapper.map(raw);
+    if (event) this.emit(event);
   }
 
   /**
@@ -687,6 +707,33 @@ class PiAgentSession implements AgentSession {
     return toModelDefinitions(await this.transport.request("get_available_models"));
   }
 
+  /**
+   * Re-read `models.json` and the credentials in this process through {@link REFRESH_MODELS_COMMAND}. The command
+   * is sent only when the process lists it: an unknown `/command` would reach the model as a prompt. Pi acks a
+   * handled extension command after its handler ran, even during a turn, and records nothing in the session.
+   */
+  async reloadModels(): Promise<boolean> {
+    this.hasRefreshCommand ??= this.transport
+      .request("get_commands")
+      .then(
+        (data) =>
+          (data as PiCommandList)?.commands?.some((cmd) => cmd.name === REFRESH_MODELS_COMMAND) ===
+          true,
+      );
+    let available: boolean;
+    try {
+      available = await this.hasRefreshCommand;
+    } catch (err) {
+      this.hasRefreshCommand = undefined;
+      throw err;
+    }
+    if (!available) return false;
+    const ack = (await this.transport.request("prompt", {
+      message: `/${REFRESH_MODELS_COMMAND}`,
+    })) as { disposition?: string } | undefined;
+    return ack?.disposition === "handled";
+  }
+
   async setProviderModel(provider: string, modelId: string): Promise<unknown> {
     const data = await this.transport.request("set_model", { provider, modelId });
     const resolved = modelIdFrom(data);
@@ -757,7 +804,9 @@ class PiAgentSession implements AgentSession {
       }>;
     };
     if (!Array.isArray(data?.commands)) return [];
-    return data.commands.map((cmd) => ({
+    // The daemon's own command is not the user's to run.
+    const visible = data.commands.filter((cmd) => cmd.name !== REFRESH_MODELS_COMMAND);
+    return visible.map((cmd) => ({
       id: cmd.name,
       name: cmd.name,
       description: cmd.description,
@@ -1028,6 +1077,19 @@ export class PiAgentClient implements AgentClient {
     if (!sessionFile) throw new Error("the source session has no session file to fork");
     const { file, text, images } = await this.sessionFiles.forkSession(sessionFile, entryId, opts);
     return { handle: file ? { provider: this.provider, nativeHandle: file } : null, text, images };
+  }
+
+  /**
+   * Shake the stored session (`session-shake.ts`): appends `context_edit` entries and the
+   * `pi-studio-shake` marker to its file; never spawns `pi`. The caller has closed any attached process.
+   */
+  async shakeSession(
+    source: PersistenceHandle,
+    opts: ShakeSessionOptions,
+  ): Promise<ShakeSessionResult> {
+    const sessionFile = sessionFileOf(source);
+    if (!sessionFile) throw new ShakeError("not_shakeable", "not_shakeable: no session file yet");
+    return this.sessionFiles.shakeSession(sessionFile, opts);
   }
 
   /** The user messages of the source's active branch, read from its session file; never spawns `pi`. */

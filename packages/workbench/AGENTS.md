@@ -256,6 +256,9 @@ src/
    `components/primitives/` — the design-system React components, incl. ToastViewport and
    Announcer, the app's one § 08/§ 11 `aria-live` region, see § Invariants "Announcements";
    the primitive list is in `packages/ui-library/AGENTS.md`)
+  lib/compaction-trigger.ts where Auto-Compact starts (`compactionTrigger(settings, window)`, `percentTrigger`,
+                           the 16,384-token default reserve; mirrors the daemon's `triggerTokens`), shared by
+                           Settings → Context's sentence and the context meter (+ test)
   lib/connection/          connection-store (Zustand + DaemonClient/PiStudioClient; keeps
                            `errorReason` — the `RelayConnectError` reason, via connect-failure.ts —
                            beside `error`, sprint-110; also handles
@@ -497,7 +500,10 @@ src/
                            the pure follow-the-bottom policy Timeline drives through
                            features/chat/use-bottom-anchor; see AGENTS.md § Invariants "Timeline
                            bottom anchor") (+ tests)
-  hooks/                   use-connection (boot), use-agent-todos (useAgentTodosBoot — one
+  hooks/                   use-context-settings (`useContextSettings()`: the daemon-wide compaction
+                           settings, loaded on mount + `context_settings_update` broadcast; nothing
+                           requested without the `contextSettings` flag; used by ContextSettingsPanel
+                           and ContextMeterPopover), use-connection (boot), use-agent-todos (useAgentTodosBoot — one
                            `agent_todos_update` subscription per open connection + `refetchTracked()`
                            on every open; a daemon without the `agentTodos` flag gets `clear()` and
                            zero requests), use-viewer-settings (useViewerSettingsBoot —
@@ -932,7 +938,25 @@ src/
                             (`available: (caps) => caps.skills`, capability-gated — sprint-075/
                             task-006; `skills/` below), Extensions (`available: (caps) =>
                             caps.extensionPacks` = `server_info.features.extensionPacks`, right after
-                            Skills — sprint-160/task-003; `extensions/` below), Viewers (`available: () => true`,
+                            Skills — sprint-160/task-003; `extensions/` below), Context (`available: (caps) =>
+                            caps.contextSettings` = `server_info.features.contextSettings`, right after
+                            Extensions — sprint-192/task-006: ContextSettingsPanel.tsx (+ module.css, lazy)
+                            draws context-settings-view.ts's `contextSettingsView(settings, pending)`
+                            (+ test) — omp's four Compaction controls: Auto-Compact switch and the Method
+                            Order / Threshold (Default + 10–95 %) / Token Limit (Default + 25K–500K)
+                            selects, each with the chosen option's description, the three selects
+                            disabled while Auto-Compact is off, a daemon value outside the offered
+                            choices kept as an extra option, and `triggerText` — "On a 200K window,
+                            compaction starts at N tokens" following the daemon's precedence (token
+                            limit, then percentage, then window less Pi's 16,384 reserve), naming an
+                            overridden percentage and a limit at or above the window that never
+                            triggers. context-settings-actions.ts (+ test): `saveContextSettings(client,
+                            patch, {applyResult, begin, end})` saves on every change, the `pending`
+                            patch shows it meanwhile, a failure resolves the toast text and ends the
+                            patch (the revert); `withoutPatch` ends only that save's keys. The panel
+                            loads with `getContextSettings()` and follows `onContextSettingsUpdate`
+                            (a broadcast that beats the first answer wins), so another window's change
+                            shows in an open dialog), Viewers (`available: () => true`,
                             capability-INDEPENDENT — ViewersPanel (+ module.css) degrades its
                             Molecule Viewer and PDF Viewer toggle rows (a constant `VIEWER_ROWS`
                             table, one `ViewerRow` each) to disabled-reading-on with a "Requires a
@@ -1480,8 +1504,11 @@ src/
                             flattened by file-tree.ts and rendered through
                             @tanstack/react-virtual, keyed by file-tree.ts's `rowKey` — see
                             AGENTS.md § Invariants "Files tree root row"; the workspace cwd is
-                            the tree's own first row, collapsible, with children at depth 1;
-                            upload button targets the workspace root;
+                            the tree's own first row, collapsible, with children at depth 1,
+                            pinned above the scroller (only the rows after it are virtualized;
+                            a click on it focuses the list, which owns the keyboard)
+                            and carrying the New file / New folder / Upload icon buttons;
+                            upload targets the workspace root;
                             `ActivityLines` (sprint-119) draws the transfer-activity-store's
                             activities under the header, one line each with a `Cancel: <label>`
                             button, at most four and then `and N more`; the explorer's one
@@ -2168,7 +2195,11 @@ client`'s `parsePairingUrl` and switches to `createRelayTransport` when the link
   `started`, danger tone on `failed`, collapsed-by-default summary disclosure on `completed`).
   `timeline/compaction.ts`'s `isCompactionPending` is the selector composer/meter gating reads;
   never derive "compacting" from anything else. The window holds the newest rows, which is where a
-  pending compaction is.
+  pending compaction is. **A context shake is the same row** (sprint-191/task-006): the event's
+  optional `method: "shake"` and `regions` ride onto `CompactionRow` (the reducer copies every
+  carried field), and `compactionLabel` reads `Context shaken · 84k → ~31k · 12 regions`
+  (`(auto)` when `reason: "threshold"`; `Shaking context…`, `Shake failed`, `Shake canceled`).
+  Rows without `method`/`reason`/`summary` keep the compaction wording.
 - **Live tool output tail (sprint-058, `swe/features/tool-output-streaming.md`).** The daemon streams
   ephemeral `tool_call` events with `partial: true` (accumulated output so far, no `seq`) while a
   tool runs. `reducer.ts`'s `onToolCall` upserts the row by `callId` exactly as before — while
@@ -2409,8 +2440,11 @@ images})`. Steer reuses the exact optimistic-echo + reconciliation path Send use
   - **The accent focus ring is `.card:has(.textarea:focus)`, NOT `:focus-within`.** The toolbar's
     buttons live inside the card, so `:focus-within` lights the whole input up accent-blue merely
     because the model menu or attach button took focus.
-  - **Circular buttons override `.btn`'s radius through `.card .roundBtn`, not `!important`** —
-    CSS-module file order across chunks isn't guaranteed, so a bare `.roundBtn` rule ties with
+  - **The Send/Steer/Stop buttons are rectangular, `xs` size, icon + label + `.actionKey` shortcut
+    hint: Send/Steer is the solid `default` variant, Stop a quiet `secondary` one recoloured via
+    `.card .stopBtn`; both
+    override `.btn`'s radius through `.card .actionBtn`, not `!important`** —
+    CSS-module file order across chunks isn't guaranteed, so a bare `.actionBtn` rule ties with
     `Button.module.css`'s own single-class `.btn` rule and may lose.
 - **Composer path drop (sprint-081, `swe/features/composer-path-drop.md`).** Dropping a Files-tree
   row, file or folder, anywhere on the composer's `.card` inserts its workspace-relative path at the
@@ -3174,13 +3208,14 @@ Infinity`, permanent leak). Do not migrate this cache onto Query — re-implemen
   what that agent's own Pi process can switch to (Pi reads `models.json` once per process — see
   `packages/server/AGENTS.md` § ProviderRegistry); panes on the same agent share one fetch, and the
   composer's thinking-level catalogue reads the same key. **Every open also refreshes the list in
-  the background** (`refetch({ cancelRefetch: false })` in an `open` effect — joins a fetch already
-  in flight rather than restarting it): the cached rows stay on screen with a small spinner inside
+  the background** (`refreshProviderModels` in an `open` effect: a `fetchQuery` into the same key with
+  `refresh: true`, so the daemon first syncs custom providers' endpoints, throttled daemon-side,
+  `swe/features/model-list-refresh.md`; a fetch already in flight is joined, without `refresh`): the cached rows stay on screen with a small spinner inside
   the search field's right edge, and a failed refresh keeps the last good list (the error state
   replaces the list only when there is no `data` at all). That catches what the query's own
   refetches don't — it is fresh for 5 minutes (`PROVIDER_MODELS_STALE_MS`), never refetches on focus
   and never retries a failure, because every chat mounts it and the daemon pays a Pi process for a
-  list it has not cached — a `models.json` edit in pi-studio's own editor, or a provider login. A successful login
+  list it has not cached — a model added on a custom endpoint, a `models.json` edit, or a provider login. A successful login
   (`LoginDialog`), logout, or a custom-provider save/remove (`ModelProvidersPanel`) additionally invalidates
   `rpcKeys.providerModelsAll()` alongside `providerAuthList()`, since credentials change which
   models every provider offers. When a provider reports no display name
@@ -3573,8 +3608,15 @@ typecheck` never covers it; only the full `npm run build` (which runs `vite buil
     `formatPercent` always reads 0–100 and renders `<1%` for `0 < p < 1`; the old "0–1 or 0–100,
     guess by magnitude" heuristic showed a session at 0.7% as `70%`. `context-meter.ts` divides by
     100 to get a fraction. Do not reintroduce magnitude guessing.
-  - **The context segment is `ContextMeter`, a loading-bar meter** (80 × 6 px track, tone at
-    0.70 / 0.90 → accent / `statusWarning` / `statusDanger`). `context-meter.ts`'s `meterState`
+  - **The context segment is `ContextMeter`, a loading-bar meter** (160 × 6 px track). With an
+    Auto-Compact trigger (`meterTrigger(settings, window)` over `lib/compaction-trigger.ts`; `null`
+    when Auto-Compact is off, the settings or window are unknown, or the token limit is above the
+    window) a hairline tick marks it, the track past it is hatched (the compaction zone), and the
+    tone is relative to it: accent below 80 % of the trigger (the daemon's recovery band),
+    `statusWarning` from there, `statusDanger` at the trigger. Without a trigger the fixed
+    0.70 / 0.90 scale applies. The tooltip's second line and the popover say when it starts
+    (`meterTriggerNote`); the trigger uses Pi's default 16,384-token reserve, so a changed Pi reserve
+    moves the real point a little off the tick. `context-meter.ts`'s `meterState`
     picks compacting > tokens/window > percent/100 > unknown; `useIsCompacting` (over
     `isCompactionPending`) supplies "compacting". Under `prefers-reduced-motion` the sweep is a
     static striped fill. `role="meter"` omits `aria-valuenow` while unknown/compacting.
@@ -3587,7 +3629,7 @@ typecheck` never covers it; only the full `npm run build` (which runs `vite buil
     null poll keeps the estimate. Replayed history never reaches `applyAgentStreamEvent`, so a
     reload shows unknown (`—`) until the next poll. The write is `stats-store`'s
     `applyCompactionEstimate`, shared with the compact RPC response below.
-  - **One compact action: `stores/compaction-store.ts`'s `compactSession(sessionId, instructions?)`**
+  - **One compact action: `stores/compaction-store.ts`'s `compactSession(sessionId)`**
     (sprint-074/task-007) — the meter popover and the composer's `/compact` both go through it,
     never `client.agent(id).compact()` directly. It sends nothing and returns a typed refusal
     (`disconnected` / `no-agent` / `running` / `compacting`) unless the client is open, the
@@ -3600,11 +3642,24 @@ typecheck` never covers it; only the full `npm run build` (which runs `vite buil
     what drives the meter and composer against older daemons that emit no rows. Cancel is the
     ordinary `interrupt()` (Pi's `abort` aborts a compaction).
   - **`ContextMeterPopover` is the context segment's interactive form**: the meter is the trigger
-    (reset `<button>`, `aria-label` names the action); content is usage detail, an optional
-    instructions `TextArea` (cleared on success, kept on failure), the inline error, and ONE button
+    (reset `<button>`, `aria-label` names the action); content is usage detail with the trigger line, the inline error, and ONE button
     whose state is `compact-action.ts`'s priority table — compacting → Cancel; else disabled with a
     note (not connected / no `agentId` / agent running); else Compact now. It stays open while
     compacting so Cancel is reachable.
+  - **Shake (sprint-191/task-006), gated on `server_info.features.contextShake`.** The popover
+    gets an outlined **Shake** button beside Compact now plus the line "Remove heavy old tool
+    output, no model call" (`shakeAction` in `compact-action.ts`: hidden without the flag,
+    disabled whenever Compact now is not offered, so never while running/compacting). A shake in
+    progress (`compactAction`'s `shaking` input: the store's `shakingBySession` flag or a started
+    row with `method: "shake"`) disables Compact now with "Shaking…" instead of offering Cancel —
+    a shake is not interruptible. `compaction-store`'s `shakeSession(sessionId)` shares
+    `compactSession`'s preconditions and `pendingBySession` (so the two never overlap, and
+    `useIsCompacting` locks the composer), returns `{ok: true, outcome}` or a typed refusal; the
+    meter's `~estimatedTokensAfter` comes from the live `compaction` event, exactly as for a
+    compaction. `nothing_to_shake` shows an inline popover note, and for `/shake` a toast
+    (`chat/shake-result.ts`). `/shake` is a client built-in (`clientBuiltins(shake)`,
+    `parseBuiltinInvocation(text, shake)`, `commandOptions({shakeEnabled})`,
+    `canSubmitDraft({shake})`): recognised only with the flag, gated like `/compact`, args ignored.
 - **Timeline bottom anchor: only a gesture detaches, only proximity re-attaches.** Following the
   live agent output is split in two along the line of what an effect can actually do.
   - **Staying pinned while existing content grows is the virtualizer's job** — `Timeline.tsx`

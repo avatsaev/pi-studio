@@ -5,6 +5,8 @@ import type { AgentTodoList } from "../../provider-contract.js";
 import type { TimelineRow } from "../../timeline-store.js";
 import { mapToolCall } from "./event-mapper.js";
 import { customMessageEvent, imagesOf, textOf } from "./message-content.js";
+import { SHAKE_MARKER_TYPE } from "./session-shake.js";
+import { shakeDividerEvent } from "./shake-divider.js";
 import { replayTodosFromBranch } from "./todos.js";
 
 /**
@@ -118,6 +120,12 @@ function mapEntry(entry: SessionEntry): AgentStreamEvent[] {
         summary: entry.summary,
       },
     ];
+  }
+  // A context shake's marker (written last, so only complete shakes have one). Its `context_edit`
+  // entries stay unmapped: the timeline keeps the original messages and shows this divider.
+  if (entry.type === "custom" && entry.customType === SHAKE_MARKER_TYPE) {
+    const divider = shakeDividerEvent(entry.id, entry.data);
+    return divider ? [divider] : [];
   }
   return [];
 }

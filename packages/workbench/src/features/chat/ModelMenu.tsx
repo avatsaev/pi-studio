@@ -41,6 +41,7 @@ import {
   type ReactNode,
 } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import { useQueryClient } from "@tanstack/react-query";
 import { Check, Star } from "lucide-react";
 import {
   MenuContent,
@@ -50,7 +51,8 @@ import {
   groupOptions,
   type ComboboxOption,
 } from "@av-pi-studio/ui-library";
-import { useProviderModels } from "../../hooks/use-provider-models.js";
+import { refreshProviderModels, useProviderModels } from "../../hooks/use-provider-models.js";
+import { useConnectionStore } from "../../lib/connection/connection-store.js";
 import {
   favouriteKey,
   orderMenuOptions,
@@ -171,7 +173,7 @@ export function ModelMenu({
   // that model with its human-readable NAME, which only this list carries (`session.model` is
   // the bare id), so gating the fetch on `open` alone left a freshly reloaded composer showing a
   // bare id until the user happened to open the picker. Panes on the same agent share one fetch.
-  const { data, isLoading, isFetching, isError, error, refetch } = useProviderModels(
+  const { data, isLoading, isFetching, isError, error } = useProviderModels(
     provider,
     agentId,
     open || currentModel !== undefined,
@@ -202,12 +204,14 @@ export function ModelMenu({
   }, [favourites]);
 
   // Refresh in the background on every open — the cached rows stay on screen meanwhile. Catches
-  // what no other refetch trigger sees: a `models.json` edit made in pi-studio's own editor, or a
-  // login under Settings → Model Providers. `cancelRefetch: false` joins a fetch already in flight
-  // (e.g. the one enabling the query just started) instead of restarting it.
+  // what no other refetch trigger sees: a model added on a custom provider's endpoint (the daemon
+  // syncs it first, throttled), a `models.json` edit, or a login under Settings → Model Providers.
+  // A fetch already in flight (e.g. the one enabling the query just started) is joined.
+  const queryClient = useQueryClient();
+  const client = useConnectionStore((s) => s.client);
   useEffect(() => {
-    if (open) void refetch({ cancelRefetch: false });
-  }, [open, refetch]);
+    if (open && client) refreshProviderModels(queryClient, client, provider, agentId);
+  }, [open, client, queryClient, provider, agentId]);
 
   const rows = dedupeByModelKey(sortCurrentFirst(models, currentModel, currentModelProvider));
   const options: ComboboxOption<string>[] = rows.map((m) => ({

@@ -31,8 +31,37 @@ function reasonLabel(row: CompactionRow): string | undefined {
   return row.willRetry ? `${label} · retrying turn` : label;
 }
 
+/** `Context shaken · 84k → ~31k · 12 regions`, `(auto)` when a threshold triggered it. */
+function shakeLabel(row: CompactionRow): string {
+  const suffix = row.reason === "threshold" ? " (auto)" : "";
+  switch (row.phase) {
+    case "started":
+      return `Shaking context…${suffix}`;
+    case "completed": {
+      const parts = ["Context shaken"];
+      if (row.tokensBefore !== undefined) {
+        const before = formatCount(row.tokensBefore);
+        parts.push(
+          row.estimatedTokensAfter === undefined
+            ? `${before} before`
+            : `${before} → ~${formatCount(row.estimatedTokensAfter)}`,
+        );
+      }
+      if (row.regions !== undefined) {
+        parts.push(`${row.regions} ${row.regions === 1 ? "region" : "regions"}`);
+      }
+      return `${parts.join(" · ")}${suffix}`;
+    }
+    case "failed":
+      return `Shake failed${row.error ? `: ${row.error}` : ""}${suffix}`;
+    case "canceled":
+      return `Shake canceled${suffix}`;
+  }
+}
+
 /** The divider's text for a row in any phase. */
 export function compactionLabel(row: CompactionRow): string {
+  if (row.method === "shake") return shakeLabel(row);
   const reason = reasonLabel(row);
   const suffix = reason ? ` (${reason})` : "";
   switch (row.phase) {

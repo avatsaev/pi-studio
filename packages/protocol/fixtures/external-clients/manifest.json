@@ -28,6 +28,17 @@
       "direction": "server_to_client"
     },
     {
+      "file": "agent_shake_request.json",
+      "type": "agent_shake_request",
+      "direction": "client_to_server",
+      "response": "agent_shake_response.json"
+    },
+    {
+      "file": "agent_shake_response.json",
+      "type": "agent_shake_response",
+      "direction": "server_to_client"
+    },
+    {
       "file": "agent_status.json",
       "type": "agent_status",
       "direction": "server_to_client",
@@ -44,12 +55,17 @@
       "direction": "server_to_client"
     },
     {
-      "file": "agent_stream.custom_message.json",
+      "file": "agent_stream.compaction.shake.json",
       "type": "agent_stream",
       "direction": "server_to_client"
     },
     {
       "file": "agent_stream.custom_message.details.json",
+      "type": "agent_stream",
+      "direction": "server_to_client"
+    },
+    {
+      "file": "agent_stream.custom_message.json",
       "type": "agent_stream",
       "direction": "server_to_client"
     },
@@ -74,12 +90,12 @@
       "direction": "server_to_client"
     },
     {
-      "file": "agent_stream.tool_call.tool.json",
+      "file": "agent_stream.tool_call.tool.details.json",
       "type": "agent_stream",
       "direction": "server_to_client"
     },
     {
-      "file": "agent_stream.tool_call.tool.details.json",
+      "file": "agent_stream.tool_call.tool.json",
       "type": "agent_stream",
       "direction": "server_to_client"
     },
@@ -248,6 +264,28 @@
     {
       "file": "capture_terminal_response.json",
       "type": "capture_terminal_response",
+      "direction": "server_to_client"
+    },
+    {
+      "file": "context_settings_request.json",
+      "type": "context_settings_request",
+      "direction": "client_to_server",
+      "response": "context_settings_response.json"
+    },
+    {
+      "file": "context_settings_response.json",
+      "type": "context_settings_response",
+      "direction": "server_to_client"
+    },
+    {
+      "file": "context_settings_set_request.json",
+      "type": "context_settings_set_request",
+      "direction": "client_to_server",
+      "response": "context_settings_response.json"
+    },
+    {
+      "file": "context_settings_update.json",
+      "type": "context_settings_update",
       "direction": "server_to_client"
     },
     {

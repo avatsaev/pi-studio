@@ -16,6 +16,7 @@ import {
   PREVIEW_SKILL_SOURCE_TIMEOUT_MS,
   REMOVE_SKILL_TIMEOUT_MS,
   SESSION_START_TIMEOUT_MS,
+  SHAKE_TIMEOUT_MS,
   UPDATE_ALL_SKILLS_TIMEOUT_MS,
   WORKTREE_TIMEOUT_MS,
   isAgentArchived,
@@ -301,6 +302,24 @@ describe("PiStudioClient — slash-command operations (sprint-037)", () => {
     expect(req?.customInstructions).toBe("focus on code");
   });
 
+  it("shake sends the agent id and returns the mapped payload", async () => {
+    const { client, fake } = await makeFacade();
+    const created = await client.createAgent({
+      config: { provider: "mock", cwd: "/w" },
+      labels: {},
+    });
+    const result = await client.agent(created.agentId).shake();
+    expect(result).toEqual({
+      outcome: "shaken",
+      shakeId: "shake-1",
+      tokensBefore: 84000,
+      estimatedTokensAfter: 31000,
+      regions: 12,
+    });
+    const req = fake.sent.find((m) => m.type === "agent_shake_request");
+    expect(req?.agentId).toBe(created.agentId);
+  });
+
   describe("compact timeout", () => {
     it("outlives the default RPC timeout", async () => {
       vi.useFakeTimers();
@@ -550,6 +569,40 @@ describe("PiStudioClient — viewer settings (sprint-073)", () => {
       type: "viewer_settings_update",
       settings: { version: 1, viewers: { molviewer: { enabled: false } } },
     });
+    await flushProviderAuthMicrotasks();
+    expect(seen).toHaveLength(1);
+  });
+});
+
+describe("PiStudioClient — context settings", () => {
+  it("getContextSettings / setContextSettings return the response's compaction document", async () => {
+    const { client, fake } = await makeFacade();
+    expect((await client.getContextSettings()).methodOrder).toBe("shake_then_summarize");
+    const next = await client.setContextSettings({ thresholdPercent: 70 });
+    expect(next.thresholdPercent).toBe(70);
+    expect(fake.sent.find((m) => m.type === "context_settings_set_request")).toEqual({
+      type: "context_settings_set_request",
+      requestId: expect.any(String),
+      compaction: { thresholdPercent: 70 },
+    });
+  });
+
+  it("onContextSettingsUpdate fires only for context_settings_update pushes; unsubscribe stops delivery", async () => {
+    const { client, fake } = await makeFacade();
+    const seen: unknown[] = [];
+    const unsubscribe = client.onContextSettingsUpdate((c) => seen.push(c));
+    const compaction = {
+      enabled: false,
+      methodOrder: "summarize_only",
+      thresholdPercent: 80,
+      thresholdTokens: -1,
+    };
+    fake.push({ type: "agent_update", agentId: "a1", status: "idle" });
+    fake.push({ type: "context_settings_update", compaction });
+    await flushProviderAuthMicrotasks();
+    expect(seen).toEqual([compaction]);
+    unsubscribe();
+    fake.push({ type: "context_settings_update", compaction });
     await flushProviderAuthMicrotasks();
     expect(seen).toHaveLength(1);
   });
@@ -1555,6 +1608,7 @@ describe("PiStudioClient — per-request timeouts", () => {
   type Call = (client: PiStudioClient, daemon: DaemonClient) => Promise<unknown>;
   const longRequests: Array<[method: string, type: string, call: Call, timeoutMs: number]> = [
     ["compact", "agent_compact_request", (c) => c.agent(AGENT_ID).compact(), COMPACT_TIMEOUT_MS],
+    ["shake", "agent_shake_request", (c) => c.agent(AGENT_ID).shake(), SHAKE_TIMEOUT_MS],
     ["interrupt", "interrupt_agent", (c) => c.agent(AGENT_ID).interrupt(), PI_COMMAND_TIMEOUT_MS],
     [
       "newSession",
@@ -1691,6 +1745,7 @@ describe("PiStudioClient — per-request timeouts", () => {
       PREVIEW_SKILL_SOURCE_TIMEOUT_MS,
       REMOVE_SKILL_TIMEOUT_MS,
       SESSION_START_TIMEOUT_MS,
+      SHAKE_TIMEOUT_MS,
       UPDATE_ALL_SKILLS_TIMEOUT_MS,
       WORKTREE_TIMEOUT_MS,
     ]) {

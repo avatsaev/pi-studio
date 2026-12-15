@@ -40,7 +40,12 @@ export function CompactionRow({
       <div className={styles.compactionDivider}>
         <span className={styles.compactionRule} aria-hidden="true" />
         <span className={styles.compactionLabel}>
-          {row.phase === "started" && <Spinner size="xs" aria-label="Compacting context" />}
+          {row.phase === "started" && (
+            <Spinner
+              size="xs"
+              aria-label={row.method === "shake" ? "Shaking context" : "Compacting context"}
+            />
+          )}
           {row.phase === "failed" && (
             <Icon icon={CircleAlert} size="xs" color="var(--pi-color-statusDanger)" />
           )}

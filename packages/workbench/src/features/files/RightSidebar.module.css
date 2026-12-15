@@ -31,6 +31,5 @@
 .content {
   flex: 1;
   overflow-y: auto;
-  padding: var(--pi-spacing-8);
   min-height: 0;
 }

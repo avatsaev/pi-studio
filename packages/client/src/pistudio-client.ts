@@ -12,6 +12,11 @@ import type {
   AgentSetModelResponse,
   AgentSetSessionNameResponse,
   AgentSetThinkingResponse,
+  AgentShakeResponse,
+  ContextCompactionSettings,
+  ContextCompactionSettingsPatch,
+  ContextSettingsResponse,
+  ContextSettingsUpdate,
   AgentStreamEvent,
   AgentSwitchSessionResponse,
   AgentThinkingLevelsResponse,
@@ -95,6 +100,13 @@ export { detectSkillSource } from "@av-pi-studio/protocol";
  * this call (`rpcTimeoutMs ≠ socket death`); compaction progress keeps following the stream.
  */
 export const COMPACT_TIMEOUT_MS = 10 * 60_000;
+
+/**
+ * RPC timeout for `agent_shake_request`. The daemon first closes the agent's Pi process and waits for
+ * it to exit, then plans and writes on the session file in its file worker; a very large session can
+ * outlast the 30 s default. No model call runs. A timeout fails only this call (the socket stays up).
+ */
+export const SHAKE_TIMEOUT_MS = 5 * 60_000;
 
 /**
  * RPC timeout for `skills_remove_request`. The daemon bounds its own spawn at 600 s
@@ -294,6 +306,11 @@ export interface PiStudioAgentActions {
   sessionStats(): Promise<AgentSessionStatsResponse["payload"]>;
   /** `/compact` — manually compact conversation context. */
   compact(customInstructions?: string): Promise<AgentCompactResponse["payload"]>;
+  /**
+   * Context shake — replace heavy old content with placeholders that name a saved copy, no model
+   * call. Refused with `rpc_error` `busy` while the agent is running or compacting.
+   */
+  shake(): Promise<AgentShakeResponse["payload"]>;
   /** `/new` — start a fresh session in place. */
   newSession(): Promise<AgentNewSessionResponse["payload"]>;
   /** `/resume` — load a different session file in place. */
@@ -389,8 +406,13 @@ export interface PiStudioProviderActions {
   /** List available providers. */
   listProviders(): Promise<unknown>;
   /** List models for a provider. `agentId`: answer from that agent's live process when it has
-   *  one — the list its `setModel` accepts (Pi reads `models.json` once per process). */
-  listModels(provider: string, opts?: { agentId?: string }): Promise<ListProviderModelsResponse>;
+   *  one — the list its `setModel` accepts (the daemon has it re-read `models.json` when the file
+   *  changed). `refresh`: first ask custom providers' endpoints for their current models (throttled
+   *  daemon-side, up to a few seconds); for a user opening a model picker, not for polling. */
+  listModels(
+    provider: string,
+    opts?: { agentId?: string; refresh?: boolean },
+  ): Promise<ListProviderModelsResponse>;
   /** Resolve the model a brand-new session would run on with no override — backs the
    * web-client's "preselect the default model on a new chat" before anything is spawned. */
   resolveDefaultModel(provider: string, cwd?: string): Promise<ResolveDefaultModelResponse>;
@@ -1074,6 +1096,38 @@ export class PiStudioClient {
     });
   }
 
+  // ─── Context settings (context_settings_*) ─────────────────────────────────
+
+  /** Reads the daemon-wide automatic-compaction settings (`contextSettings`). */
+  async getContextSettings(): Promise<ContextCompactionSettings> {
+    const payload = await this.daemon.request<ContextSettingsResponse["payload"]>(
+      "context_settings_request",
+      {},
+    );
+    return payload.compaction;
+  }
+
+  /** Patches the settings; resolves to the EFFECTIVE values. An out-of-range value rejects
+   *  (`rpc_error invalid`). */
+  async setContextSettings(
+    compaction: ContextCompactionSettingsPatch,
+  ): Promise<ContextCompactionSettings> {
+    const payload = await this.daemon.request<ContextSettingsResponse["payload"]>(
+      "context_settings_set_request",
+      { compaction },
+    );
+    return payload.compaction;
+  }
+
+  /** Subscribe to the `context_settings_update` broadcast — every change, including this client's own. */
+  onContextSettingsUpdate(handler: (compaction: ContextCompactionSettings) => void): () => void {
+    return this.daemon.onSessionMessage((msg) => {
+      if ((msg as { type?: string }).type === "context_settings_update") {
+        handler((msg as unknown as ContextSettingsUpdate).compaction);
+      }
+    });
+  }
+
   // ─── Daemon update (daemon_update_*) ───────────────────────────────────────
 
   /** True iff the daemon advertised the `daemonUpdate` capability in `server_info.features`. */
@@ -1520,6 +1574,10 @@ class AgentHandle implements PiStudioAgentActions {
     );
   }
 
+  shake(): Promise<AgentShakeResponse["payload"]> {
+    return this.daemon.request("agent_shake_request", { agentId: this.agentId }, SHAKE_TIMEOUT_MS);
+  }
+
   newSession(): Promise<AgentNewSessionResponse["payload"]> {
     return this.daemon.request(
       "agent_new_session_request",
@@ -1631,10 +1689,14 @@ class ProviderHandle implements PiStudioProviderActions {
   listProviders(): Promise<unknown> {
     return this.daemon.request("list_providers", {});
   }
-  listModels(provider: string, opts?: { agentId?: string }): Promise<ListProviderModelsResponse> {
+  listModels(
+    provider: string,
+    opts?: { agentId?: string; refresh?: boolean },
+  ): Promise<ListProviderModelsResponse> {
     return this.daemon.request<ListProviderModelsResponse>("list_provider_models", {
       provider,
       ...(opts?.agentId ? { agentId: opts.agentId } : {}),
+      ...(opts?.refresh ? { refresh: true } : {}),
     });
   }
   resolveDefaultModel(provider: string, cwd?: string): Promise<ResolveDefaultModelResponse> {

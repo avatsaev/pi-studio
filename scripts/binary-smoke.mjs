@@ -383,10 +383,14 @@ export async function smoke({ folder, expectVersion }) {
       return printed;
     });
 
-    await step("built-in extension in the version folder", async () => {
-      const file = join(dirname(binary), "builtin-extensions", "figures.js");
-      if (!existsSync(file)) throw new Error(`no extension at ${file}`);
-      return "builtin-extensions/figures.js";
+    await step("built-in extensions in the version folder", async () => {
+      // `maintenance.js` imports `./shake/*.js`, so the engine must sit beside it.
+      const files = ["figures.js", "maintenance.js", "shake/plan.js"];
+      for (const name of files) {
+        const file = join(dirname(binary), "builtin-extensions", name);
+        if (!existsSync(file)) throw new Error(`no extension file at ${file}`);
+      }
+      return files.map((name) => `builtin-extensions/${name}`).join(", ");
     });
 
     await step("--json daemon start", async () => {

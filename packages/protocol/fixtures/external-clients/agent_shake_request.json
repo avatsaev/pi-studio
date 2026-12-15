@@ -1,0 +1,17 @@
+{
+  "type": "agent_shake_request",
+  "direction": "client_to_server",
+  "description": "Shake one idle agent's context: replace heavy old content with placeholders that name a saved copy, no model call. Refused with rpc_error (not_found, busy while running or compacting, unsupported, not_shakeable, cap_exceeded).",
+  "since": "0.3.32",
+  "stage": 1,
+  "requiresFeature": "contextShake",
+  "volatile": ["/message/requestId", "/message/agentId"],
+  "frame": {
+    "type": "session",
+    "message": {
+      "type": "agent_shake_request",
+      "requestId": "req-1",
+      "agentId": "agent-1"
+    }
+  }
+}

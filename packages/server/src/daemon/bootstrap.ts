@@ -49,10 +49,12 @@ import { AgentStreamSubscriptions } from "../agent/agent-stream-subscriptions.js
 import { startIdleSessionReaper } from "../agent/idle-session-reaper.js";
 import { startTimelineSweep } from "../agent/timeline-eviction-sweep.js";
 import { SessionOperationsService } from "../agent/session-operations.js";
+import { registerShakeHandlers } from "../agent/shake-handler.js";
 import { registerSteeringControlHandlers } from "../agent/steering-controls.js";
 import { SlashCommandOperationsService } from "../agent/slash-command-operations.js";
 import { registerTimelineHandler } from "../agent/timeline-rpc.js";
 import { figuresDir, sweepFigures } from "../agent/figure-store.js";
+import { shakeDir, sweepShake } from "../agent/shake-store.js";
 import { ProviderRegistry, resolveProviderClient } from "../agent/provider-registry.js";
 import { builtinExtensionPaths } from "../agent/providers/pi/builtin-extensions/paths.js";
 import { SessionFileReader } from "../agent/providers/pi/session-file-reader.js";
@@ -99,6 +101,8 @@ import { DaemonLogsService } from "../observability/daemon-logs-service.js";
 import { registerDaemonStatusHandlers } from "../observability/daemon-status-rpc.js";
 import { DaemonStatusService } from "../observability/daemon-status-service.js";
 import { registerViewerSettingsHandlers } from "../viewers/viewer-settings-rpc.js";
+import { registerContextSettingsHandlers } from "../context/context-settings-rpc.js";
+import { contextSettingsPath } from "../context/context-settings-state.js";
 import { registerPiPackagesHandlers } from "../resources/pi-packages-rpc.js";
 import { ResourceService } from "../resources/resource-service.js";
 import { registerSkillsHandlers } from "../resources/skills-rpc.js";
@@ -327,6 +331,8 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
       sessionFiles,
       builtinExtensions: builtinExtensionPaths(),
       figuresDir: figuresDir(home),
+      shakeDir: shakeDir(home),
+      contextSettingsPath: contextSettingsPath(home),
       pythonPath: managedPythonPath(home),
     });
   // Model list and default model, answered once per input-file state (agent/model-catalogue.ts).
@@ -497,9 +503,18 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
     logger,
   });
   slashCommandOps.registerHandlers(registry, getActiveSessions);
+  registerShakeHandlers(registry, {
+    manager,
+    resolveClient,
+    service: agentService,
+    streams: streamSubscriptions,
+    home,
+    hasPendingUi: (agentId) => agentUiService.listPending(agentId).length > 0,
+    releaseUi: (agentId) => agentUiService.sweep(agentId, "aborted"),
+    logger,
+  });
 
   registerTimelineHandler(registry, { manager, resolveClient, logger });
-  registerModelHandlers(registry, { manager, catalogue: modelCatalogue });
   registerAgentStreamHandlers(registry, { manager, resolveClient, streams: streamSubscriptions });
 
   registerAgentUiHandlers(registry, { service: agentUiService, logger });
@@ -715,6 +730,12 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
     getActiveSessions,
     logger: logger.child({ component: "viewer-settings" }),
   });
+  registerContextSettingsHandlers(registry, {
+    home,
+    broadcast,
+    getActiveSessions,
+    logger: logger.child({ component: "context-settings" }),
+  });
 
   // ── Pi resource management: skills + Pi packages (sprint-075/077) ────────────
   const resourcesLogger = logger.child({ component: "resources" });
@@ -749,6 +770,13 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
     providerAuthService,
     customProviders,
     logger: providerAuthLogger,
+  });
+  // The picker's refresh syncs custom providers' endpoints first (swe/features/model-list-refresh.md).
+  registerModelHandlers(registry, {
+    manager,
+    catalogue: modelCatalogue,
+    syncEndpoints: (provider) =>
+      provider === "pi" ? customProviders.syncEndpoints() : Promise.resolve(),
   });
 
   // Simple file diff RPC for the POC UI (returns unified diff for a single file). Untracked
@@ -972,6 +1000,11 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
     void recovered.then((ok) => {
       if (!ok || closing !== undefined) return;
       void sweepFigures(home, {
+        hasAgent: (agentId) => manager.keepsFigures(agentId),
+        stopped: () => closing !== undefined,
+        logger,
+      });
+      void sweepShake(home, {
         hasAgent: (agentId) => manager.keepsFigures(agentId),
         stopped: () => closing !== undefined,
         logger,

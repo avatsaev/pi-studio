@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { ProviderUiRequest, ProviderUiResponse } from "../../provider-contract.js";
 
-import { PI_CAPABILITIES, PiAgentClient } from "./agent.js";
+import { PI_CAPABILITIES, PiAgentClient, REFRESH_MODELS_COMMAND } from "./agent.js";
 import { createPiEventMapper, mapPiEvent, mapToolCall } from "./event-mapper.js";
 import type { PiRpcTransport, PiTransportSpawnArgs } from "./rpc-transport.js";
 
@@ -1555,6 +1555,67 @@ describe("slash-command operations (sprint-037)", () => {
     });
     const session = await client.createSession({ provider: "pi", cwd: "/work" });
     expect(await session.listCommands?.()).toEqual([]);
+  });
+
+  describe("reloadModels", () => {
+    /** Lists the refresh command (or not) and answers a `prompt` with Pi's handled ack. */
+    class RefreshTransport extends FakeTransport {
+      readonly prompts: unknown[] = [];
+      constructor(
+        args: PiTransportSpawnArgs,
+        private readonly listed: boolean,
+      ) {
+        super(args);
+      }
+      override request(command: string, params?: Record<string, unknown>): Promise<unknown> {
+        if (command === "get_commands") {
+          this.requests.push(command);
+          const names = this.listed ? [REFRESH_MODELS_COMMAND, "session-name"] : ["session-name"];
+          return Promise.resolve({
+            commands: names.map((name) => ({ name, source: "extension" })),
+          });
+        }
+        if (command === "prompt") {
+          this.requests.push(command);
+          this.prompts.push(params?.message);
+          return Promise.resolve({ disposition: "handled" });
+        }
+        return super.request(command, params);
+      }
+    }
+
+    async function sessionWith(listed: boolean) {
+      const spawns: RefreshTransport[] = [];
+      const client = new PiAgentClient({
+        command: ["pi", "--mode", "rpc"],
+        transportFactory: (args) => {
+          const t = new RefreshTransport(args, listed);
+          spawns.push(t);
+          return t;
+        },
+        binaryResolver: () => true,
+      });
+      const session = await client.createSession({ provider: "pi", cwd: "/work" });
+      return { session, transport: spawns[0]! };
+    }
+
+    it("runs the built-in command, asking once whether the process has it, and hides it from the command list", async () => {
+      const { session, transport } = await sessionWith(true);
+      expect(await session.reloadModels?.()).toBe(true);
+      expect(await session.reloadModels?.()).toBe(true);
+      expect(transport.prompts).toEqual([
+        `/${REFRESH_MODELS_COMMAND}`,
+        `/${REFRESH_MODELS_COMMAND}`,
+      ]);
+      expect(transport.requests.filter((c) => c === "get_commands")).toHaveLength(1);
+      expect((await session.listCommands?.())?.map((c) => c.name)).toEqual(["session-name"]);
+    });
+
+    it("never sends the command to a process without it (it would reach the model as a prompt)", async () => {
+      const { session, transport } = await sessionWith(false);
+      expect(await session.reloadModels?.()).toBe(false);
+      expect(transport.prompts).toEqual([]);
+    });
   });
 });
 

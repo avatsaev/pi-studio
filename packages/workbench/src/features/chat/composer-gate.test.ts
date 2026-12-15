@@ -14,6 +14,7 @@ const idle: SubmitGateInput = {
   hasAgent: true,
   text: "hello",
   hasImages: false,
+  shake: false,
 };
 
 describe("canSubmitDraft", () => {
@@ -38,7 +39,7 @@ describe("canSubmitDraft", () => {
     expect(canSubmitDraft({ ...idle, hasAgent: false })).toBe(true);
   });
 
-  it("/compact on an idle agent is submittable, with or without instructions", () => {
+  it("/compact on an idle agent is submittable, with or without trailing text", () => {
     expect(canSubmitDraft({ ...idle, text: "/compact" })).toBe(true);
     expect(canSubmitDraft({ ...idle, text: "/compact focus on X" })).toBe(true);
   });
@@ -46,6 +47,14 @@ describe("canSubmitDraft", () => {
   it("near-misses are ordinary drafts, so a running agent can still steer them", () => {
     expect(canSubmitDraft({ ...idle, running: true, text: "/Compact" })).toBe(true);
     expect(canSubmitDraft({ ...idle, running: true, text: "/compactx" })).toBe(true);
+  });
+
+  it("/shake is a built-in only with contextShake: gated like /compact, otherwise ordinary text", () => {
+    const on = { ...idle, shake: true, text: "/shake" };
+    expect(canSubmitDraft(on)).toBe(true);
+    expect(canSubmitDraft({ ...on, running: true })).toBe(false);
+    expect(canSubmitDraft({ ...on, hasAgent: false })).toBe(false);
+    expect(canSubmitDraft({ ...idle, running: true, text: "/shake" })).toBe(true);
   });
 
   it("needs a client, content, and no in-flight send/steer", () => {
@@ -70,6 +79,12 @@ describe("shouldRestoreCompactDraft", () => {
     expect(shouldRestoreCompactDraft({ ok: false, reason: "failed", message: "x" }, "")).toBe(true);
     expect(shouldRestoreCompactDraft({ ok: false, reason: "disconnected" }, "")).toBe(true);
     expect(shouldRestoreCompactDraft({ ok: true }, "")).toBe(false);
+  });
+
+  it("a shake restores the draft on refusal or failure, not when it ran (even with nothing to shake)", () => {
+    expect(shouldRestoreCompactDraft({ ok: false, reason: "running" }, "")).toBe(true);
+    expect(shouldRestoreCompactDraft({ ok: true, outcome: "shaken" }, "")).toBe(false);
+    expect(shouldRestoreCompactDraft({ ok: true, outcome: "nothing_to_shake" }, "")).toBe(false);
   });
 
   it("a user cancel is not restored", () => {

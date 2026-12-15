@@ -9,7 +9,7 @@ import { ChevronRight, Folder, File as FileIcon, MoreVertical } from "lucide-rea
 import { clsx } from "clsx";
 import type { TreeRow } from "./file-tree.js";
 import type { GitRowStatus } from "./git-status-index.js";
-import type { DragEvent, MouseEvent } from "react";
+import type { DragEvent, MouseEvent, ReactNode } from "react";
 import { IconButton } from "@av-pi-studio/ui-library";
 import { TreeDraftRow } from "./TreeDraftRow.js";
 import { TreeRenameRow } from "./TreeRenameRow.js";
@@ -40,6 +40,9 @@ export interface TreeNodeProps {
   /** True for the tree's own root row (the workspace cwd). Styled as a heading and NOT draggable:
    * every legal drop target lives inside it, so a root drag could only ever be refused. */
   isRoot?: boolean;
+  /** Always-visible actions on the root row (`FileExplorer.tsx`: New file / New folder / Upload);
+   * they replace the hover-revealed "⋮", which the root's context menu (right-click) still covers. */
+  rootActions?: ReactNode;
   /** Any click on a file/directory row, with its modifier keys (`FileExplorer.tsx` decides between
    * selecting, opening and expanding). */
   onRowClick(row: TreeRow, e: MouseEvent): void;
@@ -71,6 +74,7 @@ export function TreeNode({
   gitStatus,
   hidden,
   isRoot,
+  rootActions,
   onRowClick,
   onContextMenu,
   onSubmitDraft,
@@ -156,17 +160,23 @@ export function TreeNode({
         {isDirectory ? <Folder size={16} /> : <FileIcon size={16} />}
       </span>
       <span className={isDirectory ? styles.dirName : styles.name}>{row.name}</span>
-      <IconButton
-        className={styles.rowAction}
-        title="Actions"
-        onClick={(e) => {
-          e.stopPropagation();
-          const rect = e.currentTarget.getBoundingClientRect();
-          onContextMenu(row.path, isDirectory, rect.left, rect.bottom);
-        }}
-      >
-        <MoreVertical size={14} />
-      </IconButton>
+      {isRoot && rootActions ? (
+        <span className={styles.rootActions} onClick={(e) => e.stopPropagation()}>
+          {rootActions}
+        </span>
+      ) : (
+        <IconButton
+          className={styles.rowAction}
+          title="Actions"
+          onClick={(e) => {
+            e.stopPropagation();
+            const rect = e.currentTarget.getBoundingClientRect();
+            onContextMenu(row.path, isDirectory, rect.left, rect.bottom);
+          }}
+        >
+          <MoreVertical size={14} />
+        </IconButton>
+      )}
     </div>
   );
 }

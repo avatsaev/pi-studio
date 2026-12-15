@@ -39,6 +39,8 @@ import {
   agentSetSessionNameRequestSchema,
   agentSetThinkingRequestSchema,
   agentSetThinkingResponseSchema,
+  agentShakeRequestSchema,
+  agentShakeResponseSchema,
   agentThinkingLevelsRequestSchema,
   agentThinkingLevelsResponseSchema,
   agentStatusMessageSchema,
@@ -107,6 +109,9 @@ import {
   viewerSettingsSetRequestSchema,
   viewerSettingsSetResponseSchema,
   viewerSettingsUpdateSchema,
+  contextCompactionSettingsSchema,
+  contextSettingsSetRequestSchema,
+  contextSettingsUpdateSchema,
 } from "./messages.js";
 
 describe("send_agent_prompt and its answer", () => {
@@ -476,6 +481,68 @@ describe("slash-command operations (sprint-037)", () => {
     ).toBe(true);
   });
 
+  it("accepts a shake compaction event with and without method and regions", () => {
+    const base = { kind: "compaction", compactionId: "c1", phase: "completed" };
+    expect(agentStreamEventSchema.safeParse(base).success).toBe(true);
+    const shake = agentStreamEventSchema.parse({
+      ...base,
+      method: "shake",
+      regions: 12,
+      tokensBefore: 84000,
+      estimatedTokensAfter: 31000,
+    });
+    expect(shake).toMatchObject({ method: "shake", regions: 12 });
+    expect(agentStreamEventSchema.parse({ ...base, method: "summary" })).toMatchObject({
+      method: "summary",
+    });
+    expect(agentStreamEventSchema.safeParse({ ...base, method: "trim" }).success).toBe(false);
+    expect(agentStreamEventSchema.safeParse({ ...base, regions: "12" }).success).toBe(false);
+  });
+
+  it("agent_shake_request needs an agentId", () => {
+    expect(
+      agentShakeRequestSchema.safeParse({
+        type: "agent_shake_request",
+        requestId: "r1",
+        agentId: "a1",
+      }).success,
+    ).toBe(true);
+    expect(
+      agentShakeRequestSchema.safeParse({ type: "agent_shake_request", requestId: "r1" }).success,
+    ).toBe(false);
+  });
+
+  it("agent_shake_response carries a shaken result or a bare nothing_to_shake", () => {
+    const shaken = agentShakeResponseSchema.parse({
+      type: "agent_shake_response",
+      requestId: "r1",
+      payload: {
+        outcome: "shaken",
+        shakeId: "s1",
+        tokensBefore: 84000,
+        estimatedTokensAfter: 31000,
+        regions: 12,
+      },
+    });
+    expect(shaken.payload).toMatchObject({ shakeId: "s1", estimatedTokensAfter: 31000 });
+    expect(
+      agentShakeResponseSchema.safeParse({
+        type: "agent_shake_response",
+        requestId: "r1",
+        payload: { outcome: "nothing_to_shake", tokensBefore: 900 },
+      }).success,
+    ).toBe(true);
+    for (const payload of [{ outcome: "partial", tokensBefore: 1 }, { outcome: "shaken" }]) {
+      expect(
+        agentShakeResponseSchema.safeParse({
+          type: "agent_shake_response",
+          requestId: "r1",
+          payload,
+        }).success,
+      ).toBe(false);
+    }
+  });
+
   it("rejects a compaction event with an unknown phase, unknown reason, or no compactionId", () => {
     expect(
       agentStreamEventSchema.safeParse({ kind: "compaction", compactionId: "c1", phase: "done" })
@@ -705,6 +772,8 @@ describe("slash-command operations (sprint-037)", () => {
       agent_session_stats_response: { payload: {} },
       agent_compact_request: { agentId: "a1" },
       agent_compact_response: { payload: {} },
+      agent_shake_request: { agentId: "a1" },
+      agent_shake_response: { payload: { outcome: "nothing_to_shake", tokensBefore: 0 } },
       agent_new_session_request: { agentId: "a1" },
       agent_new_session_response: { payload: { cancelled: false } },
       agent_switch_session_request: { agentId: "a1", sessionPath: "/tmp/s.jsonl" },
@@ -2448,5 +2517,65 @@ describe("custom_message and tool stream details", () => {
     expect(ok({ kind: "tool" })).toBe(false);
     expect(ok({ kind: "fetch" })).toBe(false);
     expect(ok({ kind: "task" })).toBe(false);
+  });
+});
+
+describe("context settings", () => {
+  const base = {
+    enabled: true,
+    methodOrder: "shake_then_summarize",
+    thresholdPercent: -1,
+    thresholdTokens: -1,
+  };
+
+  it("accepts the sentinel and in-range thresholds", () => {
+    for (const [thresholdPercent, thresholdTokens] of [
+      [-1, -1],
+      [10, 25_000],
+      [95, 500_000],
+    ]) {
+      expect(
+        contextCompactionSettingsSchema.safeParse({ ...base, thresholdPercent, thresholdTokens })
+          .success,
+      ).toBe(true);
+    }
+  });
+
+  it("rejects out-of-range thresholds and unknown method orders", () => {
+    for (const bad of [
+      { thresholdPercent: 9 },
+      { thresholdPercent: 96 },
+      { thresholdPercent: 0 },
+      { thresholdTokens: 24_999 },
+      { thresholdTokens: 500_001 },
+      { methodOrder: "shake_only" },
+    ]) {
+      expect(contextCompactionSettingsSchema.safeParse({ ...base, ...bad }).success).toBe(false);
+      expect(
+        contextSettingsSetRequestSchema.safeParse({
+          type: "context_settings_set_request",
+          requestId: "r",
+          compaction: bad,
+        }).success,
+      ).toBe(false);
+    }
+  });
+
+  it("set request accepts a partial patch; update carries the full document", () => {
+    expect(
+      contextSettingsSetRequestSchema.safeParse({
+        type: "context_settings_set_request",
+        requestId: "r",
+        compaction: { enabled: false },
+      }).success,
+    ).toBe(true);
+    expect(
+      contextSettingsUpdateSchema.safeParse({ type: "context_settings_update", compaction: base })
+        .success,
+    ).toBe(true);
+    expect(
+      contextSettingsUpdateSchema.safeParse({ type: "context_settings_update", compaction: {} })
+        .success,
+    ).toBe(false);
   });
 });

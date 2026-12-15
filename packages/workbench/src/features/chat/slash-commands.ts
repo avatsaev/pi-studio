@@ -25,29 +25,43 @@ export interface SlashCommand {
  * Commands the web client runs itself, listed in the picker ahead of Pi's own. Pi's TUI built-ins
  * (`/compact`, `/session`, …) are not in `get_commands` and the `prompt` RPC does not run them —
  * typed into the composer they would reach the model as literal text — so a built-in with a real RPC
- * equivalent is intercepted client-side instead (sprint-074: only `compact`). They shadow a Pi
+ * equivalent is intercepted client-side instead (sprint-074: `compact`; sprint-191: `shake`, only
+ * against a daemon advertising `contextShake`, see `clientBuiltins`). They shadow a Pi
  * command of the same name, matching the TUI, which tries built-ins before extension commands.
  */
 export const CLIENT_BUILTIN_COMMANDS: readonly SlashCommand[] = [
   { name: "compact", description: "Manually compact the session context", source: "builtin" },
 ];
 
-/** A draft that invokes a client built-in; `args` is the trimmed remainder, `undefined` if none. */
+/** `/shake`: client-side only, listed and recognised only when the daemon supports a shake. */
+const SHAKE_BUILTIN_COMMAND: SlashCommand = {
+  name: "shake",
+  description: "Shake: remove old tool output, no model call",
+  source: "builtin",
+};
+
+/** The built-ins in effect: `/compact` always, `/shake` when the daemon advertises `contextShake`. */
+export function clientBuiltins(shake: boolean): readonly SlashCommand[] {
+  return shake ? [...CLIENT_BUILTIN_COMMANDS, SHAKE_BUILTIN_COMMAND] : CLIENT_BUILTIN_COMMANDS;
+}
+
+/** A draft that invokes a client built-in; any text after the name is ignored. */
 export interface BuiltinInvocation {
-  name: "compact";
-  args: string | undefined;
+  name: "compact" | "shake";
 }
 
 /**
  * `null` unless the whole draft is a built-in invocation under Pi's exact grammar
  * (`^\/([^\s]+)(?:\s+([\s\S]*))?$`) and case-sensitive name match: `/compact` and
- * `/compact focus on X` match; `/Compact`, `/compactx` and `/compact/x` do not.
+ * `/compact anything` match; `/Compact`, `/compactx` and `/compact/x` do not. `/shake` matches
+ * only with `shake` true (the daemon supports it); otherwise it is ordinary text.
  */
-export function parseBuiltinInvocation(text: string): BuiltinInvocation | null {
+export function parseBuiltinInvocation(text: string, shake = false): BuiltinInvocation | null {
   const match = /^\/([^\s]+)(?:\s+([\s\S]*))?$/.exec(text.trim());
-  if (match?.[1] !== "compact") return null;
-  const args = match[2]?.trim();
-  return { name: "compact", args: args ? args : undefined };
+  const name = match?.[1];
+  if (name !== "compact" && name !== "shake") return null;
+  if (name === "shake" && !shake) return null;
+  return { name };
 }
 
 /** Leading `/token` of a composer draft; `end` is the index just past the token. */
@@ -82,17 +96,18 @@ export function shouldOpenMenu(text: string): boolean {
  */
 export function commandOptions(
   commands: SlashCommand[],
-  opts: { running: boolean; builtinsDisabled?: boolean },
+  opts: { running: boolean; builtinsDisabled?: boolean; shakeEnabled?: boolean },
 ): { options: ComboboxOption<string>[]; hiddenExtensionCount: number } {
   let hiddenExtensionCount = 0;
-  const options: ComboboxOption<string>[] = CLIENT_BUILTIN_COMMANDS.map((cmd) => ({
+  const builtins = clientBuiltins(opts.shakeEnabled === true);
+  const options: ComboboxOption<string>[] = builtins.map((cmd) => ({
     value: cmd.name,
     label: `/${cmd.name}`,
     description: cmd.description,
     kind: cmd.source,
     disabled: opts.builtinsDisabled === true,
   }));
-  const shadowed = new Set(CLIENT_BUILTIN_COMMANDS.map((c) => c.name));
+  const shadowed = new Set(builtins.map((c) => c.name));
   for (const cmd of commands) {
     if (shadowed.has(cmd.name)) continue;
     if (opts.running && cmd.source === "extension") {

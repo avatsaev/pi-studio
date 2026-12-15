@@ -1,0 +1,29 @@
+{
+  "type": "agent_shake_response",
+  "direction": "server_to_client",
+  "description": "A shake that replaced content. A shake that found nothing to replace answers payload.outcome \"nothing_to_shake\" with only tokensBefore (no shakeId, estimatedTokensAfter or regions) and writes nothing.",
+  "since": "0.3.32",
+  "stage": 1,
+  "requiresFeature": "contextShake",
+  "volatile": [
+    "/message/requestId",
+    "/message/payload/shakeId",
+    "/message/payload/tokensBefore",
+    "/message/payload/estimatedTokensAfter",
+    "/message/payload/regions"
+  ],
+  "frame": {
+    "type": "session",
+    "message": {
+      "type": "agent_shake_response",
+      "requestId": "req-1",
+      "payload": {
+        "outcome": "shaken",
+        "shakeId": "00000000-0000-4000-8000-000000000002",
+        "tokensBefore": 84000,
+        "estimatedTokensAfter": 31000,
+        "regions": 12
+      }
+    }
+  }
+}

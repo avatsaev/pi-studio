@@ -11,6 +11,7 @@ import { capAgentTodos } from "../../agent-todos/todo-limits.js";
 import { HeldEvents } from "../../held-events.js";
 import {
   invalidForkEntry,
+  ShakeError,
   type AgentClient,
   type AgentCommandDefinition,
   type AgentCompactResult,
@@ -25,6 +26,8 @@ import {
   type ProviderRuntimeInfo,
   type ProviderUiRequest,
   type ProviderUiResponse,
+  type ShakeSessionOptions,
+  type ShakeSessionResult,
   type StartTurnOptions,
   type SteerResult,
   type Unsubscribe,
@@ -161,7 +164,14 @@ interface MockTranscript {
   /** The session id the handle names (`PersistenceHandle.sessionId`). */
   id: string;
   history: MockHistoryEntry[];
+  /** Set once `shakeSession` has shaken it, so a second shake finds nothing left. */
+  shaken?: boolean;
 }
+
+/** Mock token estimate of a tool call's output before a shake, and of the stub left after it. */
+const MOCK_TOKENS_PER_TOOL_CALL = 400;
+const MOCK_TOKENS_PER_STUB = 30;
+const MOCK_TOKENS_PER_MESSAGE = 120;
 
 /** What a mock client shares between the sessions it creates. */
 interface MockClientState {
@@ -1102,6 +1112,32 @@ export class MockAgentClient implements AgentClient {
       handle: { provider: this.provider, sessionId: id, nativeHandle },
       text,
       images,
+    });
+  }
+
+  /**
+   * A scripted shake: a transcript with tool calls (`#stream long`) reports them as shaken regions
+   * once, with plausible token counts; anything else (a fresh agent, an already shaken one) has
+   * nothing to shake. The history, and so the resumed timeline, is not changed.
+   */
+  shakeSession(source: PersistenceHandle, _opts: ShakeSessionOptions): Promise<ShakeSessionResult> {
+    const transcript = this.transcriptOf(source);
+    if (!transcript) {
+      return Promise.reject(new ShakeError("not_shakeable", "not_shakeable: no session to shake"));
+    }
+    const toolCalls = transcript.history.filter(({ event }) => event.kind === "tool_call").length;
+    const messages = transcript.history.length - toolCalls;
+    const tokensBefore = toolCalls * MOCK_TOKENS_PER_TOOL_CALL + messages * MOCK_TOKENS_PER_MESSAGE;
+    if (transcript.shaken || toolCalls === 0) {
+      return Promise.resolve({ outcome: "nothing_to_shake", tokensBefore });
+    }
+    transcript.shaken = true;
+    return Promise.resolve({
+      outcome: "shaken",
+      shakeId: randomUUID(),
+      tokensBefore,
+      tokensAfter: toolCalls * MOCK_TOKENS_PER_STUB + messages * MOCK_TOKENS_PER_MESSAGE,
+      regions: toolCalls,
     });
   }
 

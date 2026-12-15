@@ -33,6 +33,8 @@ describe("capability flag sets", () => {
         "fileDownloadRanges",
         "fileTransferAck",
         "compactionEvents",
+        "contextSettings",
+        "contextShake",
         "forkNewSession",
         "providerAuth",
         "providersSnapshot",

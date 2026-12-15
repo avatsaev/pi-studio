@@ -23,6 +23,10 @@ import type { AgentClient, AgentModelDefinition, AgentSession } from "./provider
  * The Pi client additionally runs one sessionless process at a time (`providers/pi/agent.ts`).
  * A live session's own list (`list_provider_models` with the `agentId` of an agent that has a
  * process) is never cached: it is cheap, and it is the only list that agent's `set_model` accepts.
+ * Pi reads its files once per process, so before answering from a session the catalogue asks it to
+ * read them again (`AgentSession.reloadModels`) when they changed since it last did; the first answer
+ * from a session always reloads, since what the process read at spawn is unknown
+ * (swe/features/model-list-refresh.md).
  */
 
 export type DefaultModel = { provider?: string; model?: string; thinkingLevel?: string } | null;
@@ -61,6 +65,12 @@ interface Entry<T> {
   loading?: Promise<T>;
 }
 
+/** What a live session last read: the input files' fingerprint at its last reload. */
+interface SessionFiles {
+  fingerprint?: string;
+  reloading?: Promise<void>;
+}
+
 /** `ino:mtimeMs:size` per file, `-` for one that is missing or unreadable. */
 async function fingerprintOf(paths: readonly string[]): Promise<string> {
   const parts = await Promise.all(
@@ -77,6 +87,7 @@ async function fingerprintOf(paths: readonly string[]): Promise<string> {
 export class ModelCatalogue {
   private readonly models = new Map<string, Entry<AgentModelDefinition[]>>();
   private readonly defaults = new Map<string, Entry<DefaultModel>>();
+  private readonly sessions = new WeakMap<AgentSession, SessionFiles>();
   /** Bumped by `invalidate()`: an answer or failure of an older generation is out of date. */
   private generation = 0;
   private readonly now: () => number;
@@ -85,14 +96,18 @@ export class ModelCatalogue {
     this.now = deps.now ?? Date.now;
   }
 
-  /** The models `provider` offers: from `session`'s own process when given, else the catalogue. */
-  listModels(
+  /** The models `provider` offers: from `session`'s own process when given (re-read first when its
+   *  files changed; `cwd` is the session's), else the catalogue. */
+  async listModels(
     provider: string,
     opts?: { cwd?: string; session?: AgentSession },
   ): Promise<AgentModelDefinition[]> {
     const session = opts?.session;
-    if (session) return this.deps.resolveClient(provider).listModels({ session });
     const cwd = opts?.cwd;
+    if (session) {
+      await this.reloadIfChanged(provider, cwd, session);
+      return this.deps.resolveClient(provider).listModels({ session });
+    }
     return this.lookup(this.models, "models", provider, cwd, (client) =>
       client.listModels(cwd ? { cwd } : undefined),
     );
@@ -111,6 +126,45 @@ export class ModelCatalogue {
    *  For changes the input files do not show, such as updated package code. */
   invalidate(): void {
     this.generation += 1;
+  }
+
+  /** Asks `session` to re-read its files when they differ from what it last read; one reload per
+   *  session at a time. A failed or unsupported reload counts as read: the session keeps its list, and
+   *  the next change tries again. Never throws. */
+  private async reloadIfChanged(
+    provider: string,
+    cwd: string | undefined,
+    session: AgentSession,
+  ): Promise<void> {
+    const reload = session.reloadModels?.bind(session);
+    if (!reload) return;
+    const fingerprint = await fingerprintOf(this.deps.inputFiles(provider, cwd));
+    let state = this.sessions.get(session);
+    if (!state) {
+      state = {};
+      this.sessions.set(session, state);
+    }
+    if (state.reloading) return state.reloading;
+    if (state.fingerprint === fingerprint) return;
+    const current = state;
+    current.reloading = (async () => {
+      try {
+        await reload();
+      } catch (error) {
+        this.deps.logger?.warn(
+          {
+            provider,
+            sessionId: session.id,
+            err: error instanceof Error ? error.message : String(error),
+          },
+          "model configuration reload failed",
+        );
+      } finally {
+        current.fingerprint = fingerprint;
+        current.reloading = undefined;
+      }
+    })();
+    return current.reloading;
   }
 
   private async lookup<T>(
@@ -194,19 +248,27 @@ export interface ListProviderModelsResult {
  */
 export function registerModelHandlers(
   registry: HandlerRegistry,
-  deps: { manager: Pick<AgentManager, "get">; catalogue: ModelCatalogue },
+  deps: {
+    manager: Pick<AgentManager, "get">;
+    catalogue: ModelCatalogue;
+    /** Run by a request with `refresh: true` before it lists: brings `provider`'s configuration up to
+     *  date with its endpoints (custom providers' `/models`). Throttled by its owner; never throws. */
+    syncEndpoints?: (provider: string) => Promise<void>;
+  },
 ): void {
   registry.register("list_provider_models", async (ctx): Promise<ListProviderModelsResult> => {
     const msg = ctx.message;
     const provider = String(msg.provider ?? "pi");
     const cwd = msg.cwd ? String(msg.cwd) : undefined;
     const agentId = typeof msg.agentId === "string" ? msg.agentId : undefined;
-    const live = agentId ? deps.manager.get(agentId)?.session : undefined;
+    if (msg.refresh === true && deps.syncEndpoints) await deps.syncEndpoints(provider);
+    const managed = agentId ? deps.manager.get(agentId) : undefined;
+    const live = managed?.session;
     const session = live?.provider === provider ? live : undefined;
-    const models = await deps.catalogue.listModels(provider, {
-      cwd,
-      session: session ?? undefined,
-    });
+    const models = await deps.catalogue.listModels(
+      provider,
+      session ? { cwd: managed?.record.cwd, session } : { cwd },
+    );
     return {
       type: "list_provider_models_response",
       requestId: ctx.requestId ?? "",

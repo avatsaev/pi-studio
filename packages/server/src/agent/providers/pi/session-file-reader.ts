@@ -5,6 +5,8 @@ import type {
   AgentForkMessage,
   AgentTodoList,
   ForkSessionOptions,
+  ShakeSessionOptions,
+  ShakeSessionResult,
 } from "../../provider-contract.js";
 import type { TimelineRow } from "../../timeline-store.js";
 import {
@@ -64,7 +66,11 @@ export function startInlineSessionFileWorker(): SessionFileWorker {
   const emitter = new EventEmitter();
   return {
     postMessage: (request, _transferList) => {
-      setImmediate(() => emitter.emit("message", answerSessionFileRequest(request)));
+      setImmediate(() => {
+        void answerSessionFileRequest(request).then((response) =>
+          emitter.emit("message", response),
+        );
+      });
     },
     on: (event: string, listener: (...args: never[]) => void) =>
       emitter.on(event, listener as (...args: unknown[]) => void),
@@ -83,8 +89,8 @@ interface Waiter {
  *
  *  - The worker starts on the first request and ends after {@link SESSION_FILE_WORKER_IDLE_MS}
  *    without work, and at {@link close}.
- *  - Reads of the same kind and file that arrive while one is in flight share its result; a fork
- *    writes a file and is never shared.
+ *  - Reads of the same kind and file that arrive while one is in flight share its result; a fork or
+ *    shake writes a file and is never shared.
  *  - A worker that dies rejects what it had in flight; the next request starts a new one.
  *
  * `readRows` resolves `[]` for a missing or damaged file; `readTodos` resolves an empty list for a
@@ -143,6 +149,14 @@ export class SessionFileReader {
     });
     if (!response.ok || response.kind !== "fork") throw new Error("unexpected session file answer");
     return response.forked;
+  }
+
+  /** Shake the session file (`shakeSessionFile`); a write, never shared. */
+  async shakeSession(file: string, opts: ShakeSessionOptions): Promise<ShakeSessionResult> {
+    const response = await this.send({ kind: "shake", file, ...opts });
+    if (!response.ok || response.kind !== "shake")
+      throw new Error("unexpected session file answer");
+    return response.shaken;
   }
 
   /** Ends the worker and refuses every later request; what was in flight rejects. */

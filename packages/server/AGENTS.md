@@ -185,6 +185,11 @@ src/
                                    so a client holding the old one is answered with a page). Idle clock
                                    (`touch`, `lastActivityAt`, `isClaimed`, `isSpawning`; `clock` dep)
                                    and `closeIdleSession(id)`: see "Idle Pi processes".
+                                   `closeSession(id)` is the same detach but resolves only once the
+                                   process has exited (a failed close rejects; the handle is saved
+                                   first): what a context shake needs before it writes the file.
+                                   `BusyKind` has `"shake"` (`is shaking its context`);
+                                   `BUSY_REASON` is exported.
                                    `manager.queues` (a `SteeringQueues`, sprint 184) is the daemon's
                                    copy of each live session's steering queue (`steering-queue.ts`);
                                    the recorder creates it at attach and drops it at detach.
@@ -232,6 +237,9 @@ src/
     idle-session-reaper.ts        startIdleSessionReaper — the 60 s sweep that closes idle Pi
                                    processes (`null`, no timer, when the period is 0); an agent
                                    whose queue copy holds a message is never closed.
+    shake-handler.ts              registerShakeHandlers / handleShake — `agent_shake_request`
+                                   (sprint 191): see "Manual shake (daemon)". Test:
+                                   `shake-handler.test.ts`.
     steering-queue.ts             SteeringQueue / SteeringQueues (sprint 184) — the daemon's copy of
                                    an agent's steering and follow-up queue: entries `{messageId,
                                    kind, text, images, piText}`; `reconcile(steering, followUp)`
@@ -264,7 +272,12 @@ src/
                                    session (see "Extension activity" below): records every provider
                                    event into the timeline + `agent_stream`, owns the echo matching,
                                    provider-started turns (claim + status), compaction rows and the
-                                   session's queue copy (`queue_update` ids, echo carry-over).
+                                   session's queue copy (`queue_update` ids, echo carry-over). A compaction
+                                   Pi starts on its own keeps the agent claimed `compacting` from its
+                                   `started` row to its terminal row (`holdOpenCompaction`, also called when a
+                                   turn's claim is released); a shake `compaction` row (`method: "shake"`) is
+                                   never an open compaction and is skipped when the store already holds a row
+                                   with its id.
     figure-store.ts               `show_figure`'s snapshot folders: path helpers (`figuresDir(home)`,
                                    `agentFiguresDir`), the two environment variable names the daemon gives Pi
                                    (`PI_STUDIO_FIGURES_DIR`, `PI_STUDIO_AGENT_ID`), `removeAgentFigures` (a deleted
@@ -334,7 +347,10 @@ src/
                                    Optional `AgentClient.forkSession(source, entryId, {cwd,
                                    title})` / `forkMessages(source)` (sprint 188: branch or list a
                                    session file with no process) and `ForkError` (code
-                                   `invalid_entry`).
+                                   `invalid_entry`). Optional
+                                   `shakeSession(source, {agentId, home})` (sprint 191: manual
+                                   context shake of a stored session, no process) and
+                                   `ShakeError` (codes `not_shakeable`, `cap_exceeded`).
     pi-home.ts                    resolvePiAgentDir(config) — the shared pi-home derivation, used
                                    by both the spawn path (provider-registry.ts, which re-exports
                                    it) and extensions/extensions-state.ts's effectivePiHomeKey /
@@ -368,7 +384,8 @@ src/
                                    pass-through onto the services.
       custom-providers.ts         CustomProviderService — custom OpenAI-compatible providers:
                                    fetches <baseUrl>/models, read-modify-writes Pi's models.json,
-                                   stores the key through Pi's own API-key login (see below).
+                                   stores the key through Pi's own API-key login, and
+                                   syncEndpoints() for the picker's refresh (see below).
     provider-registry.ts          ProviderRegistry — register/lookup AgentClient by provider id;
                                    re-exports pi-home.ts's resolvePiAgentDir for its existing
                                    import surface (provider-registry.test.ts's path-parity tests).
@@ -460,7 +477,22 @@ src/
         event-mapper.ts           Maps raw Pi JSONL events → AgentStreamEvent (`message_end`: a
                                    `user` message → `user_message`, a `custom` message with
                                    `display` → `custom_message`; tool calls → `mapToolCall`, the
-                                   built-ins by name, any other tool → the generic `tool` kind).
+                                   built-ins by name, any other tool → the generic `tool` kind; an
+                                   `entry_appended` carrying a `pi-studio-shake` marker → the shake's
+                                   completed `compaction` row via `shake-divider.ts`).
+        threshold-compaction-gate.ts  createThresholdCompactionGate — the raw-frame filter `PiAgentSession`
+                                   runs before the mapper: holds every `threshold` `compaction_start` until the
+                                   maintenance extension's `extension_ui_request` `setStatus` marker
+                                   (`pi-studio-maintenance`, `cancel` | `proceed`) arrives, drops a cancelled
+                                   start with its `compaction_end {aborted}`, releases the rest, and always
+                                   consumes the marker (it never reaches the UI channel). See "Automatic
+                                   maintenance". Constants mirror `builtin-extensions/maintenance.ts`.
+        shake-divider.ts          shakeDividerEvent(entryId, data) — the completed shake `compaction` event of a
+                                   `pi-studio-shake` marker (`reason: "threshold"` when `auto`), shared by the
+                                   mapper (live `entry_appended`) and `session-hydration.ts`.
+        maintenance-events.test.ts  Captured real-Pi frames (trimmed) through the gate, the mapper and a real
+                                   `PiAgentSession` + `AgentService`: live auto divider, dropped cancels, kept
+                                   real compactions, busy until `compaction_end`.
         message-content.ts        textOf / imagesOf / customMessageEvent — the content-block helpers
                                    the mapper and `session-hydration.ts` share (`stripAnsi`, no
                                    empty `text`).
@@ -472,9 +504,26 @@ src/
                                    PARTIAL_MIN_INTERVAL_MS (200) and PARTIAL_OUTPUT_CAP_BYTES
                                    (65536); injected clock/timers for tests.
         builtin-extensions/       The daemon's own Pi extensions, loaded into every session with `-e`
-                                   (see "Timeline figures"): `figures.ts` (`show_figure`), `paths.ts`
-                                   (`builtinExtensionPaths`: beside the module on Node, in the version folder in
-                                   the binary), tests beside them.
+                                   (see "Timeline figures"): `figures.ts` (`show_figure`), `maintenance.ts`
+                                   (automatic shake / summary / threshold governance, see "Automatic maintenance"),
+                                   `paths.ts` (`builtinExtensionPaths`: both files, beside the module on Node, in the
+                                   version folder in the binary), tests beside them (`maintenance.pi.test.ts` runs
+                                   the real Pi against a local scripted provider). `shake/text.ts`: pure context-shake text helpers
+                                   (block ranges, structural compaction, placeholder formatters; omp port, imports
+                                   only `node:` and relative files). `shake/regions.ts`: pure region collection and
+                                   scoring over a Pi branch (`projectBranch` applies the latest compaction boundary and
+                                   latest `context_edit` per entry, `collectRegions` yields tool-result / tool-exchange /
+                                   block regions with `deadWeight` `useless` (empty or failed result) or `superseded`,
+                                   `scoreRegions` ranks them in [0, 1]; imports Pi types only). `shake/presets.ts`:
+                                   `MANUAL_PRESET` (omp aggressive), `AUTO_PRESET` (omp default).
+                                   `shake/plan.ts`: `planShake(entries, preset, estimate, {spillPath, targetTokens?})`
+                                   returns `{items, drafts, tokensBefore, tokensAfter, savedTokens}` — items are the
+                                   regions for the spill file (numbered from 1), drafts one cumulative `context_edit`
+                                   per entry (an exchange collapse yields two); empty when nothing qualifies or the
+                                   saving is under `minSavings`. A region is elided only when its placeholder is
+                                   smaller than it (and than its compaction); `savedTokens` is the signed sum.
+                                   Expanded `/skill:` blocks and a block followed by its compaction footer are never
+                                   regions. `shake/index.ts` re-exports the public surface.
         rpc-transport.ts          Spawn + JSONL RPC transport (stdin/stdout): per-request timeouts,
                                    `close()` SIGTERM→SIGKILL, UTF-8 decoding across chunks;
                                    `pid` of the spawned process. A spawn `ENOENT` names the
@@ -493,10 +542,19 @@ src/
                                    `createBranchedSession(parentId)`, `appendSessionInfo(title)`.
                                    Runs in the session-file worker. `session-fork.test.ts` uses
                                    real temp JSONL files.
+        session-shake.ts         `shakeSessionFile` (sprint 191) + `SHAKE_MARKER_TYPE`
+                                   (`pi-studio-shake`, imported by session-hydration.ts and
+                                   event-mapper.ts): MIRRORS
+                                   Pi's `context_edit` storage — `planShake(MANUAL_PRESET)` over
+                                   `SessionManager.open(file).getBranch()`, `writeSpill` first,
+                                   one `appendContextEdit` per edit, `appendCustomEntry` marker
+                                   last; nothing written when nothing is eligible. Runs in the
+                                   session-file worker. `session-shake.test.ts`: real temp JSONL.
         session-file-protocol.ts  Request/response of the session-file worker (`rows` | `todos` |
-                                   `fork` | `fork_messages`, matched by `id`) and
-                                   `answerSessionFileRequest` (the functions above; an
-                                   `ok:false` answer, with the error's `code` for a `ForkError`).
+                                   `fork` | `fork_messages` | `shake`, matched by `id`) and the
+                                   async `answerSessionFileRequest` (the functions above; an
+                                   `ok:false` answer, with the error's `code` for a `ForkError`
+                                   or `ShakeError`).
         session-file-worker.ts    The worker thread's entry: answers every request through
                                    `answerSessionFileRequest`. In the single binary it is an extra
                                    entry of `scripts/build-binary.mjs` (found at
@@ -868,6 +926,16 @@ src/
                                     serialized read-modify-write, broadcasts viewer_settings_update
                                     to every active session (including the caller) before
                                     answering.
+
+  context/                        Context settings — daemon-wide automatic-compaction policy.
+    context-settings-state.ts      context-settings.json (0600, temp+rename): contextSettingsPath/
+                                    loadContextSettings (defaults under the file; damaged file set aside)/
+                                    saveContextSettings + the pure applyContextSettingsPatch merge;
+                                    CONTEXT_SETTINGS_ENV ("PI_STUDIO_CONTEXT_SETTINGS").
+    context-settings-rpc.ts        registerContextSettingsHandlers — context_settings_request/_set_request
+                                    (partial merge; out-of-range → rpc_error invalid, nothing written),
+                                    broadcasts context_settings_update to every active session before
+                                    answering. Registered in bootstrap.ts and dev-bootstrap.ts.
 
   terminal/
     terminal-manager.ts           TerminalManager — PTY lifecycle, slot assignment, binary broadcast.
@@ -1333,7 +1401,8 @@ reconnect after a 1013 close and after the daemon's own cut-off).
   before they answer and held until the turn has settled (`AgentService.claimTurn`; released in
   `runAccepted`'s `finally`), so a second send is refused with `busy` from the answer until the
   `idle` / `error` update, and two concurrent sends cannot both start a turn and double every event.
-  The other claimants: `handleCompact`, and the session operations that replace the
+  The other claimants: `handleCompact`, the recorder (a compaction Pi runs on its own account outlives the turn
+  that began it: `SessionRecorder.holdOpenCompaction`), and the session operations that replace the
   provider session: `handleNewSession`, `handleSwitchSession`, `handleClone`,
   `handleResume`. Not claimed: steer/follow-up (they target the running turn), interrupt, model and
   thinking-level changes (`handleSetModel`, `handleSetThinking`, `handleCycleModel`; Pi applies
@@ -1526,17 +1595,27 @@ process, so the daemon never turns requests into processes one for one:
   the last good answer is served, or the stored error when there is none (one `warn` per failure).
 - `PiAgentClient.topLevel` (both lookups) runs at most one sessionless Pi process at a time in the
   daemon (`sessionlessPi`, module-level `createLimiter(1)`), the rest queue.
+- **A live session re-reads its files in place** (`swe/features/model-list-refresh.md`): before
+  answering from a session, the catalogue fingerprints `inputFiles(provider, <agent cwd>)` and calls
+  `AgentSession.reloadModels?()` when they changed since that session's last reload (always on its
+  first list: what it read at spawn is unknown); one reload per session at a time, a failure counts as
+  read. Pi: the built-in `maintenance.ts` registers the hidden `pi-studio-refresh-models` command
+  (`ctx.modelRegistry.refresh({allowNetwork:false})`); `PiAgentSession.reloadModels` sends it as a
+  correlated `prompt` only when `get_commands` lists it (asked once per session; an unknown `/command`
+  would reach the model), and `listCommands` hides it. Pi acks after the handler ran, emits nothing
+  and records nothing in the session.
+- **`refresh: true`** on `list_provider_models` (the picker's open) first awaits the bootstrap's
+  `syncEndpoints` (`CustomProviderService.syncEndpoints`, provider `pi`; production only).
 
 **`list_provider_models`** (sprint-043) returns
 `{ type: "list_provider_models_response", requestId, provider, models: AgentModelDefinition[] }`
 — no agent session is spawned. **An optional `agentId` scopes the list to that agent**: when the
 agent has a live session belonging to `provider`, it is passed as `session` and the Pi client
-answers from that process's own `get_available_models`, uncached. Pi loads `models.json` once
-per process and never reloads it (verified against 1.1.0: a live process's list and `set_model`
-both ignore a later edit), so a fresh discovery can offer a model the running agent's `set_model`
-rejects with `Model not found` — the picker showed it, the pick failed, and the UI silently fell
-back. No `agentId`, an unknown one, no live process, or another provider's session all go to the
-catalogue. `AgentSession.listModels?()` is
+answers from that process's own `get_available_models`, uncached, after the reload above. Pi
+loads `models.json` once per process and has no RPC to reload it (a live process's list and
+`set_model` both ignore a later edit until it is told to refresh), so a fresh discovery can offer a
+model the running agent's `set_model` rejects with `Model not found`. No `agentId`, an unknown one,
+no live process, or another provider's session all go to the catalogue. `AgentSession.listModels?()` is
 the per-process primitive (Pi: `get_available_models` on the session transport; mock: absent).
 Since sprint-070/task-001 each entry additionally carries `reasoning?: boolean` and
 `thinkingLevels?: string[]` (Pi adapter derives them from the raw `Model` object; the mock marks
@@ -1661,7 +1740,8 @@ creation" above.
   `service.recorded(agentId)` before answering; (6) if `compact()` rejects, `service.failOpenCompaction`
   records and broadcasts a synthetic `failed` with the same `compactionId` when a `started` row has no
   terminal. Status is never
-  touched. Automatic compactions need none of this: they sit inside `executeTurn`'s window, and a
+  touched. Automatic compactions need none of this: they sit inside `executeTurn`'s window (one that
+  outlives the turn keeps the agent claimed, see "Automatic maintenance, daemon side"), and a
   `failed` compaction is not `kind:"error"` so the final-status derivation is unaffected. The
   `compactionEvents` flag needs no wiring: `ws-server.ts` and `bootstrap.ts` advertise every
   `SERVER_FEATURES` key. Tests: `agent/compact-handler.test.ts`.
@@ -1943,6 +2023,8 @@ creation" above.
   `session-hydration.ts` replays each Pi `compaction` entry on the active branch as a lone
   `completed` row (`compactionId = entry.id`, `tokensBefore`, `summary`) at its branch position —
   Pi persists neither `reason` nor `estimatedTokensAfter`, and nothing for failed/cancelled ones.
+  A threshold compaction the maintenance extension cancelled never reaches the mapper (the
+  `threshold-compaction-gate.ts` drops it, see "Automatic maintenance, daemon side").
   The mock provider's `compact()` emits `started`, waits `compactDelayMs` (default 1.5 s, a
   `MockSessionOptions` field) and emits `completed` with 168k → 14k.
 - Discovers models via the top-level `get_available_models` RPC (no scratch session).
@@ -2037,8 +2119,14 @@ no code, only the same underlying `auth.json`/`models.json` files via `resolvePi
   an unreadable file is never rewritten (`models_json_unreadable`); the write is atomic (temp file +
   rename, 0600). Saves and removals run one at a time. After a write `PiAuthRuntime.reloadProvider`
   (`ModelRuntime.refresh({providers:[id], allowNetwork:false})`) makes the provider appear in the list
-  at once, no daemon restart; **an agent's running Pi process still has its old model list** (Pi reads
-  `models.json` at spawn), a new or resumed one sees it. `ProviderAuthService.listProviders` adds
+  at once, no daemon restart; an agent's running Pi process re-reads `models.json` when its picker next
+  lists (see "Model discovery"). **`syncEndpoints()`** keeps the lists current after the save: the
+  picker's `refresh` runs one pass at a time over the custom providers, each endpoint at most once per
+  30 s (`ENDPOINT_SYNC_INTERVAL_MS`) with a 5 s timeout, a failure (incl. an empty list) keeps the listed
+  models and pauses that endpoint 30 s doubling to 5 min (in memory); the stored key is the bearer, the
+  `none` placeholder is not sent; `models.json` is written (save queue, re-read, merge keeping
+  definitions, then `reloadProvider`) only when the ids differ, so an unchanged endpoint costs no Pi
+  process. A file with no custom provider never loads the auth runtime. `ProviderAuthService.listProviders` adds
   `customEndpoint {baseUrl, modelCount}` to custom rows through `CustomProviderService.annotate`.
   Domain failures are `{ok:false, error, message?}` (`invalid_name`, `invalid_base_url`,
   `provider_exists`, `unknown_provider`, `models_json_unreadable`, `models_fetch_failed`, `no_models`,
@@ -2385,9 +2473,10 @@ loads itself; the workbench renders its result as a figure row (sprint 180).
 - **Loading** (`agent.ts`): `PiClientDeps.builtinExtensions` (the daemon passes `builtinExtensionPaths()`,
   `builtin-extensions/paths.ts`) becomes `-e <path>` in `buildPiArgs` for `createSession` and `resumeSession`, before
   `--append-system-prompt`; never for a sessionless process (model list, default model). A missing file is left out and
-  logged once per daemon. On Node the file is the compiled one beside `paths.js`; in the single binary it is
-  `builtin-extensions/figures.js` in the version folder beside the executable (`scripts/build-binary.mjs`'s
-  `BUILTIN_EXTENSIONS` copies it; `scripts/binary-smoke.mjs` checks it is there). `-e` loading, `typebox` and the Pi
+  logged once per daemon. On Node the files are the compiled ones beside `paths.js` (`figures.js`, `maintenance.js`);
+  in the single binary they are `builtin-extensions/{figures,maintenance}.js` (and `shake/*.js`, which
+  `maintenance.js` imports) in the version folder beside the executable (`scripts/build-binary.mjs`'s
+  `BUILTIN_EXTENSIONS` copies them; `scripts/binary-smoke.mjs` checks they are there). `-e` loading, `typebox` and the Pi
   package resolving inside the compiled binary were seen live (Pi 1.8.0, linux-x64; `show_figure` was in the session's
   tools).
 - **Environment:** every Pi process gets `PI_STUDIO_FIGURES_DIR=<home>/figures` (`resolveProviderClient`, after the
@@ -2395,6 +2484,9 @@ loads itself; the workbench renders its result as a figure row (sprint 180).
   `LaunchContext.env` on all four routes: first spawn and resume (`spawnSession`), the eager spawn at creation
   (`createEagerSession`) and import (`ImportSessionArgs.env`, the id minted before the import). Names and folder
   helpers: `figure-store.ts` (`FIGURES_DIR_ENV`, `FIGURES_AGENT_ID_ENV`, `figuresDir`, `agentFiguresDir`).
+- **Maintenance:** every Pi process also gets `PI_STUDIO_SHAKE_DIR=<home>/shake` (`shakeDir`; the extension adds
+  `PI_STUDIO_AGENT_ID`) and `PI_STUDIO_CONTEXT_SETTINGS=<home>/context-settings.json` (`contextSettingsPath`), through
+  `resolveProviderClient`'s `shakeDir` / `contextSettingsPath` deps, with the same precedence as the figures folder.
 - **Python:** every Pi process also gets `PI_STUDIO_PYTHON=<home>/python/current/bin/python` (`resolveProviderClient`'s
   `pythonPath` dep: same place and precedence as the figures folder; `python/python-path.ts`), whether or not the
   install exists yet.
@@ -2404,6 +2496,87 @@ loads itself; the workbench renders its result as a figure row (sprint 180).
   succeeded, never after shutdown began): every entry of `figures/` that no live or archived agent owns is removed,
   one at a time, each judged by `manager.get` at the moment it is reached; a failure is logged and not retried in
   that process. Test: `figure-store.test.ts`, `daemon/figures-cleanup-e2e.test.ts`.
+- **Manual shake (daemon)** (`agent/shake-handler.ts`, `agent_shake_request`; spec `swe/features/context-shake.md`
+  § Manual shake): registered in `bootstrap.ts` and `dev-bootstrap.ts` (the dev daemon's mock shakes a transcript with tool
+  calls once, then answers `nothing_to_shake`); `server_info.features.contextShake` is part of the all-`SERVER_FEATURES`
+  advertisement. Refusals are `rpc_error`s decided before anything is closed: `not_found` (unknown or archived agent),
+  `unsupported` (the provider has no `shakeSession`), `busy` (a turn, compaction, shake or session operation holds the
+  claim; status `running`/`initializing`; a spawn in flight; an `agent_ui` dialog pending; or a message Pi Studio queued
+  that the close would lose, the idle reaper's rule), `not_shakeable` (no session file yet). The work runs in
+  `manager.runExclusive(id, "shake")`: `timelineFor` seeds the timeline first (so hydration cannot see this shake's
+  marker), the live process, if any, is closed with `manager.closeSession` and its exit awaited (what it emitted is
+  recorded first, its retained extension UI released; the close runs even when saving the handle fails), then
+  `client.shakeSession(handle, {agentId, home})` edits the file. Nothing may spawn a process meanwhile:
+  `agent_list_commands_request`, the one spawn path that takes no claim, is refused `busy` under a `shake` claim. The
+  next prompt resumes lazily (`switch_session`), unchanged. A `ShakeError` becomes `rpc_error` with its code
+  (`not_shakeable`, `cap_exceeded`) and no row; any other failure after a process was closed records one `failed`
+  `compaction` row (`method: "shake"`) and rethrows. `shaken` appends ONE `completed` `compaction` row
+  (`compactionId` = `shakeId`, the id hydration gives the marker; `method: "shake"`, `regions`, `tokensBefore`,
+  `estimatedTokensAfter`, no `reason`, no `summary`) and answers `agent_shake_response`; `nothing_to_shake` records no row
+  and answers only `tokensBefore`. There is no `started` row: the outcome is not known until the work ends and nothing
+  would close a row opened for a shake that finds nothing; the asking window shows "Shaking context…" while its request
+  is pending, and other requests are refused `busy` meanwhile. The process is closed even when the answer turns out to
+  be `nothing_to_shake` (it resumes on the next prompt). Tests: `shake-handler.test.ts` (real Pi client over a fake
+  transport and a real session file), `daemon/mock-stream-producers-e2e.test.ts` (dev daemon), and the Layer B fixtures
+  (`daemon/external-fixtures-e2e.test.ts`, scenario step in `test-support/external-fixtures-scenario.ts`).
+- **Shake spill store** (`agent/shake-store.ts`): `<home>/shake/<agentId>/<shakeId>.log`, one `region N — label` section per
+  elided region. `writeSpill(home, agentId, shakeId, items)` writes a temp name then renames (complete or absent) and throws
+  `ShakeCapExceededError` (`code: "cap_exceeded"`, nothing written) past 500 MiB per agent; `SHAKE_DIR_ENV` is
+  `PI_STUDIO_SHAKE_DIR`, the folder of every agent's spill files (`shakeDir(home)`). `deleteAgent` removes the folder with the figures (`removeAgentShake`) and the start-up sweep
+  (`sweepShake`) uses the same `keepsFigures` test, so a fork's `figureSources` also keeps the source's spill folder.
+  Test: `shake-store.test.ts`.
+- **Automatic maintenance, daemon side** (sprint 192 task 005; spec § Automatic maintenance, P3-P5): the extension's
+  effects reach the timeline through three seams in the Pi provider and the recorder.
+  - *Live divider.* The committed `pi-studio-shake` entry arrives as `entry_appended` before the turn's `turn_end`; the
+    mapper turns it into ONE `completed` `compaction` event (`compactionId` = `shakeId`, `method: "shake"`, `reason:
+    "threshold"`, `regions`, `tokensBefore`, `estimatedTokensAfter`) with `shake-divider.ts`, the same function
+    hydration uses, so a reload or restart shows the same row. No `started` row, no claim, no status change. The
+    recorder skips an event whose id a store already holds (a store seeded from a file that had the marker). The
+    `context_edit` entries are not rows.
+  - *Cancelled compactions leave nothing.* `PiAgentSession` runs every frame through `threshold-compaction-gate.ts`
+    first: a `threshold` `compaction_start` is held until the extension's marker; `cancel` drops it and the
+    `compaction_end {aborted: true}` that follows (Pi repeats the attempt at every check, and a cancel's end looks
+    exactly like a user abort); `proceed`, or any frame that is not the marker (extension not loaded), releases the
+    start so the real compaction shows as usual. Overflow and manual compactions are never held, and a user abort of a
+    compaction that went ahead keeps its `canceled` row. The marker (`setStatus`, key `pi-studio-maintenance`) is
+    consumed before `forwardUiRequest`, so it never reaches `AgentUiService` as a status surface; any other status
+    key passes. A held start whose process dies is dropped with the session.
+  - *Busy until the compaction ends.* Pi reports `agent_settled` while the settle-time `ctx.compact()` summary runs and
+    refuses a prompt until it ends (`follow_up` is accepted and never delivered), so the daemon refuses sends itself:
+    a `started` compaction row with no claim held takes a `compaction` claim (`BusyKind`; `busy: … is compacting`),
+    and when a turn's claim is released while a compaction is open (`AgentService.claimTurn`'s release, the
+    recorder's provider-turn release) the claim passes to the compaction in the same step, so the agent is never
+    free. The claim ends at the compaction's terminal row, at `failOpenCompaction`, or when the session detaches.
+    The agent's `status` is still `idle` (as for a manual `/compact`); a compaction the daemon runs
+    (`runExclusive("compaction")`) already holds the claim and is left alone. Tests: `maintenance-events.test.ts`
+    (captured frames), `session-recorder.test.ts` ("an automatic shake's divider", "a compaction Pi runs on its own account").
+- **Automatic maintenance** (`providers/pi/builtin-extensions/maintenance.ts`; spec `swe/features/context-shake.md`
+  § Automatic maintenance): loaded with `-e` beside `figures.js`; imports only `node:`, Pi and `./shake/*`. Settings come
+  from `PI_STUDIO_CONTEXT_SETTINGS`, re-read when the file's mtime/size/inode changes (so a change applies at the next
+  turn of a running process); a missing file is the defaults, an unreadable one keeps the last good values and is logged
+  once. Trigger = token limit, else percent × window, else window − Pi's `compaction.reserveTokens` (looked up only in
+  that last case, from Pi's in-memory effective settings via `pi.getSettings()` + `SettingsManager.inMemory`, model
+  override first: no settings file is read or locked); a token limit above the window never triggers; recovery band =
+  0.8 × trigger.
+  - `turn_end` (completed turns only, mid-run too): at or above the trigger with "Shake, then summarize", it plans
+    `planShake(branch, AUTO_PRESET, {targetTokens: band − overhead})` (overhead = Pi's usage figure − the planner's own
+    estimate, so the target is on the model's scale); a saving ≥ 4,000 writes `<PI_STUDIO_SHAKE_DIR>/<agentId>/<shakeId>.log`
+    (temp + rename, 500 MiB cap, a full or unwritable folder skips the shake and logs once) and returns the `context_edit`
+    drafts plus a last `pi-studio-shake` custom entry `{shakeId, auto: true, tokensBefore, tokensAfter, regions, spill}`
+    (Pi emits each as `entry_appended`, P3). Still at or above the band afterwards (or "Summarize only"): a summary is
+    pending.
+  - `agent_settled`: with a summary pending, not aborted, usage known (`tokens !== null`) and at or above the band,
+    `ctx.compact()` (idle, nothing to abort; it runs as a `manual` compaction, P5); `null` usage means Pi just compacted: skip.
+  - `session_before_compact` (`reason: "threshold"` only): Auto-Compact off, or both thresholds set and context under
+    the trigger → `{cancel: true}`; each decision is announced in-band with `ctx.ui.setStatus("pi-studio-maintenance",
+    "cancel" | "proceed")` for the daemon (P4). With both thresholds on Default the trigger is Pi's own point, so Pi's
+    decision stands (never cancelled). `overflow` and `manual` are never touched.
+  - The spill text format and the 500 MiB cap duplicate `agent/shake-store.ts` (the extension cannot import it);
+    `maintenance.test.ts` pins both against the daemon's `formatSpill`/`writeSpill`, the env names and the marker type.
+  - Tests: `maintenance.test.ts` (trigger math, cancel decision, settings reader, handlers on a fake Pi),
+    `maintenance.pi.test.ts` (real Pi, isolated /tmp home, scripted OpenAI-compatible provider: shake below Pi's point,
+    exactly one summary, Summarize only, Auto-Compact off with overflow recovery, trigger above Pi's point, Default
+    trigger, Default with nothing to shake, a settings change in a running process).
 - **The look never reaches a client:** `mapToolCall` carries neither `images` nor `imagesOmitted` for `show_figure`
   (`NO_IMAGE_TOOLS`), live and hydrated alike; the text and `details` stay.
 - **Mock:** `#figure [live | png | many | wide | missing | bad | help]` (`providers/mock/figure-script.ts`) writes its

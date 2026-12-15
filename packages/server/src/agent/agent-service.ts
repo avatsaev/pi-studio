@@ -501,6 +501,9 @@ export class AgentService {
     const claim: TurnClaim = new TurnClaim(() => {
       releaseBusy();
       if (this.turns.get(agentId) === claim) this.turns.delete(agentId);
+      // Pi can still be compacting on its own account (a summary it started as the run settled): the
+      // agent goes from this turn's claim to the compaction's, never to free.
+      this.recorder.holdOpenCompaction(agentId);
     });
     this.turns.set(agentId, claim);
     return claim;

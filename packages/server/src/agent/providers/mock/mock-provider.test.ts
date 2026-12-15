@@ -780,6 +780,42 @@ describe("mock provider — fork from the transcript", () => {
     return { client, session, source: session.describePersistence() as PersistenceHandle };
   }
 
+  it("shakes a #stream long session once, leaving its timeline unchanged", async () => {
+    const client = new MockAgentClient({ turnDelayMs: 0 });
+    const session = (await client.createSession({
+      provider: "mock",
+      cwd: "/tmp",
+    })) as MockAgentSession;
+    await session.run("#stream long");
+    const source = session.describePersistence() as PersistenceHandle;
+    const rows = (await client.hydrateTimeline?.(source)) ?? [];
+    const opts = { agentId: "a", home: "/tmp/unused" };
+
+    const first = await client.shakeSession?.(source, opts);
+    expect(first).toMatchObject({ outcome: "shaken" });
+    if (first?.outcome !== "shaken") throw new Error("expected shaken");
+    expect(first.regions).toBeGreaterThan(0);
+    expect(first.tokensAfter).toBeLessThan(first.tokensBefore);
+    expect(await client.hydrateTimeline?.(source)).toEqual(rows);
+
+    expect(await client.shakeSession?.(source, opts)).toMatchObject({
+      outcome: "nothing_to_shake",
+    });
+  });
+
+  it("has nothing to shake in a fresh agent", async () => {
+    const client = new MockAgentClient({ turnDelayMs: 0 });
+    const session = (await client.createSession({
+      provider: "mock",
+      cwd: "/tmp",
+    })) as MockAgentSession;
+    const source = session.describePersistence() as PersistenceHandle;
+    expect(await client.shakeSession?.(source, { agentId: "a", home: "/tmp/unused" })).toEqual({
+      outcome: "nothing_to_shake",
+      tokensBefore: 0,
+    });
+  });
+
   it("lists the user messages in order", async () => {
     const { client, source } = await conversation();
     const messages = (await client.forkMessages?.(source)) ?? [];

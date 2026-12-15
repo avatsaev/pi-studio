@@ -76,8 +76,8 @@ OpenAI-compatible server) and add it in Settings →
 Model Providers → **Add a custom provider** (the Custom section at the top): enter a name, the API base URL (the one that serves
 `/chat/completions` and `/models`, usually ending in `/v1`) and an optional API key. The daemon fetches
 the endpoint's model list, so there are no model ids to type, and writes the provider into Pi's
-`models.json`; **Edit** fetches the list again. Agents that are already running keep their old model
-list; a new or resumed agent sees the new models.
+`models.json`. Opening the model picker checks the server for new models again (at most every 30 seconds),
+and agents that are already running pick them up too, with no restart.
 
 ## Start the daemon and open the UI
 

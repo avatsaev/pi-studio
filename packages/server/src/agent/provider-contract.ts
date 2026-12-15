@@ -156,6 +156,38 @@ export function invalidForkEntry(entryId: string): ForkError {
   );
 }
 
+/** Where `AgentClient.shakeSession` keeps the originals it replaces. */
+export interface ShakeSessionOptions {
+  agentId: string;
+  /** The daemon's home (`$PI_STUDIO_HOME`); the spill goes to `<home>/shake/<agentId>/`. */
+  home: string;
+}
+
+/** What `AgentClient.shakeSession` did to a stored session. */
+export type ShakeSessionResult =
+  | {
+      outcome: "shaken";
+      shakeId: string;
+      tokensBefore: number;
+      tokensAfter: number;
+      regions: number;
+    }
+  | { outcome: "nothing_to_shake"; tokensBefore: number };
+
+/** Why a provider refused a shake: no session file yet, or the agent's spill folder is full. */
+export type ShakeErrorCode = "not_shakeable" | "cap_exceeded";
+
+/** A shake the provider refuses, for a reason a client can act on. */
+export class ShakeError extends Error {
+  constructor(
+    readonly code: ShakeErrorCode,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ShakeError";
+  }
+}
+
 export interface AgentCycleModelResult {
   model?: unknown;
   thinkingLevel?: string;
@@ -343,6 +375,9 @@ export interface AgentSession {
   /** The models THIS process can switch to — mirrors Pi RPC `get_available_models`. Pi loads
    *  `models.json` once at spawn, so after an edit a fresh process's list can differ from this one. */
   listModels?(): Promise<AgentModelDefinition[]>;
+  /** Re-read the model configuration (Pi: `models.json`, credentials) in this process, so `listModels` and
+   *  `setProviderModel` see later edits without a restart. Resolves `false` when the runtime cannot. */
+  reloadModels?(): Promise<boolean>;
   /** `/model` (cycle) — mirrors Pi RPC `cycle_model`. */
   cycleModel?(): Promise<AgentCycleModelResult>;
   /** `/copy` — mirrors Pi RPC `get_last_assistant_text`. */
@@ -447,4 +482,12 @@ export interface AgentClient {
    * A source with no saved history lists none; rejects when the read itself failed.
    */
   forkMessages?(source: PersistenceHandle): Promise<AgentForkMessage[]>;
+  /**
+   * Manual context shake (swe/features/context-shake.md § Manual shake): replace heavy old tool
+   * output of a stored session with placeholders by appending edits to its history, without
+   * spawning anything. The caller guarantees no provider process is attached. Rejects with a
+   * `ShakeError` (`not_shakeable`, `cap_exceeded`) or the provider's own error. Providers without
+   * editable native history omit this.
+   */
+  shakeSession?(source: PersistenceHandle, opts: ShakeSessionOptions): Promise<ShakeSessionResult>;
 }

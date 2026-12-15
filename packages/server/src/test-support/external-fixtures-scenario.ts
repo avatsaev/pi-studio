@@ -55,24 +55,29 @@ export function variantKey(frame: WireFrame): string | undefined {
     case "agent_stream": {
       const event = m.event as {
         kind: string;
+        method?: string;
         partial?: boolean;
         tool?: { kind?: string; details?: unknown };
         details?: unknown;
       };
       const variant =
-        event.kind === "custom_message"
-          ? event.details !== undefined
-            ? ".details"
+        event.kind === "compaction"
+          ? event.method === "shake"
+            ? ".shake"
             : ""
-          : event.kind !== "tool_call"
-            ? ""
-            : event.partial
-              ? ".partial"
-              : event.tool?.kind === "tool"
-                ? event.tool.details !== undefined
-                  ? ".tool.details"
-                  : ".tool"
-                : "";
+          : event.kind === "custom_message"
+            ? event.details !== undefined
+              ? ".details"
+              : ""
+            : event.kind !== "tool_call"
+              ? ""
+              : event.partial
+                ? ".partial"
+                : event.tool?.kind === "tool"
+                  ? event.tool.details !== undefined
+                    ? ".tool.details"
+                    : ".tool"
+                  : "";
       return `agent_stream.${event.kind}${variant}`;
     }
     case "agent_update":
@@ -94,6 +99,8 @@ export function variantKey(frame: WireFrame): string | undefined {
       // The page fixture shows an item: an empty page (a draft's subscription) is not it.
       return (m.items as unknown[]).length > 0 ? type : undefined;
     case "pong":
+    case "context_settings_response":
+    case "context_settings_update":
     case "daemon_status_response":
     case "daemon_status_subscribe_response":
     case "daemon_status_unsubscribe_response":
@@ -109,6 +116,7 @@ export function variantKey(frame: WireFrame): string | undefined {
     case "agent_stream_unsubscribe_response":
     case "fetch_agent_timeline_response":
     case "agent_session_stats_response":
+    case "agent_shake_response":
     case "interrupt_response":
     case "agent_ui_list_response":
     case "rpc_error":
@@ -323,6 +331,14 @@ export async function runExternalFixtureScenario(
   // Compaction (mock holds `started` for ~1.5 s).
   await rpc("agent_compact_request", { agentId });
 
+  // Shake: an agent of its own with tool calls to shake. The shake closes the agent's process, and
+  // the steps below still drive the first agent's live session.
+  const shakeAgentId = await createAgent();
+  await client.subscribeStream(shakeAgentId, 100);
+  await sendAndSettle(shakeAgentId, "#tool shell");
+  await rpc("agent_shake_request", { agentId: shakeAgentId });
+  await waitFor(isStream("compaction", (e) => e.method === "shake"));
+
   // Reads.
   await rpc("list_agents_request");
   await rpc("fetch_agent_timeline_request", { agentId, direction: "after" });
@@ -401,6 +417,19 @@ export async function runExternalFixtureScenario(
   dev.logger.info("external fixture live line");
   await waitFor(isType("daemon_log_lines"), 2000);
   await rpc("daemon_logs_unsubscribe_request");
+
+  // Context settings: a set to the defaults (idempotent whatever the dev home holds), answered
+  // and broadcast; then the read.
+  await rpc("context_settings_set_request", {
+    compaction: {
+      enabled: true,
+      methodOrder: "shake_then_summarize",
+      thresholdPercent: -1,
+      thresholdTokens: -1,
+    },
+  });
+  await waitFor(isType("context_settings_update"));
+  await rpc("context_settings_request");
 
   await runFileTransferSteps(client);
   await runTerminalSteps(client);

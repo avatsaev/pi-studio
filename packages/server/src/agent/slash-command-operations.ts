@@ -5,7 +5,7 @@ import { RpcError, type HandlerRegistry } from "../ws/router.js";
 import type { Logger } from "../logging/logger.js";
 import type { AgentRecord } from "../persistence/entity-schemas.js";
 import { agentListEntry } from "./agent-list-entry.js";
-import type { AgentManager } from "./agent-manager.js";
+import { BUSY_REASON, type AgentManager } from "./agent-manager.js";
 import type { AgentService } from "./agent-service.js";
 import { ensureSession } from "./agent-service.js";
 import { displayTitle, nextForkTitle } from "./fork-title.js";
@@ -549,12 +549,16 @@ export class SlashCommandOperationsService {
    * (deferred-draft creation, `agent-service.ts` `handleCreate`) or a post-restart record —
    * both leave `managed.session` `null`, which the picker's whole "list commands before you've
    * sent anything" flow needs to succeed rather than throw `has no live session`. Spawn/resume
-   * exactly as `AgentService.handleSendPrompt` does.
+   * exactly as `AgentService.handleSendPrompt` does. Refused `busy` during a context shake: the shake
+   * closed the process to write the session file, and a resume now would attach a Pi to it mid-write.
    */
   async handleListCommands(msg: Record<string, unknown>): Promise<unknown> {
     const agentId = msg.agentId as string;
     const managed = this.deps.manager.get(agentId);
     if (!managed) throw new Error(`unknown agent: ${agentId}`);
+    if (this.deps.manager.claimKind(agentId) === "shake") {
+      throw new RpcError("busy", `busy: agent ${agentId} ${BUSY_REASON.shake}`);
+    }
     const session = await ensureSession(this.deps, agentId);
     if (!session.listCommands) throw unsupported(agentId, "get_commands");
     const commands = await session.listCommands();

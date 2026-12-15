@@ -8,7 +8,8 @@
 //     bun                                             `#!/bin/sh` script: the same executable as Bun
 //     package.json README.md CHANGELOG.md docs/ theme/ assets/ export-html/ photon_rs_bg.wasm
 //                                                     what Pi reads from the executable's folder
-//     builtin-extensions/figures.js                   the daemon's own Pi extension, loaded with `-e`
+//     builtin-extensions/figures.js maintenance.js    the daemon's own Pi extensions, loaded with `-e`
+//     builtin-extensions/shake/*.js                   the context-shake engine `maintenance.js` imports
 //     python-set/requirements.lock                    the managed Python's hash-locked requirements
 //   dist-binary/pi-studio-<version>-<target>.tar.gz
 //
@@ -61,11 +62,25 @@ export const SESSION_FILE_WORKER = "packages/server/dist/agent/providers/pi/sess
  * folder (`from` relative to the repository, `to` relative to the version folder). `builtinExtensionPaths()`
  * (`.../builtin-extensions/paths.ts`) looks for them at `to`; keep the two in step.
  */
+const EXTENSIONS_SOURCE = "packages/server/src/agent/providers/pi/builtin-extensions";
+const EXTENSIONS_DIST = "packages/server/dist/agent/providers/pi/builtin-extensions";
+
+/** The compiled names of the non-test `.ts` modules directly in a folder of the extensions' source. */
+function compiledModules(folder) {
+  return readdirSync(join(ROOT, EXTENSIONS_SOURCE, folder))
+    .filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts"))
+    .map((file) => `${join(folder, file.slice(0, -3))}.js`);
+}
+
 export const BUILTIN_EXTENSIONS = [
-  {
-    from: "packages/server/dist/agent/providers/pi/builtin-extensions/figures.js",
-    to: "builtin-extensions/figures.js",
-  },
+  { from: `${EXTENSIONS_DIST}/figures.js`, to: "builtin-extensions/figures.js" },
+  { from: `${EXTENSIONS_DIST}/maintenance.js`, to: "builtin-extensions/maintenance.js" },
+  // The context-shake engine: `maintenance.js` imports it by relative path (`./shake/...`), so the whole
+  // folder sits beside it.
+  ...compiledModules("shake").map((file) => ({
+    from: `${EXTENSIONS_DIST}/${file}`,
+    to: `builtin-extensions/${file}`,
+  })),
 ];
 
 /**

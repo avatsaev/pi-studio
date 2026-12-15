@@ -215,8 +215,11 @@ Each sprint ends in a buildable, testable state. Tests run per-file with Vitest
 | 187 | `sprint-187-cancel-prompt-restore` | workbench: **Stop puts the prompt back.** Pure own-sends record and restore intent; the composer arms on Stop / Esc Esc and merges the cancelled prompt (text and images) before the draft when `turn_canceled` arrives, only in the window that sent and stopped it; failed interrupts toast; live check. | 3 |
 | 188 | `sprint-188-fork-new-session` | protocol + client + server + workbench: **Fork to a new session.** Fork answer carries the new agent and the message's images (`forkNewSession`); providers branch the session file without a process; figure folders kept while a fork references them; the daemon creates an idle agent with `<title> (Fork N)` and the source's settings; the workbench opens it with a prefilled composer, no confirm; the in-place fork, `agent_timeline_reset` (fixtures formatVersion 5) and `forkTimelineSync` removed; live check with real Pi, direct and relay. | 8 |
 | 189 | `sprint-189-explorer-multi-select` | server + workbench: **Multi-select in the Project panel.** `file_copy_request` (VS Code copy names) and `file_move_request.overwrite` behind `fileCopy`; pure selection model and batch planner; sequential batch runner with one failure report; Ctrl/Cmd+click, Shift+click, multi-item drag (Alt copies), explorer shortcuts; context menu, Replace/Skip/Cancel conflict dialog, one delete confirm; live check local and SSH. | 6 |
+| 190 | `sprint-190-context-shake-engine` | server: **Context shake, part 1 — the engine.** Port of omp's shake (MIT): text helpers and placeholders, region collection and scoring over a Pi branch, planner with omp's presets producing cumulative `context_edit` drafts, the per-agent spill store (cap, cleanup, fork sources), shipping the modules in npm and the binary. | 5 |
+| 191 | `sprint-191-manual-shake` | protocol + client + server + workbench: **Context shake, part 2 — manual shake.** `agent_shake_*` and shake fields on `compaction` behind `contextShake`; process-less `shakeSession` in the session file worker; mock shake; daemon handler that closes the idle Pi process first; divider hydration; Shake button, `/shake`, divider label; live check with real Pi. | 7 |
+| 192 | `sprint-192-auto-maintenance-settings` | protocol + client + server + workbench: **Context shake, part 3 — automatic maintenance and Settings → Context.** Proofs T7/T10/T11; `context_settings_*` behind `contextSettings`; daemon settings file; built-in `maintenance.ts` extension (shake at the crossing turn, summary fallback, Pi threshold compaction held to Pi Studio's trigger); live "(auto)" divider, hidden held-back compactions; omp-style Compaction controls; live check. | 7 |
 
-Total: **183 sprints, 925 tasks** (by 186–189, +4/+20, 2026-12-14; by 185, +1/+4, 2026-12-11; by 184, +1/+7, 2026-12-11; by 183, +1/+6, 2026-12-11, recomputed from the table; recomputed from the table on 2026-12-10 when 179–182 were added, +4/+18; the previous figure, 172/856, had drifted from the table's 172/870; by 175–178, +4/+19, 2026-12-08; by 174, +1/+7, 2026-12-08; by 173, +1/+4, 2026-12-08; by 172, +1/+7, 2026-12-08; recomputed from the table on 2026-12-08 when 168–171 were added, +4/+19; the previous figure, 161/814, had drifted from the table's 161/800; earlier bumps: by 165–167, +3/+17, 2026-12-07; by 164, +1/+5, 2026-12-06; by 159–163, +5/+24, 2026-11-30; by 157–158, +2/+9, 2026-11-25; by 151–156, +6/+30, 2026-11-25), recomputed from the table above when sprints 082–087 were added
+Total: **186 sprints, 944 tasks** (by 190–192, +3/+19, 2026-12-14; by 186–189, +4/+20, 2026-12-14; by 185, +1/+4, 2026-12-11; by 184, +1/+7, 2026-12-11; by 183, +1/+6, 2026-12-11, recomputed from the table; recomputed from the table on 2026-12-10 when 179–182 were added, +4/+18; the previous figure, 172/856, had drifted from the table's 172/870; by 175–178, +4/+19, 2026-12-08; by 174, +1/+7, 2026-12-08; by 173, +1/+4, 2026-12-08; by 172, +1/+7, 2026-12-08; recomputed from the table on 2026-12-08 when 168–171 were added, +4/+19; the previous figure, 161/814, had drifted from the table's 161/800; earlier bumps: by 165–167, +3/+17, 2026-12-07; by 164, +1/+5, 2026-12-06; by 159–163, +5/+24, 2026-11-30; by 157–158, +2/+9, 2026-11-25; by 151–156, +6/+30, 2026-11-25), recomputed from the table above when sprints 082–087 were added
 (2026-11-13), bumped by 088–090 (+3/+15, 2026-11-14), by 091–096 (+6/+30, 2026-11-14), by 097–098 (+2/+11, 2026-11-15), by 099–101 (+3/+15, 2026-11-15), by 102–106 (+5/+25, 2026-11-20), by 107–111 (+5/+26, 2026-11-20), by two CI tasks in 106 and 111 (+0/+2, 2026-11-20), by 112–117 (+6/+32, 2026-11-21), by the design task 112/t008 (+0/+1, 2026-11-22), by 118–123 (+6/+27, 2026-11-22), by dropping 123/t002–t003 (+0/−2, 2026-11-22), by adding 123/t005 (+0/+1, 2026-11-22), by 124–130 (+7/+27, 2026-11-22), by 131–134 (+4/+14, 2026-11-23), by 135–138 (+4/+19, 2026-11-23), by 139–145 (+7/+29, 2026-11-24) and by 146–150 (+5/+27, 2026-11-24), less 140/t002 (dropped: pi-background-tasks left the baseline, +0/−1, 2026-11-24; the table sums to 144/729). The previous hand-maintained figure (79/420) had drifted. Numbers 028, 031, 033 and
 034 were never used (no folder exists), and 048/049 exist on disk but have no rows (gap below).
 Recompute from the table rather than trusting a hand-maintained figure.
@@ -4552,6 +4555,49 @@ t001 beside t002 and t003; t004 beside t005; t006; t007; t008.
 
 t001 beside t002; t003; t004; t005; t006.
 
+### sprint-190-context-shake-engine
+> **What it ships.** Nothing user-visible yet: the tested shake engine (plan + spill store) both the daemon and a Pi extension can load. **Done 2026-12-14.**
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Shake text helpers (port of omp `shake-text.ts`) | feature | none | § Planner (blocks, structural compaction, wording), T5 |
+| task-002 | Region collection and scoring over a Pi branch | feature | task-001 | § Planner steps 1–2, "Never touched", D4 |
+| task-003 | Planner, presets and `context_edit` drafts | feature | task-002 | § Planner step 3, replacement mechanics, D6 |
+| task-004 | Shake store: spill files, cap, cleanup, fork sources | feature | none | D5, § Fork, delete, archive, § Limits, T3 |
+| task-005 | Ship the shake modules in npm and the single binary | chore | task-003 | § Ground truth (self-contained extensions) |
+
+t001 beside t004; t002; t003; t005.
+
+### sprint-191-manual-shake
+> **What it ships.** A Shake button in the context meter and `/shake` shrink an idle session's context without a model call; a divider shows what was saved. **Done 2026-12-14**, live-checked on Anthropic and OpenAI (`packages/server/docs/context-shake-live-results.md`).
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Protocol and SDK: `agent_shake_*`, shake fields on `compaction`, `contextShake` | feature | none | § Protocol |
+| task-002 | Provider contract `shakeSession` and the Pi implementation | feature | s190/t003, s190/t004 | § Manual shake, § Provider contract |
+| task-003 | Mock provider: scripted shake | feature | task-002 | § Provider contract (mock) |
+| task-004 | Daemon: `agent_shake_request` handler | feature | task-001, task-002 | D2, § Manual shake, § Error handling, § Limits |
+| task-005 | Hydration: `pi-studio-shake` marker becomes a divider row | feature | task-001 | D3, § Timeline and UI |
+| task-006 | Workbench: Shake button, `/shake`, divider label | feature | task-001 | D7, § Timeline and UI, T4 |
+| task-007 | Docs, changelog, live check with real Pi, gates, spec status | test + docs | task-003, task-004, task-005, task-006 | Acceptance 1–10, T2, T6 |
+
+t001 beside t002; t003 beside t004, t005, t006; t007.
+
+### sprint-192-auto-maintenance-settings
+> **What it ships.** Sessions shake automatically when context reaches the threshold and summarize only when that is not enough; Settings → Context sets Auto-Compact, method order and the threshold like omp. **Done 2026-12-14**, live-checked (T8 measured).
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Proofs: live boundary entries (T7), cancelled compactions (T10), summary at settle (T11) | test | none | T7, T10, T11 |
+| task-002 | Protocol and SDK: `context_settings_*`, `contextSettings` | feature | none | § Protocol (settings), D9, D10 |
+| task-003 | Daemon: Context settings file, RPC, broadcast | feature | task-002 | § Settings → Storage, D10 |
+| task-004 | Built-in Pi extension `maintenance.ts` | feature | task-001, task-003, s190/t003, s190/t004, s190/t005 | D8, D11, § Automatic maintenance |
+| task-005 | Daemon: live "(auto)" divider, hide held-back compactions | feature | task-001, task-004, s191/t004, s191/t005 | § Automatic maintenance (live divider), T7, T10 |
+| task-006 | Workbench: Settings → Context category | feature | task-002 | § Settings (Context category) |
+| task-007 | Docs, changelog, live check, gates, spec close | test + docs | task-004, task-005, task-006 | Acceptance 11–17, T8 |
+
+t001 beside t002, t006; t003; t004; t005; t007. Sprint 192 needs 190 and 191 done (s192/t004–t005 link to them).
+
 ## Coverage check
 
 Every feature and architecture scope is covered by at least one task, with **two deliberate
@@ -4758,6 +4804,7 @@ and is planned by sprints 107–111; see its row at the end of the table.
 | features/timeline-figures.md (D1–D10, sketch 2026-12-10) | s179/t001-005 (schema; the extension; loading and the binary; cleanup; mock recipes), s180/t001-005 (recognition; cache limits; the figure row; inline refresh; live check and close) — **built 2026-12-10**. Not turned into tasks, by decision: `plt.show()` capture, detection of new image files, interactive figures, a CSV table viewer |
 | features/managed-python.md (D1–D9, 2026-12-10) | s181/t001-005 (wire and config; pinned set; state and retries; probe and installer; daemon integration), s182/t001-003 (UI line; pi-molagent; container live check and close) — **built 2026-12-10**. Not turned into tasks, by decision: RDKit, conda-only tools, Windows and musl hosts, an editable package list |
 | features/desktop-ssh-daemon-stop-restart.md (T1–T11, owner request 2026-12-11, revised after review) | s183/t001-006 (engine and supervisor; app seen-up and reconnect; workbench row, question and lifecycle; desktop host; documents; live check and close). **Done 2026-12-11**, live-checked on Linux against a real OpenSSH host (`desktop/docs/platform-checks.md`); macOS and Windows hosts not run. § Known limit: s185/t001-003 (PID in `/api/health`, refusal as `foreign_daemon`), **done 2026-12-11**. Not turned into tasks, by decision: native menu items for the SSH daemon, stopping a daemon the app's binary is not installed for, counts of agents or transfers in the question |
+| features/context-shake.md (D1–D11, owner decisions 2026-12-14; proofs P1, P2) | s190/t001-005 (text helpers; regions and scoring; planner and drafts; spill store; packaging), s191/t001-007 (wire and SDK; `shakeSession`; mock; daemon handler; hydration; workbench; live check and close), s192/t001-007 (proofs T7/T10/T11; settings wire; settings store; `maintenance.ts`; live dividers and hidden cancels; Context category; live check and close). **Planned 2026-12-14.** Not turned into tasks, by decision: reasoning-block removal (D4, T1), overflow recovery by shake, omp's other Context controls (per-model thresholds, idle compaction, mid-turn summarization, read superseding), per-workspace settings, more manual presets. Open choice from the mockups, taken as planned unless the owner changes it: "Compact now" stays the primary button; no "what was removed" list in the divider |
 | features/steering-queue-controls.md (S1–S16, owner request 2026-12-11; Send all now added the same day) | s184/t001-007 (wire and SDK; providers; daemon queue copy; retract and force, with the oldest-message target; workbench row actions, the Send all now bar and composer merge; documents; live check and close). **Done 2026-12-11**, live-checked with real Pi in two browser windows (`packages/server/docs/steering-controls-live-results.md`); desktop window, Chromium, macOS and Windows not run. Not turned into tasks, by decision: editing in place in the timeline, sending a not-yet-queued message now, "Edit all", joining the queued messages into one prompt, CLI commands, reordering the queue, follow-up controls in the workbench, per-device access rules |
 
 ## Open questions — TODO(verify)
