@@ -29,7 +29,7 @@ export interface RestoredAgent {
    * `record.config.thinkingOptionId` (daemon `list_agents` projection). */
   thinkingLevel?: string;
   provider?: string;
-  /** The agent's labels; the science step's temporary agent is told by one (`science-agents.ts`). */
+  /** The agent's labels. */
   labels?: Record<string, string>;
   /** Whether the agent has a conversation (it accepted a prompt, or Pi holds a session for it): says
    * "not an empty draft" without fetching the timeline. */

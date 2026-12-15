@@ -19,6 +19,7 @@ import {
   type DaemonKind,
   type DaemonOutcome,
   type DaemonOutcomeInput,
+  type InterestsOutcome,
   type OnboardingEvent,
   type OnboardingRunStage,
   type OnboardingState,
@@ -400,49 +401,57 @@ describe("provider and summary", () => {
   });
 });
 
-describe("science step (S1–S6, D32)", () => {
-  const ELIGIBLE: OnboardingEvent = { type: "scienceEligibility", eligible: true };
+describe("research-interests step (R1–R8)", () => {
+  const ELIGIBLE: OnboardingEvent = { type: "interestsEligibility", eligible: true };
+  const OUTCOMES: InterestsOutcome[] = [
+    { kind: "saved", labels: ["Molecular dynamics"], alwaysLabels: ["Core"], setup: "Run it" },
+    { kind: "saved", labels: [], alwaysLabels: ["Core"] },
+    { kind: "save_failed", setup: "Run it" },
+    { kind: "unavailable" },
+    { kind: "skipped" },
+  ];
 
   function atProvider(): OnboardingState {
     return run(connecting("local"), { type: "stateChanged", outcome: CONNECTED });
   }
 
-  function atScience(): OnboardingState {
+  function atInterests(): OnboardingState {
     return run(atProvider(), ELIGIBLE, { type: "providersChecked", show: false });
   }
 
   it("starts not eligible, with no outcome", () => {
-    expect(initialOnboardingState("new").science).toEqual({ eligible: false, outcome: null });
+    expect(initialOnboardingState("new").interests).toEqual({ eligible: false, outcome: null });
   });
 
   it("enters after the provider step is skipped, when eligible", () => {
-    const state = atScience();
-    expect(state.step).toBe("science");
+    const state = atInterests();
+    expect(state.step).toBe("interests");
     expect(state.providers).toBeNull();
   });
 
   it("enters after the provider list is continued, when eligible", () => {
     const shown = run(atProvider(), ELIGIBLE, { type: "providersChecked", show: true });
     expect(shown.step).toBe("provider");
-    expect(run(shown, CONTINUE).step).toBe("science");
+    expect(run(shown, CONTINUE).step).toBe("interests");
   });
 
-  it("goes straight to the summary when not eligible, as before", () => {
+  it("goes straight to the summary when not eligible", () => {
     const skipped = run(atProvider(), { type: "providersChecked", show: false });
     expect(skipped.step).toBe("summary");
+    expect(skipped.interests.outcome).toBeNull();
     const shown = run(atProvider(), { type: "providersChecked", show: true }, CONTINUE);
     expect(shown.step).toBe("summary");
     const withdrawn = run(
       atProvider(),
       ELIGIBLE,
-      { type: "scienceEligibility", eligible: false },
+      { type: "interestsEligibility", eligible: false },
       { type: "providersChecked", show: false },
     );
     expect(withdrawn.step).toBe("summary");
   });
 
   it("ignores Continue, Back, Skip intro and Finish, and offers no Back", () => {
-    const state = atScience();
+    const state = atInterests();
     for (const event of [CONTINUE, { type: "back" }, { type: "skipIntro" }, { type: "finish" }]) {
       expect(run(state, event as OnboardingEvent)).toBe(state);
     }
@@ -450,26 +459,30 @@ describe("science step (S1–S6, D32)", () => {
   });
 
   it("ignores the daemon and provider events while it runs", () => {
-    const state = atScience();
+    const state = atInterests();
     expect(run(state, { type: "providersChecked", show: true })).toBe(state);
     expect(run(state, { type: "chooseAnother" })).toBe(state);
     expect(run(state, { type: "retry" })).toBe(state);
   });
 
   it("leaves only on its outcome, which the summary then carries", () => {
-    for (const outcome of ["answered", "dismissed", "unavailable", "failed"] as const) {
-      const state = run(atScience(), { type: "scienceEnded", outcome });
+    for (const outcome of OUTCOMES) {
+      const state = run(atInterests(), { type: "interestsEnded", outcome });
       expect(state.step).toBe("summary");
-      expect(state.science).toEqual({ eligible: true, outcome });
+      expect(state.interests).toEqual({ eligible: true, outcome });
       expect(run(state, { type: "finish" }).exit).toBe("finished");
     }
   });
 
   it("ignores an outcome outside the step", () => {
+    const outcome: InterestsOutcome = { kind: "skipped" };
     const checking = atProvider();
-    expect(run(checking, { type: "scienceEnded", outcome: "answered" })).toBe(checking);
-    const summary = run(atScience(), { type: "scienceEnded", outcome: "failed" });
-    expect(run(summary, { type: "scienceEnded", outcome: "answered" })).toBe(summary);
+    expect(run(checking, { type: "interestsEnded", outcome })).toBe(checking);
+    const summary = run(atInterests(), {
+      type: "interestsEnded",
+      outcome: { kind: "unavailable" },
+    });
+    expect(run(summary, { type: "interestsEnded", outcome })).toBe(summary);
   });
 
   it("takes no eligibility after a handover", () => {
@@ -994,11 +1007,15 @@ describe("shouldShowProviderStep (P5)", () => {
 
 describe("persona plan (D10, D11, P7)", () => {
   it("Coding changes nothing", () => {
-    expect(personaPlan("coding")).toEqual({ viewersOn: [], packsAdded: [] });
+    expect(personaPlan("coding")).toEqual({ viewersOn: [], packsAdded: [], packLabel: null });
   });
 
   it("Scientist turns the molecule viewer on and adds the science pack", () => {
-    expect(personaPlan("scientist")).toEqual({ viewersOn: ["molviewer"], packsAdded: ["science"] });
+    expect(personaPlan("scientist")).toEqual({
+      viewersOn: ["molviewer"],
+      packsAdded: ["science"],
+      packLabel: "MolAgent science tools",
+    });
   });
 
   it("adds a pack to the selection once, additions only", () => {

@@ -99,6 +99,26 @@ describe("dispatch", () => {
     dispatch({ type: "choosePersona", persona: "scientist" });
     expect(useOnboardingStore.getState().flow?.persona).toBe("scientist");
   });
+
+  it("keeps the research-interests outcome in the flow for the summary", () => {
+    setUp("new");
+    useOnboardingStore.getState().begin("new");
+    toPersona();
+    dispatch(
+      { type: "choosePersona", persona: "scientist" },
+      { type: "continue" },
+      { type: "chooseKind", kind: "local" },
+      { type: "submitted" },
+      { type: "stateChanged", outcome: { status: "connected" } },
+      { type: "interestsEligibility", eligible: true },
+      { type: "providersChecked", show: false },
+    );
+    expect(useOnboardingStore.getState().flow?.step).toBe("interests");
+    dispatch({ type: "interestsEnded", outcome: { kind: "save_failed" } });
+    const flow = useOnboardingStore.getState().flow;
+    expect(flow?.step).toBe("summary");
+    expect(flow?.interests.outcome).toEqual({ kind: "save_failed" });
+  });
 });
 
 describe("finishHost", () => {

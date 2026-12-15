@@ -1,10 +1,13 @@
 /**
- * PersonaStep — "Coding" or "Scientist" (`swe/features/desktop-onboarding.md` § 4; grill D6, D7): two
- * cards as a radio group (arrow keys and Space move and choose, native radios), "Coding" preselected
+ * PersonaStep — "Choose your workspace" (`swe/features/desktop-onboarding.md` § 4, R11; grill D6, D7):
+ * two cards ("Coding", "Computational Chemistry - MolAgent"), each with a decorative icon above its
+ * title, as a radio group (arrow keys and Space move and choose, native radios), "Coding" preselected
  * by the flow. Continue goes to the next step; nothing is applied here (the persona is applied once
  * the chosen daemon is connected, O12).
  */
 
+import { Icon } from "@av-pi-studio/ui-library";
+import { Atom, Code, type LucideIcon } from "lucide-react";
 import { useId } from "react";
 import { type Persona } from "./onboarding-flow.js";
 import { type StepProps } from "./step-props.js";
@@ -13,6 +16,7 @@ import styles from "./PersonaStep.module.css";
 
 interface PersonaCard {
   persona: Persona;
+  icon: LucideIcon;
   title: string;
   text: string;
 }
@@ -20,13 +24,15 @@ interface PersonaCard {
 const PERSONA_CARDS: readonly PersonaCard[] = [
   {
     persona: "coding",
+    icon: Code,
     title: "Coding",
-    text: "Agentic coding with Pi. Changes nothing on the daemon.",
+    text: "AI-assisted software development and general-purpose coding.",
   },
   {
     persona: "scientist",
-    title: "Scientist",
-    text: "Adds the science tools (pi-molagent: molecular simulation skills) and turns the molecule viewer on, for this daemon.",
+    icon: Atom,
+    title: "Computational Chemistry - MolAgent",
+    text: "AI-assisted molecular simulations, computational chemistry and materials research.",
   },
 ];
 
@@ -35,11 +41,11 @@ export function PersonaStep({ flow, dispatch }: StepProps) {
   return (
     <StepFrame
       step="persona"
-      title="What do you do with Pi Studio?"
+      title="Choose your workspace"
       primary={{ label: "Continue", onClick: () => dispatch({ type: "continue" }) }}
       onBack={() => dispatch({ type: "back" })}
     >
-      <div className={styles.cards} role="radiogroup" aria-label="Your kind of work">
+      <div className={styles.cards} role="radiogroup" aria-label="Your workspace">
         {PERSONA_CARDS.map((card) => (
           <label
             key={card.persona}
@@ -53,6 +59,9 @@ export function PersonaStep({ flow, dispatch }: StepProps) {
               checked={flow.persona === card.persona}
               onChange={() => dispatch({ type: "choosePersona", persona: card.persona })}
             />
+            <span className={styles.cardIcon}>
+              <Icon icon={card.icon} size="lg" aria-hidden />
+            </span>
             <span className={styles.cardTitle}>{card.title}</span>
             <span className={styles.cardText}>{card.text}</span>
           </label>

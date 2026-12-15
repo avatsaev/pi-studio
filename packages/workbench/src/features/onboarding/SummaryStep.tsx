@@ -16,7 +16,7 @@ import { type PackTone } from "./pack-install.js";
 import { usePackInstallStore } from "./pack-install-store.js";
 import { type StepProps } from "./step-props.js";
 import { StepFrame } from "./StepFrame.js";
-import { summaryView } from "./summary-step.js";
+import { summaryButtonLabel, summaryView } from "./summary-step.js";
 import styles from "./SummaryStep.module.css";
 
 const TONE_CLASSES: Record<PackTone, string> = {
@@ -47,7 +47,7 @@ export function SummaryStep({ flow, dispatch }: StepProps) {
     providers: { status: providers.status, data: providers.data },
     persona: flow.persona,
     pack: { pack, inFlight, response },
-    science: flow.science.outcome,
+    interests: flow.interests.outcome,
     prerequisites: packs.data?.packs.find((p) => p.id === pack)?.prerequisites ?? [],
   });
 
@@ -55,7 +55,10 @@ export function SummaryStep({ flow, dispatch }: StepProps) {
     <StepFrame
       step="summary"
       title="You are all set"
-      primary={{ label: "Start using Pi Studio", onClick: () => dispatch({ type: "finish" }) }}
+      primary={{
+        label: summaryButtonLabel(flow.persona),
+        onClick: () => dispatch({ type: "finish" }),
+      }}
       actions={
         view.packRetry && (
           <Button

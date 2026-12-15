@@ -48,6 +48,36 @@ export function applyOptimisticSkillToggle(
   };
 }
 
+/** Patches one category of one package in an already-fetched list response — the optimistic half
+ *  of a category switch: the category's `enabled` and the `enabled` of that package's skills in
+ *  it, so counts and rows read right at once. Other packages and categories stay as they are. */
+export function applyOptimisticCategoryToggle(
+  data: SkillsListResponse,
+  source: string,
+  categoryId: string,
+  enabled: boolean,
+): SkillsListResponse {
+  return {
+    ...data,
+    skills: data.skills.map((s) =>
+      s.packageSource === source && s.category === categoryId ? { ...s, enabled } : s,
+    ),
+    packages: data.packages.map((p) =>
+      p.source === source && p.skillCategories
+        ? {
+            ...p,
+            skillCategories: {
+              ...p.skillCategories,
+              categories: p.skillCategories.categories.map((c) =>
+                c.id === categoryId ? { ...c, enabled } : c,
+              ),
+            },
+          }
+        : p,
+    ),
+  };
+}
+
 /** `skills_list_request`, subscribed to `skills_changed` for the connection's lifetime so any
  *  window's mutation or an external `settings.json`/filesystem edit re-lists here too. */
 export function useSkillsQuery() {
@@ -71,6 +101,84 @@ export function useSkillsQuery() {
   });
 }
 
+/** What an optimistic skills mutation needs from its RPC answer: `ok` plus the domain error. On
+ *  `ok` the answer is the post-mutation `{skills, packages}` document and replaces the cache. */
+interface SkillsMutationAnswer {
+  ok: boolean;
+  error?: string;
+  message?: string;
+}
+
+interface OptimisticSkillsMutation {
+  /** Per-key inline error from that key's most recent failed run. */
+  errors: Record<string, string>;
+  /** Per-key in-flight flag. */
+  pending: Record<string, boolean>;
+  run: (
+    key: string,
+    patch: (data: SkillsListResponse) => SkillsListResponse,
+    call: () => Promise<SkillsMutationAnswer>,
+  ) => Promise<void>;
+  clearError: (key: string) => void;
+}
+
+/** The one optimistic mutation of the cached skills list, shared by the skill and category
+ *  switches: `patch` the cache at once, replace it with the answer on success, restore the exact
+ *  prior cached value and record `errors[key]` on a domain `{ok:false}` or a thrown transport
+ *  error (`fallback` when neither carries a message). */
+function useOptimisticSkillsMutation(fallback: string): OptimisticSkillsMutation {
+  const queryClient = useQueryClient();
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [pending, setPending] = useState<Record<string, boolean>>({});
+
+  function clearError(key: string) {
+    setErrors((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }
+
+  async function run(
+    key: string,
+    patch: (data: SkillsListResponse) => SkillsListResponse,
+    call: () => Promise<SkillsMutationAnswer>,
+  ) {
+    clearError(key);
+    setPending((p) => ({ ...p, [key]: true }));
+
+    const previous = queryClient.getQueryData<SkillsListResponse>(rpcKeys.skillsList());
+    if (previous) {
+      queryClient.setQueryData<SkillsListResponse>(rpcKeys.skillsList(), patch(previous));
+    }
+
+    try {
+      const result = await call();
+      if (!result.ok) {
+        if (previous) queryClient.setQueryData(rpcKeys.skillsList(), previous);
+        setErrors((prev) => ({
+          ...prev,
+          [key]: skillErrorMessage(result.error, result.message) ?? fallback,
+        }));
+        return;
+      }
+      queryClient.setQueryData(rpcKeys.skillsList(), result);
+    } catch (err) {
+      if (previous) queryClient.setQueryData(rpcKeys.skillsList(), previous);
+      setErrors((prev) => ({ ...prev, [key]: err instanceof Error ? err.message : fallback }));
+    } finally {
+      setPending((p) => {
+        const next = { ...p };
+        delete next[key];
+        return next;
+      });
+    }
+  }
+
+  return { errors, pending, run, clearError };
+}
+
 export interface UseSkillToggle {
   /** Per-skill-path inline error from the row's most recent failed toggle. */
   rowErrors: Record<string, string>;
@@ -87,60 +195,53 @@ export interface UseSkillToggle {
  *  Error handling: "Toggle fails | Row rolls back; inline error"). */
 export function useSkillToggle(): UseSkillToggle {
   const client = useConnectionStore((s) => s.client);
-  const queryClient = useQueryClient();
-  const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
-  const [pending, setPending] = useState<Record<string, boolean>>({});
-
-  function clearRowError(path: string) {
-    setRowErrors((errors) => {
-      if (!(path in errors)) return errors;
-      const next = { ...errors };
-      delete next[path];
-      return next;
-    });
-  }
+  const { errors, pending, run, clearError } =
+    useOptimisticSkillsMutation("Failed to update skill.");
 
   async function toggle(skill: SkillInfo, enabled: boolean) {
     if (!client) return;
     const path = skill.path;
-    clearRowError(path);
-    setPending((p) => ({ ...p, [path]: true }));
-
-    const previous = queryClient.getQueryData<SkillsListResponse>(rpcKeys.skillsList());
-    if (previous) {
-      queryClient.setQueryData<SkillsListResponse>(
-        rpcKeys.skillsList(),
-        applyOptimisticSkillToggle(previous, path, enabled),
-      );
-    }
-
-    try {
-      const result = await client.setSkillEnabled(path, enabled);
-      if (!result.ok) {
-        if (previous) queryClient.setQueryData(rpcKeys.skillsList(), previous);
-        setRowErrors((errors) => ({
-          ...errors,
-          [path]: skillErrorMessage(result.error, result.message) ?? "Failed to update skill.",
-        }));
-        return;
-      }
-      queryClient.setQueryData(rpcKeys.skillsList(), result);
-    } catch (err) {
-      if (previous) queryClient.setQueryData(rpcKeys.skillsList(), previous);
-      setRowErrors((errors) => ({
-        ...errors,
-        [path]: err instanceof Error ? err.message : "Failed to update skill.",
-      }));
-    } finally {
-      setPending((p) => {
-        const next = { ...p };
-        delete next[path];
-        return next;
-      });
-    }
+    await run(
+      path,
+      (data) => applyOptimisticSkillToggle(data, path, enabled),
+      () => client.setSkillEnabled(path, enabled),
+    );
   }
 
-  return { rowErrors, pending, toggle, clearRowError };
+  return { rowErrors: errors, pending, toggle, clearRowError: clearError };
+}
+
+export interface UseSkillCategoryToggle {
+  /** `server_info.features.skillCategories` — false hides the category switches. */
+  available: boolean;
+  /** Per-`source` inline error from that package's most recent failed category switch. */
+  errors: Record<string, string>;
+  /** Per-`source` in-flight flag. */
+  pending: Record<string, boolean>;
+  toggleCategory: (source: string, id: string, enabled: boolean) => Promise<void>;
+  clearError: (source: string) => void;
+}
+
+/** `skills_set_categories_request`: optimistic like `useSkillToggle` — patch the cache at once,
+ *  replace it with the answer's `{skills, packages}` on success, restore the exact prior value and
+ *  surface the failure (per package `source`) on `{ok:false}` or a thrown transport error. */
+export function useSkillCategoryToggle(): UseSkillCategoryToggle {
+  const client = useConnectionStore((s) => s.client);
+  const available = useConnectionStore((s) => Boolean(s.serverInfo?.features?.["skillCategories"]));
+  const { errors, pending, run, clearError } = useOptimisticSkillsMutation(
+    "Failed to update category.",
+  );
+
+  async function toggleCategory(source: string, id: string, enabled: boolean) {
+    if (!client || !available) return;
+    await run(
+      source,
+      (data) => applyOptimisticCategoryToggle(data, source, id, enabled),
+      () => client.setSkillCategories(source, { [id]: enabled }),
+    );
+  }
+
+  return { available, errors, pending, toggleCategory, clearError };
 }
 
 export interface UseSkillRemove {

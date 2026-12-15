@@ -26,7 +26,7 @@ export interface StepFramePrimary {
 export interface StepFrameProps {
   step: OnboardingStep;
   title: string;
-  /** The step's main button and Enter; absent (the science step's wait and questions): no primary button and Enter does nothing. */
+  /** The step's main button and Enter; absent (the interests step's wait): no primary button and Enter does nothing. */
   primary?: StepFramePrimary;
   /** Back and Alt+Left; absent: neither is offered. */
   onBack?(): void;

@@ -48,6 +48,15 @@
   outline-offset: 2px;
 }
 
+.cardIcon {
+  display: flex;
+  color: var(--pi-color-foregroundMuted);
+}
+
+.cardChosen .cardIcon {
+  color: var(--pi-color-accent);
+}
+
 .cardTitle {
   font-size: var(--pi-font-size-sm);
   font-weight: 600;

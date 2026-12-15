@@ -125,6 +125,86 @@
   flex-shrink: 0;
 }
 
+.category {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pi-spacing-6);
+}
+
+.categoryRow {
+  display: flex;
+  align-items: center;
+  gap: var(--pi-spacing-10);
+  padding: var(--pi-spacing-6) var(--pi-spacing-12);
+  border: 1px solid var(--pi-color-border);
+  border-radius: var(--pi-radius-md);
+}
+
+.categoryHeader {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--pi-spacing-6);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: none;
+  color: var(--pi-color-foreground);
+  cursor: pointer;
+  text-align: left;
+}
+
+span.categoryHeader {
+  cursor: default;
+}
+
+.categoryArrowSpacer {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 1rem;
+}
+
+.categoryLabel {
+  font-size: var(--pi-font-size-sm);
+  color: var(--pi-color-foreground);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.categoryLabelMuted {
+  composes: categoryLabel;
+  color: var(--pi-color-foregroundMuted);
+}
+
+.categoryCount {
+  flex-shrink: 0;
+  font-size: var(--pi-font-size-2xs);
+  color: var(--pi-color-foregroundMuted);
+}
+
+.categoryLock {
+  flex-shrink: 0;
+  color: var(--pi-color-foregroundMuted);
+}
+
+.categorySkills {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pi-spacing-6);
+  margin-left: var(--pi-spacing-12);
+  padding-left: var(--pi-spacing-12);
+  border-left: 1px solid var(--pi-color-border);
+}
+
+.categoryEmpty {
+  margin: 0;
+  font-size: var(--pi-font-size-2xs);
+  font-style: italic;
+  color: var(--pi-color-foregroundMuted);
+}
+
 .description {
   font-size: var(--pi-font-size-2xs);
   color: var(--pi-color-foregroundMuted);

@@ -19,7 +19,6 @@
 import { useEffect, useRef } from "react";
 import type { AgentUpdateMessage, PiStudioClient } from "@av-pi-studio/client";
 import { daemonHomeDir, useConnectionStore } from "../lib/connection/connection-store.js";
-import { withoutScienceAgents } from "../features/onboarding/science-agents.js";
 import {
   type RestoredAgent,
   sessionEntryOfAgent,
@@ -141,8 +140,7 @@ async function restoreAgents(client: PiStudioClient): Promise<void> {
       "list_agents_request",
       { all: false },
     );
-    // The science step's temporary agent is never a session (S7), whichever window left it.
-    agents = withoutScienceAgents(result.agents ?? []);
+    agents = result.agents ?? [];
     listed = true;
   } catch {
     agents = [];

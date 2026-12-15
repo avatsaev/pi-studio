@@ -4,10 +4,10 @@
  */
 
 import { DaemonStep } from "./DaemonStep.js";
+import { InterestsStep } from "./InterestsStep.js";
 import { type OnboardingStep, type WelcomeStep } from "./onboarding-flow.js";
 import { PersonaStep } from "./PersonaStep.js";
 import { ProviderStep } from "./ProviderStep.js";
-import { ScienceStep } from "./ScienceStep.js";
 import { type StepComponent } from "./step-props.js";
 import { SummaryStep } from "./SummaryStep.js";
 
@@ -17,6 +17,6 @@ export const STEP_COMPONENTS: Record<FramedStep, StepComponent> = {
   persona: PersonaStep,
   daemon: DaemonStep,
   provider: ProviderStep,
-  science: ScienceStep,
+  interests: InterestsStep,
   summary: SummaryStep,
 };
