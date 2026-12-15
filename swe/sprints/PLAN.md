@@ -218,8 +218,16 @@ Each sprint ends in a buildable, testable state. Tests run per-file with Vitest
 | 190 | `sprint-190-context-shake-engine` | server: **Context shake, part 1 — the engine.** Port of omp's shake (MIT): text helpers and placeholders, region collection and scoring over a Pi branch, planner with omp's presets producing cumulative `context_edit` drafts, the per-agent spill store (cap, cleanup, fork sources), shipping the modules in npm and the binary. | 5 |
 | 191 | `sprint-191-manual-shake` | protocol + client + server + workbench: **Context shake, part 2 — manual shake.** `agent_shake_*` and shake fields on `compaction` behind `contextShake`; process-less `shakeSession` in the session file worker; mock shake; daemon handler that closes the idle Pi process first; divider hydration; Shake button, `/shake`, divider label; live check with real Pi. | 7 |
 | 192 | `sprint-192-auto-maintenance-settings` | protocol + client + server + workbench: **Context shake, part 3 — automatic maintenance and Settings → Context.** Proofs T7/T10/T11; `context_settings_*` behind `contextSettings`; daemon settings file; built-in `maintenance.ts` extension (shake at the crossing turn, summary fallback, Pi threshold compaction held to Pi Studio's trigger); live "(auto)" divider, hidden held-back compactions; omp-style Compaction controls; live check. | 7 |
+| 193 | `sprint-193-skill-categories-daemon` | protocol + client + server: **Skill categories, part 1 — the daemon.** Proofs P1–P8 of Pi 1.9.1's folder rules; `skillCategories` flag, `category`/`skillCategories` on the skill list, `skills_set_categories_*`, SDK; catalog reader (`piStudio.skillCategories` → catalog v2); category writer (`!<folder>/**`, `+` dropped, never `[]`); `category_off`; reconcile after syncs, updates and at start; planner reads a `skills`-only filter as `installed`. | 6 |
+| 194 | `sprint-194-molagent-categories` | pi-molagent (`../pi-molagent`, branch `skill-categories`): **Skill categories, part 2 — MolAgent.** Catalog v2 with the PM's nine categories and `setup`; `piStudio.skillCategories`; `/molagent:onboarding` and the work profile removed (old keys ignored); readiness names only skills Pi loaded; `/molagent:init` for every skill; pipeline texts; docs, 4.0.0. Merged after the Pi Studio release. | 5 |
+| 195 | `sprint-195-skills-panel-categories` | workbench: **Skill categories, part 3 — Settings → Skills.** Category rows (Core locked, switches, flat skill lists, "No skills yet."), search, optimistic switch, curated confirmation removed; live check against a real daemon. | 4 |
+| 196 | `sprint-196-research-interests-step` | workbench + desktop: **Skill categories, part 4 — onboarding.** "Choose your workspace" texts and icons; the "Your research interests" step replacing the science step (wait, checkboxes from the catalog, one request per package); summary rows and "Start using MolAgent"; temporary-agent code removed; live check in the desktop app. | 4 |
+| 197 | `sprint-197-skill-categories-close` | docs + gates: **Skill categories, part 5 — close.** Root/package docs, fern, changelog fragments; acceptance 11–12 and P7 live; full npm and desktop gates; specs closed. | 2 |
+| 198 | `sprint-198-skill-categories-review-daemon` | server + pi-molagent: **Skill categories review, part 1 — daemon.** Folder contract and `CategoryManifest` (K17), pure write/reconcile planners, manifests from Pi's installed path (K20); every Pi settings write under the Pi packages lock and Pi's own load error (K18); explicit start reconcile (K19); pi-molagent categories list folders. | 4 |
+| 199 | `sprint-199-skill-categories-review-workbench` | workbench: **Skill categories review, part 2 — workbench.** One-pass skills presentation, package-off switches and error texts (K21); one optimistic-mutation helper; onboarding ticks follow the daemon (K22). | 3 |
+| 200 | `sprint-200-skill-categories-review-close` | docs + gates: **Skill categories review, part 3 — close.** Docs, full gates, live check, the branch split into layered commits. | 3 |
 
-Total: **186 sprints, 944 tasks** (by 190–192, +3/+19, 2026-12-14; by 186–189, +4/+20, 2026-12-14; by 185, +1/+4, 2026-12-11; by 184, +1/+7, 2026-12-11; by 183, +1/+6, 2026-12-11, recomputed from the table; recomputed from the table on 2026-12-10 when 179–182 were added, +4/+18; the previous figure, 172/856, had drifted from the table's 172/870; by 175–178, +4/+19, 2026-12-08; by 174, +1/+7, 2026-12-08; by 173, +1/+4, 2026-12-08; by 172, +1/+7, 2026-12-08; recomputed from the table on 2026-12-08 when 168–171 were added, +4/+19; the previous figure, 161/814, had drifted from the table's 161/800; earlier bumps: by 165–167, +3/+17, 2026-12-07; by 164, +1/+5, 2026-12-06; by 159–163, +5/+24, 2026-11-30; by 157–158, +2/+9, 2026-11-25; by 151–156, +6/+30, 2026-11-25), recomputed from the table above when sprints 082–087 were added
+Total: **194 sprints, 975 tasks** (by 198–200, +3/+10, 2026-12-15; by 193–197, +5/+21, 2026-12-15; by 190–192, +3/+19, 2026-12-14; by 186–189, +4/+20, 2026-12-14; by 185, +1/+4, 2026-12-11; by 184, +1/+7, 2026-12-11; by 183, +1/+6, 2026-12-11, recomputed from the table; recomputed from the table on 2026-12-10 when 179–182 were added, +4/+18; the previous figure, 172/856, had drifted from the table's 172/870; by 175–178, +4/+19, 2026-12-08; by 174, +1/+7, 2026-12-08; by 173, +1/+4, 2026-12-08; by 172, +1/+7, 2026-12-08; recomputed from the table on 2026-12-08 when 168–171 were added, +4/+19; the previous figure, 161/814, had drifted from the table's 161/800; earlier bumps: by 165–167, +3/+17, 2026-12-07; by 164, +1/+5, 2026-12-06; by 159–163, +5/+24, 2026-11-30; by 157–158, +2/+9, 2026-11-25; by 151–156, +6/+30, 2026-11-25), recomputed from the table above when sprints 082–087 were added
 (2026-11-13), bumped by 088–090 (+3/+15, 2026-11-14), by 091–096 (+6/+30, 2026-11-14), by 097–098 (+2/+11, 2026-11-15), by 099–101 (+3/+15, 2026-11-15), by 102–106 (+5/+25, 2026-11-20), by 107–111 (+5/+26, 2026-11-20), by two CI tasks in 106 and 111 (+0/+2, 2026-11-20), by 112–117 (+6/+32, 2026-11-21), by the design task 112/t008 (+0/+1, 2026-11-22), by 118–123 (+6/+27, 2026-11-22), by dropping 123/t002–t003 (+0/−2, 2026-11-22), by adding 123/t005 (+0/+1, 2026-11-22), by 124–130 (+7/+27, 2026-11-22), by 131–134 (+4/+14, 2026-11-23), by 135–138 (+4/+19, 2026-11-23), by 139–145 (+7/+29, 2026-11-24) and by 146–150 (+5/+27, 2026-11-24), less 140/t002 (dropped: pi-background-tasks left the baseline, +0/−1, 2026-11-24; the table sums to 144/729). The previous hand-maintained figure (79/420) had drifted. Numbers 028, 031, 033 and
 034 were never used (no folder exists), and 048/049 exist on disk but have no rows (gap below).
 Recompute from the table rather than trusting a hand-maintained figure.
@@ -4598,6 +4606,101 @@ t001 beside t002; t003 beside t004, t005, t006; t007.
 
 t001 beside t002, t006; t003; t004; t005; t007. Sprint 192 needs 190 and 191 done (s192/t004–t005 link to them).
 
+### sprint-193-skill-categories-daemon
+> **What it ships.** Nothing visible yet: the daemon lists a package's skill categories and switches them through Pi's `skills` filter; switching a curated package's skills no longer reads "Changed by you". Planned 2026-12-15. **Done 2026-12-15**: all 6 tasks in `done/`, P1–P8 proven against Pi 1.9.1, full gates green (487 files, 7473 tests); not yet seen against a real daemon (s195/t004).
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Proofs P1–P8: Pi's package skill filter with folder rules | test | none | § Ground truth P1–P8 |
+| task-002 | Protocol and SDK: categories on the skill list, `skills_set_categories_*`, `skillCategories` | feature | none | § Wire, K10 |
+| task-003 | Catalog reader and categories on `skills_list` | feature | task-002 | K1–K3, K5, § Package contract |
+| task-004 | Category writer, `skills_set_categories_request`, `category_off` | feature | task-001, task-002, task-003 | K4, K6, K7, K12, § Storage algorithm |
+| task-005 | Reconcile after syncs, updates and at start; `skills_changed` after a sync | feature | task-004 | K5, § Reconcile |
+| task-006 | Curated planner: a `skills`-only filter stays `installed` | feature | none | K8, § Planner rule |
+
+t001 beside t002, t006; t003; t004; t005.
+
+### sprint-194-molagent-categories
+> **What it ships.** On pi-molagent's `skill-categories` branch: the version-2 catalog and no work profile. Merged by the owner after the Pi Studio release (K16). Planned 2026-12-15. **Done 2026-12-15** on the unmerged branch `skill-categories` of `../pi-molagent` (nothing committed): all 5 tasks in `done/`, acceptance 255, release 34, updates 21, init 10, tools 9 pass; probe-4, four skill checks and 14 tsc errors fail on `HEAD` as well.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | pi-molagent: catalog version 2 and the `piStudio.skillCategories` key | feature | none | K2, K3, K13, § pi-molagent |
+| task-002 | pi-molagent: remove `/molagent:onboarding` and the work profile | refactor | task-001 | § pi-molagent |
+| task-003 | pi-molagent: name only the skills Pi loaded | feature | task-002 | § pi-molagent, TODO(verify) |
+| task-004 | pi-molagent: force-field pipelines need no Gaussian skill's instructions | docs | none | § pi-molagent |
+| task-005 | pi-molagent: docs, changelog, version, gates | docs | task-001, task-002, task-003, task-004 | K16 |
+
+t001 beside t004; t002; t003; t005. Independent of sprint 193 (runs beside it).
+
+### sprint-195-skills-panel-categories
+> **What it ships.** Settings → Skills shows a package's categories with one switch each; no confirmation on curated skills. Planned 2026-12-15. **Done 2026-12-15**: 4 tasks in `done/`; live-checked against a real daemon with the pi-molagent branch (`packages/server/docs/skill-categories-live-results.md`), the panel seen in Chromium.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Skills presentation: category groups, search, no curated confirmation | feature | s193/t002 | § Settings → Skills, K9, K12 |
+| task-002 | `useSkills`: optimistic category switch | feature | s193/t002 | § Settings → Skills |
+| task-003 | SkillsPanel: category rows, lock, switches, "No skills yet." | feature | task-001, task-002 | § Settings → Skills |
+| task-004 | Live check: Settings → Skills with categories against a real daemon | test | task-003, s193/t004, s193/t005, s193/t006, s194/t001 | Acceptance 2–10 |
+
+t001 beside t002; t003; t004.
+
+### sprint-196-research-interests-step
+> **What it ships.** The MolAgent onboarding asks research areas with native checkboxes instead of molagent's chat questions; the summary and the workspace screen read as the PM asked. Planned 2026-12-15. **Done 2026-12-15**: 4 tasks in `done/`; seen in Chromium with a stand-in desktop host against a real daemon; **the desktop app itself was not run** (no display here), and one visual defect found by the check (Select all alignment) was fixed.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Onboarding flow: the `interests` step, its model and the summary rows | feature | s193/t002 | desktop-onboarding R1–R10, R12 |
+| task-002 | Workspace screen: texts and icons | feature | none | desktop-onboarding R11 |
+| task-003 | InterestsStep, SummaryStep, and removal of the science step | feature | task-001 | R1–R12 |
+| task-004 | Live check: the onboarding with research interests (desktop, Linux) | test | task-002, task-003, s193/t004, s194/t001 | desktop-onboarding § Acceptance (2026-12-15) |
+
+t001 beside t002; t003; t004. Sprints 195 and 196 can run beside each other once 193 is done.
+
+### sprint-197-skill-categories-close
+> **What it ships.** Docs, changelog fragments, the last live proofs and green gates. Planned 2026-12-15. **Done 2026-12-15**: both tasks in `done/`; all gates green (npm and `cargo xtask ci`); not seen live: acceptance 3, 7, 8, the desktop app itself, the update-triggered reconcile.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Docs and changelog fragments | docs | s193/t005, s193/t006, s195/t003, s196/t003 | docs rule |
+| task-002 | Full gates, remaining live proofs, spec close | test + docs | task-001, s194/t005, s195/t004, s196/t004 | Acceptance 1, 11, 12, P7 |
+
+t001; t002.
+
+### sprint-198-skill-categories-review-daemon
+> **What it ships.** The code review of the skill-categories PR (2026-12-15), daemon half: no false `settings_unreadable` and no interleaved writes, a simpler package contract, the start reconcile as its own call. Planned 2026-12-15.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Category manifest: folder contract, rename, lighter reader, pure planners | refactor | none | K17, K20, K23 |
+| task-002 | One lock for every Pi settings write; Pi's own load error; one list build per switch | bugfix | task-001 | K18, K20, K23 |
+| task-003 | The reconcile at start is its own call | refactor | task-001 | K19 |
+| task-004 | pi-molagent: categories list folders | refactor | none | K17 |
+
+t001 beside t004; t002 beside t003.
+
+### sprint-199-skill-categories-review-workbench
+> **What it ships.** Review, workbench half: Settings → Skills built in one pass, disabled switches for a switched-off package, messages for every error; the onboarding keeps choices already made. Planned 2026-12-15.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Skills presentation in one pass; package-off switches; error texts | refactor + bugfix | none | K21 |
+| task-002 | One optimistic-mutation helper for skill and category switches | refactor | none | review finding 8 |
+| task-003 | Onboarding ticks follow the daemon's current choice; switched-off packages skipped | bugfix | none | K22, desktop-onboarding R5–R6 |
+
+t001 beside t002, t003. Independent of sprint 198 (no wire change).
+
+### sprint-200-skill-categories-review-close
+> **What it ships.** Docs, gates, a live check of the review fixes, and the PR branch re-cut into layered commits (not pushed). Planned 2026-12-15.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Docs follow the review changes | docs | s198/t001–t003, s199/t001–t003 | docs rule |
+| task-002 | Gates and live check | test | task-001, s198/t004 | K17–K23 |
+| task-003 | Split the branch into layered commits | chore | task-002 | review finding 15 |
+
+t001; t002; t003.
+
 ## Coverage check
 
 Every feature and architecture scope is covered by at least one task, with **two deliberate
@@ -4806,6 +4909,7 @@ and is planned by sprints 107–111; see its row at the end of the table.
 | features/desktop-ssh-daemon-stop-restart.md (T1–T11, owner request 2026-12-11, revised after review) | s183/t001-006 (engine and supervisor; app seen-up and reconnect; workbench row, question and lifecycle; desktop host; documents; live check and close). **Done 2026-12-11**, live-checked on Linux against a real OpenSSH host (`desktop/docs/platform-checks.md`); macOS and Windows hosts not run. § Known limit: s185/t001-003 (PID in `/api/health`, refusal as `foreign_daemon`), **done 2026-12-11**. Not turned into tasks, by decision: native menu items for the SSH daemon, stopping a daemon the app's binary is not installed for, counts of agents or transfers in the question |
 | features/context-shake.md (D1–D11, owner decisions 2026-12-14; proofs P1, P2) | s190/t001-005 (text helpers; regions and scoring; planner and drafts; spill store; packaging), s191/t001-007 (wire and SDK; `shakeSession`; mock; daemon handler; hydration; workbench; live check and close), s192/t001-007 (proofs T7/T10/T11; settings wire; settings store; `maintenance.ts`; live dividers and hidden cancels; Context category; live check and close). **Planned 2026-12-14.** Not turned into tasks, by decision: reasoning-block removal (D4, T1), overflow recovery by shake, omp's other Context controls (per-model thresholds, idle compaction, mid-turn summarization, read superseding), per-workspace settings, more manual presets. Open choice from the mockups, taken as planned unless the owner changes it: "Compact now" stays the primary button; no "what was removed" list in the divider |
 | features/steering-queue-controls.md (S1–S16, owner request 2026-12-11; Send all now added the same day) | s184/t001-007 (wire and SDK; providers; daemon queue copy; retract and force, with the oldest-message target; workbench row actions, the Send all now bar and composer merge; documents; live check and close). **Done 2026-12-11**, live-checked with real Pi in two browser windows (`packages/server/docs/steering-controls-live-results.md`); desktop window, Chromium, macOS and Windows not run. Not turned into tasks, by decision: editing in place in the timeline, sending a not-yet-queued message now, "Edit all", joining the queued messages into one prompt, CLI commands, reordering the queue, follow-up controls in the workbench, per-device access rules |
+| features/skill-categories.md (K1–K16, PM request 2026-12-14 reviewed with the owner 2026-12-15) + desktop-onboarding.md § Addition 2026-12-15 (R1–R12) + amendments to skills-manager.md, pi-resource-management.md, extension-packs-settings.md, grills/desktop-onboarding.md (D35–D38) | s193/t001-006 (proofs; wire and SDK; catalog reader; writer and RPC; reconcile; planner), s194/t001-005 (pi-molagent: catalog v2; profile removed; readiness from Pi; pipeline texts; docs and 4.0.0), s195/t001-004 (presentation; hook; panel; live check), s196/t001-004 (flow and summary; workspace screen; step UI and removals; live check), s197/t001-002 (docs and fragments; gates and close). **Planned 2026-12-15.** Not turned into tasks, by the PM's request: a survey or sharing, free text, user-made categories, showing fields in Settings, partial downloads, moving folders, Coding changes. Known gap by design: a `pi update` outside Pi Studio leaves a new folder of an off category loaded until the next reconcile |
 
 ## Open questions — TODO(verify)
 Carried from the scope; resolve against the live source while implementing the owning task.
@@ -5138,6 +5242,9 @@ Carried from the scope; resolve against the live source while implementing the o
       t006). Resolved while planning: fork figure rows hold absolute paths into the source's `figures/` folder, so
       s188/t003 keeps a folder while a fork references it; `MIN_CLI_VERSION` needs no bump (the `forkNewSession` flag
       gates the UI).
+- [ ] Skill categories (`features/skill-categories.md`, 2026-12-15): K1–K16 and R1–R12 are the review's, accepted by
+      the owner with the plan; the owner decided the catalog key (K2), the "workspace" wording and empty categories
+      (D36, D37) and tracking pi-molagent here (K15). Resolved by s193/s194 (2026-12-15): P1–P8 (P7 on a local package, then on a GitHub source in s197/t002), where pi-molagent gets Pi's loaded skills, pi-molagent's gate list. Resolved by s196/s197: the pack request's answer names the installed identities. Open for the owner: merge pi-molagent `skill-categories` after the Pi Studio release (K16); README's skill count (32 vs 35 in the catalog).
 
 > **Sprints 186–189 built 2026-12-14** (one pull request): all 20 tasks are in `done/`; final gates green (470 test files /
 > 7138 tests). Live checks and their limits are recorded at the end of each spec. Still open after the build: the desktop

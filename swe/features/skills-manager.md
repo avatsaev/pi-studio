@@ -1,7 +1,8 @@
 # Feature — Skills Manager (Settings → Skills)
 
 > **Status: implemented** (sprints 075 list/toggle, 076 remove/update-all, 077 install; live-verified
-> direct and over the relay).
+> direct and over the relay). **Amended 2026-12-15** (planned, sprints 193–195): skill categories of a package
+> ([skill-categories.md](skill-categories.md)) group its skills in the panel; D24's confirmation is removed.
 
 > Part of: [../MAIN-SCOPE.md](../MAIN-SCOPE.md)
 > Dependencies: [../architecture/pi-resource-management.md](../architecture/pi-resource-management.md)
@@ -68,6 +69,8 @@ Groups (collapsible; empty hidden):
     "Pi skills"          origin agent_dir       (<agentDir>/skills)
     "Agent Skills"       origin agents_dir      (~/.agents/skills — shared with other agents on this host)
     "<package source>"   one per package; header: kind badge, [curated] [pinned]; managed from Settings → Extensions
+                         a package with `skillCategories` lists its categories instead of one flat list
+                         (skill-categories.md § Settings → Skills)
     "Skill paths"        origin settings_path
 Row: name · description (ellipsized) · badges · toggle · [Remove]
     badges: "shadowed by <originLabel>" (toggle disabled, muted), "→ <symlinkTarget>",
@@ -88,10 +91,15 @@ useSkills(): query ["skills"] → listSkills(); onSkillsChanged → invalidate
 
 ### Toggle (D10, D24)
 
-`setSkillEnabled(path, enabled)`. First toggle on a `curated` package's skill shows an inline
-confirm: "Pi-Studio will stop managing this package's updates." Rows sharing a pattern (same name
-under Pi skills and Agent Skills) change together; tooltip: "Pi applies this setting to every
-'<name>' skill folder."
+`setSkillEnabled(path, enabled)`. No confirmation (D24's "Pi-Studio will stop managing this package's
+updates." was removed on 2026-12-15: a `skills`-only filter no longer makes a curated package
+`user_modified`, skill-categories K8, K9). Rows sharing a pattern (same name under Pi skills and Agent
+Skills) change together; tooltip: "Pi applies this setting to every '<name>' skill folder." A skill of a
+category that is off has no switch (its category cannot be expanded); the daemon refuses one with
+`category_off`.
+
+Category switch: `setSkillCategories(source, {[id]: enabled})`, optimistic, rolled back on `{ok:false}`
+(skill-categories.md).
 
 ### Install dialog (D6, D7)
 

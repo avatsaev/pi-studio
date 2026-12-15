@@ -1,0 +1,5 @@
+# Summary — Task 001: Docs follow the review changes
+
+- **Model:** orchestrator (opus).
+- **Changed:** root `AGENTS.md` (`extension_packs_*` lock claim now true: settings writes included; `skills_*` row: manifest + `folders`), `packages/server/AGENTS.md` (start reconcile K19; `skill-catalog.ts` reads manifests from `installedPath`, `globalSettingsUnreadable`; `skill-categories.ts` rewritten entry; `resource-service.ts` lock K18, `setCategories`, reconcile), `packages/workbench/AGENTS.md` (`buildSkillGroups(…, query)`, `categoriesLocked`; interests `initialTicks` K22 and off packages), `swe/architecture/pi-resource-management.md` (toggle under the lock). Specs amended before planning (`skill-categories.md` K17–K23, `desktop-onboarding.md` R5/R6). `changes/skill-categories.md` still accurate (unreleased; no new user-visible behaviour to add).
+- **Verification:** stale-name grep over AGENTS.md files and `swe/architecture` finds nothing (only an unrelated "modification time" in workbench-host-adapter.md); `node --test scripts/release/*-test.mjs` 37 passed.

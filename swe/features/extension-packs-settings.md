@@ -94,7 +94,7 @@ SDK (`packages/client`): `onExtensionPacksChanged(handler): () => void`, `update
 | `pending` | Not installed yet | selected, not installed (automatic install off, or not synced yet) |
 | `failed` | Failed | the last install failed; expandable: reason, message, attempts, when |
 | `user_removed` | Removed by you | installed by Pi Studio, removed by hand |
-| `user_modified` | Changed by you | present, but not as Pi Studio installed it |
+| `user_modified` | Changed by you | present, but not as Pi Studio installed it (an entry whose only filter is `skills`, same source, reads `installed`: skill-categories K8, 2026-12-15) |
 | `deprecated` | Deprecated | listed for information |
 | `not_selected` | Off | pack off, package absent |
 | `left_installed` | Still installed | pack off, package present |
