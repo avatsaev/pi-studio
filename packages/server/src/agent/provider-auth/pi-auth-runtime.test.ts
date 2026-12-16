@@ -217,6 +217,30 @@ describe("createPiAuthRuntime — login", () => {
     await runtime.login("chatgpt", "oauth", interaction);
     expect(seenSignal).toBe(controller.signal);
   });
+
+  it("hands Pi the installation device ID, which Sign in with ChatGPT requires", async () => {
+    mockCreate.mockClear();
+    let seenOptions: { getDeviceId?: () => string } | undefined;
+    mockCreate.mockResolvedValue(
+      fakeRuntime({
+        login: async (
+          _id: string,
+          _type: string,
+          _interaction: unknown,
+          options?: { getDeviceId?: () => string },
+        ) => {
+          seenOptions = options;
+          return { type: "oauth" };
+        },
+      }),
+    );
+    const runtime = createPiAuthRuntime(
+      {},
+      { getDeviceId: () => "0b0e7b4e-1f0c-4a53-9d55-2f2c2a8e3b11" },
+    );
+    await runtime.login("openai-chatgpt", "oauth", { prompt: async () => "", notify: () => {} });
+    expect(seenOptions?.getDeviceId?.()).toBe("0b0e7b4e-1f0c-4a53-9d55-2f2c2a8e3b11");
+  });
 });
 
 // ─── logout: re-check reports an ambient credential surviving removal ─────────────

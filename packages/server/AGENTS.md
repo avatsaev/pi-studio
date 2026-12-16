@@ -1025,6 +1025,8 @@ src/
                                     task-003) — a Pi bump has exactly one place to check for these
                                     symbols. `openPiResources(agentDir, cwd)` constructs a fresh,
                                     reloaded pair per call (tenet: no cache).
+                                    `getOrCreatePiDeviceId(agentDir?)` is Pi's stable installation
+                                    UUID (`settings.json` `deviceId`).
     skill-catalog.ts               buildCatalog(ctx) — `{skills, packages}` exactly as Pi would
                                     load them, computed fresh on every call (sprint-075/task-003).
                                     Corrupt `<agentDir>/settings.json` → `settings_unreadable`,
@@ -2121,7 +2123,9 @@ no code, only the same underlying `auth.json`/`models.json` files via `resolvePi
   `checkAuthBounded` in sprint-054's CLI sibling)/`login`/`logout`. Structural type mirrors of
   `AuthPrompt`/`AuthEvent`/`AuthInteraction` are declared locally (not imported from
   `@earendil-works/pi-ai`, which doesn't export them) — `ModelRuntime.login()` accepts anything
-  shaped like `AuthInteractionLike`.
+  shaped like `AuthInteractionLike`. `login` passes `{ getDeviceId }` (from
+  `createPiAuthRuntime(paths, { getDeviceId })`; bootstrap wires `getOrCreatePiDeviceId` for the
+  agent dir) as Pi's 4th argument: Sign in with ChatGPT refuses to start without a device UUID.
 - **`provider-auth-service.ts`**'s `ProviderAuthService` turns Pi's callback-style
   `AuthInteraction` into daemon-side flow state: one active flow per session (a second `login`
   cancels the first), a per-session push (`provider_auth_flow_event`, deliberately outside

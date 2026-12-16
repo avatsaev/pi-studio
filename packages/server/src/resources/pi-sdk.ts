@@ -27,6 +27,14 @@ export interface PiResources {
   packages: DefaultPackageManager;
 }
 
+/** Pi's stable installation UUID (`deviceId` in `<agentDir>/settings.json`), created on first use.
+ *  Login flows that identify the installation (Sign in with ChatGPT's agent host ID) need it; Pi's
+ *  own CLI and TUI pass the same value. `agentDir` undefined = Pi's default (`PI_CODING_AGENT_DIR`,
+ *  else `~/.pi/agent`). Project settings are never consulted, so the cwd is irrelevant. */
+export function getOrCreatePiDeviceId(agentDir?: string): string {
+  return SettingsManager.create(process.cwd(), agentDir).getOrCreateDeviceId();
+}
+
 /** Construct a fresh `SettingsManager`/`DefaultPackageManager` pair for `agentDir`, reloading
  *  settings from disk first so every caller sees the current file, never a stale in-memory copy
  *  from an earlier `SettingsManager.create()` elsewhere in the process. */

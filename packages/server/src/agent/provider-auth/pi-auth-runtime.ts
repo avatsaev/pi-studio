@@ -146,6 +146,9 @@ export const DEFAULT_CHECK_AUTH_TIMEOUT_MS = 3000;
 
 export interface CreatePiAuthRuntimeOptions {
   checkAuthTimeoutMs?: number;
+  /** Stable installation UUID for logins that identify the installation (Sign in with ChatGPT).
+   *  Called only by such a login; must return the same value every time. */
+  getDeviceId?: () => string;
 }
 
 /**
@@ -227,10 +230,12 @@ export function createPiAuthRuntime(
 
     async login(providerId, authType, interaction, signal) {
       const runtime = await getRuntime();
-      const credential = await runtime.login(providerId, authType, {
-        ...interaction,
-        signal: signal ?? interaction.signal,
-      });
+      const credential = await runtime.login(
+        providerId,
+        authType,
+        { ...interaction, signal: signal ?? interaction.signal },
+        { getDeviceId: opts?.getDeviceId },
+      );
       return { type: credential.type };
     },
 

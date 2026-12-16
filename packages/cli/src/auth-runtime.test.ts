@@ -16,9 +16,11 @@ import { describe, expect, it, vi } from "vitest";
  */
 
 const mockCreate = vi.fn();
+const mockSettingsCreate = vi.fn();
 
 vi.mock("@earendil-works/pi-coding-agent", () => ({
   ModelRuntime: { create: mockCreate },
+  SettingsManager: { create: mockSettingsCreate },
 }));
 
 const { defaultAuthRuntime, resolvePiAuthPaths } = await import("./auth-runtime.js");
@@ -132,6 +134,31 @@ describe("defaultAuthRuntime — lazy import", () => {
 // ─── provider mapping + filtering ──────────────────────────────────────────────────
 
 describe("defaultAuthRuntime — listProviders", () => {
+  it("hands Pi the installation device ID from the agent dir's settings, which Sign in with ChatGPT requires", async () => {
+    mockCreate.mockClear();
+    mockSettingsCreate.mockReset();
+    mockSettingsCreate.mockReturnValue({
+      getOrCreateDeviceId: () => "0b0e7b4e-1f0c-4a53-9d55-2f2c2a8e3b11",
+    });
+    let seenOptions: { getDeviceId?: () => string } | undefined;
+    mockCreate.mockResolvedValue({
+      getProviders: () => [],
+      login: async (
+        _id: string,
+        _type: string,
+        _i: unknown,
+        options?: { getDeviceId?: () => string },
+      ) => {
+        seenOptions = options;
+        return { type: "oauth" };
+      },
+    });
+    const runtime = defaultAuthRuntime({ authPath: "/pi/home/agent/auth.json" });
+    await runtime.login("openai-chatgpt", "oauth", { prompt: async () => "", notify: () => {} });
+    expect(seenOptions?.getDeviceId?.()).toBe("0b0e7b4e-1f0c-4a53-9d55-2f2c2a8e3b11");
+    expect(mockSettingsCreate).toHaveBeenCalledWith(expect.any(String), "/pi/home/agent");
+  });
+
   it("maps Provider -> AuthProviderInfo and filters out providers with no login capability", async () => {
     mockCreate.mockClear();
     mockCreate.mockResolvedValue({
