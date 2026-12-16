@@ -10,7 +10,7 @@
 import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Server as HttpServer } from "node:http";
 
 import { PACKAGE_NAME, SERVER_VERSION } from "../version.js";
@@ -104,6 +104,7 @@ import { registerViewerSettingsHandlers } from "../viewers/viewer-settings-rpc.j
 import { registerContextSettingsHandlers } from "../context/context-settings-rpc.js";
 import { contextSettingsPath } from "../context/context-settings-state.js";
 import { registerPiPackagesHandlers } from "../resources/pi-packages-rpc.js";
+import { getOrCreatePiDeviceId } from "../resources/pi-sdk.js";
 import { ResourceService } from "../resources/resource-service.js";
 import { registerSkillsHandlers } from "../resources/skills-rpc.js";
 import { createLimiter } from "../util/concurrency.js";
@@ -758,7 +759,10 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
   // ── Provider auth: remote-driven Pi login flows (sprint-055) ─────────────────
   const providerAuthLogger = logger.child({ component: "provider-auth" });
   const authPaths = resolvePiAuthPaths(config);
-  const providerAuthRuntime = createPiAuthRuntime(authPaths);
+  const providerAuthRuntime = createPiAuthRuntime(authPaths, {
+    getDeviceId: () =>
+      getOrCreatePiDeviceId(authPaths.authPath ? dirname(authPaths.authPath) : undefined),
+  });
   const customProviders = new CustomProviderService({
     runtime: providerAuthRuntime,
     modelsPath: authPaths.modelsPath ?? join(effectivePiHomeKey(config), "models.json"),

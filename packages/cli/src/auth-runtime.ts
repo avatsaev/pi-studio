@@ -1,6 +1,9 @@
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
-import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
+import type {
+  ModelRuntime,
+  SettingsManager as SettingsManagerType,
+} from "@earendil-works/pi-coding-agent";
 
 import type { GlobalOptions } from "./cli-core.js";
 
@@ -143,6 +146,7 @@ export interface AuthRuntime {
  */
 export function defaultAuthRuntime(paths: PiAuthPaths, prepare?: () => Promise<void>): AuthRuntime {
   let runtimePromise: Promise<ModelRuntime> | null = null;
+  let settingsManager: typeof SettingsManagerType | null = null;
 
   // Deliberate `await import()`, not a static import: `@earendil-works/pi-coding-agent`'s main
   // entry pulls in its whole TUI module graph, which would tax `pi-studio --help` and every
@@ -152,7 +156,9 @@ export function defaultAuthRuntime(paths: PiAuthPaths, prepare?: () => Promise<v
     if (!runtimePromise) {
       runtimePromise = (async () => {
         await prepare?.();
-        const { ModelRuntime: ModelRuntimeCtor } = await import("@earendil-works/pi-coding-agent");
+        const { ModelRuntime: ModelRuntimeCtor, SettingsManager } =
+          await import("@earendil-works/pi-coding-agent");
+        settingsManager = SettingsManager;
         return ModelRuntimeCtor.create({
           authPath: paths.authPath,
           modelsPath: paths.modelsPath,
@@ -197,7 +203,12 @@ export function defaultAuthRuntime(paths: PiAuthPaths, prepare?: () => Promise<v
 
     async login(providerId, type, interaction) {
       const runtime = await getRuntime();
-      return runtime.login(providerId, type, interaction);
+      // Pi's stable installation UUID (`settings.json` `deviceId`), needed by Sign in with ChatGPT;
+      // the same file `pi auth login` reads. No authPath = Pi's default agent dir.
+      const agentDir = paths.authPath ? dirname(paths.authPath) : undefined;
+      return runtime.login(providerId, type, interaction, {
+        getDeviceId: () => settingsManager!.create(process.cwd(), agentDir).getOrCreateDeviceId(),
+      });
     },
 
     async logout(providerId) {
