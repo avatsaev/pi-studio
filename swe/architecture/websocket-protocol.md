@@ -75,6 +75,7 @@ timer instead of the pings.
 | Terminal `subscribe`/`input`/`capture`/`create`/`kill`/`rename` | Terminal control |
 | `skills_*_request`/response, `skills_changed` (broadcast to every session, no subscribe RPC) | Skill list/toggle/install/remove/update-all, incl. Pi package add/remove (see skills-manager, pi-resource-management) |
 | `agent_todos_list_request`/response, `agent_todos_update` (full per-agent snapshot broadcast to every session, `seq`-ordered, no subscribe RPC; `agentTodos` flag) | Agent todo list derived from the `rpiv-todo` extension (see agent-todos) |
+| `mcp_servers_*_request`/response, `mcp_servers_changed`, `mcp_servers_status_update` (broadcast to every session, no subscribe RPC; `mcpServers` flag) — **planned, not built** | Manage Pi's global MCP servers (`<agentDir>/mcp.json`): list, save, patch, remove, import, options, sign-out, status (see features/mcp-servers.md). Also adds optional `parentCallId` on `agent_stream` `tool_call` |
 
 Correlated RPCs carry a `requestId` echoed in the response; failures emit `rpc_error` with the same
 `requestId`.

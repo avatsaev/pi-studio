@@ -226,8 +226,13 @@ Each sprint ends in a buildable, testable state. Tests run per-file with Vitest
 | 198 | `sprint-198-skill-categories-review-daemon` | server + pi-molagent: **Skill categories review, part 1 — daemon.** Folder contract and `CategoryManifest` (K17), pure write/reconcile planners, manifests from Pi's installed path (K20); every Pi settings write under the Pi packages lock and Pi's own load error (K18); explicit start reconcile (K19); pi-molagent categories list folders. | 4 |
 | 199 | `sprint-199-skill-categories-review-workbench` | workbench: **Skill categories review, part 2 — workbench.** One-pass skills presentation, package-off switches and error texts (K21); one optimistic-mutation helper; onboarding ticks follow the daemon (K22). | 3 |
 | 200 | `sprint-200-skill-categories-review-close` | docs + gates: **Skill categories review, part 3 — close.** Docs, full gates, live check, the branch split into layered commits. | 3 |
+| 201 | `sprint-201-mcp-servers-wire-proofs` | server + protocol + client: **MCP servers, part 1 — Pi 1.10.0, proofs and wire.** Pi upgraded to 1.10.0 (pending-namespace MCP); live proofs T2/T4/T5/T6 against it (T2 gates D15); Zod mirror of Pi's `mcp.json` entry; `mcp_servers_*` family, two pushes, `mcpServers` flag, `parentCallId` on `tool_call`; SDK facade. | 5 |
+| 202 | `sprint-202-mcp-servers-daemon` | server: **MCP servers, part 2 — daemon.** `mcp.json` reader/writer under the Pi-config lock with pure ops and secret-free views; single-flight `pi mcp list --json` status runner; service, handlers, pushes, sign-out. | 3 |
+| 203 | `sprint-203-mcp-servers-agents` | server: **MCP servers, part 3 — agents.** Hidden `pi-studio-reload` + `reloadResources`; fingerprint reload of live agents; reaper's `hasBlockingChildProcesses` with the argv-tail matcher; `parentCallId` live and hydrated. | 4 |
+| 204 | `sprint-204-mcp-servers-workbench` | workbench: **MCP servers, part 4 — Settings → MCP Servers.** Pure view/form/import modules; panel with status, switches, remove; form and Paste JSON dialogs; `server › tool` titles, MCP badge, nested codemode cards. | 4 |
+| 205 | `sprint-205-mcp-servers-close` | docs + gates: **MCP servers, part 5 — close.** Docs, fern, changelog; gates; live T1 (binary) and T3 (reaper matcher); the 12 acceptance criteria live. | 2 |
 
-Total: **194 sprints, 975 tasks** (by 198–200, +3/+10, 2026-12-15; by 193–197, +5/+21, 2026-12-15; by 190–192, +3/+19, 2026-12-14; by 186–189, +4/+20, 2026-12-14; by 185, +1/+4, 2026-12-11; by 184, +1/+7, 2026-12-11; by 183, +1/+6, 2026-12-11, recomputed from the table; recomputed from the table on 2026-12-10 when 179–182 were added, +4/+18; the previous figure, 172/856, had drifted from the table's 172/870; by 175–178, +4/+19, 2026-12-08; by 174, +1/+7, 2026-12-08; by 173, +1/+4, 2026-12-08; by 172, +1/+7, 2026-12-08; recomputed from the table on 2026-12-08 when 168–171 were added, +4/+19; the previous figure, 161/814, had drifted from the table's 161/800; earlier bumps: by 165–167, +3/+17, 2026-12-07; by 164, +1/+5, 2026-12-06; by 159–163, +5/+24, 2026-11-30; by 157–158, +2/+9, 2026-11-25; by 151–156, +6/+30, 2026-11-25), recomputed from the table above when sprints 082–087 were added
+Total: **199 sprints, 993 tasks** (by 201–205, +5/+18 incl. the Pi 1.10.0 upgrade, 2026-12-19; by 198–200, +3/+10, 2026-12-15; by 193–197, +5/+21, 2026-12-15; by 190–192, +3/+19, 2026-12-14; by 186–189, +4/+20, 2026-12-14; by 185, +1/+4, 2026-12-11; by 184, +1/+7, 2026-12-11; by 183, +1/+6, 2026-12-11, recomputed from the table; recomputed from the table on 2026-12-10 when 179–182 were added, +4/+18; the previous figure, 172/856, had drifted from the table's 172/870; by 175–178, +4/+19, 2026-12-08; by 174, +1/+7, 2026-12-08; by 173, +1/+4, 2026-12-08; by 172, +1/+7, 2026-12-08; recomputed from the table on 2026-12-08 when 168–171 were added, +4/+19; the previous figure, 161/814, had drifted from the table's 161/800; earlier bumps: by 165–167, +3/+17, 2026-12-07; by 164, +1/+5, 2026-12-06; by 159–163, +5/+24, 2026-11-30; by 157–158, +2/+9, 2026-11-25; by 151–156, +6/+30, 2026-11-25), recomputed from the table above when sprints 082–087 were added
 (2026-11-13), bumped by 088–090 (+3/+15, 2026-11-14), by 091–096 (+6/+30, 2026-11-14), by 097–098 (+2/+11, 2026-11-15), by 099–101 (+3/+15, 2026-11-15), by 102–106 (+5/+25, 2026-11-20), by 107–111 (+5/+26, 2026-11-20), by two CI tasks in 106 and 111 (+0/+2, 2026-11-20), by 112–117 (+6/+32, 2026-11-21), by the design task 112/t008 (+0/+1, 2026-11-22), by 118–123 (+6/+27, 2026-11-22), by dropping 123/t002–t003 (+0/−2, 2026-11-22), by adding 123/t005 (+0/+1, 2026-11-22), by 124–130 (+7/+27, 2026-11-22), by 131–134 (+4/+14, 2026-11-23), by 135–138 (+4/+19, 2026-11-23), by 139–145 (+7/+29, 2026-11-24) and by 146–150 (+5/+27, 2026-11-24), less 140/t002 (dropped: pi-background-tasks left the baseline, +0/−1, 2026-11-24; the table sums to 144/729). The previous hand-maintained figure (79/420) had drifted. Numbers 028, 031, 033 and
 034 were never used (no folder exists), and 048/049 exist on disk but have no rows (gap below).
 Recompute from the table rather than trusting a hand-maintained figure.
@@ -4701,6 +4706,64 @@ t001 beside t002, t003. Independent of sprint 198 (no wire change).
 
 t001; t002; t003.
 
+### sprint-201-mcp-servers-wire-proofs
+> **What it ships.** Pi 1.10.0, then the open checks the design rests on, answered with that Pi before any daemon code, and the wire contract with its SDK facade. Planned 2026-12-19; the Pi upgrade folded in as task-001 the same day (tasks renumbered, none started). Sprints 201–205 ship in one pull request (the `mcpServers` flag is advertised from s201 on; the panel arrives in s204).
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Upgrade Pi to 1.10.0 | chore | none | Pi dependency posture, § Ground truth |
+| task-002 | Live proofs T2, T4, T5, T6 against Pi 1.10.0 | research + test | task-001 | T2, T4, T5, T6 |
+| task-003 | Zod mirror of Pi's `mcp.json` entry | feature | none | D13, D22 |
+| task-004 | `mcp_servers_*` messages, pushes, feature flag, `parentCallId` | feature | task-003 | P1, D7, D17, § Wire |
+| task-005 | Client facade for MCP servers | feature | task-004 | § Client |
+
+t001 beside t003; t002 beside t004; t005.
+
+### sprint-202-mcp-servers-daemon
+> **What it ships.** The daemon manages `<agentDir>/mcp.json` and reports server status over the wire. Planned 2026-12-19.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | `mcp.json` reader, writer, pure operations and views | feature | s201/t003, s201/t004 | D7, D12, D14, D19, D22, P2, acceptance 1, 3, 4, 5 |
+| task-002 | Single-flight status run of `pi mcp list --json` | feature | s201/t002, s201/t004 | D8, D23, D25, P4, acceptance 6 |
+| task-003 | `McpServersService`, RPC handlers, pushes, sign-out | feature | task-001, task-002, s201/t004 | P1, P8, D6, D21, acceptance 7 |
+
+t001 beside t002; t003.
+
+### sprint-203-mcp-servers-agents
+> **What it ships.** Running agents pick up changes, idle agents with MCP servers are reaped, nested codemode calls carry their parent. Planned 2026-12-19. If s201/t002 finds T2 unsafe, t001–t002 change to "applies to agents started after the change" (owner to confirm first).
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Hidden `pi-studio-reload` and `reloadResources` on the provider contract | feature | s201/t002 | D15 |
+| task-002 | Changes reach live agents by fingerprint | feature | task-001, s202/t003 | D15, P3, acceptance 2 |
+| task-003 | Reaper ignores the agent's own stdio MCP servers | feature | task-001, task-002, s202/t001 | D16, D26, P5, acceptance 9 |
+| task-004 | `parentCallId` on live and hydrated tool calls | feature | s201/t002, s201/t004 | D17, P6 |
+
+t001 beside t004; t002; t003 (same files as t001/t002).
+
+### sprint-204-mcp-servers-workbench
+> **What it ships.** Settings → MCP Servers and readable MCP tool calls in the chat. Planned 2026-12-19.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Pure view, form and import modules | feature | s201/t003, s201/t005 | D7, D10, D11, D22, P2, P8 |
+| task-002 | Settings → MCP Servers: category, list, status, switches, remove | feature | task-001, s202/t003 | P7, D1, D6, D14, D20, D21, acceptance 11, 12 |
+| task-003 | Add/edit form and Paste JSON dialogs | feature | task-001, task-002 | D10, D11, acceptance 3, 8 |
+| task-004 | MCP tool titles, badge and nested calls in the chat | feature | s201/t004 | D17, P6, acceptance 10 |
+
+t001 beside t004; t002; t003. Independent of sprint 203: t001 and t004 need only 201, t002 needs the daemon of 202 for its browser check.
+
+### sprint-205-mcp-servers-close
+> **What it ships.** Docs, fragment, green gates, the remaining live proofs and the acceptance run. Planned 2026-12-19.
+
+| Task | Title | Type | Depends on | Covers |
+|------|-------|------|------------|--------|
+| task-001 | Docs, fern page and changelog fragment | docs | s202/t003, s203/t002–t004, s204/t003, s204/t004 | docs rule |
+| task-002 | Gates, live proofs T1/T3, acceptance run, spec close | test + docs | task-001 | T1, T3, acceptance 1–12 |
+
+t001; t002.
+
 ## Coverage check
 
 Every feature and architecture scope is covered by at least one task, with **two deliberate
@@ -4910,6 +4973,7 @@ and is planned by sprints 107–111; see its row at the end of the table.
 | features/context-shake.md (D1–D11, owner decisions 2026-12-14; proofs P1, P2) | s190/t001-005 (text helpers; regions and scoring; planner and drafts; spill store; packaging), s191/t001-007 (wire and SDK; `shakeSession`; mock; daemon handler; hydration; workbench; live check and close), s192/t001-007 (proofs T7/T10/T11; settings wire; settings store; `maintenance.ts`; live dividers and hidden cancels; Context category; live check and close). **Planned 2026-12-14.** Not turned into tasks, by decision: reasoning-block removal (D4, T1), overflow recovery by shake, omp's other Context controls (per-model thresholds, idle compaction, mid-turn summarization, read superseding), per-workspace settings, more manual presets. Open choice from the mockups, taken as planned unless the owner changes it: "Compact now" stays the primary button; no "what was removed" list in the divider |
 | features/steering-queue-controls.md (S1–S16, owner request 2026-12-11; Send all now added the same day) | s184/t001-007 (wire and SDK; providers; daemon queue copy; retract and force, with the oldest-message target; workbench row actions, the Send all now bar and composer merge; documents; live check and close). **Done 2026-12-11**, live-checked with real Pi in two browser windows (`packages/server/docs/steering-controls-live-results.md`); desktop window, Chromium, macOS and Windows not run. Not turned into tasks, by decision: editing in place in the timeline, sending a not-yet-queued message now, "Edit all", joining the queued messages into one prompt, CLI commands, reordering the queue, follow-up controls in the workbench, per-device access rules |
 | features/skill-categories.md (K1–K16, PM request 2026-12-14 reviewed with the owner 2026-12-15) + desktop-onboarding.md § Addition 2026-12-15 (R1–R12) + amendments to skills-manager.md, pi-resource-management.md, extension-packs-settings.md, grills/desktop-onboarding.md (D35–D38) | s193/t001-006 (proofs; wire and SDK; catalog reader; writer and RPC; reconcile; planner), s194/t001-005 (pi-molagent: catalog v2; profile removed; readiness from Pi; pipeline texts; docs and 4.0.0), s195/t001-004 (presentation; hook; panel; live check), s196/t001-004 (flow and summary; workspace screen; step UI and removals; live check), s197/t001-002 (docs and fragments; gates and close). **Planned 2026-12-15.** Not turned into tasks, by the PM's request: a survey or sharing, free text, user-made categories, showing fields in Settings, partial downloads, moving folders, Coding changes. Known gap by design: a `pi update` outside Pi Studio leaves a new folder of an off category loaded until the next reconcile |
+| features/mcp-servers.md (D1–D26 from grill `grills/mcp-servers.md`, owner 2026-12-19; P1–P8 scope proposals) + planned-change notes in daemon-performance.md § A4 and architecture/websocket-protocol.md | s201/t001-005 (Pi 1.10.0 upgrade; proofs; mirror; wire; SDK), s202/t001-003 (config store; status runner; service and RPC), s203/t001-004 (reload command; fingerprint reload; reaper matcher; nested calls), s204/t001-004 (pure modules; panel; dialogs; chat cards), s205/t001-002 (docs; gates, live proofs and close). **Planned 2026-12-19.** Not turned into tasks, by decision (spec § Later): panel OAuth sign-in (iteration 2, T7), project `.pi/mcp.json` and a trust UI, detecting an extension that replaces built-in MCP, other paste formats, CLI commands (D18), telemetry (D5), a file watch (D24) |
 
 ## Open questions — TODO(verify)
 Carried from the scope; resolve against the live source while implementing the owning task.
@@ -5252,3 +5316,6 @@ Carried from the scope; resolve against the live source while implementing the o
 > source for 188; an SSH daemon, Alt-drag copy and the 5-item delete for 189. Deviation found in 188/t4: a fork takes no
 > claim on its source (busy pre-check only), because concurrent forks of one source must both succeed. Decided in
 > 188/t4: a fork resumes with the model/thinking recorded in the branch at the fork point, not the source's current ones.
+- [ ] MCP servers (`features/mcp-servers.md`, 2026-12-19): D1–D26 are the owner's (grill); P1–P8 are scope proposals taken as
+      accepted with the plan unless the owner overrules them. Open: T2 (`ctx.reload()` safety, s201/t002, against Pi 1.10.0
+      from s201/t001) gates D15 and s203/t001–t002; T4–T6 (s201/t002); T1 and T3 (s205/t002); T7 is iteration 2.

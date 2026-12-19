@@ -338,6 +338,7 @@ provider overrides (`agents.providers`), and `app.baseUrl`. Per-project `pi-stud
 | [features/composer-prompt-history.md](features/composer-prompt-history.md) | feature (UI) | Built 2026-12-08. ↑/↓ recall from loaded user rows, drafts persisted in `host.storage`, failed send/steer puts the text back |
 | [features/timeline-copy-actions.md](features/timeline-copy-actions.md)   | feature (UI) | Built 2026-12-08. Copy on code blocks, tables (Markdown/CSV), assistant and user rows |
 | [features/model-favourites.md](features/model-favourites.md)             | feature (UI) | Built 2026-12-08. Star models in the menu (listed first), Settings → Models to reorder/remove, Alt+] / Alt+[ cycle; per device |
+| [features/mcp-servers.md](features/mcp-servers.md)                       | feature      | Scoped and planned 2026-12-19 (sprints 201–205), not built (grill `grills/mcp-servers.md`). Settings → MCP Servers manages Pi's built-in MCP config (`<agentDir>/mcp.json`, global only) on local and remote daemons: `mcp_servers_*` family, write-only secrets, single-flight `pi mcp list` status, hidden `pi-studio-reload`, reaper ignores MCP children, `server › tool` cards with nested codemode calls (`parentCallId`); panel OAuth sign-in deferred |
 
 ### Architecture
 
@@ -510,6 +511,10 @@ provider overrides (`agents.providers`), and `app.baseUrl`. Per-project `pi-stud
       [features/composer-prompt-history.md](features/composer-prompt-history.md),
       [features/timeline-copy-actions.md](features/timeline-copy-actions.md) and
       [features/model-favourites.md](features/model-favourites.md) § TODO(verify).
+- [ ] MCP servers (scoped 2026-12-19): `builtin:mcp` and `pi mcp` inside the single binary, `/pi-studio-reload`
+      (`ctx.reload()`) safety for the daemon's extensions, the reaper's argv-tail matcher on Linux and macOS, the
+      real `pi mcp list --json` output, `pi mcp logout` without credentials, `parentToolCallId` on live codemode
+      calls — see [features/mcp-servers.md § TODO(verify)](features/mcp-servers.md).
 - [x] Timeline figures and the managed Python (built 2026-12-10; answers in the two live-results files under
       `packages/server/docs/`, open remainders in each spec's § TODO(verify)): `-e` with a file beside the compiled binary,
       Pi's `resizeImage` inside it, the static uv build with glibc wheels, uv's limits (wheels only, parallelism,
