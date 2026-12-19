@@ -115,6 +115,12 @@ interface AgentSession {
 `true`, exit 1 is `false`, anything else (`pgrep` missing, an error, Windows) is `true` and is logged once
 per daemon. The mock provider answers `false`.
 
+> **Planned change ([mcp-servers.md](mcp-servers.md) § Reaper, D16/D26, scoped 2026-12-19, not built):**
+> `hasChildProcesses` is replaced by `hasBlockingChildProcesses`, which ignores direct children that match
+> one of the agent's enabled stdio MCP servers (argv-tail rule). Pi starts every enabled stdio server in every
+> Pi process, so with the current rule one stdio server in the global `mcp.json` would keep every idle Pi
+> process alive. Any other child still keeps the process; an unreadable argv still answers `true`.
+
 ### Part B — Stream subscriptions
 
 **B1. Removed.** `hello.agentStreams`; `server_info.features.agentStreamsMode`; the `agentStreams` member
