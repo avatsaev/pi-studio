@@ -226,7 +226,7 @@ Each sprint ends in a buildable, testable state. Tests run per-file with Vitest
 | 198 | `sprint-198-skill-categories-review-daemon` | server + pi-molagent: **Skill categories review, part 1 — daemon.** Folder contract and `CategoryManifest` (K17), pure write/reconcile planners, manifests from Pi's installed path (K20); every Pi settings write under the Pi packages lock and Pi's own load error (K18); explicit start reconcile (K19); pi-molagent categories list folders. | 4 |
 | 199 | `sprint-199-skill-categories-review-workbench` | workbench: **Skill categories review, part 2 — workbench.** One-pass skills presentation, package-off switches and error texts (K21); one optimistic-mutation helper; onboarding ticks follow the daemon (K22). | 3 |
 | 200 | `sprint-200-skill-categories-review-close` | docs + gates: **Skill categories review, part 3 — close.** Docs, full gates, live check, the branch split into layered commits. | 3 |
-| 201 | `sprint-201-mcp-servers-wire-proofs` | server + protocol + client: **MCP servers, part 1 — Pi 1.10.0, proofs and wire.** Pi upgraded to 1.10.0 (pending-namespace MCP); live proofs T2/T4/T5/T6 against it (T2 gates D15); Zod mirror of Pi's `mcp.json` entry; `mcp_servers_*` family, two pushes, `mcpServers` flag, `parentCallId` on `tool_call`; SDK facade. | 5 |
+| 201 | `sprint-201-mcp-servers-wire-proofs` | server + protocol + client: **MCP servers, part 1 — Pi 1.11.0 checks, proofs and wire.** Checks left over from the Pi 1.11.0 bump (PR #98); live proofs T2/T4/T5/T6 against it (T2 gates D15); Zod mirror of Pi's `mcp.json` entry; `mcp_servers_*` family, two pushes, `mcpServers` flag, `parentCallId` on `tool_call`; SDK facade. | 5 |
 | 202 | `sprint-202-mcp-servers-daemon` | server: **MCP servers, part 2 — daemon.** `mcp.json` reader/writer under the Pi-config lock with pure ops and secret-free views; single-flight `pi mcp list --json` status runner; service, handlers, pushes, sign-out. | 3 |
 | 203 | `sprint-203-mcp-servers-agents` | server: **MCP servers, part 3 — agents.** Hidden `pi-studio-reload` + `reloadResources`; fingerprint reload of live agents; reaper's `hasBlockingChildProcesses` with the argv-tail matcher; `parentCallId` live and hydrated. | 4 |
 | 204 | `sprint-204-mcp-servers-workbench` | workbench: **MCP servers, part 4 — Settings → MCP Servers.** Pure view/form/import modules; panel with status, switches, remove; form and Paste JSON dialogs; `server › tool` titles, MCP badge, nested codemode cards. | 4 |
@@ -4707,17 +4707,17 @@ t001 beside t002, t003. Independent of sprint 198 (no wire change).
 t001; t002; t003.
 
 ### sprint-201-mcp-servers-wire-proofs
-> **What it ships.** Pi 1.10.0, then the open checks the design rests on, answered with that Pi before any daemon code, and the wire contract with its SDK facade. Planned 2026-12-19; the Pi upgrade folded in as task-001 the same day (tasks renumbered, none started). Sprints 201–205 ship in one pull request (the `mcpServers` flag is advertised from s201 on; the panel arrives in s204).
+> **What it ships.** The open checks the design rests on, answered with the bundled Pi 1.11.0 before any daemon code, and the wire contract with its SDK facade. Planned 2026-12-19. Re-checked 2026-12-22: Pi reached 1.11.0 outside the plan (PR #98), so task-001 is now only the checks that PR did not run. Sprints 201–205 ship in one pull request (the `mcpServers` flag is advertised from s201 on; the panel arrives in s204).
 
 | Task | Title | Type | Depends on | Covers |
 |------|-------|------|------------|--------|
-| task-001 | Upgrade Pi to 1.10.0 | chore | none | Pi dependency posture, § Ground truth |
-| task-002 | Live proofs T2, T4, T5, T6 against Pi 1.10.0 | research + test | task-001 | T2, T4, T5, T6 |
+| task-001 | Close out the Pi 1.11.0 bump: removed models, overrides proof | test | none | Pi dependency posture, § Ground truth |
+| task-002 | Live proofs T2, T4, T5, T6 against Pi 1.11.0 | research + test | none | T2, T4, T5, T6 |
 | task-003 | Zod mirror of Pi's `mcp.json` entry | feature | none | D13, D22 |
 | task-004 | `mcp_servers_*` messages, pushes, feature flag, `parentCallId` | feature | task-003 | P1, D7, D17, § Wire |
 | task-005 | Client facade for MCP servers | feature | task-004 | § Client |
 
-t001 beside t003; t002 beside t004; t005.
+t001, t002 and t003 side by side; then t004; t005.
 
 ### sprint-202-mcp-servers-daemon
 > **What it ships.** The daemon manages `<agentDir>/mcp.json` and reports server status over the wire. Planned 2026-12-19.

@@ -9,7 +9,7 @@
 - **Depends on:** none
 
 ## Goal
-One schema, shared by daemon and workbench, that says whether an MCP server entry is one Pi 1.10.0 accepts (D13; the config loader in pi-mcp is unchanged from 1.9.1).
+One schema, shared by daemon and workbench, that says whether an MCP server entry is one Pi 1.11.0 accepts (D13).
 
 ## Context / why
 Pi exports no config API and no schema (spec § Ground truth). The daemon validates writes and lists invalid rows; the
