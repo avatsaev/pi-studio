@@ -911,7 +911,6 @@ export function Composer({ sessionId, workspaceCwd, owningPaneId }: ComposerProp
               >
                 <Square size={14} aria-hidden="true" />
                 Stop
-                <kbd className={styles.actionKey}>Esc Esc</kbd>
               </Button>
             )}
             <Button
@@ -928,7 +927,6 @@ export function Composer({ sessionId, workspaceCwd, owningPaneId }: ComposerProp
                 <ArrowUp size={14} aria-hidden="true" />
               )}
               {running ? "Steer" : "Send"}
-              <kbd className={styles.actionKey}>Enter</kbd>
             </Button>
           </div>
         </div>
