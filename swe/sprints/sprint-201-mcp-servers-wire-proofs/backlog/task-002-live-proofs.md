@@ -1,4 +1,4 @@
-# Task 002 — Live proofs T2, T4, T5, T6 against Pi 1.10.0
+# Task 002 — Live proofs T2, T4, T5, T6 against Pi 1.11.0
 
 - **Sprint:** sprints/sprint-201-mcp-servers-wire-proofs
 - **Status:** backlog
@@ -6,10 +6,10 @@
 - **Area:** packages/server (docs only)
 - **Priority:** P0
 - **Estimated size:** M
-- **Depends on:** task-001
+- **Depends on:** none
 
 ## Goal
-Answer the four open checks the later sprints build on, with real Pi 1.10.0 (task-001) in a throwaway Pi home, before
+Answer the four open checks the later sprints build on, with the bundled real Pi 1.11.0 in a throwaway Pi home, before
 any daemon code is written. T2 decides whether D15 (reload running agents) stands.
 
 ## Context / why
@@ -39,9 +39,10 @@ changes a later task.
   reload.
 - **T6:** a codemode turn calling two MCP tools in RPC mode: record whether nested `tool_execution_*` events carry
   `parentToolCallId`, the nested id shape, and the `nestedCalls` record in the session file. Also a call to a server
-  that is still connecting (1.10.0 pending namespace, e.g. a stdio server with a 5 s start delay): what the nested
-  `tool_execution_*` events show while it waits, and what `nestedCalls` records.
-- **T2 addition (1.10.0):** after the reload, are the re-read servers pending namespaces (a codemode call to one waits
+  that is still connecting (pending namespace, since Pi 1.10.0, e.g. a stdio server with a 5 s start delay): what the nested
+  `tool_execution_*` events show while it waits, and what `nestedCalls` records. Also one direct model call of a
+  codemode-only MCP tool (1.11.0 answers it with a "call it from a codemode script" error): the events it emits.
+- **T2 addition (pending namespaces):** after the reload, are the re-read servers pending namespaces (a codemode call to one waits
   instead of failing)?
 - Write results to `packages/server/docs/mcp-servers-live-results.md` (commands, outputs trimmed, verdicts) and tick
   T2, T4, T5, T6 in the spec's § TODO(verify) with a one-line answer each. If T2 fails, say so at the top of the

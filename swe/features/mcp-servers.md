@@ -11,7 +11,7 @@
 
 ## Purpose
 
-Pi (1.9.1, and 1.10.0, which sprint 201 upgrades to) already runs MCP inside every agent: its built-in `builtin:mcp` extension reads
+Pi (1.11.0, the bundled version) already runs MCP inside every agent: its built-in `builtin:mcp` extension reads
 `<agentDir>/mcp.json`, connects stdio and streamable-HTTP servers, and exposes their tools to the model
 (by default through `codemode`). Pi Studio does not switch it off (no `--no-mcp`/`-ne` in `buildPiArgs`).
 What is missing is management: today only someone with a shell on the daemon host can add a server, and
@@ -64,11 +64,11 @@ treating MCP servers as a reason to keep a Pi process alive, and MCP tool calls 
 | P7 | Settings category id `mcp-servers`, label "MCP Servers", lucide icon `Plug`, placed after Extensions, gated on `server_info.features.mcpServers`. |
 | P8 | **Sign out** (row menu and the remove checkbox) is offered only for HTTP servers without an `Authorization` header and without `auth.provider`, the only ones Pi signs in with OAuth. |
 
-## Ground truth (read 2026-12-19 against the bundled Pi 1.9.1; re-checked the same day against the 1.10.0 tarball)
+## Ground truth (read 2026-12-19 against Pi 1.9.1 and 1.10.0; re-checked 2026-12-22 against the bundled 1.11.0)
 
-Pi 1.10.0 (s201/t001 upgrades to it) leaves `dist/extensions/mcp/cli.js`, pi-mcp's `dist`, RPC mode, the session
-manager and pi-ai's `types.d.ts` (`nestedCalls`) byte-identical; the bullets below hold for both versions. What 1.10.0
-changes is listed under **Pending namespaces**.
+The bullets below hold for 1.11.0. From 1.10.0 to 1.11.0, `dist/extensions/mcp/` (CLI and extension), `docs/mcp.md`,
+RPC mode, pi-mcp's transports and the `nestedCalls` types are unchanged; pi-mcp's `oauth/` only passes a custom
+`fetch` through and loads `node:http` lazily. Static comparison only: the live checks are § TODO(verify).
 
 - **Config.** User file `<agentDir>/mcp.json` `{ "$schema"?, "autoEnableCodemode"?, "mcpServers": { <name>: entry } }`. Stdio entry: `command` (one executable), `args?`, `env?`, `cwd?`. HTTP entry: `url`, `headers?`, `oauth?` (8 client fields), `auth?: {provider}` (user file only, HTTPS except loopback). Both: `type?` (`stdio` | `http` | `streamable-http`; `sse` rejected), `enabled?`, `protocol?` (`auto` | `2026-07-28`), `description?`, `timeout?` (seconds, default 60), `exposure?` (`codemode` default, `deferred`, `direct`, `hidden`; alias `codemode-deferred`), `toolExposure?` (tool name or `*` pattern → exposure). `env`/`headers` values may use `${NAME}` or a whole-value `!command`; a leading `~/` in `command`, an arg or `cwd` names the home directory. Names: letters, digits, `_`, `-`; names differing only in `-`/`_` collide. Pi keeps unknown fields. (`dist/core/mcp-config-schema.d.ts`, `docs/mcp.md`.)
 - **No library API.** `loadMcpConfig`, `addMcpServerConfig`, `updateMcpServerConfig`, `signInMcpServer` are not in the package `exports`; the published JSON schema file ships but is not exported either.
@@ -84,7 +84,11 @@ changes is listed under **Pending namespaces**.
   Consequences here: after a reload (D15) a slow server holds up only the scripts that use it; a nested call can stay
   `running` for up to a minute before it starts (T6 records how that looks on the wire and in `nestedCalls`).
   (`docs/mcp.md`, `docs/extensions.md` § registerPendingNamespace, CHANGELOG 1.10.0.)
-- **`/mcp` in chat** works in RPC mode: status as a notice, `/mcp login <name>` with the URL as a notice and the pasted redirect URL through an `agent_ui` input (`dist/extensions/mcp/index.js:959-989`).
+- **Direct calls (1.11.0).** While `codemode` is active, a model's direct call of a tool only scripts reach (an MCP
+  tool behind codemode) fails with "Tool X is not available as a direct tool call: call it from a `codemode` script, …"
+  instead of "Tool X not found" (`ToolDefinition.directCallError`). It is an ordinary failed tool result; no design
+  change.
+- **`/mcp` in chat** works in RPC mode: status as a notice, `/mcp login <name>` with the URL as a notice and the pasted redirect URL through an `agent_ui` input (`dist/extensions/mcp/index.js:1003-1030`).
 - **Daemon seams.** Pi-config lock `piPackagesLock` (`daemon/bootstrap.ts:357`); agentDir `effectivePiHomeKey(config)` (`extensions/extensions-state.ts:110`); agent env `piHomeEnv(config)` + `agents.providers.pi.env` (`agent/provider-registry.ts:73`); `piCommand(args)` (`runtime/self.ts:71`); spawn seam `InstallSpawn` / `InstallProcesses` (stdout tail 16 KiB by default); hidden command pattern `pi-studio-refresh-models` (`maintenance.ts:430`, `PiAgentSession.reloadModels`, `ModelCatalogue.reloadIfChanged`); reaper `idle-session-reaper.ts:70-90`.
 
 ## Public contract
@@ -406,7 +410,7 @@ MCP; non-`mcpServers` paste formats; CLI; telemetry; a file watch (D24).
 - [ ] T1. The single binary carries `builtin:mcp` and the lazy `pi mcp` CLI: `pi-studio __pi mcp list --json` on a built binary.
 - [ ] T2. `/pi-studio-reload` in RPC mode: Pi acks `handled`; figures, todos (`rpiv-todo`) and `maintenance.ts` work after `session_start {reason:"reload"}`; MCP servers reconnect; how Pi treats other RPC commands during the reload. If reload is unsafe, D15 falls back to "applies to agents started after the change".
 - [ ] T3. D26 matcher, live, on Linux and macOS: servers launched by `npx`, `uvx`, `node`, `docker run -i` and a shebang script are matched; a bash-tool child and an extension helper are not.
-- [ ] T4. `pi mcp list --json` on Pi 1.10.0, real run: the `state` values, output size with large tool sets, exit codes.
+- [ ] T4. `pi mcp list --json` on Pi 1.11.0, real run: the `state` values, output size with large tool sets, exit codes.
 - [ ] T5. `pi mcp logout` for a server without stored credentials: exit status and output.
 - [ ] T6. Live `tool_execution_*` events of codemode calls in RPC mode carry `parentToolCallId`.
 - [ ] T7. (iteration 2) A daemon-side GET of a pasted loopback redirect URL completes `pi mcp login`.
