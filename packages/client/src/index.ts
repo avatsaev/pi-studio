@@ -44,3 +44,32 @@ export * from "./file-transfer-client.js";
 
 // Reconnection + capability-rehydrate driver.
 export * from "./reconnect.js";
+
+// MCP servers (sprint-201): the facade's request/options types (also reachable through the
+// `pistudio-client.js` star export) and the wire/domain types its methods return, so consumers
+// import the whole MCP surface from `@av-pi-studio/client`'s root.
+export type {
+  SaveMcpServerRequest,
+  PatchMcpServerRequest,
+  RemoveMcpServerRequest,
+  ImportMcpServersRequest,
+  SetMcpServerOptionsRequest,
+  GetMcpServerStatusOptions,
+} from "./pistudio-client.js";
+export type {
+  McpServerView,
+  SecretView,
+  McpStatusSnapshot,
+  McpStatusServer,
+  McpStatusTool,
+  McpServersErrorCode,
+  McpKeepSecrets,
+  McpServersListResponse,
+  McpServersSaveResponse,
+  McpServersPatchResponse,
+  McpServersRemoveResponse,
+  McpServersImportResponse,
+  McpServersSetOptionsResponse,
+  McpServersSignOutResponse,
+  McpServersStatusResponse,
+} from "@av-pi-studio/protocol";

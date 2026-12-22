@@ -35,6 +35,30 @@ export interface ScriptedDaemon {
   subscribed: () => string[];
 }
 
+const MCP_SERVER_VIEW = {
+  name: "github",
+  entryHash: "sha256-github",
+  transport: "http",
+  valid: true,
+  enabled: true,
+  url: "https://mcp.example.com/mcp",
+  headers: { Authorization: { kind: "reference", value: "Bearer ${GITHUB_TOKEN}" } },
+};
+
+const MCP_STATUS_SNAPSHOT = {
+  state: "ready",
+  checkedAt: 1_700_000_000_000,
+  durationMs: 120,
+  servers: [
+    {
+      name: "github",
+      state: "connected",
+      tools: [{ name: "search", exposure: "direct" }],
+    },
+  ],
+  configErrors: [],
+};
+
 const DAEMON_UPDATE_STATUS = {
   currentVersion: "0.0.130",
   installKind: "npm-global",
@@ -596,6 +620,121 @@ export function makeScriptedDaemon(opts?: {
           results: [{ target: String(msg.source), ok: true }],
           skills: [],
           packages: [],
+        });
+        return;
+      }
+      case "mcp_servers_list_request": {
+        reply({
+          type: "mcp_servers_list_response",
+          requestId,
+          ok: true,
+          configPath: "/home/u/.pi/agent/mcp.json",
+          logPath: "/home/u/.pi/logs/mcp.log",
+          servers: [MCP_SERVER_VIEW],
+          autoEnableCodemode: true,
+          builtinDisabled: false,
+        });
+        return;
+      }
+      case "mcp_servers_save_request": {
+        // Domain refusals are `ok:false` answers (never `rpc_error`): name `taken` is stale here.
+        if (msg.name === "taken") {
+          reply({
+            type: "mcp_servers_save_response",
+            requestId,
+            ok: false,
+            error: "stale",
+            message: "mcp.json changed since it was listed",
+          });
+          return;
+        }
+        reply({
+          type: "mcp_servers_save_response",
+          requestId,
+          ok: true,
+          servers: [{ ...MCP_SERVER_VIEW, name: msg.name }],
+        });
+        return;
+      }
+      case "mcp_servers_patch_request": {
+        if (msg.name === "gone") {
+          reply({
+            type: "mcp_servers_patch_response",
+            requestId,
+            ok: false,
+            error: "not_found",
+          });
+          return;
+        }
+        reply({
+          type: "mcp_servers_patch_response",
+          requestId,
+          ok: true,
+          servers: [{ ...MCP_SERVER_VIEW, enabled: (msg.enabled as boolean | undefined) ?? true }],
+        });
+        return;
+      }
+      case "mcp_servers_remove_request": {
+        if (msg.name === "gone") {
+          reply({
+            type: "mcp_servers_remove_response",
+            requestId,
+            ok: false,
+            error: "not_found",
+          });
+          return;
+        }
+        reply({ type: "mcp_servers_remove_response", requestId, ok: true, servers: [] });
+        return;
+      }
+      case "mcp_servers_import_request": {
+        const names = Object.keys((msg.servers as Record<string, unknown> | undefined) ?? {});
+        if (names.includes("taken")) {
+          reply({
+            type: "mcp_servers_import_response",
+            requestId,
+            ok: false,
+            error: "exists",
+            message: "taken exists; include it in replace",
+          });
+          return;
+        }
+        reply({ type: "mcp_servers_import_response", requestId, ok: true, servers: [] });
+        return;
+      }
+      case "mcp_servers_set_options_request": {
+        reply({
+          type: "mcp_servers_set_options_response",
+          requestId,
+          ok: true,
+          ...(typeof msg.autoEnableCodemode === "boolean"
+            ? { autoEnableCodemode: msg.autoEnableCodemode }
+            : {}),
+        });
+        return;
+      }
+      case "mcp_servers_sign_out_request": {
+        if (msg.name === "no-oauth") {
+          reply({
+            type: "mcp_servers_sign_out_response",
+            requestId,
+            ok: false,
+            error: "not_oauth",
+          });
+          return;
+        }
+        reply({ type: "mcp_servers_sign_out_response", requestId, ok: true });
+        return;
+      }
+      case "mcp_servers_status_request": {
+        reply({
+          type: "mcp_servers_status_response",
+          requestId,
+          ok: true,
+          status: {
+            ...MCP_STATUS_SNAPSHOT,
+            ...(msg.refresh ? { checkedAt: 1_700_000_001_000 } : {}),
+          },
         });
         return;
       }

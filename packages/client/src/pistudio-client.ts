@@ -39,6 +39,20 @@ import type {
   ExtensionPacksSetResponse,
   ExtensionsUpdateResponse,
   FetchAgentTimelineResponse,
+  McpServersImportRequest,
+  McpServersImportResponse,
+  McpServersListResponse,
+  McpServersPatchRequest,
+  McpServersPatchResponse,
+  McpServersRemoveRequest,
+  McpServersRemoveResponse,
+  McpServersSaveRequest,
+  McpServersSaveResponse,
+  McpServersSetOptionsRequest,
+  McpServersSetOptionsResponse,
+  McpServersSignOutResponse,
+  McpServersStatusResponse,
+  McpStatusSnapshot,
   PiPackagesInstallResponse,
   PiPackagesListResponse,
   PiPackagesRemoveResponse,
@@ -134,6 +148,13 @@ export const PREVIEW_SKILL_SOURCE_TIMEOUT_MS = 150 * 1000;
  * 660 s covers one spawn plus margin (same idiom as `REMOVE_SKILL_TIMEOUT_MS`).
  */
 export const INSTALL_SKILLS_TIMEOUT_MS = 660 * 1000;
+
+/**
+ * RPC timeout for `mcp_servers_status_request`. The daemon kills a `pi mcp list` status run at
+ * 90 s (`swe/features/mcp-servers.md` § Limits), so the client waits 100 s: enough for the
+ * daemon's own `timeout` outcome to arrive as a domain answer before this gives up.
+ */
+export const MCP_STATUS_TIMEOUT_MS = 100 * 1000;
 
 /**
  * RPC timeout for `pi_packages_install_request`/`_remove_request`/`_set_enabled_request`. The
@@ -671,6 +692,22 @@ export function isAgentDeleted(message: unknown): message is AgentDeletedMessage
 
 /** A `viewer_settings_set_request`'s patch body — per-viewer, both fields optional. */
 export type ViewerSettingsPatch = Record<string, ViewerSettingsPatchEntry>;
+
+// ─── MCP servers (mcp_servers_*, sprint-201) ────────────────────────────────────
+/** `mcp_servers_save_request` fields the caller supplies; the facade adds `type`/`requestId`. */
+export type SaveMcpServerRequest = Omit<McpServersSaveRequest, "type" | "requestId">;
+/** `mcp_servers_patch_request` fields the caller supplies. */
+export type PatchMcpServerRequest = Omit<McpServersPatchRequest, "type" | "requestId">;
+/** `mcp_servers_remove_request` fields the caller supplies. */
+export type RemoveMcpServerRequest = Omit<McpServersRemoveRequest, "type" | "requestId">;
+/** `mcp_servers_import_request` fields the caller supplies. */
+export type ImportMcpServersRequest = Omit<McpServersImportRequest, "type" | "requestId">;
+/** `mcp_servers_set_options_request` fields the caller supplies. */
+export type SetMcpServerOptionsRequest = Omit<McpServersSetOptionsRequest, "type" | "requestId">;
+/** Options of `getMcpServerStatus()` — `refresh: true` forces a fresh `pi mcp list` run. */
+export interface GetMcpServerStatusOptions {
+  refresh?: boolean;
+}
 
 // ─── Facade implementation ──────────────────────────────────────────────────────
 
@@ -1444,6 +1481,100 @@ export class PiStudioClient {
   onExtensionPacksChanged(handler: (reason: string) => void): () => void {
     return this.daemon.onSessionMessage((msg) => {
       if (msg.type === "extension_packs_changed") handler(msg.reason);
+    });
+  }
+
+  // ─── MCP servers (mcp_servers_*, sprint-201) ───────────────────────────────
+
+  /** True iff the daemon advertised the `mcpServers` capability in `server_info.features` —
+   *  the `mcp_servers_*` family, the two broadcasts and `tool_call.parentCallId` are spoken. */
+  hasMcpServersCapability(): boolean {
+    return this.daemon.hasFeature("mcpServers");
+  }
+
+  /** Lists the rows of `mcp.json` — `mcp_servers_list_request`. A `config_unreadable` answer
+   *  resolves `{ ok: false, error, configPath, logPath, message }`, never thrown. */
+  async listMcpServers(): Promise<McpServersListResponse> {
+    return this.daemon.request<McpServersListResponse>("mcp_servers_list_request", {});
+  }
+
+  /** Adds or replaces one entry — `mcp_servers_save_request`. `mode: "replace"` needs the
+   *  `expectedHash` the panel listed (`stale` otherwise); `keepSecrets` names the `env`/`headers`
+   *  keys whose stored secret is kept because the form left them untyped. Domain refusals
+   *  (`invalid`, `stale`, `config_unreadable`, `write_failed`, …) resolve `{ ok: false, error }`. */
+  async saveMcpServer(req: SaveMcpServerRequest): Promise<McpServersSaveResponse> {
+    return this.daemon.request<McpServersSaveResponse>("mcp_servers_save_request", { ...req });
+  }
+
+  /** Toggles `enabled` and/or sets `exposure` (`null` resets to Pi's default) —
+   *  `mcp_servers_patch_request`. Domain refusals resolve `{ ok: false, error }`. */
+  async patchMcpServer(req: PatchMcpServerRequest): Promise<McpServersPatchResponse> {
+    return this.daemon.request<McpServersPatchResponse>("mcp_servers_patch_request", { ...req });
+  }
+
+  /** Removes one entry — `mcp_servers_remove_request`; `signOut: true` also deletes its stored
+   *  OAuth credentials (`signOutMcpServer`). Domain refusals resolve `{ ok: false, error }`. */
+  async removeMcpServer(req: RemoveMcpServerRequest): Promise<McpServersRemoveResponse> {
+    return this.daemon.request<McpServersRemoveResponse>("mcp_servers_remove_request", {
+      ...req,
+    });
+  }
+
+  /** Writes several entries in one daemon write — `mcp_servers_import_request`. `replace` maps
+   *  every existing name the user opted to replace to its listed `entryHash`. Domain refusals
+   *  (`exists`, `stale`, `too_large`, …) resolve `{ ok: false, error }`. */
+  async importMcpServers(req: ImportMcpServersRequest): Promise<McpServersImportResponse> {
+    return this.daemon.request<McpServersImportResponse>("mcp_servers_import_request", {
+      ...req,
+    });
+  }
+
+  /** Sets the daemon-wide `autoEnableCodemode` option (`null` removes the key) —
+   *  `mcp_servers_set_options_request`. Domain refusals resolve `{ ok: false, error }`. */
+  async setMcpServerOptions(
+    req: SetMcpServerOptionsRequest,
+  ): Promise<McpServersSetOptionsResponse> {
+    return this.daemon.request<McpServersSetOptionsResponse>("mcp_servers_set_options_request", {
+      ...req,
+    });
+  }
+
+  /** Signs one server out of its stored OAuth credentials (`pi mcp logout`) —
+   *  `mcp_servers_sign_out_request`. Domain refusals (`not_found`, `not_oauth`,
+   *  `sign_out_failed`, `spawn_failed`) resolve `{ ok: false, error }`. */
+  async signOutMcpServer(name: string): Promise<McpServersSignOutResponse> {
+    return this.daemon.request<McpServersSignOutResponse>("mcp_servers_sign_out_request", {
+      name,
+    });
+  }
+
+  /** The cached status snapshot, or a fresh `pi mcp list` run with `refresh: true` —
+   *  `mcp_servers_status_request`. Uses `MCP_STATUS_TIMEOUT_MS` (100 s): the daemon kills its own
+   *  run at 90 s and answers `ok: true` with `status.state: "unavailable"`, so this timeout only
+   *  fires when the daemon itself is unresponsive (`rpc_error`/timeouts still reject). */
+  async getMcpServerStatus(
+    opts: GetMcpServerStatusOptions = {},
+  ): Promise<McpServersStatusResponse> {
+    return this.daemon.request<McpServersStatusResponse>(
+      "mcp_servers_status_request",
+      opts.refresh ? { refresh: true } : {},
+      MCP_STATUS_TIMEOUT_MS,
+    );
+  }
+
+  /** Subscribe to the daemon's `mcp_servers_changed` broadcast — after every successful daemon
+   *  write (this client's own or another's); re-list to pick it up. */
+  onMcpServersChanged(handler: (reason: string) => void): () => void {
+    return this.daemon.onSessionMessage((msg) => {
+      if (msg.type === "mcp_servers_changed") handler(msg.reason);
+    });
+  }
+
+  /** Subscribe to the daemon's `mcp_servers_status_update` broadcast — a status run finished
+   *  (any outcome); replaces the panel's snapshot. */
+  onMcpServerStatusUpdate(handler: (status: McpStatusSnapshot) => void): () => void {
+    return this.daemon.onSessionMessage((msg) => {
+      if (msg.type === "mcp_servers_status_update") handler(msg.status);
     });
   }
 }

@@ -30,6 +30,16 @@ function wholeTokens(tail: string): string {
 
 /** A child's stdout is drained (an unread pipe would block it) but only this tail is kept. */
 const STDOUT_TAIL_MAX = 16_384;
+
+export interface InstallProcessesOptions {
+  logger?: Logger;
+  /** Overridable for tests; defaults to 2 s. */
+  graceMs?: number;
+  /** Bytes of stdout tail kept per child (default 16 KiB). The MCP status runner raises this to
+   *  1 MiB so a 1 000-tool `pi mcp list --json` still parses. */
+  stdoutTailMaxBytes?: number;
+}
+
 /** Only this tail of a child's stderr is kept while it is collected: a runaway install cannot grow
  *  the daemon's memory. Larger than what a failure message stores, so redaction has context. */
 const STDERR_TAIL_MAX = 65_536;
@@ -42,21 +52,17 @@ interface LiveInstall {
   exited: Promise<void>;
 }
 
-export interface InstallProcessesOptions {
-  logger?: Logger;
-  /** Overridable for tests; defaults to 2 s. */
-  graceMs?: number;
-}
-
 export class InstallProcesses {
   private readonly live = new Set<LiveInstall>();
   private readonly logger: Logger | undefined;
   private readonly graceMs: number;
+  private readonly stdoutTailMaxBytes: number;
   private stopped = false;
 
   constructor(options: InstallProcessesOptions = {}) {
     this.logger = options.logger;
     this.graceMs = options.graceMs ?? STOP_GRACE_MS;
+    this.stdoutTailMaxBytes = options.stdoutTailMaxBytes ?? STDOUT_TAIL_MAX;
   }
 
   /** Spawns `command`, keeps the tail of stderr (raw: the executor redacts what it stores), and
@@ -103,7 +109,7 @@ export class InstallProcesses {
       }
     });
     child.stdout?.on("data", (chunk: Buffer) => {
-      stdout = (stdout + chunk.toString("utf8")).slice(-STDOUT_TAIL_MAX);
+      stdout = (stdout + chunk.toString("utf8")).slice(-this.stdoutTailMaxBytes);
     });
 
     child.on("error", (err) => {

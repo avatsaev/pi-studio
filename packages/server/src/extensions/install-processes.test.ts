@@ -68,6 +68,19 @@ describe("InstallProcesses.spawn — the production seam", () => {
     expect(result).toMatchObject({ exitCode: 0, stderr: "hi" });
   });
 
+  it("keeps the configured stdout tail (default 16 KiB; 1 MiB for the MCP status run)", async () => {
+    const script = "process.stdout.write('x'.repeat(20000)); process.exit(0);";
+    const command = [process.execPath, "-e", script];
+    const small = await new InstallProcesses().spawn({ command, env: ENV, timeoutMs: 5000 });
+    expect(small.stdout?.length).toBe(16_384);
+    const large = await new InstallProcesses({ stdoutTailMaxBytes: 1024 * 1024 }).spawn({
+      command,
+      env: ENV,
+      timeoutMs: 5000,
+    });
+    expect(large.stdout?.length).toBe(20_000);
+  });
+
   it("keeps only the tail of 10 MiB of stderr, and the last line is not cut off", async () => {
     const script =
       "const line = 'x'.repeat(1023) + '\\n';" +

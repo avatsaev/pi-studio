@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { mcpEntryExposureSchema, mcpExposureSchema, mcpServerEntrySchema } from "./mcp-servers.js";
 import { isoTimestampSchema } from "./validation.js";
 
 /**
@@ -363,6 +364,11 @@ export const agentStreamEventSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("tool_call"),
     callId: z.string().optional(),
+    /**
+     * The `callId` of the tool call that made this call (e.g. a codemode script calling an MCP tool);
+     * absent for model-issued calls. Clients that do not know it render the call flat, as before.
+     */
+    parentCallId: z.string().optional(),
     tool: toolCallDetailSchema,
     status: z.string().optional(),
     /**
@@ -2586,6 +2592,336 @@ export const piPackagesSetEnabledResponseSchema = z
 export type PiPackagesSetEnabledResponse = z.infer<typeof piPackagesSetEnabledResponseSchema>;
 
 // ===========================================================================
+// MCP servers (features/mcp-servers.md § Wire) — sprint-201, feature `mcpServers`
+// ===========================================================================
+// Every answer is a domain answer: `{ ok, error?, message?, … }` (`error` is an open string on the
+// wire; the known codes are in `MCP_SERVERS_ERROR_CODES`), never `rpc_error`. Payload fields are
+// optional because they are present when `ok` only.
+
+/**
+ * Secret display (spec D7): a value of `env`/`headers` is a `reference` only when it is `${NAME}`,
+ * `Word ${NAME}` or `!command`; every other value is `set`. Secret values never cross the wire.
+ */
+export const secretViewSchema = z.discriminatedUnion("kind", [
+  z
+    .object({
+      kind: z.literal("reference"),
+      value: z.string(),
+    })
+    .passthrough(),
+  z
+    .object({
+      kind: z.literal("set"),
+    })
+    .passthrough(),
+]);
+export type SecretView = z.infer<typeof secretViewSchema>;
+
+/** Known `error` strings of the `mcp_servers_*` domain answers (open string on the wire). */
+export const MCP_SERVERS_ERROR_CODES = {
+  configUnreadable: "config_unreadable",
+  invalid: "invalid",
+  exists: "exists",
+  notFound: "not_found",
+  stale: "stale",
+  tooLarge: "too_large",
+  writeFailed: "write_failed",
+  signOutFailed: "sign_out_failed",
+  spawnFailed: "spawn_failed",
+  notOAuth: "not_oauth",
+} as const;
+export type McpServersErrorCode =
+  (typeof MCP_SERVERS_ERROR_CODES)[keyof typeof MCP_SERVERS_ERROR_CODES];
+
+/**
+ * One row of `mcp.json`'s `mcpServers` as the panel lists it. `valid`/`invalidReason` are the
+ * daemon's Zod-mirror verdict; `name` and `entryHash` stay strings even for an invalid entry so a
+ * hand-written row can still be listed. Exposures keep the stored value (the entry alias included);
+ * `protocol` is a plain string for forward compatibility.
+ */
+export const mcpServerViewSchema = z
+  .object({
+    name: z.string(),
+    /** sha256 hex of the stored entry's canonical JSON (keys sorted). */
+    entryHash: z.string(),
+    transport: z.enum(["stdio", "http"]),
+    valid: z.boolean(),
+    invalidReason: z.string().optional(),
+    enabled: z.boolean(),
+    exposure: mcpEntryExposureSchema.optional(),
+    toolExposure: z.record(z.string(), mcpEntryExposureSchema).optional(),
+    description: z.string().optional(),
+    timeout: z.number().optional(),
+    protocol: z.string().optional(),
+    // stdio
+    command: z.string().optional(),
+    args: z.array(z.string()).optional(),
+    cwd: z.string().optional(),
+    env: z.record(z.string(), secretViewSchema).optional(),
+    // streamable HTTP; `oauth` values are never sent
+    url: z.string().optional(),
+    headers: z.record(z.string(), secretViewSchema).optional(),
+    authProvider: z.string().optional(),
+    hasOAuthClient: z.boolean().optional(),
+  })
+  .passthrough();
+export type McpServerView = z.infer<typeof mcpServerViewSchema>;
+
+/** One tool of a status row; `exposure` is the resolved per-tool or per-server exposure. */
+export const mcpStatusToolSchema = z
+  .object({
+    name: z.string(),
+    exposure: mcpEntryExposureSchema,
+  })
+  .passthrough();
+export type McpStatusTool = z.infer<typeof mcpStatusToolSchema>;
+
+/**
+ * One server row of a status snapshot. `state` is Pi's own (`connected | needs-auth | failed |
+ * disconnected | disabled` today) and stays an open string; `error` is cut to 2 KiB by the daemon,
+ * not by this schema.
+ */
+export const mcpStatusServerSchema = z
+  .object({
+    name: z.string(),
+    state: z.string(),
+    tools: z.array(mcpStatusToolSchema),
+    resources: z.boolean().optional(),
+    error: z.string().optional(),
+    authProvider: z.string().optional(),
+  })
+  .passthrough();
+export type McpStatusServer = z.infer<typeof mcpStatusServerSchema>;
+
+/** Result of a `pi mcp list --json` status run (or of the 60 s cache). */
+export const mcpStatusSnapshotSchema = z
+  .object({
+    state: z.enum(["none", "running", "ready", "unavailable"]),
+    reason: z.enum(["timeout", "spawn_failed", "unparsable"]).optional(),
+    checkedAt: z.number().optional(),
+    durationMs: z.number().optional(),
+    servers: z.array(mcpStatusServerSchema),
+    configErrors: z.array(z.string()),
+  })
+  .passthrough();
+export type McpStatusSnapshot = z.infer<typeof mcpStatusSnapshotSchema>;
+
+export const mcpServersListRequestSchema = z
+  .object({
+    type: z.literal("mcp_servers_list_request"),
+    requestId: z.string(),
+  })
+  .passthrough();
+export type McpServersListRequest = z.infer<typeof mcpServersListRequestSchema>;
+
+/** On `config_unreadable` it still carries `configPath`/`logPath` and `message` = parse error. */
+export const mcpServersListResponseSchema = z
+  .object({
+    type: z.literal("mcp_servers_list_response"),
+    requestId: z.string(),
+    ok: z.boolean(),
+    error: z.string().optional(),
+    message: z.string().optional(),
+    configPath: z.string().optional(),
+    logPath: z.string().optional(),
+    servers: z.array(mcpServerViewSchema).optional(),
+    autoEnableCodemode: z.boolean().optional(),
+    builtinDisabled: z.boolean().optional(),
+  })
+  .passthrough();
+export type McpServersListResponse = z.infer<typeof mcpServersListResponseSchema>;
+
+/** Keys of `env`/`headers` whose stored secret is kept because the form left them untyped. */
+export const mcpKeepSecretsSchema = z
+  .object({
+    env: z.array(z.string()).optional(),
+    headers: z.array(z.string()).optional(),
+  })
+  .passthrough();
+export type McpKeepSecrets = z.infer<typeof mcpKeepSecretsSchema>;
+
+export const mcpServersSaveRequestSchema = z
+  .object({
+    type: z.literal("mcp_servers_save_request"),
+    requestId: z.string(),
+    name: z.string(),
+    /** `expectedHash` is required for `replace` (daemon rule, not a schema limit). */
+    mode: z.enum(["add", "replace"]),
+    entry: mcpServerEntrySchema,
+    expectedHash: z.string().optional(),
+    keepSecrets: mcpKeepSecretsSchema.optional(),
+  })
+  .passthrough();
+export type McpServersSaveRequest = z.infer<typeof mcpServersSaveRequestSchema>;
+
+export const mcpServersSaveResponseSchema = z
+  .object({
+    type: z.literal("mcp_servers_save_response"),
+    requestId: z.string(),
+    ok: z.boolean(),
+    error: z.string().optional(),
+    message: z.string().optional(),
+    servers: z.array(mcpServerViewSchema).optional(),
+  })
+  .passthrough();
+export type McpServersSaveResponse = z.infer<typeof mcpServersSaveResponseSchema>;
+
+export const mcpServersPatchRequestSchema = z
+  .object({
+    type: z.literal("mcp_servers_patch_request"),
+    requestId: z.string(),
+    name: z.string(),
+    expectedHash: z.string(),
+    enabled: z.boolean().optional(),
+    /** `null` resets exposure to Pi's default (removes the key). */
+    exposure: mcpExposureSchema.nullable().optional(),
+  })
+  .passthrough();
+export type McpServersPatchRequest = z.infer<typeof mcpServersPatchRequestSchema>;
+
+export const mcpServersPatchResponseSchema = z
+  .object({
+    type: z.literal("mcp_servers_patch_response"),
+    requestId: z.string(),
+    ok: z.boolean(),
+    error: z.string().optional(),
+    message: z.string().optional(),
+    servers: z.array(mcpServerViewSchema).optional(),
+  })
+  .passthrough();
+export type McpServersPatchResponse = z.infer<typeof mcpServersPatchResponseSchema>;
+
+export const mcpServersRemoveRequestSchema = z
+  .object({
+    type: z.literal("mcp_servers_remove_request"),
+    requestId: z.string(),
+    name: z.string(),
+    expectedHash: z.string(),
+    signOut: z.boolean(),
+  })
+  .passthrough();
+export type McpServersRemoveRequest = z.infer<typeof mcpServersRemoveRequestSchema>;
+
+export const mcpServersRemoveResponseSchema = z
+  .object({
+    type: z.literal("mcp_servers_remove_response"),
+    requestId: z.string(),
+    ok: z.boolean(),
+    error: z.string().optional(),
+    message: z.string().optional(),
+    servers: z.array(mcpServerViewSchema).optional(),
+  })
+  .passthrough();
+export type McpServersRemoveResponse = z.infer<typeof mcpServersRemoveResponseSchema>;
+
+export const mcpServersImportRequestSchema = z
+  .object({
+    type: z.literal("mcp_servers_import_request"),
+    requestId: z.string(),
+    servers: z.record(z.string(), mcpServerEntrySchema),
+    /** name → expected entry hash for every existing row the user opted to replace. */
+    replace: z.record(z.string(), z.string()),
+  })
+  .passthrough();
+export type McpServersImportRequest = z.infer<typeof mcpServersImportRequestSchema>;
+
+export const mcpServersImportResponseSchema = z
+  .object({
+    type: z.literal("mcp_servers_import_response"),
+    requestId: z.string(),
+    ok: z.boolean(),
+    error: z.string().optional(),
+    message: z.string().optional(),
+    servers: z.array(mcpServerViewSchema).optional(),
+  })
+  .passthrough();
+export type McpServersImportResponse = z.infer<typeof mcpServersImportResponseSchema>;
+
+export const mcpServersSetOptionsRequestSchema = z
+  .object({
+    type: z.literal("mcp_servers_set_options_request"),
+    requestId: z.string(),
+    /** `null` removes the `autoEnableCodemode` key. */
+    autoEnableCodemode: z.boolean().nullable(),
+  })
+  .passthrough();
+export type McpServersSetOptionsRequest = z.infer<typeof mcpServersSetOptionsRequestSchema>;
+
+export const mcpServersSetOptionsResponseSchema = z
+  .object({
+    type: z.literal("mcp_servers_set_options_response"),
+    requestId: z.string(),
+    ok: z.boolean(),
+    error: z.string().optional(),
+    message: z.string().optional(),
+    autoEnableCodemode: z.boolean().optional(),
+  })
+  .passthrough();
+export type McpServersSetOptionsResponse = z.infer<typeof mcpServersSetOptionsResponseSchema>;
+
+export const mcpServersSignOutRequestSchema = z
+  .object({
+    type: z.literal("mcp_servers_sign_out_request"),
+    requestId: z.string(),
+    name: z.string(),
+  })
+  .passthrough();
+export type McpServersSignOutRequest = z.infer<typeof mcpServersSignOutRequestSchema>;
+
+export const mcpServersSignOutResponseSchema = z
+  .object({
+    type: z.literal("mcp_servers_sign_out_response"),
+    requestId: z.string(),
+    ok: z.boolean(),
+    error: z.string().optional(),
+    message: z.string().optional(),
+  })
+  .passthrough();
+export type McpServersSignOutResponse = z.infer<typeof mcpServersSignOutResponseSchema>;
+
+export const mcpServersStatusRequestSchema = z
+  .object({
+    type: z.literal("mcp_servers_status_request"),
+    requestId: z.string(),
+    refresh: z.boolean().optional(),
+  })
+  .passthrough();
+export type McpServersStatusRequest = z.infer<typeof mcpServersStatusRequestSchema>;
+
+export const mcpServersStatusResponseSchema = z
+  .object({
+    type: z.literal("mcp_servers_status_response"),
+    requestId: z.string(),
+    ok: z.boolean(),
+    error: z.string().optional(),
+    message: z.string().optional(),
+    status: mcpStatusSnapshotSchema.optional(),
+  })
+  .passthrough();
+export type McpServersStatusResponse = z.infer<typeof mcpServersStatusResponseSchema>;
+
+/**
+ * Broadcast to every session, no subscribe RPC, no `requestId`. `reason` is an open string
+ * (`mutation` documented) so a future reason stays append-only (same idiom as `skills_changed`).
+ */
+export const mcpServersChangedSchema = z
+  .object({
+    type: z.literal("mcp_servers_changed"),
+    reason: z.string(),
+  })
+  .passthrough();
+export type McpServersChanged = z.infer<typeof mcpServersChangedSchema>;
+
+/** Broadcast to every session when a status run finishes (any outcome); no `requestId`. */
+export const mcpServersStatusUpdateSchema = z
+  .object({
+    type: z.literal("mcp_servers_status_update"),
+    status: mcpStatusSnapshotSchema,
+  })
+  .passthrough();
+export type McpServersStatusUpdate = z.infer<typeof mcpServersStatusUpdateSchema>;
+
+// ===========================================================================
 // Extension UI (features/extension-ui-rpc.md) — additive, new in sprint-066
 // ===========================================================================
 
@@ -2853,13 +3189,175 @@ export type RpcError = z.infer<typeof rpcErrorSchema>;
 // Session message union (agent / timeline / permission core)
 // ===========================================================================
 
-/**
- * The discriminated union of the session messages defined so far, except
- * `agent_stream_subscribe_response`: its three answers share one `type` and a discriminated union
- * accepts only plain objects, so `sessionMessageSchema` adds them beside this union. Later feature
- * sprints extend this union with workspace/git/terminal families.
- */
-export const sessionMessageUnionSchema = z.discriminatedUnion("type", [
+/** Explicit tuple type: emitting the inferred tuple of Zod schemas exceeds TS's limit (TS7056). */
+type SessionMessageUnionOptions = readonly [
+  typeof createAgentRequestSchema,
+  typeof createAgentResponseSchema,
+  typeof sendAgentPromptRequestSchema,
+  typeof agentPromptResponseSchema,
+  typeof agentUpdateSchema,
+  typeof agentStatusMessageSchema,
+  typeof agentListSchema,
+  typeof agentDeletedSchema,
+  typeof agentArchivedSchema,
+  typeof agentStreamSchema,
+  typeof fetchAgentTimelineRequestSchema,
+  typeof fetchAgentTimelineResponseSchema,
+  typeof agentStreamSubscribeRequestSchema,
+  typeof agentStreamUnsubscribeRequestSchema,
+  typeof agentStreamUnsubscribeResponseSchema,
+  typeof agentPermissionRequestSchema,
+  typeof agentPermissionResolvedSchema,
+  typeof respondToPermissionRequestSchema,
+  typeof respondToPermissionResponseSchema,
+  typeof agentRewindRequestSchema,
+  typeof agentRewindResponseSchema,
+  typeof agentSessionStatsRequestSchema,
+  typeof agentSessionStatsResponseSchema,
+  typeof agentCompactRequestSchema,
+  typeof agentCompactResponseSchema,
+  typeof agentShakeRequestSchema,
+  typeof agentShakeResponseSchema,
+  typeof agentNewSessionRequestSchema,
+  typeof agentNewSessionResponseSchema,
+  typeof agentSwitchSessionRequestSchema,
+  typeof agentSwitchSessionResponseSchema,
+  typeof agentForkRequestSchema,
+  typeof agentForkResponseSchema,
+  typeof agentForkMessagesRequestSchema,
+  typeof agentForkMessagesResponseSchema,
+  typeof agentCloneRequestSchema,
+  typeof agentCloneResponseSchema,
+  typeof agentSetSessionNameRequestSchema,
+  typeof agentSetSessionNameResponseSchema,
+  typeof agentExportHtmlRequestSchema,
+  typeof agentExportHtmlResponseSchema,
+  typeof agentSetModelRequestSchema,
+  typeof agentSetModelResponseSchema,
+  typeof agentCycleModelRequestSchema,
+  typeof agentCycleModelResponseSchema,
+  typeof agentSetThinkingRequestSchema,
+  typeof agentSetThinkingResponseSchema,
+  typeof agentThinkingLevelsRequestSchema,
+  typeof agentThinkingLevelsResponseSchema,
+  typeof agentLastAssistantTextRequestSchema,
+  typeof agentLastAssistantTextResponseSchema,
+  typeof steerAgentRequestSchema,
+  typeof steerAgentResponseSchema,
+  typeof steerRetractRequestSchema,
+  typeof steerRetractResponseSchema,
+  typeof steerForceRequestSchema,
+  typeof steerForceResponseSchema,
+  typeof followUpAgentRequestSchema,
+  typeof followUpAgentResponseSchema,
+  typeof agentListCommandsRequestSchema,
+  typeof agentListCommandsResponseSchema,
+  typeof extensionPacksListRequestSchema,
+  typeof extensionPacksListResponseSchema,
+  typeof extensionPacksSetRequestSchema,
+  typeof extensionPacksSetResponseSchema,
+  typeof extensionsUpdateRequestSchema,
+  typeof extensionsUpdateResponseSchema,
+  typeof providerAuthListRequestSchema,
+  typeof providerAuthListResponseSchema,
+  typeof providerAuthLoginRequestSchema,
+  typeof providerAuthLoginResponseSchema,
+  typeof providerAuthRespondRequestSchema,
+  typeof providerAuthRespondResponseSchema,
+  typeof providerAuthCancelRequestSchema,
+  typeof providerAuthCancelResponseSchema,
+  typeof providerAuthLogoutRequestSchema,
+  typeof providerAuthLogoutResponseSchema,
+  typeof providerCustomSaveRequestSchema,
+  typeof providerCustomSaveResponseSchema,
+  typeof providerCustomRemoveRequestSchema,
+  typeof providerCustomRemoveResponseSchema,
+  typeof viewerSettingsGetRequestSchema,
+  typeof viewerSettingsGetResponseSchema,
+  typeof viewerSettingsSetRequestSchema,
+  typeof viewerSettingsSetResponseSchema,
+  typeof viewerSettingsUpdateSchema,
+  typeof contextSettingsRequestSchema,
+  typeof contextSettingsResponseSchema,
+  typeof contextSettingsSetRequestSchema,
+  typeof contextSettingsUpdateSchema,
+  typeof daemonStatusRequestSchema,
+  typeof daemonStatusResponseSchema,
+  typeof daemonStatusSubscribeRequestSchema,
+  typeof daemonStatusSubscribeResponseSchema,
+  typeof daemonStatusUnsubscribeRequestSchema,
+  typeof daemonStatusUnsubscribeResponseSchema,
+  typeof daemonStatusUpdateSchema,
+  typeof daemonLogsSubscribeRequestSchema,
+  typeof daemonLogsSubscribeResponseSchema,
+  typeof daemonLogsUnsubscribeRequestSchema,
+  typeof daemonLogsUnsubscribeResponseSchema,
+  typeof daemonLogLinesSchema,
+  typeof daemonUpdateStatusRequestSchema,
+  typeof daemonUpdateStatusResponseSchema,
+  typeof daemonUpdateCheckRequestSchema,
+  typeof daemonUpdateCheckResponseSchema,
+  typeof daemonUpdateApplyRequestSchema,
+  typeof daemonUpdateApplyResponseSchema,
+  typeof daemonUpdateSetAutoCheckRequestSchema,
+  typeof daemonUpdateSetAutoCheckResponseSchema,
+  typeof daemonUpdateStatusPushSchema,
+  typeof skillsListRequestSchema,
+  typeof skillsListResponseSchema,
+  typeof skillsSetEnabledRequestSchema,
+  typeof skillsSetEnabledResponseSchema,
+  typeof skillsSetCategoriesRequestSchema,
+  typeof skillsSetCategoriesResponseSchema,
+  typeof skillsChangedSchema,
+  typeof extensionPacksChangedSchema,
+  typeof skillsRemoveRequestSchema,
+  typeof skillsRemoveResponseSchema,
+  typeof skillsUpdateAllRequestSchema,
+  typeof skillsUpdateAllResponseSchema,
+  typeof skillsPreviewRequestSchema,
+  typeof skillsPreviewResponseSchema,
+  typeof skillsInstallRequestSchema,
+  typeof skillsInstallResponseSchema,
+  typeof piPackagesListRequestSchema,
+  typeof piPackagesListResponseSchema,
+  typeof piPackagesInstallRequestSchema,
+  typeof piPackagesInstallResponseSchema,
+  typeof piPackagesRemoveRequestSchema,
+  typeof piPackagesRemoveResponseSchema,
+  typeof piPackagesSetEnabledRequestSchema,
+  typeof piPackagesSetEnabledResponseSchema,
+  typeof mcpServersListRequestSchema,
+  typeof mcpServersListResponseSchema,
+  typeof mcpServersSaveRequestSchema,
+  typeof mcpServersSaveResponseSchema,
+  typeof mcpServersPatchRequestSchema,
+  typeof mcpServersPatchResponseSchema,
+  typeof mcpServersRemoveRequestSchema,
+  typeof mcpServersRemoveResponseSchema,
+  typeof mcpServersImportRequestSchema,
+  typeof mcpServersImportResponseSchema,
+  typeof mcpServersSetOptionsRequestSchema,
+  typeof mcpServersSetOptionsResponseSchema,
+  typeof mcpServersSignOutRequestSchema,
+  typeof mcpServersSignOutResponseSchema,
+  typeof mcpServersStatusRequestSchema,
+  typeof mcpServersStatusResponseSchema,
+  typeof mcpServersChangedSchema,
+  typeof mcpServersStatusUpdateSchema,
+  typeof agentUiRequestSchema,
+  typeof agentUiResolvedSchema,
+  typeof agentUiRespondRequestSchema,
+  typeof agentUiRespondResponseSchema,
+  typeof agentUiListRequestSchema,
+  typeof agentUiListResponseSchema,
+  typeof agentTodosListRequestSchema,
+  typeof agentTodosListResponseSchema,
+  typeof agentTodosUpdateSchema,
+  typeof fileUploadCompleteSchema,
+  typeof rpcErrorSchema,
+];
+
+const sessionMessageUnionOptions: SessionMessageUnionOptions = [
   createAgentRequestSchema,
   createAgentResponseSchema,
   sendAgentPromptRequestSchema,
@@ -2995,6 +3493,24 @@ export const sessionMessageUnionSchema = z.discriminatedUnion("type", [
   piPackagesRemoveResponseSchema,
   piPackagesSetEnabledRequestSchema,
   piPackagesSetEnabledResponseSchema,
+  mcpServersListRequestSchema,
+  mcpServersListResponseSchema,
+  mcpServersSaveRequestSchema,
+  mcpServersSaveResponseSchema,
+  mcpServersPatchRequestSchema,
+  mcpServersPatchResponseSchema,
+  mcpServersRemoveRequestSchema,
+  mcpServersRemoveResponseSchema,
+  mcpServersImportRequestSchema,
+  mcpServersImportResponseSchema,
+  mcpServersSetOptionsRequestSchema,
+  mcpServersSetOptionsResponseSchema,
+  mcpServersSignOutRequestSchema,
+  mcpServersSignOutResponseSchema,
+  mcpServersStatusRequestSchema,
+  mcpServersStatusResponseSchema,
+  mcpServersChangedSchema,
+  mcpServersStatusUpdateSchema,
   agentUiRequestSchema,
   agentUiResolvedSchema,
   agentUiRespondRequestSchema,
@@ -3006,9 +3522,25 @@ export const sessionMessageUnionSchema = z.discriminatedUnion("type", [
   agentTodosUpdateSchema,
   fileUploadCompleteSchema,
   rpcErrorSchema,
-]);
+];
+
+type SessionMessageUnionSchema = z.ZodDiscriminatedUnion<"type", typeof sessionMessageUnionOptions>;
+/**
+ * The discriminated union of the session messages defined so far, except
+ * `agent_stream_subscribe_response`: its three answers share one `type` and a discriminated union
+ * accepts only plain objects, so `sessionMessageSchema` adds them beside this union. Later feature
+ * sprints extend this union with workspace/git/terminal families.
+ */
+export const sessionMessageUnionSchema: SessionMessageUnionSchema = z.discriminatedUnion(
+  "type",
+  sessionMessageUnionOptions,
+);
+
+type SessionMessageSchema = z.ZodUnion<
+  [SessionMessageUnionSchema, typeof agentStreamSubscribeResponseSchema]
+>;
 /** Every session message: the discriminated union plus the three `agent_stream_subscribe_response` answers. */
-export const sessionMessageSchema = z.union([
+export const sessionMessageSchema: SessionMessageSchema = z.union([
   sessionMessageUnionSchema,
   agentStreamSubscribeResponseSchema,
 ]);

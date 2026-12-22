@@ -107,6 +107,9 @@ import { registerPiPackagesHandlers } from "../resources/pi-packages-rpc.js";
 import { getOrCreatePiDeviceId } from "../resources/pi-sdk.js";
 import { ResourceService } from "../resources/resource-service.js";
 import { registerSkillsHandlers } from "../resources/skills-rpc.js";
+import { McpServersService } from "../mcp/mcp-service.js";
+import { registerMcpServersHandlers } from "../mcp/mcp-rpc.js";
+import { McpStatusRunner } from "../mcp/mcp-status.js";
 import { createLimiter } from "../util/concurrency.js";
 import {
   canWriteGlobalFolder,
@@ -755,6 +758,20 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
   });
   registerSkillsHandlers(registry, { service: resourceService, logger: resourcesLogger });
   registerPiPackagesHandlers(registry, { service: resourceService, logger: resourcesLogger });
+
+  // ── MCP servers (swe/features/mcp-servers.md): Pi's global <agentDir>/mcp.json ────────────────
+  // Writes share the same Pi-config lock as package installs/removals. `afterWrite` stays a no-op
+  // here until sprint-203/t002 fills it with the idle-agent reload.
+  const mcpLogger = logger.child({ component: "mcp" });
+  const mcpStatusRunner = new McpStatusRunner({ config, logger: mcpLogger });
+  const mcpServersService = new McpServersService({
+    config,
+    lock: piPackagesLock,
+    statusRunner: mcpStatusRunner,
+    broadcast: (message) => broadcast(getActiveSessions(), message),
+    logger: mcpLogger,
+  });
+  registerMcpServersHandlers(registry, { service: mcpServersService, logger: mcpLogger });
 
   // ── Provider auth: remote-driven Pi login flows (sprint-055) ─────────────────
   const providerAuthLogger = logger.child({ component: "provider-auth" });

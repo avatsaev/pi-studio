@@ -1,0 +1,663 @@
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import type { McpStatusSnapshot } from "@av-pi-studio/protocol";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { persistedConfigSchema, type PersistedConfig } from "../config/daemon-config.js";
+import { effectivePiHomeKey } from "../extensions/extensions-state.js";
+import type { InstallSpawn, InstallSpawnResult } from "../extensions/sync-executor.js";
+import { recordingLogger } from "../test-support/recording-logger.js";
+import { createLimiter } from "../util/concurrency.js";
+import { entryHash } from "./mcp-operations.js";
+import {
+  isOAuthCapableEntry,
+  McpServersService,
+  MCP_LOGOUT_TIMEOUT_MS,
+  type McpStatusSource,
+} from "./mcp-service.js";
+
+const READY_STATUS: McpStatusSnapshot = {
+  state: "ready",
+  checkedAt: 1,
+  durationMs: 1,
+  servers: [],
+  configErrors: [],
+};
+
+const tempDirs: string[] = [];
+
+afterEach(async () => {
+  for (const dir of tempDirs.splice(0)) await rm(dir, { recursive: true, force: true });
+});
+
+interface Fixture {
+  home: string;
+  agentDir: string;
+  configPath: string;
+  config: PersistedConfig;
+}
+
+async function makeFixture(): Promise<Fixture> {
+  const home = await mkdtemp(join(tmpdir(), "pi-studio-mcp-service-"));
+  tempDirs.push(home);
+  const config = persistedConfigSchema.parse({
+    daemon: { piHome: join(home, "pi-home") },
+    agents: { providers: { pi: { env: { MCP_TEST_FLAG: "from-config" } } } },
+  });
+  const agentDir = effectivePiHomeKey(config);
+  await mkdir(agentDir, { recursive: true });
+  return { home, agentDir, configPath: join(agentDir, "mcp.json"), config };
+}
+
+async function writeConfig(configPath: string, doc: unknown): Promise<void> {
+  await writeFile(configPath, `${JSON.stringify(doc, null, 2)}\n`, "utf8");
+}
+
+async function readConfig(configPath: string): Promise<Record<string, unknown>> {
+  return JSON.parse(await readFile(configPath, "utf8")) as Record<string, unknown>;
+}
+
+function fakeStatusSource(snapshot: McpStatusSnapshot = READY_STATUS) {
+  const events: string[] = [];
+  const statusCalls: Array<{ refresh?: boolean } | undefined> = [];
+  const listeners = new Set<(snapshot: McpStatusSnapshot) => void>();
+  let invalidations = 0;
+  let current = snapshot;
+  const source: McpStatusSource = {
+    status: async (options) => {
+      events.push("status");
+      statusCalls.push(options);
+      return current;
+    },
+    invalidate: () => {
+      events.push("invalidate");
+      invalidations++;
+    },
+    onSnapshot: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+  return {
+    source,
+    events,
+    statusCalls,
+    invalidations: () => invalidations,
+    emit: (next: McpStatusSnapshot) => {
+      for (const listener of listeners) listener(next);
+    },
+    setSnapshot: (next: McpStatusSnapshot) => {
+      current = next;
+    },
+  };
+}
+
+interface SpawnCall {
+  command: string[];
+  env: Record<string, string>;
+  timeoutMs: number;
+  cwd?: string;
+}
+
+function fakeSpawn(
+  initial: InstallSpawnResult | ((args: SpawnCall) => Promise<InstallSpawnResult>) = {
+    exitCode: 0,
+    stderr: "",
+  },
+) {
+  const calls: SpawnCall[] = [];
+  let result: (args: SpawnCall) => Promise<InstallSpawnResult> =
+    typeof initial === "function" ? initial : async () => initial;
+  const spawn: InstallSpawn = async (args) => {
+    calls.push({ ...args });
+    return result(args);
+  };
+  return {
+    spawn,
+    calls,
+    setResult: (next: InstallSpawnResult | ((args: SpawnCall) => Promise<InstallSpawnResult>)) => {
+      result = typeof next === "function" ? next : async () => next;
+    },
+  };
+}
+
+function buildRig(
+  fixture: Fixture,
+  overrides: Partial<{
+    afterWrite: () => void | Promise<void>;
+    spawn: InstallSpawn;
+    piCommand: (args: readonly string[]) => string[] | null;
+  }> = {},
+) {
+  const broadcasts: Array<Record<string, unknown>> = [];
+  const status = fakeStatusSource();
+  const { logger, lines } = recordingLogger();
+  let afterWriteCalls = 0;
+  const service = new McpServersService({
+    config: fixture.config,
+    lock: createLimiter(1),
+    statusRunner: status.source,
+    broadcast: (message) => {
+      broadcasts.push(message as Record<string, unknown>);
+      status.events.push("broadcast");
+    },
+    logger,
+    afterWrite: async () => {
+      afterWriteCalls++;
+      status.events.push("afterWrite");
+      await overrides.afterWrite?.();
+    },
+    spawn: overrides.spawn,
+    piCommand: overrides.piCommand ?? ((args) => ["pi", ...args]),
+  });
+  return {
+    service,
+    status,
+    broadcasts,
+    lines,
+    afterWriteCalls: () => afterWriteCalls,
+  };
+}
+
+describe("isOAuthCapableEntry (P8)", () => {
+  it("is true only for HTTP entries without an Authorization header and without auth.provider", () => {
+    expect(isOAuthCapableEntry({ url: "https://example.com/mcp" })).toBe(true);
+    expect(isOAuthCapableEntry({ url: "https://example.com/mcp", headers: {} })).toBe(true);
+    expect(
+      isOAuthCapableEntry({
+        url: "https://example.com/mcp",
+        headers: { "X-Api-Key": "k" },
+      }),
+    ).toBe(true);
+
+    expect(isOAuthCapableEntry({ command: "node", args: ["s.js"] })).toBe(false);
+    expect(isOAuthCapableEntry({ url: "https://example.com/mcp", command: "node" })).toBe(false);
+    expect(
+      isOAuthCapableEntry({
+        url: "https://example.com/mcp",
+        headers: { Authorization: "Bearer x" },
+      }),
+    ).toBe(false);
+    expect(
+      isOAuthCapableEntry({
+        url: "https://example.com/mcp",
+        headers: { authorization: "${TOKEN}" },
+      }),
+    ).toBe(false);
+    expect(
+      isOAuthCapableEntry({ url: "https://example.com/mcp", auth: { provider: "github" } }),
+    ).toBe(false);
+    expect(isOAuthCapableEntry(null)).toBe(false);
+  });
+});
+
+describe("McpServersService list", () => {
+  it("lists a missing file as an empty config with the derived paths and reads builtinDisabled", async () => {
+    const fixture = await makeFixture();
+    const rig = buildRig(fixture);
+
+    const empty = await rig.service.list();
+    expect(empty).toMatchObject({
+      ok: true,
+      configPath: join(fixture.agentDir, "mcp.json"),
+      logPath: join(fixture.agentDir, "mcp.log"),
+      servers: [],
+      builtinDisabled: false,
+    });
+    expect(empty.autoEnableCodemode).toBeUndefined();
+    expect(rig.service.configPath).toBe(join(fixture.agentDir, "mcp.json"));
+    expect(rig.service.logPath).toBe(join(fixture.agentDir, "mcp.log"));
+
+    await writeFile(
+      join(fixture.agentDir, "settings.json"),
+      JSON.stringify({ extensions: ["-builtin:mcp"] }),
+      "utf8",
+    );
+    await writeConfig(fixture.configPath, {
+      autoEnableCodemode: false,
+      mcpServers: { local: { command: "node", args: ["server.js"] } },
+    });
+
+    const listed = await rig.service.list();
+    expect(listed.ok).toBe(true);
+    expect(listed.builtinDisabled).toBe(true);
+    expect(listed.autoEnableCodemode).toBe(false);
+    expect(listed.servers?.map((server) => server.name)).toEqual(["local"]);
+  });
+
+  it("answers config_unreadable with paths on a damaged file and every write leaves it unchanged", async () => {
+    const fixture = await makeFixture();
+    const damaged = '{"mcpServers": {"a": {"command": "node"}},';
+    await writeFile(fixture.configPath, damaged, "utf8");
+    const rig = buildRig(fixture);
+
+    const listed = await rig.service.list();
+    expect(listed).toMatchObject({
+      ok: false,
+      error: "config_unreadable",
+      configPath: fixture.configPath,
+      logPath: join(fixture.agentDir, "mcp.log"),
+    });
+    expect(listed.message).toBeTruthy();
+    expect(listed.servers).toBeUndefined();
+
+    const attempts = [
+      await rig.service.save({ name: "a", mode: "add", entry: { command: "node" } }),
+      await rig.service.patch({ name: "a", expectedHash: "x", enabled: false }),
+      await rig.service.remove({ name: "a", expectedHash: "x", signOut: false }),
+      await rig.service.importServers({ servers: { b: { command: "node" } }, replace: {} }),
+      await rig.service.setOptions(true),
+      await rig.service.signOut("a"),
+    ];
+    for (const attempt of attempts) {
+      expect(attempt.ok).toBe(false);
+      expect(attempt.error).toBe("config_unreadable");
+    }
+    expect(await readFile(fixture.configPath, "utf8")).toBe(damaged);
+    expect(rig.broadcasts).toEqual([]);
+    expect(rig.status.statusCalls).toEqual([]);
+    expect(rig.afterWriteCalls()).toBe(0);
+  });
+});
+
+describe("McpServersService writes", () => {
+  it("save add writes the file, then broadcasts, invalidates, starts a status run and calls afterWrite in order", async () => {
+    const fixture = await makeFixture();
+    const rig = buildRig(fixture);
+
+    const result = await rig.service.save({
+      name: "alpha",
+      mode: "add",
+      entry: { command: "node", args: ["server.js"], env: { TOKEN: "${TOKEN}" } },
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.servers?.map((server) => server.name)).toEqual(["alpha"]);
+    expect(result.servers?.[0]?.env).toEqual({ TOKEN: { kind: "reference", value: "${TOKEN}" } });
+
+    const stored = await readConfig(fixture.configPath);
+    expect((stored.mcpServers as Record<string, unknown>).alpha).toEqual({
+      command: "node",
+      args: ["server.js"],
+      env: { TOKEN: "${TOKEN}" },
+    });
+
+    expect(rig.broadcasts).toEqual([{ type: "mcp_servers_changed", reason: "mutation" }]);
+    expect(rig.status.invalidations()).toBe(1);
+    expect(rig.status.statusCalls).toHaveLength(1);
+    expect(rig.afterWriteCalls()).toBe(1);
+    expect(rig.status.events).toEqual(["broadcast", "invalidate", "status", "afterWrite"]);
+  });
+
+  it("does not await afterWrite and survives a rejecting hook", async () => {
+    const fixture = await makeFixture();
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const pendingRig = buildRig(fixture, { afterWrite: () => gate });
+    const saved = await pendingRig.service.save({
+      name: "alpha",
+      mode: "add",
+      entry: { command: "node" },
+    });
+    expect(saved.ok).toBe(true);
+    expect(pendingRig.afterWriteCalls()).toBe(1);
+    release?.();
+
+    const failingRig = buildRig(fixture, {
+      afterWrite: () => {
+        throw new Error("reload exploded");
+      },
+    });
+    const second = await failingRig.service.save({
+      name: "beta",
+      mode: "add",
+      entry: { command: "node" },
+    });
+    expect(second.ok).toBe(true);
+    expect(
+      failingRig.lines.some(
+        (line) =>
+          line.obj !== undefined &&
+          line.obj !== null &&
+          typeof line.obj === "object" &&
+          "err" in line.obj &&
+          (line.obj as { err?: string }).err === "reload exploded",
+      ),
+    ).toBe(true);
+  });
+
+  it("refuses a replace with a stale hash without broadcasting, starting a status run or writing", async () => {
+    const fixture = await makeFixture();
+    await writeConfig(fixture.configPath, {
+      mcpServers: { alpha: { command: "node", args: ["one.js"] } },
+    });
+    const before = await readFile(fixture.configPath, "utf8");
+    const rig = buildRig(fixture);
+
+    const stale = await rig.service.save({
+      name: "alpha",
+      mode: "replace",
+      entry: { command: "node", args: ["two.js"] },
+      expectedHash: "not-the-hash",
+    });
+    expect(stale.ok).toBe(false);
+    expect(stale.error).toBe("stale");
+    expect(stale.servers?.map((server) => server.name)).toEqual(["alpha"]);
+    expect(await readFile(fixture.configPath, "utf8")).toBe(before);
+    expect(rig.broadcasts).toEqual([]);
+    expect(rig.status.statusCalls).toEqual([]);
+    expect(rig.afterWriteCalls()).toBe(0);
+
+    const exists = await rig.service.save({
+      name: "alpha",
+      mode: "add",
+      entry: { command: "node" },
+    });
+    expect(exists.error).toBe("exists");
+  });
+
+  it("patch and setOptions write, answer with the new view, and broadcast", async () => {
+    const fixture = await makeFixture();
+    await writeConfig(fixture.configPath, {
+      mcpServers: { alpha: { command: "node", enabled: true } },
+    });
+    const rig = buildRig(fixture);
+    const hash = entryHash({ command: "node", enabled: true });
+
+    const patched = await rig.service.patch({
+      name: "alpha",
+      expectedHash: hash,
+      enabled: false,
+      exposure: "deferred",
+    });
+    expect(patched.ok).toBe(true);
+    expect(patched.servers?.[0]).toMatchObject({ enabled: false, exposure: "deferred" });
+    expect((await readConfig(fixture.configPath)).mcpServers).toEqual({
+      alpha: { command: "node", enabled: false, exposure: "deferred" },
+    });
+
+    const options = await rig.service.setOptions(true);
+    expect(options.ok).toBe(true);
+    expect(options.autoEnableCodemode).toBe(true);
+    expect((await readConfig(fixture.configPath)).autoEnableCodemode).toBe(true);
+
+    const cleared = await rig.service.setOptions(null);
+    expect(cleared.ok).toBe(true);
+    expect(cleared.autoEnableCodemode).toBeUndefined();
+    expect((await readConfig(fixture.configPath)).autoEnableCodemode).toBeUndefined();
+    expect(rig.broadcasts).toHaveLength(3);
+  });
+
+  it("import writes every entry in one write", async () => {
+    const fixture = await makeFixture();
+    const rig = buildRig(fixture);
+
+    const imported = await rig.service.importServers({
+      servers: {
+        one: { command: "node", args: ["one.js"] },
+        two: { url: "https://example.com/mcp" },
+      },
+      replace: {},
+    });
+    expect(imported.ok).toBe(true);
+    expect(imported.servers?.map((server) => server.name).toSorted()).toEqual(["one", "two"]);
+    expect(rig.broadcasts).toEqual([{ type: "mcp_servers_changed", reason: "mutation" }]);
+    expect(rig.status.statusCalls).toHaveLength(1);
+  });
+
+  it("forwards status snapshots as mcp_servers_status_update and stops after dispose", async () => {
+    const fixture = await makeFixture();
+    const rig = buildRig(fixture);
+    const running: McpStatusSnapshot = { state: "running", servers: [], configErrors: [] };
+
+    rig.status.emit(running);
+    expect(rig.broadcasts).toEqual([{ type: "mcp_servers_status_update", status: running }]);
+
+    rig.service.dispose();
+    rig.status.emit(READY_STATUS);
+    expect(rig.broadcasts).toHaveLength(1);
+  });
+
+  it("never logs secret values, args or URLs, and logs operation/name/outcome", async () => {
+    const fixture = await makeFixture();
+    const { logger, lines } = recordingLogger();
+    const service = new McpServersService({
+      config: fixture.config,
+      lock: createLimiter(1),
+      statusRunner: fakeStatusSource().source,
+      broadcast: () => undefined,
+      logger,
+      piCommand: (args) => ["pi", ...args],
+    });
+
+    await service.save({
+      name: "stdio",
+      mode: "add",
+      entry: {
+        command: "node",
+        args: ["--token", "secret-arg-token"],
+        env: { API_KEY: "secret-env-token" },
+      },
+    });
+    await service.save({
+      name: "http",
+      mode: "add",
+      entry: {
+        url: "https://example.com/mcp?token=secret-url-token",
+        headers: { Authorization: "Bearer secret-header-token" },
+      },
+    });
+    await service.signOut("stdio");
+
+    expect(lines.length).toBeGreaterThanOrEqual(3);
+    const serialized = JSON.stringify(lines);
+    for (const secret of [
+      "secret-arg-token",
+      "secret-env-token",
+      "secret-url-token",
+      "secret-header-token",
+    ]) {
+      expect(serialized).not.toContain(secret);
+    }
+    const saveLine = lines.find(
+      (line) =>
+        line.obj !== undefined &&
+        typeof line.obj === "object" &&
+        (line.obj as { operation?: string }).operation === "save" &&
+        (line.obj as { name?: string }).name === "stdio",
+    );
+    expect(saveLine?.obj).toMatchObject({ operation: "save", name: "stdio", outcome: "ok" });
+    const signOutLine = lines.find(
+      (line) =>
+        line.obj !== undefined &&
+        typeof line.obj === "object" &&
+        (line.obj as { operation?: string }).operation === "sign_out",
+    );
+    expect(signOutLine?.obj).toMatchObject({ operation: "sign_out", outcome: "not_oauth" });
+  });
+});
+
+describe("McpServersService remove and sign out", () => {
+  const oauthEntry = { url: "https://example.com/mcp", headers: { "X-Api-Key": "k" } };
+
+  it("remove with signOut runs pi mcp logout first with the agents env and then removes the entry", async () => {
+    const fixture = await makeFixture();
+    await writeConfig(fixture.configPath, { mcpServers: { docs: oauthEntry } });
+    const spawn = fakeSpawn({
+      exitCode: 0,
+      stderr: "",
+      stdout: 'No stored credentials for MCP server "docs".\n',
+    });
+    const rig = buildRig(fixture, { spawn: spawn.spawn });
+
+    const result = await rig.service.remove({
+      name: "docs",
+      expectedHash: entryHash(oauthEntry),
+      signOut: true,
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.servers).toEqual([]);
+    expect(spawn.calls).toHaveLength(1);
+    const call = spawn.calls[0];
+    expect(call?.command).toEqual(["pi", "mcp", "logout", "docs"]);
+    expect(call?.cwd).toBe(fixture.agentDir);
+    expect(call?.env.PI_CODING_AGENT_DIR).toBe(fixture.agentDir);
+    expect(call?.env.MCP_TEST_FLAG).toBe("from-config");
+    expect(call?.timeoutMs).toBe(MCP_LOGOUT_TIMEOUT_MS);
+
+    expect(await readConfig(fixture.configPath)).toEqual({ mcpServers: {} });
+    expect(rig.broadcasts).toEqual([{ type: "mcp_servers_changed", reason: "mutation" }]);
+    expect(rig.status.statusCalls).toHaveLength(1);
+    expect(rig.afterWriteCalls()).toBe(1);
+  });
+
+  it("remove with a failing logout answers sign_out_failed and keeps the entry and file unchanged", async () => {
+    const fixture = await makeFixture();
+    await writeConfig(fixture.configPath, { mcpServers: { docs: oauthEntry } });
+    const before = await readFile(fixture.configPath, "utf8");
+    const spawn = fakeSpawn({ exitCode: 1, stderr: 'No MCP server named "docs".' });
+    const rig = buildRig(fixture, { spawn: spawn.spawn });
+
+    const result = await rig.service.remove({
+      name: "docs",
+      expectedHash: entryHash(oauthEntry),
+      signOut: true,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.error).toBe("sign_out_failed");
+    expect(result.message).toContain('No MCP server named "docs".');
+    expect(await readFile(fixture.configPath, "utf8")).toBe(before);
+    expect(rig.broadcasts).toEqual([]);
+    expect(rig.status.statusCalls).toEqual([]);
+    expect(rig.afterWriteCalls()).toBe(0);
+  });
+
+  it("maps logout timeout to sign_out_failed and spawn failures to spawn_failed, keeping the entry", async () => {
+    const fixture = await makeFixture();
+    await writeConfig(fixture.configPath, { mcpServers: { docs: oauthEntry } });
+
+    const timedOut = fakeSpawn({ exitCode: null, stderr: "", timedOut: true });
+    const timedOutRig = buildRig(fixture, { spawn: timedOut.spawn });
+    const timedOutRes = await timedOutRig.service.remove({
+      name: "docs",
+      expectedHash: entryHash(oauthEntry),
+      signOut: true,
+    });
+    expect(timedOutRes.error).toBe("sign_out_failed");
+
+    const throwing = fakeSpawn(() => Promise.reject(new Error("ENOENT")));
+    const throwingRig = buildRig(fixture, { spawn: throwing.spawn });
+    const throwingRes = await throwingRig.service.remove({
+      name: "docs",
+      expectedHash: entryHash(oauthEntry),
+      signOut: true,
+    });
+    expect(throwingRes.error).toBe("spawn_failed");
+
+    const unresolvedRig = buildRig(fixture, { piCommand: () => null });
+    const unresolvedRes = await unresolvedRig.service.remove({
+      name: "docs",
+      expectedHash: entryHash(oauthEntry),
+      signOut: true,
+    });
+    expect(unresolvedRes.error).toBe("spawn_failed");
+
+    expect((await readConfig(fixture.configPath)).mcpServers).toEqual({ docs: oauthEntry });
+  });
+
+  it("remove with signOut on a non-OAuth entry removes without spawning", async () => {
+    const fixture = await makeFixture();
+    const local = { command: "node", args: ["server.js"] };
+    await writeConfig(fixture.configPath, { mcpServers: { local } });
+    const spawn = fakeSpawn({ exitCode: 1, stderr: "should not run" });
+    const rig = buildRig(fixture, { spawn: spawn.spawn });
+
+    const result = await rig.service.remove({
+      name: "local",
+      expectedHash: entryHash(local),
+      signOut: true,
+    });
+    expect(result.ok).toBe(true);
+    expect(spawn.calls).toEqual([]);
+    expect(await readConfig(fixture.configPath)).toEqual({ mcpServers: {} });
+  });
+
+  it("standalone signOut answers not_found / not_oauth and signs out OAuth entries without writing the file", async () => {
+    const fixture = await makeFixture();
+    await writeConfig(fixture.configPath, {
+      mcpServers: {
+        local: { command: "node" },
+        authhdr: { url: "https://example.com/mcp", headers: { Authorization: "Bearer x" } },
+        provider: { url: "https://example.com/mcp", auth: { provider: "github" } },
+        docs: oauthEntry,
+      },
+    });
+    const before = await readFile(fixture.configPath, "utf8");
+    const spawn = fakeSpawn({ exitCode: 0, stderr: "" });
+    const rig = buildRig(fixture, { spawn: spawn.spawn });
+
+    await expect(rig.service.signOut("missing")).resolves.toMatchObject({
+      ok: false,
+      error: "not_found",
+    });
+    await expect(rig.service.signOut("local")).resolves.toMatchObject({
+      ok: false,
+      error: "not_oauth",
+    });
+    await expect(rig.service.signOut("authhdr")).resolves.toMatchObject({
+      ok: false,
+      error: "not_oauth",
+    });
+    await expect(rig.service.signOut("provider")).resolves.toMatchObject({
+      ok: false,
+      error: "not_oauth",
+    });
+    expect(spawn.calls).toEqual([]);
+
+    await expect(rig.service.signOut("docs")).resolves.toEqual({ ok: true });
+    expect(spawn.calls).toHaveLength(1);
+    expect(spawn.calls[0]?.command).toEqual(["pi", "mcp", "logout", "docs"]);
+    expect(await readFile(fixture.configPath, "utf8")).toBe(before);
+    expect(rig.broadcasts).toEqual([]);
+    expect(rig.status.statusCalls).toEqual([]);
+  });
+
+  it("standalone signOut maps a non-zero exit to sign_out_failed", async () => {
+    const fixture = await makeFixture();
+    await writeConfig(fixture.configPath, { mcpServers: { docs: oauthEntry } });
+    const spawn = fakeSpawn({ exitCode: 1, stderr: "logout broke" });
+    const rig = buildRig(fixture, { spawn: spawn.spawn });
+    await expect(rig.service.signOut("docs")).resolves.toMatchObject({
+      ok: false,
+      error: "sign_out_failed",
+    });
+  });
+});
+
+describe("McpServersService status", () => {
+  it("delegates to the status runner and returns an unavailable snapshot as a value", async () => {
+    const fixture = await makeFixture();
+    const unavailable: McpStatusSnapshot = {
+      state: "unavailable",
+      reason: "spawn_failed",
+      servers: [],
+      configErrors: [],
+    };
+    const status = fakeStatusSource(unavailable);
+    const service = new McpServersService({
+      config: fixture.config,
+      lock: createLimiter(1),
+      statusRunner: status.source,
+      broadcast: () => undefined,
+    });
+    await expect(service.status({ refresh: true })).resolves.toEqual(unavailable);
+    expect(status.statusCalls).toEqual([{ refresh: true }]);
+  });
+});
