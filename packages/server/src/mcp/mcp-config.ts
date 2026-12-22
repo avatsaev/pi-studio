@@ -1,6 +1,16 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, open, readFile, rename, stat, unlink } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import {
+  lstat,
+  mkdir,
+  open,
+  readFile,
+  readlink,
+  realpath,
+  rename,
+  stat,
+  unlink,
+} from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 
 import {
   MCP_SERVERS_ERROR_CODES,
@@ -34,6 +44,31 @@ export const DEFAULT_INDENT = 2;
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Describes a `JSON.parse` failure without any of the file's text: V8's message quotes the source
+ * around the fault (`Unexpected token 'g', ..."H_TOKEN": ghp_…"... is not valid JSON`) and
+ * `mcp.json` holds secrets (D7). Only the position V8 reports is kept; otherwise a fixed text.
+ */
+function jsonSyntaxErrorText(message: string): string {
+  const lineColumn = /\(line (\d+) column (\d+)\)/.exec(message);
+  if (lineColumn !== null) return `invalid JSON at line ${lineColumn[1]}, column ${lineColumn[2]}`;
+  const position = /\bat position (\d+)\b/.exec(message);
+  if (position !== null) return `invalid JSON at position ${position[1]}`;
+  return "invalid JSON";
+}
+
+/**
+ * The same sanitising for a message that carries more than V8's error: Pi prefixes its `configErrors`
+ * with the file path (`<path>: Unexpected token 'g', "...<source>" is not valid JSON`) and the
+ * status runner forwards them to every client (D7). The quoted snippet goes; Pi's own rule errors
+ * (`server "x": …`) and a V8 message that only names a position pass through unchanged.
+ */
+export function redactJsonSyntaxError(message: string): string {
+  return message.replace(/Unexpected token[\s\S]*is not valid JSON/g, (quoted) =>
+    jsonSyntaxErrorText(quoted),
+  );
 }
 
 function isErrno(error: unknown, code: string): boolean {
@@ -81,12 +116,14 @@ export async function readMcpConfig(configPath: string): Promise<McpConfigReadRe
 
   let raw: unknown;
   try {
-    raw = JSON.parse(text);
+    // Pi strips a UTF-8 byte-order mark before parsing (`stripBom`), so a file it loads must be a
+    // file the panel lists and writes too.
+    raw = JSON.parse(text.replace(/^\uFEFF/, ""));
   } catch (error) {
     return {
       ok: false,
       error: MCP_SERVERS_ERROR_CODES.configUnreadable,
-      message: `invalid JSON: ${errorMessage(error)}`,
+      message: jsonSyntaxErrorText(errorMessage(error)),
     };
   }
 
@@ -122,8 +159,31 @@ export function serializeMcpConfig(
 }
 
 /**
- * Atomic, owner-only (0600) write: a temp file in the same directory, fsync, rename over
- * `configPath`; creates the directory if missing. Throws on failure (the caller maps that to
+ * The path a write lands on: `configPath` itself, or the file a symlink at `configPath` points
+ * at — Pi's own writer follows the link, and a rename over the link path would replace the link
+ * with a regular file (a dotfiles link would silently diverge). A missing or dangling link is
+ * resolved through `readlink` so the first write creates the target, not a regular file at the link.
+ */
+async function resolveWriteTarget(configPath: string, depth = 0): Promise<string> {
+  try {
+    return await realpath(configPath);
+  } catch (error) {
+    if (!isErrno(error, "ENOENT")) return configPath;
+  }
+  try {
+    const info = await lstat(configPath);
+    if (!info.isSymbolicLink() || depth >= 40) return configPath;
+    const link = await readlink(configPath);
+    return resolveWriteTarget(resolve(dirname(configPath), link), depth + 1);
+  } catch {
+    return configPath;
+  }
+}
+
+/**
+ * Atomic, owner-only (0600) write: a temp file in the same directory as the target, fsync, rename
+ * over the target; creates the directory if missing. A symlinked `configPath` is followed so the
+ * link survives and its target receives the content. Throws on failure (the caller maps that to
  * `write_failed`); the target file is untouched and no temp file is left behind.
  */
 export async function writeMcpConfigAtomic(
@@ -131,11 +191,12 @@ export async function writeMcpConfigAtomic(
   doc: McpConfigDocument,
   indent: McpConfigIndent = DEFAULT_INDENT,
 ): Promise<void> {
-  const dir = dirname(configPath);
+  const target = await resolveWriteTarget(configPath);
+  const dir = dirname(target);
   await mkdir(dir, { recursive: true });
   const tmp = join(
     dir,
-    `.${basename(configPath)}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`,
+    `.${basename(target)}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`,
   );
   try {
     const handle = await open(tmp, "w", 0o600);
@@ -145,7 +206,7 @@ export async function writeMcpConfigAtomic(
     } finally {
       await handle.close();
     }
-    await rename(tmp, configPath);
+    await rename(tmp, target);
   } catch (error) {
     await unlink(tmp).catch(() => undefined);
     throw error;

@@ -13,7 +13,7 @@ Node v24.23.0. Only **T4** and **T5** were run here: they need no model. T2 and 
   `~/.pi/agent/auth.json` and no `~/.pi-studio` before or after the runs (`ls` still reports ENOENT for both);
   there was no `auth.json` to copy, so no credentials entered a throwaway home.
 - The working directory was `/workspace`; there is no project `.pi/mcp.json` there.
-- Fixtures are in `/tmp/mcp201/fixtures` (copies in `out/mcp-live/fixtures/`):
+- Fixtures were throwaway files under `/tmp/mcp201/fixtures` (not committed):
   - `stdio-server.mjs [toolCount]` — minimal newline-delimited JSON-RPC MCP server. Answers `initialize`
     with protocol `2025-11-25`, `capabilities.tools: {}`, `serverInfo: {name:"mcp-live-stdio", version:"1.0.0"}`;
     `tools/list` returns `echo`/`add` for the default 2 tools, or `bulk_tool_0000`…`bulk_tool_<n-1>` for a
@@ -264,8 +264,6 @@ Exit 0, **26 319 bytes**, 1 016 lines, sha256 `39d53cd675c19a2f2f5fd3f4b61760e56
   "errors": []
 }
 ```
-
-(The complete unmodified stdout is kept in `out/mcp-live/raw/many.out`; all raw outputs are in `out/mcp-live/raw/`.)
 
 ### 7 — Mixed run: hanging server beside the others (D25)
 

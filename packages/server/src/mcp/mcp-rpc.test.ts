@@ -439,6 +439,33 @@ describe("mcp_servers_patch_request / set_options / import", () => {
     );
     expect(imported).toMatchObject({ ok: false, error: "invalid" });
   });
+
+  it("names every invalid server with its reason when an import is refused", async () => {
+    const fixture = await makeFixture();
+    const rig = boot(fixture);
+
+    const { response } = await dispatch(rig.registry, {
+      type: "mcp_servers_import_request",
+      servers: {
+        good: { command: "node" },
+        "bad name": { command: "node" },
+        both: { command: "node", url: "https://example.com/mcp" },
+        badType: { command: "node", args: 5 },
+        badUrl: { url: "ftp://example.com/mcp" },
+      },
+      replace: {},
+    });
+    const refused = mcpServersImportResponseSchema.parse(response);
+    expect(refused).toMatchObject({ ok: false, error: "invalid" });
+    const message = refused.message ?? "";
+    expect(message).toContain('bad name (must contain only letters, digits, "_" and "-")');
+    expect(message).toContain('both (has both "command" and "url"; use one (stdio or HTTP))');
+    expect(message).toContain("badType (args: ");
+    expect(message).toContain("badUrl (url must be an http or https URL)");
+    expect(message).not.toContain("good (");
+    // Nothing was written.
+    expect(await readFile(fixture.configPath, "utf8").catch(() => undefined)).toBeUndefined();
+  });
 });
 
 describe("mcp_servers_remove_request / sign_out", () => {
@@ -551,7 +578,7 @@ describe("mcp_servers_remove_request / sign_out", () => {
 });
 
 describe("mcp_servers_status_request", () => {
-  it("answers ok:true with an unavailable status when pi cannot be spawned, and pushes status updates", async () => {
+  it("answers ok:true with an unavailable status when pi cannot be spawned, and pushes one update when the run finishes", async () => {
     const fixture = await makeFixture();
     const statusRunner = new McpStatusRunner({
       config: fixture.config,
@@ -579,7 +606,9 @@ describe("mcp_servers_status_request", () => {
     const updates = caller.sent
       .filter((env) => messageType(env) === "mcp_servers_status_update")
       .map((env) => (env as { message: { status: McpStatusSnapshot } }).message.status);
-    expect(updates.map((status) => status.state)).toEqual(["running", "unavailable"]);
+    // The push is sent when a run finishes only (`mcp_servers_status_update` replaces the panel's
+    // snapshot); nothing is pushed while a run is in flight.
+    expect(updates.map((status) => status.state)).toEqual(["unavailable"]);
   });
 
   it("answers ok:true with a ready snapshot from the runner and rejects a malformed refresh", async () => {

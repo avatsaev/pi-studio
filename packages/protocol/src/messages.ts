@@ -1,6 +1,11 @@
 import { z } from "zod";
 
-import { mcpEntryExposureSchema, mcpExposureSchema, mcpServerEntrySchema } from "./mcp-servers.js";
+import {
+  mcpEntryExposureSchema,
+  mcpExposureSchema,
+  mcpServerEntrySchema,
+  mcpServerNameSchema,
+} from "./mcp-servers.js";
 import { isoTimestampSchema } from "./validation.js";
 
 /**
@@ -2818,7 +2823,8 @@ export const mcpServersImportRequestSchema = z
   .object({
     type: z.literal("mcp_servers_import_request"),
     requestId: z.string(),
-    servers: z.record(z.string(), mcpServerEntrySchema),
+    /** Every name and entry is validated here so a refusal names all bad servers (see mcpImportIssuesReason). */
+    servers: z.record(mcpServerNameSchema, mcpServerEntrySchema),
     /** name → expected entry hash for every existing row the user opted to replace. */
     replace: z.record(z.string(), z.string()),
   })

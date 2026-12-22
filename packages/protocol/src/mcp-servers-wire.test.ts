@@ -142,6 +142,14 @@ describe("mcp_servers_* requests", () => {
       }).success,
     ).toBe(false);
     expect(
+      mcpServersImportRequestSchema.safeParse({
+        type: "mcp_servers_import_request",
+        requestId: "r1",
+        servers: { "bad name": { command: "npx" } },
+        replace: {},
+      }).success,
+    ).toBe(false);
+    expect(
       sessionMessageSchema.safeParse({
         type: "mcp_servers_save_request",
         requestId: "r1",
@@ -382,7 +390,7 @@ describe("McpStatusSnapshot", () => {
   });
 });
 
-describe("tool_call parentCallId and the feature flag", () => {
+describe("tool_call parentCallId (no feature flag) and the mcpServers flag", () => {
   const tool = { kind: "tool", name: "mcp__filesystem__read_file" };
 
   it("parses a tool_call with and without parentCallId", () => {
@@ -416,7 +424,8 @@ describe("tool_call parentCallId and the feature flag", () => {
       name: "mcpServers",
       removeBy: "TBD",
     });
-    // `addedIn` must not be newer than the aligned workspace version.
-    expect(SERVER_FEATURE_COMPAT.mcpServers.addedIn).toBe("0.3.22");
+    // `addedIn` is the release that first ships the family: the next patch after the highest
+    // published npm version when this was written (0.3.35) — not the workspace version floor.
+    expect(SERVER_FEATURE_COMPAT.mcpServers.addedIn).toBe("0.3.36");
   });
 });

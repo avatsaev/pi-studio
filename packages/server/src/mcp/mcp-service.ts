@@ -2,13 +2,13 @@ import { join } from "node:path";
 
 import {
   MCP_SERVERS_ERROR_CODES,
+  mcpServerEntrySchema,
   type McpServerView,
   type McpStatusSnapshot,
 } from "@av-pi-studio/protocol";
 
-import { piHomeEnv } from "../agent/pi-home.js";
+import { effectivePiAgentDir, piHomeEnv } from "../agent/pi-home.js";
 import type { PersistedConfig } from "../config/daemon-config.js";
-import { effectivePiHomeKey } from "../extensions/extensions-state.js";
 import { InstallProcesses } from "../extensions/install-processes.js";
 import type { InstallSpawn } from "../extensions/sync-executor.js";
 import type { Logger } from "../logging/logger.js";
@@ -67,7 +67,8 @@ export interface McpServersServiceDeps {
   logger?: Logger;
   /** Called after every successful write, not awaited. No-op until sprint-203/t002 wires it. */
   afterWrite?: () => void | Promise<void>;
-  /** Injectable spawn seam for `pi mcp logout`; defaults to `InstallProcesses`. */
+  /** Injectable spawn seam for `pi mcp logout`; defaults to `InstallProcesses`, which
+   *  {@link McpServersService.close} stops. */
   spawn?: InstallSpawn;
   /** Injectable command resolver; defaults to the daemon's `piCommand`. */
   piCommand?: (args: readonly string[]) => string[] | null;
@@ -106,10 +107,13 @@ export interface RemoveMcpServerRequestInput {
 
 /**
  * P8: the only servers Pi signs in with OAuth are HTTP entries without an `Authorization` header
- * and without `auth.provider`. Used for the row menu's Sign out and Remove's "Also sign out".
+ * and without `auth.provider`. Used for the row menu's Sign out and Remove's "Also sign out". An
+ * entry Pi would refuse to load (for example the legacy `type: "sse"`) is not OAuth-capable: it is
+ * absent from Pi's loaded servers, so `pi mcp logout` would fail and block removing it.
  */
 export function isOAuthCapableEntry(raw: unknown): boolean {
   if (!isJsonObject(raw)) return false;
+  if (!mcpServerEntrySchema.safeParse(raw).success) return false;
   if (raw.command !== undefined) return false;
   if (typeof raw.url !== "string" || raw.url.length === 0) return false;
   const auth = raw.auth;
@@ -142,12 +146,14 @@ export class McpServersService {
   private readonly logger: Logger | undefined;
   private readonly afterWrite: () => void | Promise<void>;
   private readonly spawn: InstallSpawn;
+  /** The seam this service owns (absent when a `spawn` was injected); {@link close} stops it. */
+  private readonly processes: InstallProcesses | undefined;
   private readonly commandFor: (args: readonly string[]) => string[] | null;
   private readonly unsubscribeSnapshots: () => void;
 
   constructor(deps: McpServersServiceDeps) {
     this.config = deps.config;
-    this.agentDir = effectivePiHomeKey(deps.config);
+    this.agentDir = effectivePiAgentDir(deps.config);
     this.configPath = join(this.agentDir, "mcp.json");
     this.logPath = join(this.agentDir, "mcp.log");
     this.lock = deps.lock;
@@ -155,9 +161,13 @@ export class McpServersService {
     this.broadcast = deps.broadcast;
     this.logger = deps.logger;
     this.afterWrite = deps.afterWrite ?? (() => undefined);
-    this.spawn = deps.spawn ?? new InstallProcesses({ logger: deps.logger }).spawn;
+    const processes =
+      deps.spawn === undefined ? new InstallProcesses({ logger: deps.logger }) : undefined;
+    this.processes = processes;
+    this.spawn = deps.spawn ?? processes!.spawn;
     this.commandFor = deps.piCommand ?? resolvePiCommand;
-    // Every finished status run — and each run's `running` start — goes to every session.
+    // Every finished status run goes to every session (`mcp_servers_status_update`, sent when a run
+    // finishes only — the push replaces the panel's snapshot, so its rows must never be blanked).
     this.unsubscribeSnapshots = this.statusRunner.onSnapshot((snapshot) => {
       this.broadcast({ type: "mcp_servers_status_update", status: snapshot });
     });
@@ -166,6 +176,15 @@ export class McpServersService {
   /** Stops the status-snapshot subscription (tests/shutdown). */
   dispose(): void {
     this.unsubscribeSnapshots();
+  }
+
+  /**
+   * Shutdown step: stops the snapshot subscription and ends every `pi mcp logout` child, so no
+   * child the service started outlives the daemon.
+   */
+  async close(): Promise<void> {
+    this.dispose();
+    await this.processes?.stop();
   }
 
   /** Lists the file only (D8: no spawn, no connection). */
@@ -289,6 +308,9 @@ export class McpServersService {
       };
     }
     this.log("sign_out", existingName, "ok", startedAt, false);
+    // The file did not change (no `mcp_servers_changed`), but the row's auth state did: drop the
+    // cached snapshot and start a run so the panel does not keep showing `connected` for 60 s.
+    this.refreshStatus();
     return { ok: true };
   }
 
@@ -323,6 +345,24 @@ export class McpServersService {
    */
   private afterSuccessfulWrite(): void {
     this.broadcast({ type: "mcp_servers_changed", reason: "mutation" });
+    this.refreshStatus();
+    try {
+      void Promise.resolve(this.afterWrite()).catch((error: unknown) => {
+        this.logger?.warn(
+          { err: error instanceof Error ? error.message : String(error) },
+          "mcp afterWrite hook failed",
+        );
+      });
+    } catch (error) {
+      this.logger?.warn(
+        { err: error instanceof Error ? error.message : String(error) },
+        "mcp afterWrite hook failed",
+      );
+    }
+  }
+
+  /** Invalidate the status cache and start one status run (not awaited). */
+  private refreshStatus(): void {
     this.statusRunner.invalidate();
     try {
       void this.statusRunner.status().catch((error: unknown) => {
@@ -335,19 +375,6 @@ export class McpServersService {
       this.logger?.warn(
         { err: error instanceof Error ? error.message : String(error) },
         "mcp status run after write failed",
-      );
-    }
-    try {
-      void Promise.resolve(this.afterWrite()).catch((error: unknown) => {
-        this.logger?.warn(
-          { err: error instanceof Error ? error.message : String(error) },
-          "mcp afterWrite hook failed",
-        );
-      });
-    } catch (error) {
-      this.logger?.warn(
-        { err: error instanceof Error ? error.message : String(error) },
-        "mcp afterWrite hook failed",
       );
     }
   }

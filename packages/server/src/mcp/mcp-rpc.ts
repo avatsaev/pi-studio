@@ -1,4 +1,5 @@
 import {
+  mcpImportIssuesReason,
   mcpIssueReason,
   mcpServersImportRequestSchema,
   mcpServersPatchRequestSchema,
@@ -123,7 +124,12 @@ export function registerMcpServersHandlers(
     async (ctx): Promise<Omit<McpServersImportResponse, "requestId">> => {
       const parsed = mcpServersImportRequestSchema.safeParse(ctx.message);
       if (!parsed.success) {
-        return invalidAnswer("mcp_servers_import_response", mcpIssueReason(parsed.error), logger);
+        // Every bad entry is named, not just the first (features/mcp-servers.md § import).
+        return invalidAnswer(
+          "mcp_servers_import_response",
+          mcpImportIssuesReason(parsed.error),
+          logger,
+        );
       }
       const request = parsed.data;
       const result = await service.importServers({

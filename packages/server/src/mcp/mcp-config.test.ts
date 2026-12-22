@@ -1,4 +1,15 @@
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  readlink,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -76,6 +87,55 @@ describe("readMcpConfig", () => {
         error: "config_unreadable",
       });
     }
+  });
+
+  it("describes a syntax error by position only, never quoting a secret next to the fault", async () => {
+    await mkdir(join(dir, "agent"), { recursive: true });
+    const secret = "ghp_secretTokenValue0123";
+    // An unquoted token: V8's message quotes the source around it.
+    await writeFile(
+      configPath,
+      `{\n  "mcpServers": {\n    "a": { "command": "npx", "env": { "GITHUB_TOKEN": ${secret} } }\n  }\n}\n`,
+      "utf8",
+    );
+    const unquoted = await readMcpConfig(configPath);
+    expect(unquoted).toMatchObject({ ok: false, error: "config_unreadable" });
+    const message = unquoted.ok === false ? unquoted.message : "";
+    expect(message).toBe("invalid JSON");
+    expect(message).not.toContain(secret);
+
+    // A single-quoted secret is quoted back in full by V8.
+    await writeFile(configPath, `{"mcpServers": {"a": {"env": {"H_TOKEN": '${secret}'}}}}`, "utf8");
+    const singleQuoted = await readMcpConfig(configPath);
+    expect(singleQuoted.ok === false && singleQuoted.message).not.toContain(secret);
+
+    // A message that carries a position keeps line and column.
+    await writeFile(configPath, '{\n  "mcpServers": {\n    "a" {}\n  }\n}\n', "utf8");
+    const positioned = await readMcpConfig(configPath);
+    expect(positioned.ok === false && positioned.message).toBe("invalid JSON at line 3, column 9");
+  });
+
+  it("reads and writes a file that starts with a UTF-8 byte-order mark, as Pi does", async () => {
+    await mkdir(join(dir, "agent"), { recursive: true });
+    const doc = { mcpServers: { local: { command: "node", args: ["server.js"] } } };
+    await writeFile(configPath, `\uFEFF${JSON.stringify(doc, null, 2)}\n`, "utf8");
+
+    const read = await readMcpConfig(configPath);
+    expect(read).toMatchObject({ ok: true, doc, indent: 2, missing: false });
+
+    // A patch on the BOM file lands (the file was readable) and keeps its content.
+    const patched = await mutateMcpConfig(configPath, createLimiter(1), (current) =>
+      patchMcpServer(current, {
+        name: "local",
+        expectedHash: entryHash(doc.mcpServers.local),
+        enabled: false,
+      }),
+    );
+    expect(patched.ok).toBe(true);
+    expect(await readJson(configPath)).toEqual({
+      mcpServers: { local: { command: "node", args: ["server.js"], enabled: false } },
+    });
+    expect(await enabledStdioEntries(configPath)).toEqual([]);
   });
 
   it("detects the file's indentation and defaults to 2 for minified JSON", async () => {
@@ -261,6 +321,41 @@ describe("writeMcpConfigAtomic", () => {
     expect(info.mode & 0o777).toBe(0o600);
     expect(await readFile(configPath, "utf8")).toBe('{\n  "mcpServers": {}\n}\n');
     expect(await readdir(join(dir, "agent"))).toEqual(["mcp.json"]);
+  });
+
+  it("writes through a symlinked mcp.json so the link survives and its target is updated", async () => {
+    const dotfiles = join(dir, "dotfiles");
+    await mkdir(dotfiles, { recursive: true });
+    const target = join(dotfiles, "mcp.json");
+    await writeFile(target, '{"mcpServers":{}}\n', "utf8");
+    await mkdir(join(dir, "agent"), { recursive: true });
+    await symlink(target, configPath);
+
+    const result = await mutateMcpConfig(configPath, createLimiter(1), (doc) =>
+      saveMcpServer(doc, { name: "local", mode: "add", entry: { command: "node" } }),
+    );
+    expect(result.ok).toBe(true);
+
+    expect((await lstat(configPath)).isSymbolicLink()).toBe(true);
+    expect(await readlink(configPath)).toBe(target);
+    expect(await readJson(target)).toEqual({
+      mcpServers: { local: { command: "node" } },
+    });
+    expect(await readFile(configPath, "utf8")).toContain('"local"');
+    expect(await readdir(join(dir, "agent"))).toEqual(["mcp.json"]);
+    expect(await readdir(dotfiles)).toEqual(["mcp.json"]);
+  });
+
+  it("follows a dangling symlink, creating its target and keeping the link", async () => {
+    const dotfiles = join(dir, "dotfiles");
+    const target = join(dotfiles, "mcp.json");
+    await mkdir(join(dir, "agent"), { recursive: true });
+    await symlink(target, configPath);
+
+    await writeMcpConfigAtomic(configPath, { mcpServers: {} }, 2);
+
+    expect((await lstat(configPath)).isSymbolicLink()).toBe(true);
+    expect(await readFile(target, "utf8")).toBe('{\n  "mcpServers": {}\n}\n');
   });
 });
 

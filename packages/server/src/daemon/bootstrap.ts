@@ -1087,11 +1087,17 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
           { name: "session files", run: () => sessionFiles.close() },
           { name: "terminals", run: () => terminalManager.killAll() },
           {
-            // Queued syncs and skills operations reject; the install children are killed, and the managed
-            // Python's uv group is stopped (`ManagedPython.stop()`, through `extensionsService.close()`).
+            // Queued syncs and skills operations reject; the install children are killed, the managed
+            // Python's uv group is stopped (`ManagedPython.stop()`, through `extensionsService.close()`),
+            // and the MCP status and logout children (`pi mcp list`, `pi mcp logout`) end with them.
             name: "installs",
             run: async () => {
-              await Promise.all([extensionsService.close(), resourceService.close()]);
+              await Promise.all([
+                extensionsService.close(),
+                resourceService.close(),
+                mcpServersService.close(),
+                mcpStatusRunner.close(),
+              ]);
             },
           },
           { name: "login flows", run: () => providerAuthService.close() },

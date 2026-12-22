@@ -558,6 +558,13 @@ export function startDevDaemon(opts: DevBootstrapOptions): DevBootstrapHandle {
           },
           { name: "agents", run: () => manager.closeAll() },
           { name: "terminals", run: () => terminalManager.killAll() },
+          {
+            // Like production's `installs` step for the MCP children: `pi mcp list` and logout end.
+            name: "mcp",
+            run: async () => {
+              await Promise.all([mcpServersService.close(), mcpStatusRunner.close()]);
+            },
+          },
           { name: "transfers", run: () => fileTransfer.close() },
           { name: "status service", run: () => daemonStatusService.dispose() },
           { name: "log service", run: () => daemonLogsService.dispose() },

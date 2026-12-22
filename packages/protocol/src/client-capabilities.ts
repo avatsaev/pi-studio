@@ -101,8 +101,8 @@ export const SERVER_FEATURES = {
    */
   skillCategories: "skillCategories",
   /**
-   * The `mcp_servers_*` request/response family, the `mcp_servers_changed` and
-   * `mcp_servers_status_update` broadcasts, and `tool_call.parentCallId` are spoken.
+   * The `mcp_servers_*` request/response family and the `mcp_servers_changed` and
+   * `mcp_servers_status_update` broadcasts are spoken.
    */
   mcpServers: "mcpServers",
 } as const;
@@ -170,8 +170,8 @@ export const SERVER_FEATURE_COMPAT: Record<ServerFeatureKey, CompatTag> = {
   contextSettings: COMPAT({ name: "contextSettings", addedIn: "0.3.32", removeBy: "TBD" }),
   // COMPAT(skillCategories): added 0.3.33, remove by TBD
   skillCategories: COMPAT({ name: "skillCategories", addedIn: "0.3.33", removeBy: "TBD" }),
-  // COMPAT(mcpServers): added 0.3.22, remove by TBD
-  mcpServers: COMPAT({ name: "mcpServers", addedIn: "0.3.22", removeBy: "TBD" }),
+  // COMPAT(mcpServers): added 0.3.36, remove by TBD
+  mcpServers: COMPAT({ name: "mcpServers", addedIn: "0.3.36", removeBy: "TBD" }),
 };
 
 // ---------------------------------------------------------------------------

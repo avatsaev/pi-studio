@@ -157,6 +157,13 @@ export const INSTALL_SKILLS_TIMEOUT_MS = 660 * 1000;
 export const MCP_STATUS_TIMEOUT_MS = 100 * 1000;
 
 /**
+ * RPC timeout for `mcp_servers_sign_out_request`. The daemon bounds its own `pi mcp logout` spawn
+ * at 30 s (`MCP_LOGOUT_TIMEOUT_MS`) and then answers `sign_out_failed`; 45 s covers that domain
+ * answer, which the 30 s default would cut off first.
+ */
+export const MCP_SIGN_OUT_TIMEOUT_MS = 45_000;
+
+/**
  * RPC timeout for `pi_packages_install_request`/`_remove_request`/`_set_enabled_request`. The
  * daemon bounds `pi install`/`pi remove` at 600 s, but a change first waits for any sync, update
  * or other Pi package change in progress, so it gets the sync's 15 minutes.
@@ -1487,7 +1494,8 @@ export class PiStudioClient {
   // ─── MCP servers (mcp_servers_*, sprint-201) ───────────────────────────────
 
   /** True iff the daemon advertised the `mcpServers` capability in `server_info.features` —
-   *  the `mcp_servers_*` family, the two broadcasts and `tool_call.parentCallId` are spoken. */
+   *  the `mcp_servers_*` family and the two broadcasts are spoken. (`tool_call.parentCallId` has
+   *  no feature flag.) */
   hasMcpServersCapability(): boolean {
     return this.daemon.hasFeature("mcpServers");
   }
@@ -1501,51 +1509,73 @@ export class PiStudioClient {
   /** Adds or replaces one entry — `mcp_servers_save_request`. `mode: "replace"` needs the
    *  `expectedHash` the panel listed (`stale` otherwise); `keepSecrets` names the `env`/`headers`
    *  keys whose stored secret is kept because the form left them untyped. Domain refusals
-   *  (`invalid`, `stale`, `config_unreadable`, `write_failed`, …) resolve `{ ok: false, error }`. */
+   *  (`invalid`, `stale`, `config_unreadable`, `write_failed`, …) resolve `{ ok: false, error }`.
+   *  Uses `PI_PACKAGE_CHANGE_TIMEOUT_MS`: the write waits on the daemon's Pi-config lock. */
   async saveMcpServer(req: SaveMcpServerRequest): Promise<McpServersSaveResponse> {
-    return this.daemon.request<McpServersSaveResponse>("mcp_servers_save_request", { ...req });
+    return this.daemon.request<McpServersSaveResponse>(
+      "mcp_servers_save_request",
+      { ...req },
+      PI_PACKAGE_CHANGE_TIMEOUT_MS,
+    );
   }
 
   /** Toggles `enabled` and/or sets `exposure` (`null` resets to Pi's default) —
-   *  `mcp_servers_patch_request`. Domain refusals resolve `{ ok: false, error }`. */
+   *  `mcp_servers_patch_request`. Domain refusals resolve `{ ok: false, error }`. Uses
+   *  `PI_PACKAGE_CHANGE_TIMEOUT_MS`, like every other Pi-config-lock waiter. */
   async patchMcpServer(req: PatchMcpServerRequest): Promise<McpServersPatchResponse> {
-    return this.daemon.request<McpServersPatchResponse>("mcp_servers_patch_request", { ...req });
+    return this.daemon.request<McpServersPatchResponse>(
+      "mcp_servers_patch_request",
+      { ...req },
+      PI_PACKAGE_CHANGE_TIMEOUT_MS,
+    );
   }
 
   /** Removes one entry — `mcp_servers_remove_request`; `signOut: true` also deletes its stored
-   *  OAuth credentials (`signOutMcpServer`). Domain refusals resolve `{ ok: false, error }`. */
+   *  OAuth credentials (`signOutMcpServer`). Domain refusals resolve `{ ok: false, error }`. Uses
+   *  `PI_PACKAGE_CHANGE_TIMEOUT_MS`: after the sign-out the removal waits on the Pi-config lock. */
   async removeMcpServer(req: RemoveMcpServerRequest): Promise<McpServersRemoveResponse> {
-    return this.daemon.request<McpServersRemoveResponse>("mcp_servers_remove_request", {
-      ...req,
-    });
+    return this.daemon.request<McpServersRemoveResponse>(
+      "mcp_servers_remove_request",
+      { ...req },
+      PI_PACKAGE_CHANGE_TIMEOUT_MS,
+    );
   }
 
   /** Writes several entries in one daemon write — `mcp_servers_import_request`. `replace` maps
    *  every existing name the user opted to replace to its listed `entryHash`. Domain refusals
-   *  (`exists`, `stale`, `too_large`, …) resolve `{ ok: false, error }`. */
+   *  (`exists`, `stale`, `too_large`, …) resolve `{ ok: false, error }`. Uses
+   *  `PI_PACKAGE_CHANGE_TIMEOUT_MS`: the write waits on the daemon's Pi-config lock. */
   async importMcpServers(req: ImportMcpServersRequest): Promise<McpServersImportResponse> {
-    return this.daemon.request<McpServersImportResponse>("mcp_servers_import_request", {
-      ...req,
-    });
+    return this.daemon.request<McpServersImportResponse>(
+      "mcp_servers_import_request",
+      { ...req },
+      PI_PACKAGE_CHANGE_TIMEOUT_MS,
+    );
   }
 
   /** Sets the daemon-wide `autoEnableCodemode` option (`null` removes the key) —
-   *  `mcp_servers_set_options_request`. Domain refusals resolve `{ ok: false, error }`. */
+   *  `mcp_servers_set_options_request`. Domain refusals resolve `{ ok: false, error }`. Uses
+   *  `PI_PACKAGE_CHANGE_TIMEOUT_MS`: the write waits on the daemon's Pi-config lock. */
   async setMcpServerOptions(
     req: SetMcpServerOptionsRequest,
   ): Promise<McpServersSetOptionsResponse> {
-    return this.daemon.request<McpServersSetOptionsResponse>("mcp_servers_set_options_request", {
-      ...req,
-    });
+    return this.daemon.request<McpServersSetOptionsResponse>(
+      "mcp_servers_set_options_request",
+      { ...req },
+      PI_PACKAGE_CHANGE_TIMEOUT_MS,
+    );
   }
 
   /** Signs one server out of its stored OAuth credentials (`pi mcp logout`) —
    *  `mcp_servers_sign_out_request`. Domain refusals (`not_found`, `not_oauth`,
-   *  `sign_out_failed`, `spawn_failed`) resolve `{ ok: false, error }`. */
+   *  `sign_out_failed`, `spawn_failed`) resolve `{ ok: false, error }`. Uses
+   *  `MCP_SIGN_OUT_TIMEOUT_MS` (45 s): the daemon caps the logout child at 30 s. */
   async signOutMcpServer(name: string): Promise<McpServersSignOutResponse> {
-    return this.daemon.request<McpServersSignOutResponse>("mcp_servers_sign_out_request", {
-      name,
-    });
+    return this.daemon.request<McpServersSignOutResponse>(
+      "mcp_servers_sign_out_request",
+      { name },
+      MCP_SIGN_OUT_TIMEOUT_MS,
+    );
   }
 
   /** The cached status snapshot, or a fresh `pi mcp list` run with `refresh: true` —

@@ -11,6 +11,7 @@ import {
   EXTENSION_PACKS_SYNC_TIMEOUT_MS,
   importAgentSession,
   INSTALL_SKILLS_TIMEOUT_MS,
+  MCP_SIGN_OUT_TIMEOUT_MS,
   MCP_STATUS_TIMEOUT_MS,
   PI_COMMAND_TIMEOUT_MS,
   PI_PACKAGE_CHANGE_TIMEOUT_MS,
@@ -1169,6 +1170,7 @@ describe("PiStudioClient — MCP servers (sprint-201/task-005)", () => {
 
   it("MCP facade members, timeout constant and types are reachable from the package root", async () => {
     expect(clientIndex.MCP_STATUS_TIMEOUT_MS).toBe(MCP_STATUS_TIMEOUT_MS);
+    expect(clientIndex.MCP_SIGN_OUT_TIMEOUT_MS).toBe(MCP_SIGN_OUT_TIMEOUT_MS);
     for (const name of [
       "hasMcpServersCapability",
       "listMcpServers",
@@ -2023,6 +2025,42 @@ describe("PiStudioClient — per-request timeouts", () => {
       (c) => c.setPiPackageEnabled("npm:x", true),
       PI_PACKAGE_CHANGE_TIMEOUT_MS,
     ],
+    [
+      "saveMcpServer",
+      "mcp_servers_save_request",
+      (c) => c.saveMcpServer({ name: "n", mode: "add", entry: { command: "node" } }),
+      PI_PACKAGE_CHANGE_TIMEOUT_MS,
+    ],
+    [
+      "patchMcpServer",
+      "mcp_servers_patch_request",
+      (c) => c.patchMcpServer({ name: "n", expectedHash: "h" }),
+      PI_PACKAGE_CHANGE_TIMEOUT_MS,
+    ],
+    [
+      "removeMcpServer",
+      "mcp_servers_remove_request",
+      (c) => c.removeMcpServer({ name: "n", expectedHash: "h", signOut: false }),
+      PI_PACKAGE_CHANGE_TIMEOUT_MS,
+    ],
+    [
+      "importMcpServers",
+      "mcp_servers_import_request",
+      (c) => c.importMcpServers({ servers: { n: { command: "node" } }, replace: {} }),
+      PI_PACKAGE_CHANGE_TIMEOUT_MS,
+    ],
+    [
+      "setMcpServerOptions",
+      "mcp_servers_set_options_request",
+      (c) => c.setMcpServerOptions({ autoEnableCodemode: true }),
+      PI_PACKAGE_CHANGE_TIMEOUT_MS,
+    ],
+    [
+      "signOutMcpServer",
+      "mcp_servers_sign_out_request",
+      (c) => c.signOutMcpServer("n"),
+      MCP_SIGN_OUT_TIMEOUT_MS,
+    ],
   ];
 
   const defaultRequests: Array<[method: string, type: string, call: Call]> = [
@@ -2065,6 +2103,8 @@ describe("PiStudioClient — per-request timeouts", () => {
       COMPACT_TIMEOUT_MS,
       EXTENSION_PACKS_SYNC_TIMEOUT_MS,
       INSTALL_SKILLS_TIMEOUT_MS,
+      MCP_SIGN_OUT_TIMEOUT_MS,
+      MCP_STATUS_TIMEOUT_MS,
       PI_COMMAND_TIMEOUT_MS,
       PI_PACKAGE_CHANGE_TIMEOUT_MS,
       PREVIEW_SKILL_SOURCE_TIMEOUT_MS,

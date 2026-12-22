@@ -1,12 +1,16 @@
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { McpStatusSnapshot } from "@av-pi-studio/protocol";
 
 import { persistedConfigSchema, type PersistedConfig } from "../config/daemon-config.js";
 import { effectivePiHomeKey } from "../extensions/extensions-state.js";
 import type { InstallSpawn, InstallSpawnResult } from "../extensions/sync-executor.js";
+import { isAlive, killQuietly, readPid } from "../test-support/process-probe.js";
 import { recordingLogger } from "../test-support/recording-logger.js";
 import {
   McpStatusRunner,
@@ -97,6 +101,64 @@ const READY_OUTPUT = JSON.stringify({
 });
 
 const TEST_COMMAND = ["pi", "mcp", "list", "--json"];
+
+/**
+ * A stand-in for `pi mcp list --json` that a test can hold open and release: it numbers itself from
+ * `runs`, reads the report `pi` would read (the file at its start) into `ready-<n>`, then prints that
+ * report once `<go><n>` exists. It never runs longer than 20 s, so a failed assertion leaves no
+ * polling child behind.
+ */
+const GOVERNOR = `import { existsSync, readFileSync, writeFileSync } from "node:fs";
+const [runs, list, readyPrefix, goPrefix] = process.argv.slice(2);
+let index = 0;
+try { index = Number(readFileSync(runs, "utf8")); } catch {}
+writeFileSync(runs, String(index + 1));
+const report = readFileSync(list, "utf8");
+writeFileSync(readyPrefix + index, "");
+const deadline = Date.now() + 20_000;
+const tick = () => {
+  if (existsSync(goPrefix + index)) {
+    process.stdout.write(report);
+    process.exit(0);
+  }
+  if (Date.now() > deadline) process.exit(1);
+  setTimeout(tick, 5);
+};
+tick();
+`;
+
+function listReport(name: string): string {
+  return JSON.stringify({ servers: [{ name, state: "connected", tools: [] }], errors: [] });
+}
+
+function serverNames(snapshot: McpStatusSnapshot | undefined): string[] {
+  return (snapshot?.servers ?? []).map((server) => server.name);
+}
+
+async function waitForFile(path: string): Promise<void> {
+  await vi.waitFor(
+    () => {
+      if (!existsSync(path)) throw new Error(`${path} is not there yet`);
+    },
+    { timeout: 15_000, interval: 10 },
+  );
+}
+
+async function runsOf(file: string): Promise<number> {
+  try {
+    return Number.parseInt(await readFile(file, "utf8"), 10);
+  } catch {
+    return 0;
+  }
+}
+
+const dirs: string[] = [];
+const leftovers: number[] = [];
+
+afterEach(async () => {
+  for (const pid of leftovers.splice(0)) killQuietly(pid);
+  await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
 
 function testConfig(): PersistedConfig {
   return persistedConfigSchema.parse({
@@ -206,6 +268,53 @@ describe("parsePiMcpListOutput", () => {
     });
   });
 
+  it("strips the source snippet Pi forwards from a JSON parse failure in configErrors", () => {
+    const secret = "ghp_secretTokenValue0123";
+    const parsed = parsePiMcpListOutput(
+      JSON.stringify({
+        servers: [],
+        errors: [
+          `/tmp/agent/mcp.json: Unexpected token 'g', ..."GITHUB_TOKEN": ${secret}}"... is not valid JSON`,
+          `/tmp/agent/mcp.json: Unexpected token 'g', "GITHUB_TOKEN": ${secret}" is not valid JSON`,
+          '/tmp/agent/mcp.json: server "legacy" conflicts with "Legacy"',
+        ],
+      }),
+    );
+    expect(parsed?.configErrors).toEqual([
+      "/tmp/agent/mcp.json: invalid JSON",
+      "/tmp/agent/mcp.json: invalid JSON",
+      '/tmp/agent/mcp.json: server "legacy" conflicts with "Legacy"',
+    ]);
+    expect(JSON.stringify(parsed)).not.toContain(secret);
+  });
+
+  it("resolves overrides with Object.hasOwn so tools named like Object.prototype members keep an exposure", () => {
+    const parsed = parsePiMcpListOutput(
+      JSON.stringify({
+        servers: [
+          {
+            name: "proto",
+            state: "connected",
+            exposure: "deferred",
+            tools: ["constructor", "toString", "hasOwnProperty", "echo"],
+            toolExposure: { toString: "direct" },
+          },
+        ],
+        errors: [],
+      }),
+    );
+    expect(parsed?.servers[0]?.tools).toEqual([
+      { name: "constructor", exposure: "deferred" },
+      { name: "toString", exposure: "direct" },
+      { name: "hasOwnProperty", exposure: "deferred" },
+      { name: "echo", exposure: "deferred" },
+    ]);
+    const roundTripped = JSON.parse(JSON.stringify(parsed?.servers[0])) as {
+      tools: Array<{ name: string; exposure?: unknown }>;
+    };
+    for (const tool of roundTripped.tools) expect(typeof tool.exposure).toBe("string");
+  });
+
   it("accepts an empty report and rejects garbage or a drifted shape", () => {
     expect(parsePiMcpListOutput(JSON.stringify({ servers: [], errors: [] }))).toEqual({
       servers: [],
@@ -228,7 +337,7 @@ describe("McpStatusRunner", () => {
     const first = runner.status({ refresh: true });
     const second = runner.status({ refresh: true });
     const third = runner.status({ refresh: true });
-    expect(calls).toHaveLength(1);
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
 
     gate.resolve({ exitCode: 0, stderr: "", stdout: READY_OUTPUT });
     const snapshots = await Promise.all([first, second, third]);
@@ -270,6 +379,31 @@ describe("McpStatusRunner", () => {
     expect(calls).toHaveLength(4);
   });
 
+  it("keeps a config parse error's quoted source out of the snapshot, the push and the log", async () => {
+    const secret = "ghp_secretTokenValue0123";
+    const { logger, lines } = recordingLogger();
+    const { runner } = runnerWith(
+      () => ({
+        exitCode: 1,
+        stderr: "",
+        stdout: JSON.stringify({
+          servers: [{ name: "local", state: "failed", tools: [], error: "connect failed" }],
+          errors: [
+            `/tmp/agent/mcp.json: Unexpected token 'g', ..."GITHUB_TOKEN": ${secret}}"... is not valid JSON`,
+          ],
+        }),
+      }),
+      { logger },
+    );
+    const pushed: McpStatusSnapshot[] = [];
+    runner.onSnapshot((snapshot) => pushed.push(snapshot));
+
+    const snapshot = await runner.status({ refresh: true });
+
+    expect(snapshot.configErrors).toEqual(["/tmp/agent/mcp.json: invalid JSON"]);
+    expect(JSON.stringify({ snapshot, pushed, lines })).not.toContain(secret);
+  });
+
   it("maps exit code 1 with valid JSON to ready, keeping the failed rows and config errors", async () => {
     const { runner } = runnerWith(() => ({
       exitCode: 1,
@@ -304,8 +438,7 @@ describe("McpStatusRunner", () => {
       servers: [],
       configErrors: [],
     });
-    expect(seen.map((item) => item.state)).toEqual(["running", "unavailable"]);
-    expect(seen[1]).toEqual(snapshot);
+    expect(seen).toEqual([snapshot]);
   });
 
   it("kills a never-ending run at the injected timeout cap and reports unavailable/timeout", async () => {
@@ -382,6 +515,52 @@ describe("McpStatusRunner", () => {
     expect(call?.timeoutMs).toBe(MCP_STATUS_TIMEOUT_MS);
   });
 
+  it("creates a missing agent directory before spawning pi mcp list with it as cwd", async () => {
+    const home = await mkdtemp(join(tmpdir(), "mcp-status-fresh-"));
+    dirs.push(home);
+    const config = persistedConfigSchema.parse({
+      daemon: { piHome: join(home, "missing", "pi-home") },
+    });
+    const agentDir = effectivePiHomeKey(config);
+    expect(existsSync(agentDir)).toBe(false);
+    let cwdExisted = false;
+    const { spawn, calls } = fakeSpawn((call) => {
+      cwdExisted = call.cwd !== undefined && existsSync(call.cwd);
+      return { exitCode: 0, stderr: "", stdout: READY_OUTPUT };
+    });
+    const runner = new McpStatusRunner({ config, spawn, piCommand: () => TEST_COMMAND });
+
+    const snapshot = await runner.status({ refresh: true });
+    expect(cwdExisted).toBe(true);
+    expect(calls[0]?.cwd).toBe(agentDir);
+    expect(existsSync(agentDir)).toBe(true);
+    expect(snapshot.state).toBe("ready");
+  });
+
+  it("spawns with an inherited PI_CODING_AGENT_DIR as cwd when neither piHome nor an override is set", async () => {
+    const home = await mkdtemp(join(tmpdir(), "mcp-status-env-"));
+    dirs.push(home);
+    const inherited = join(home, "inherited-agent");
+    const previous = process.env.PI_CODING_AGENT_DIR;
+    process.env.PI_CODING_AGENT_DIR = inherited;
+    try {
+      const config = persistedConfigSchema.parse({});
+      const { spawn, calls } = fakeSpawn(() => ({
+        exitCode: 0,
+        stderr: "",
+        stdout: READY_OUTPUT,
+      }));
+      const runner = new McpStatusRunner({ config, spawn, piCommand: () => TEST_COMMAND });
+
+      await runner.status({ refresh: true });
+      expect(calls[0]?.cwd).toBe(inherited);
+      expect(calls[0]?.env.PI_CODING_AGENT_DIR).toBe(inherited);
+    } finally {
+      if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = previous;
+    }
+  });
+
   it("logs one line per run with outcome/duration/servers and no args, URLs or error text", async () => {
     const { logger, lines } = recordingLogger();
     const { runner } = runnerWith(() => ({ exitCode: 0, stderr: "", stdout: READY_OUTPUT }), {
@@ -404,15 +583,101 @@ describe("McpStatusRunner", () => {
     expect(logged).not.toContain("timed out");
   });
 
-  it("notifies subscribers on start and finish, and stops after unsubscribe", async () => {
+  it("drops a run whose file changed under it, reruns once, and never caches or pushes the stale snapshot", async () => {
+    const home = await mkdtemp(join(tmpdir(), "mcp-status-generation-"));
+    dirs.push(home);
+    const config = persistedConfigSchema.parse({ daemon: { piHome: join(home, "pi-home") } });
+    await mkdir(effectivePiHomeKey(config), { recursive: true });
+    const governor = join(home, "governor.mjs");
+    const runs = join(home, "runs");
+    const list = join(home, "list.json");
+    const ready = join(home, "ready-");
+    const go = join(home, "go-");
+    await writeFile(governor, GOVERNOR, "utf8");
+    await writeFile(list, listReport("first"), "utf8");
+
+    const runner = new McpStatusRunner({
+      config,
+      piCommand: () => [process.execPath, governor, runs, list, ready, go],
+    });
+    const pushed: McpStatusSnapshot[] = [];
+    runner.onSnapshot((snapshot) => pushed.push(snapshot));
+
+    const first = runner.status();
+    await waitForFile(`${ready}0`);
+    expect(await runsOf(runs)).toBe(1);
+
+    // A write lands while the run is in flight: the daemon invalidates the cache and asks again.
+    await writeFile(list, listReport("second"), "utf8");
+    runner.invalidate();
+    const joined = runner.status({ refresh: true });
+    await new Promise<void>((done) => setTimeout(done, 50));
+    expect(await runsOf(runs)).toBe(1); // one flight: the second caller joined the run in flight
+
+    // The stale run finishes with the report it read before the write.
+    await writeFile(`${go}0`, "");
+    await waitForFile(`${ready}1`);
+    expect(await runsOf(runs)).toBe(2); // exactly one follow-up run
+    await writeFile(`${go}1`, "");
+
+    const [firstSnapshot, joinedSnapshot] = await Promise.all([first, joined]);
+    expect(firstSnapshot).toBe(joinedSnapshot);
+    expect(serverNames(firstSnapshot)).toEqual(["second"]);
+
+    // The stale snapshot (server "first") was neither pushed nor cached: one push, the fresh one.
+    expect(pushed).toEqual([firstSnapshot]);
+    expect(JSON.stringify(pushed)).not.toContain("first");
+    const cached = await runner.status();
+    expect(cached).toBe(firstSnapshot);
+    expect(await runsOf(runs)).toBe(2);
+
+    await runner.close();
+  }, 20000);
+
+  it("close() ends an in-flight pi mcp list child (real child through the default InstallProcesses seam)", async () => {
+    const home = await mkdtemp(join(tmpdir(), "mcp-status-close-"));
+    dirs.push(home);
+    const config = persistedConfigSchema.parse({ daemon: { piHome: join(home, "pi-home") } });
+    const agentDir = effectivePiHomeKey(config);
+    await mkdir(agentDir, { recursive: true });
+    const pidFile = join(home, "pid");
+    const runner = new McpStatusRunner({
+      config,
+      piCommand: () => ["sh", "-c", 'echo $$ > "$1"; exec sleep 60', "sh", pidFile],
+    });
+
+    const running = runner.status({ refresh: true });
+    const pid = await readPid(pidFile);
+    leftovers.push(pid);
+    expect(isAlive(pid)).toBe(true);
+
+    await runner.close();
+
+    expect(isAlive(pid)).toBe(false);
+    await expect(running).resolves.toMatchObject({ state: "unavailable" });
+    // Refuses to start another child afterwards.
+    await expect(runner.status({ refresh: true })).resolves.toMatchObject({
+      state: "unavailable",
+      reason: "spawn_failed",
+    });
+  }, 15000);
+
+  it("notifies subscribers once per finished run (never at its start) and stops after unsubscribe", async () => {
     const seen: McpStatusSnapshot[] = [];
-    const { runner } = runnerWith(() => ({ exitCode: 0, stderr: "", stdout: READY_OUTPUT }));
+    const gate = Promise.withResolvers<InstallSpawnResult>();
+    const { runner } = runnerWith(() => gate.promise);
     const unsubscribe = runner.onSnapshot((snapshot) => seen.push(snapshot));
-    await runner.status({ refresh: true });
-    expect(seen.map((item) => item.state)).toEqual(["running", "ready"]);
+    const running = runner.status({ refresh: true });
+    // Nothing is pushed while the run is in flight: the push carries a whole snapshot.
+    await new Promise<void>((done) => setTimeout(done, 20));
+    expect(seen).toEqual([]);
+    gate.resolve({ exitCode: 0, stderr: "", stdout: READY_OUTPUT });
+    const snapshot = await running;
+    expect(seen).toEqual([snapshot]);
+    expect(seen[0]?.state).toBe("ready");
 
     unsubscribe();
     await runner.status({ refresh: true });
-    expect(seen).toHaveLength(2);
+    expect(seen).toHaveLength(1);
   });
 });

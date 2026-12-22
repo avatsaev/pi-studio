@@ -565,7 +565,7 @@ describe("dev daemon shutdown", () => {
     });
   }, 15000);
 
-  it("stops in order: accepting, agents, terminals, transfers, services, sockets, HTTP; a second close is the first", async () => {
+  it("stops in order: accepting, agents, terminals, mcp, transfers, services, sockets, HTTP; a second close is the first", async () => {
     const { logger, lines } = recordingLogger();
     const dev = startDevDaemon({ host: "127.0.0.1", port: 0, logger });
     await listeningPort(dev.httpServer);
@@ -578,6 +578,7 @@ describe("dev daemon shutdown", () => {
       "stop accepting",
       "agents",
       "terminals",
+      "mcp",
       "transfers",
       "status service",
       "log service",

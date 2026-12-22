@@ -11,7 +11,9 @@ import { z } from "zod";
  *
  * Unknown fields are kept (`.passthrough()` everywhere), matching Pi's runtime loader and Pi
  * Studio's append-only schema convention. Cross-field rules Pi's JSON schema cannot express
- * (transport selection, `type` consistency, `auth` restrictions) are checked in `superRefine`.
+ * (transport selection, `type` consistency, `auth` restrictions, `oauth` rules) are checked in
+ * `superRefine`. `oauth` mirrors Pi's own validation of its eight client fields (see
+ * {@link mcpOAuthSchema}): an entry Pi would refuse to load is invalid here too.
  */
 
 /** Pi's server-name rule: `/^[A-Za-z0-9_-]+$/`, with no length cap. */
@@ -73,14 +75,117 @@ const mcpAuthSchema = z
   })
   .passthrough();
 
-const mcpOAuthSchema = z
-  .object({}, { errorMap: () => ({ message: "must be an object" }) })
-  .passthrough();
-
-const stringRecordSchema = z.record(z.string(), z.string());
-
 /** Loopback hostnames allowed to carry `auth` over `http:` (Pi's exact list). */
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** Pi's `callbackUrl` rule: an http URI on a loopback host, without query or fragment. */
+function parseLoopbackRedirectUri(value: string): URL | undefined {
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    return undefined;
+  }
+  return parsed.protocol === "http:" &&
+    LOOPBACK_HOSTS.has(parsed.hostname) &&
+    parsed.search === "" &&
+    parsed.hash === ""
+    ? parsed
+    : undefined;
+}
+
+/** Pi's `authServerMetadataUrl` rule: https, or http on a loopback host. */
+function isAllowedAuthServerMetadataUrl(value: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    return false;
+  }
+  return (
+    parsed.protocol === "https:" ||
+    (parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname))
+  );
+}
+
+/**
+ * Mirror of Pi's `oauth` rules: `validateOAuth` in `@earendil-works/pi-mcp` (`dist/config.js`)
+ * plus Pi's `checkMetadataDocumentCallback` (`@earendil-works/pi-coding-agent`
+ * `dist/core/mcp-servers.js`) for `clientRegistration: "cimd"`. Pi rejects an entry whose `oauth`
+ * breaks one of these rules, so the mirror does too. Unknown keys inside `oauth` are kept.
+ */
+const mcpOAuthSchema = z
+  .object({
+    clientId: z.string().optional(),
+    clientSecret: z.string().optional(),
+    callbackPort: z.number().int().min(1).max(65535).optional(),
+    callbackUrl: z.string().optional(),
+    scope: z.string().optional(),
+    clientName: z
+      .string()
+      .refine((value) => value.trim() !== "", "oauth.clientName must be a non-empty string")
+      .optional(),
+    clientRegistration: z.enum(["auto", "dcr", "cimd"]).optional(),
+    authServerMetadataUrl: z.string().optional(),
+  })
+  .passthrough()
+  .superRefine((oauth, ctx) => {
+    const port = oauth.callbackPort;
+    let redirect: URL | undefined;
+    if (oauth.callbackUrl !== undefined) {
+      redirect = parseLoopbackRedirectUri(oauth.callbackUrl);
+      if (redirect === undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["callbackUrl"],
+          message:
+            "oauth.callbackUrl must be an http URI on localhost, 127.0.0.1, or [::1] without query or fragment",
+        });
+      } else if (redirect.port && port !== undefined && Number(redirect.port) !== port) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["callbackUrl"],
+          message: "oauth.callbackUrl and oauth.callbackPort name different ports",
+        });
+      }
+    }
+    if (oauth.clientRegistration === "cimd") {
+      if (oauth.clientId !== undefined || oauth.clientName !== undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["clientRegistration"],
+          message:
+            'oauth.clientRegistration "cimd" cannot be combined with oauth.clientId or oauth.clientName',
+        });
+      }
+      // Pi's Client ID Metadata Documents list a `/callback` redirect URI on localhost and
+      // 127.0.0.1 only.
+      if (
+        redirect !== undefined &&
+        (redirect.hostname === "[::1]" || redirect.pathname !== "/callback")
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["callbackUrl"],
+          message:
+            'oauth.clientRegistration "cimd" requires oauth.callbackUrl on localhost or 127.0.0.1 with path /callback',
+        });
+      }
+    }
+    if (
+      oauth.authServerMetadataUrl !== undefined &&
+      !isAllowedAuthServerMetadataUrl(oauth.authServerMetadataUrl)
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["authServerMetadataUrl"],
+        message:
+          "oauth.authServerMetadataUrl must be an https URL, or http on localhost, 127.0.0.1, or [::1]",
+      });
+    }
+  });
+
+const stringRecordSchema = z.record(z.string(), z.string());
 
 function parseHttpUrl(value: string): URL | undefined {
   let parsed: URL;
@@ -210,6 +315,50 @@ export function mcpIssueReason(error: z.ZodError): string {
   if (issue === undefined) return "invalid entry";
   if (issue.code === z.ZodIssueCode.custom || issue.path.length === 0) return issue.message;
   return `${issue.path.map((part) => String(part)).join(".")}: ${issue.message}`;
+}
+
+/**
+ * Reason for a refused import (`mcp_servers_import_request`): every issue of the import schema,
+ * because the request validates a whole `mcpServers` record and the first issue alone would hide
+ * the other bad servers. Issues inside `servers` name their server and reason as
+ * `name (reason)` — the same shape `importMcpServers` uses in the daemon — grouped per name;
+ * any other issue (a malformed `replace`, a non-record `servers`) keeps its path.
+ */
+export function mcpImportIssuesReason(error: z.ZodError): string {
+  const problems: Array<{ name?: string; reasons: string[] }> = [];
+  const byName = new Map<string, { name: string; reasons: string[] }>();
+  for (const issue of error.issues) {
+    const parts = issue.path.map((part) => String(part));
+    if (parts[0] === "servers" && parts.length > 1) {
+      const name = parts[1] ?? "";
+      const field = parts.slice(2);
+      // Custom issue messages of the mirror name their own field (`url`, `auth`, `type`, …).
+      const reason =
+        field.length === 0 || issue.code === z.ZodIssueCode.custom
+          ? issue.message
+          : `${field.join(".")}: ${issue.message}`;
+      let problem = byName.get(name);
+      if (problem === undefined) {
+        problem = { name, reasons: [] };
+        byName.set(name, problem);
+        problems.push(problem);
+      }
+      if (!problem.reasons.includes(reason)) problem.reasons.push(reason);
+      continue;
+    }
+    const where = parts.join(".");
+    problems.push({ reasons: [where === "" ? issue.message : `${where}: ${issue.message}`] });
+  }
+  const list = problems
+    .map((problem) =>
+      problem.name === undefined
+        ? (problem.reasons[0] ?? "")
+        : `${problem.name} (${problem.reasons.join("; ")})`,
+    )
+    .join("; ");
+  return problems.length > 0 && problems.every((problem) => problem.name !== undefined)
+    ? `invalid entries: ${list}`
+    : list;
 }
 
 /** `undefined` when the entry is valid, otherwise the first issue as a short readable reason. */

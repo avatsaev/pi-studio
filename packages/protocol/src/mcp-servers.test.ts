@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import * as protocol from "./index.js";
+import { mcpServersImportRequestSchema } from "./messages.js";
 import {
   mcpCollisionKey,
   mcpConfigFileSchema,
   mcpEntryExposureSchema,
   mcpExposureSchema,
+  mcpImportIssuesReason,
   mcpIssueReason,
   mcpServerEntryIssue,
   mcpServerEntrySchema,
@@ -129,7 +131,7 @@ describe("mcpServerEntrySchema — valid entries", () => {
     ).toBe(true);
   });
 
-  it("accepts HTTP with headers and an arbitrary oauth object", () => {
+  it("accepts HTTP with headers and oauth client fields, keeping unknown oauth keys", () => {
     const entry = {
       url: "https://example.com/mcp",
       headers: { Authorization: "Bearer ${TOKEN}" },
@@ -144,6 +146,44 @@ describe("mcpServerEntrySchema — valid entries", () => {
       protocol: "auto",
     };
     expect(mcpServerEntrySchema.parse(entry)).toEqual(entry);
+  });
+
+  it.each([
+    [
+      "all eight client fields",
+      {
+        clientId: "id",
+        clientSecret: "secret",
+        callbackPort: 3334,
+        callbackUrl: "http://127.0.0.1:3334/callback",
+        scope: "read write",
+        clientName: "Pi Studio",
+        clientRegistration: "dcr",
+        authServerMetadataUrl: "https://auth.example.com/.well-known/oauth-authorization-server",
+      },
+    ],
+    ["a loopback http metadata URL", { authServerMetadataUrl: "http://localhost:8080/meta" }],
+    ["an IPv6 loopback metadata URL", { authServerMetadataUrl: "http://[::1]:8080/meta" }],
+    ["cimd without a callbackUrl", { clientRegistration: "cimd" }],
+    [
+      "cimd with a localhost /callback URI",
+      { clientRegistration: "cimd", callbackUrl: "http://localhost:4321/callback" },
+    ],
+    [
+      "cimd with a 127.0.0.1 /callback URI",
+      { clientRegistration: "cimd", callbackUrl: "http://127.0.0.1/callback" },
+    ],
+    ["auto registration with a clientId", { clientRegistration: "auto", clientId: "id" }],
+    [
+      "a callbackUrl without a port and a callbackPort",
+      { callbackUrl: "http://127.0.0.1/callback", callbackPort: 3334 },
+    ],
+    ["a padded clientName", { clientName: "  Pi  " }],
+    ["an unknown oauth key", { whatever: true }],
+  ])("accepts oauth with %s (Pi loads it)", (_name, oauth) => {
+    expect(mcpServerEntrySchema.safeParse({ url: "https://example.com/mcp", oauth }).success).toBe(
+      true,
+    );
   });
 
   it.each(["http://localhost:3000/mcp", "http://127.0.0.1:3000/mcp", "http://[::1]:3000/mcp"])(
@@ -212,6 +252,93 @@ describe("mcpServerEntrySchema — invalid entries", () => {
     ["header value not a string", { url: "https://example.com/mcp", headers: { X: 1 } }],
     ["oauth not an object", { url: "https://example.com/mcp", oauth: "id" }],
     ["oauth an array", { url: "https://example.com/mcp", oauth: [] }],
+    [
+      "oauth.callbackPort not a number",
+      { url: "https://example.com/mcp", oauth: { callbackPort: "x" } },
+    ],
+    ["oauth.callbackPort zero", { url: "https://example.com/mcp", oauth: { callbackPort: 0 } }],
+    [
+      "oauth.callbackPort above 65535",
+      { url: "https://example.com/mcp", oauth: { callbackPort: 65536 } },
+    ],
+    [
+      "oauth.callbackPort not an integer",
+      { url: "https://example.com/mcp", oauth: { callbackPort: 80.5 } },
+    ],
+    [
+      "oauth.callbackUrl not http",
+      { url: "https://example.com/mcp", oauth: { callbackUrl: "https://localhost:3334/cb" } },
+    ],
+    [
+      "oauth.callbackUrl not loopback",
+      { url: "https://example.com/mcp", oauth: { callbackUrl: "http://example.com/cb" } },
+    ],
+    [
+      "oauth.callbackUrl with a query",
+      { url: "https://example.com/mcp", oauth: { callbackUrl: "http://localhost:3334/cb?x=1" } },
+    ],
+    [
+      "oauth.callbackUrl with a fragment",
+      { url: "https://example.com/mcp", oauth: { callbackUrl: "http://localhost:3334/cb#x" } },
+    ],
+    [
+      "oauth.callbackUrl and callbackPort naming different ports",
+      {
+        url: "https://example.com/mcp",
+        oauth: { callbackUrl: "http://localhost:3334/cb", callbackPort: 4321 },
+      },
+    ],
+    ["oauth.clientId not a string", { url: "https://example.com/mcp", oauth: { clientId: 5 } }],
+    [
+      "oauth.clientSecret not a string",
+      { url: "https://example.com/mcp", oauth: { clientSecret: 5 } },
+    ],
+    ["oauth.scope not a string", { url: "https://example.com/mcp", oauth: { scope: 5 } }],
+    ["oauth.clientName empty", { url: "https://example.com/mcp", oauth: { clientName: "" } }],
+    ["oauth.clientName blank", { url: "https://example.com/mcp", oauth: { clientName: "   " } }],
+    [
+      "oauth.clientRegistration unknown",
+      { url: "https://example.com/mcp", oauth: { clientRegistration: "dynamic" } },
+    ],
+    [
+      "cimd with oauth.clientId",
+      {
+        url: "https://example.com/mcp",
+        oauth: { clientRegistration: "cimd", clientId: "id" },
+      },
+    ],
+    [
+      "cimd with oauth.clientName",
+      {
+        url: "https://example.com/mcp",
+        oauth: { clientRegistration: "cimd", clientName: "Pi" },
+      },
+    ],
+    [
+      "cimd with a callbackUrl outside /callback",
+      {
+        url: "https://example.com/mcp",
+        oauth: { clientRegistration: "cimd", callbackUrl: "http://localhost:3334/other" },
+      },
+    ],
+    [
+      "cimd with an IPv6 loopback callbackUrl",
+      {
+        url: "https://example.com/mcp",
+        oauth: { clientRegistration: "cimd", callbackUrl: "http://[::1]:3334/callback" },
+      },
+    ],
+    [
+      "oauth.authServerMetadataUrl over remote http",
+      {
+        url: "https://example.com/mcp",
+        oauth: { authServerMetadataUrl: "http://example.com/meta" },
+      },
+    ],
+    [
+      "oauth.authServerMetadataUrl unparseable",
+      { url: "https://example.com/mcp", oauth: { authServerMetadataUrl: "not a url" } },
+    ],
     ["command not a string", { command: 1 }],
     ["enabled not a boolean", { command: "npx", enabled: "yes" }],
     ["description not a string", { command: "npx", description: 3 }],
@@ -219,6 +346,14 @@ describe("mcpServerEntrySchema — invalid entries", () => {
 
   it.each(cases)("rejects %s", (_name, entry) => {
     expect(mcpServerEntrySchema.safeParse(entry).success).toBe(false);
+  });
+
+  it("names the oauth field in the reason", () => {
+    const reason = mcpServerEntryIssue({
+      url: "https://example.com/mcp",
+      oauth: { callbackPort: 3334, callbackUrl: "http://localhost:4321/cb" },
+    });
+    expect(reason).toBe("oauth.callbackUrl and oauth.callbackPort name different ports");
   });
 });
 
@@ -300,6 +435,54 @@ describe("issue helpers", () => {
     const result = mcpServerEntrySchema.safeParse({ command: "npx", timeout: -1 });
     if (result.success) throw new Error("expected failure");
     expect(mcpIssueReason(result.error)).toContain("timeout");
+  });
+
+  it("mcpImportIssuesReason names every bad server with its reason", () => {
+    const both = { command: "npx", url: "https://example.com/mcp" };
+    const badType = { command: "npx", args: 5, timeout: "soon" };
+    const badUrl = { url: "ftp://example.com/mcp" };
+    const error = mcpServersImportRequestSchema.safeParse({
+      type: "mcp_servers_import_request",
+      requestId: "r1",
+      servers: { good: { command: "npx" }, both, badType, badUrl },
+      replace: {},
+    });
+    if (error.success) throw new Error("expected failure");
+    const reason = mcpImportIssuesReason(error.error);
+    expect(reason).toMatch(/^invalid entries: /);
+    expect(reason).toContain('both (has both "command" and "url"');
+    expect(reason).toContain(
+      "badType (args: Expected array, received number; timeout: Expected number, received string)",
+    );
+    expect(reason).toContain("badUrl (url must be an http or https URL)");
+    expect(reason).not.toContain("good");
+  });
+
+  it("mcpImportIssuesReason names an invalid server name beside a bad entry", () => {
+    const error = mcpServersImportRequestSchema.safeParse({
+      type: "mcp_servers_import_request",
+      requestId: "r1",
+      servers: {
+        "bad name": { command: "npx" },
+        both: { command: "npx", url: "https://example.com/mcp" },
+      },
+      replace: {},
+    });
+    if (error.success) throw new Error("expected failure");
+    const reason = mcpImportIssuesReason(error.error);
+    expect(reason).toContain('bad name (must contain only letters, digits, "_" and "-")');
+    expect(reason).toContain('both (has both "command" and "url"');
+  });
+
+  it("mcpImportIssuesReason reports a malformed request outside the servers record", () => {
+    const malformed = mcpServersImportRequestSchema.safeParse({
+      type: "mcp_servers_import_request",
+      requestId: "r1",
+      servers: [],
+      replace: {},
+    });
+    if (malformed.success) throw new Error("expected failure");
+    expect(mcpImportIssuesReason(malformed.error)).toBe("servers: Expected object, received array");
   });
 });
 

@@ -1,3 +1,5 @@
+import { mkdir } from "node:fs/promises";
+
 import { z } from "zod";
 
 import {
@@ -7,14 +9,14 @@ import {
   type McpStatusTool,
 } from "@av-pi-studio/protocol";
 
-import { piHomeEnv } from "../agent/pi-home.js";
+import { effectivePiAgentDir, piHomeEnv } from "../agent/pi-home.js";
 import type { PersistedConfig } from "../config/daemon-config.js";
-import { effectivePiHomeKey } from "../extensions/extensions-state.js";
 import { InstallProcesses } from "../extensions/install-processes.js";
 import type { InstallSpawn, InstallSpawnResult } from "../extensions/sync-executor.js";
 import type { Logger } from "../logging/logger.js";
 import { processEnvSnapshot } from "../resources/spawn-runner.js";
 import { piCommand as resolvePiCommand } from "../runtime/self.js";
+import { redactJsonSyntaxError } from "./mcp-config.js";
 
 /**
  * Single-flight status runs of `pi mcp list --json` (features/mcp-servers.md § Status runs, D8,
@@ -23,8 +25,9 @@ import { piCommand as resolvePiCommand } from "../runtime/self.js";
  * `pi mcp list --json` connects every enabled server and is the only status source Pi offers, so
  * the daemon runs at most one at a time: concurrent callers share the in-flight run, the finished
  * snapshot is cached for 60 s unless the caller forces `refresh`, and a run is bounded to 90 s
- * (the spawn seam tree-kills it) and 1 MiB of stdout. The list request itself never spawns
- * anything (D8).
+ * (the spawn seam tree-kills it) and 1 MiB of stdout. A run whose file changed under it
+ * (`invalidate()`) is dropped and repeated, so a write is never answered with the old file's
+ * snapshot. The list request itself never spawns anything (D8).
  *
  * The child runs with the agents' environment (`processEnvSnapshot()` + `piHomeEnv(config)` +
  * `agents.providers.pi.env`) and with `cwd = <agentDir>` (P4), so it reads the same global
@@ -74,10 +77,12 @@ export interface ParsedPiMcpList {
 function mapServer(row: z.infer<typeof piServerRowSchema>): McpStatusServer {
   const exposure = row.exposure ?? "codemode";
   const overrides = row.toolExposure ?? {};
-  const tools: McpStatusTool[] = row.tools.map((name) => ({
-    name,
-    exposure: overrides[name] ?? exposure,
-  }));
+  const tools: McpStatusTool[] = row.tools.map((name) => {
+    // Object.hasOwn: a tool named `constructor` or `toString` must not inherit an
+    // Object.prototype member as its exposure (JSON would drop it and break the wire schema).
+    const override = Object.hasOwn(overrides, name) ? overrides[name] : undefined;
+    return { name, exposure: override ?? exposure };
+  });
   const server: McpStatusServer = { name: row.name, state: row.state, tools };
   if (row.resources !== undefined) server.resources = row.resources;
   if (row.error !== undefined) server.error = row.error.slice(0, MCP_STATUS_ERROR_MAX_CHARS);
@@ -102,7 +107,9 @@ export function parsePiMcpListOutput(stdout: string): ParsedPiMcpList | undefine
   if (!parsed.success) return undefined;
   return {
     servers: parsed.data.servers.map(mapServer),
-    configErrors: parsed.data.errors,
+    // Pi prefixes a config parse failure with the file path and forwards V8's message, which quotes
+    // the file's text; clients receive these strings (D7).
+    configErrors: parsed.data.errors.map(redactJsonSyntaxError),
   };
 }
 
@@ -111,7 +118,8 @@ export type McpStatusListener = (snapshot: McpStatusSnapshot) => void;
 
 export interface McpStatusRunnerDeps {
   config: PersistedConfig;
-  /** Injectable spawn seam; defaults to `InstallProcesses` with the 1 MiB stdout cap. */
+  /** Injectable spawn seam; defaults to `InstallProcesses` with the 1 MiB stdout cap, which
+   *  {@link McpStatusRunner.close} stops. */
   spawn?: InstallSpawn;
   logger?: Logger;
   /** Epoch-ms clock; injectable for tests. */
@@ -127,6 +135,8 @@ export interface McpStatusRunnerDeps {
 export class McpStatusRunner {
   private readonly config: PersistedConfig;
   private readonly spawn: InstallSpawn;
+  /** The seam this runner owns (absent when a `spawn` was injected); {@link close} stops it. */
+  private readonly processes: InstallProcesses | undefined;
   private readonly logger: Logger | undefined;
   private readonly now: () => number;
   private readonly cacheTtlMs: number;
@@ -136,15 +146,20 @@ export class McpStatusRunner {
 
   private cache: McpStatusSnapshot | undefined;
   private flight: Promise<McpStatusSnapshot> | undefined;
+  /** Bumped by {@link invalidate}: a run started under an older generation saw an older file. */
+  private generation = 0;
 
   constructor(deps: McpStatusRunnerDeps) {
     this.config = deps.config;
-    this.spawn =
-      deps.spawn ??
-      new InstallProcesses({
-        logger: deps.logger,
-        stdoutTailMaxBytes: MCP_STATUS_STDOUT_MAX_BYTES,
-      }).spawn;
+    const processes =
+      deps.spawn === undefined
+        ? new InstallProcesses({
+            logger: deps.logger,
+            stdoutTailMaxBytes: MCP_STATUS_STDOUT_MAX_BYTES,
+          })
+        : undefined;
+    this.processes = processes;
+    this.spawn = deps.spawn ?? processes!.spawn;
     this.logger = deps.logger;
     this.now = deps.now ?? Date.now;
     this.cacheTtlMs = deps.cacheTtlMs ?? MCP_STATUS_CACHE_TTL_MS;
@@ -152,8 +167,17 @@ export class McpStatusRunner {
     this.commandFor = deps.piCommand ?? resolvePiCommand;
   }
 
-  /** Calls `listener` when a run starts (`state: "running"`) and whenever one finishes (any
-   *  outcome). Returns the unsubscribe. */
+  /**
+   * Shutdown step: ends every `pi mcp list` child this runner started and refuses new ones, so no
+   * status run outlives the daemon (a `spawn` injected by a test is not this runner's to stop).
+   */
+  async close(): Promise<void> {
+    await this.processes?.stop();
+  }
+
+  /** Calls `listener` when a flight finishes (any outcome), with the snapshot that is also cached
+   *  and pushed (`mcp_servers_status_update`). Never at the start of a run: the push replaces the
+   *  panel's whole snapshot. Returns the unsubscribe. */
   onSnapshot(listener: McpStatusListener): () => void {
     this.listeners.add(listener);
     return () => {
@@ -161,9 +185,13 @@ export class McpStatusRunner {
     };
   }
 
-  /** Drops the cached snapshot; the next `status()` starts a fresh run. */
+  /**
+   * Drops the cached snapshot and marks a run in flight as stale; the next `status()` starts a fresh
+   * run (a write during a run is never answered with the configuration from before it).
+   */
   invalidate(): void {
     this.cache = undefined;
+    this.generation++;
   }
 
   /**
@@ -185,21 +213,36 @@ export class McpStatusRunner {
   private startRun(): Promise<McpStatusSnapshot> {
     const flight = Promise.withResolvers<McpStatusSnapshot>();
     const promise = flight.promise;
-    // Registered before the running notification so a listener that calls `status()` sees the
-    // in-flight run instead of starting a second spawn.
+    // Registered before the run starts so a caller that arrives during it (a listener, a write's
+    // status request) shares this flight instead of starting a second spawn.
     this.flight = promise;
-    this.notify({ state: "running", servers: [], configErrors: [] });
-    void this.run().then(
-      (snapshot) => {
-        if (this.flight === promise) this.flight = undefined;
-        flight.resolve(snapshot);
-      },
-      (error: unknown) => {
-        if (this.flight === promise) this.flight = undefined;
-        flight.reject(error);
-      },
-    );
+    void this.settleFlight(flight, promise);
     return promise;
+  }
+
+  /**
+   * Finishes one flight. A run that saw an `invalidate()` while it was in flight (a write landed:
+   * its `pi mcp list` may have read the file before it) is dropped — neither cached nor pushed — and
+   * repeated once under the new generation; every caller of the flight gets the fresh snapshot.
+   */
+  private async settleFlight(
+    flight: PromiseWithResolvers<McpStatusSnapshot>,
+    promise: Promise<McpStatusSnapshot>,
+  ): Promise<void> {
+    try {
+      let generation = this.generation;
+      let snapshot = await this.run();
+      while (this.generation !== generation) {
+        generation = this.generation;
+        snapshot = await this.run();
+      }
+      this.complete(snapshot);
+      if (this.flight === promise) this.flight = undefined;
+      flight.resolve(snapshot);
+    } catch (error) {
+      if (this.flight === promise) this.flight = undefined;
+      flight.reject(error);
+    }
   }
 
   private async run(): Promise<McpStatusSnapshot> {
@@ -207,13 +250,16 @@ export class McpStatusRunner {
     const command = this.commandFor(["mcp", "list", "--json"]);
     if (command === null) return this.unavailable("spawn_failed", startedAt);
 
+    const agentDir = effectivePiAgentDir(this.config);
     let result: InstallSpawnResult;
     try {
+      // A fresh host has no <agentDir> yet; spawning with a missing cwd fails with ENOENT.
+      await mkdir(agentDir, { recursive: true });
       result = await this.spawn({
         command,
         env: this.spawnEnv(),
         timeoutMs: this.timeoutMs,
-        cwd: effectivePiHomeKey(this.config),
+        cwd: agentDir,
       });
     } catch {
       return this.unavailable("spawn_failed", startedAt);
@@ -225,20 +271,18 @@ export class McpStatusRunner {
     if (parsed === undefined) return this.unavailable("unparsable", startedAt);
 
     const finishedAt = this.now();
-    const snapshot: McpStatusSnapshot = {
+    return {
       state: "ready",
       checkedAt: finishedAt,
       durationMs: Math.max(0, finishedAt - startedAt),
       servers: parsed.servers,
       configErrors: parsed.configErrors,
     };
-    this.complete(snapshot);
-    return snapshot;
   }
 
   private unavailable(reason: McpStatusUnavailableReason, startedAt: number): McpStatusSnapshot {
     const finishedAt = this.now();
-    const snapshot: McpStatusSnapshot = {
+    return {
       state: "unavailable",
       reason,
       checkedAt: finishedAt,
@@ -246,10 +290,9 @@ export class McpStatusRunner {
       servers: [],
       configErrors: [],
     };
-    this.complete(snapshot);
-    return snapshot;
   }
 
+  /** Caches, logs and pushes the snapshot of the flight's last (fresh) run. */
   private complete(snapshot: McpStatusSnapshot): void {
     this.cache = snapshot;
     const outcome = snapshot.state === "ready" ? "ready" : (snapshot.reason ?? snapshot.state);
