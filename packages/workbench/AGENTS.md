@@ -2439,9 +2439,9 @@ images})`. Steer reuses the exact optimistic-echo + reconciliation path Send use
   - **The accent focus ring is `.card:has(.textarea:focus)`, NOT `:focus-within`.** The toolbar's
     buttons live inside the card, so `:focus-within` lights the whole input up accent-blue merely
     because the model menu or attach button took focus.
-  - **The Send/Steer/Stop buttons are rectangular, `xs` size, icon + label + `.actionKey` shortcut
-    hint: Send/Steer is the solid `default` variant, Stop a quiet `secondary` one recoloured via
-    `.card .stopBtn`; both
+  - **The Send/Steer/Stop buttons are rectangular, `xs` size, icon + label (no visible shortcut
+    hint; `title`/`aria-keyshortcuts` name the key): Send/Steer is the solid `default` variant, Stop
+    a quiet `secondary` one recoloured via `.card .stopBtn`; both
     override `.btn`'s radius through `.card .actionBtn`, not `!important`** —
     CSS-module file order across chunks isn't guaranteed, so a bare `.actionBtn` rule ties with
     `Button.module.css`'s own single-class `.btn` rule and may lose.

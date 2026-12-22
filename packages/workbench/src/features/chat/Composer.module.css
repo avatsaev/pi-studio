@@ -189,24 +189,6 @@
   background-color: var(--pi-color-surface3);
 }
 
-/* Shortcut hint inside an action button: a darkened chip on the solid Send/Steer button. */
-.actionKey {
-  margin-left: var(--pi-spacing-2);
-  padding: 0 var(--pi-spacing-3);
-  border-radius: var(--pi-radius-base);
-  background: color-mix(in srgb, black 22%, transparent);
-  font-family: var(--pi-font-mono);
-  font-size: var(--pi-font-size-2xs);
-  font-weight: 400;
-  line-height: 1.4;
-}
-/* Stop's hint: muted text in a bordered chip, no fill. */
-.stopBtn .actionKey {
-  background: none;
-  border: 1px solid var(--pi-color-border);
-  color: var(--pi-color-foregroundMuted);
-}
-
 .modelBtn {
   display: flex;
   align-items: center;
