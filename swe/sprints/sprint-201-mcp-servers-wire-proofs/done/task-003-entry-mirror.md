@@ -1,7 +1,7 @@
 # Task 003 — Zod mirror of Pi's `mcp.json` entry
 
 - **Sprint:** sprints/sprint-201-mcp-servers-wire-proofs
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/protocol
 - **Priority:** P1

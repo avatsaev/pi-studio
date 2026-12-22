@@ -1,7 +1,7 @@
 # Task 001 — `mcp.json` reader, writer, pure operations and views
 
 - **Sprint:** sprints/sprint-202-mcp-servers-daemon
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/server (new `mcp/`)
 - **Priority:** P1
