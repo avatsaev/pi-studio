@@ -338,7 +338,7 @@ again and never trusts the client's reading).
   message's text, `images` its `{mimeType, data}[]`. The old `cancelled` field and the
   `agent_timeline_reset` push are gone; `SERVER_FEATURES.forkNewSession` replaced `forkTimelineSync`
   and gates the fork UI. Failures are `rpc_error` with code `not_found`, `busy`, `not_forkable` or
-  `invalid_entry`. External fixtures are at `formatVersion` 5.
+  `invalid_entry`. External fixtures are at `formatVersion` 6.
 - **Not every RPC has a schema here.** `list_agents_request`/`list_agents_response` is a real,
   actively-used daemon RPC (`agentId`/`status`/`title`/`cwd`/`labels`/`lastActivity`/`hasHistory`/
   `provider`/`model`; `hasHistory` — a prompt was accepted or the record has a persistence handle —

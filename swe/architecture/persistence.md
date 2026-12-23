@@ -19,7 +19,6 @@ All server stores live under `$PI_STUDIO_HOME` (default `~/.pi-studio`).
 $PI_STUDIO_HOME/
 ├── config.json                         # Daemon config (PersistedConfigSchema)
 ├── server-id                           # "srv_<base64url>" (plain text)
-├── daemon-keypair.json                 # { v:2, publicKeyB64, secretKeyB64 } mode 0600
 ├── pi-studio.pid                           # { pid, startedAt, ... }
 ├── daemon.log                          # pino output (rotating)
 ├── agents/{sanitized-cwd}/{id}.json    # one file per agent (the record; the timeline is not stored)

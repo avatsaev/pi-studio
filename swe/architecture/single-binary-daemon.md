@@ -40,7 +40,7 @@ tests; the estimate was 4–6 months to parity. The owner chose the single binar
 |---|---|---|
 | A1 | Bun is an exact-pinned root `devDependency` (`bun`, 1.4.5 or the version the first task proves); `npm run build:binary -- --target <target>` builds one target with it | No separate install for developers or CI; one version everywhere |
 | A2 | The binary's entry is `packages/cli/src/binary-main.ts`. It dispatches on its first argument: a hidden sub-command (below) or the normal CLI | One file is every program (P4) |
-| A3 | One module, `packages/server/src/runtime/self.ts`, answers "how do I start Pi, the `skills` CLI, the daemon, the relay, the update helper" for both runtimes; every spawn site and the CLI's starters use it | Nine spawn sites and three starters agree; the Node path stays the default |
+| A3 | One module, `packages/server/src/runtime/self.ts`, answers "how do I start Pi, the `skills` CLI, the daemon, the update helper" for both runtimes; every spawn site and the CLI's starters use it | Nine spawn sites and three starters agree; the Node path stays the default |
 | A4 | Under Bun the terminal backend is `Bun.spawn(…, { terminal })`; under Node it stays `node-pty`, imported lazily | `node-pty` does not load under Bun; importing it at module load stops the daemon |
 | A5 | The five `createRequire` calls become static imports or build-time constants (`SERVER_VERSION` from a generated module) | Bun's bundler does not follow `createRequire` |
 | A6 | `packages/server/src/runtime/pi-overrides.ts` replaces `SettingsManager.prototype.getNpmCommand` and filters the package list (`BINARY_EXCLUDED_PACKAGES`) when running as the binary; the daemon applies it at start, the `__pi` entry before Pi's own entry | P8: the user's Pi settings are never written; D2 |
@@ -87,7 +87,6 @@ path as a define the server reads.
 |---|---|---|
 | (none of the below) | the CLI (`program.ts`) | the user, the desktop app |
 | `__daemon <json>` | `runDaemon` of the server, with host, port and home | `pi-studio daemon start` (replaces `node -e` with a module URL) |
-| `__relay <json>` | the relay server | `pi-studio relay start` |
 | `__pi …` | Pi's `dist/bun/cli.js`, after `pi-overrides` (A6) | the agent provider, extension sync, resources, `pi-studio pi` |
 | `__skills …` | the `skills` CLI | resources |
 | `__update-helper <json>` | the self-update helper | the daemon's apply ([../features/self-update.md](../features/self-update.md)) |
@@ -105,10 +104,8 @@ self.ts
     piCommand(args)        → Node: [execPath, <Pi's bin>, …args]     Binary: [execPath, "__pi", …args]
     skillsCommand(args)    → Node: [execPath, <skills bin>, …args]  Binary: [execPath, "__skills", …args]
     daemonCommand(opts)    → Node: [execPath, "--input-type=module", "-e", <script>]   Binary: [execPath, "__daemon", json]
-    relayCommand(opts)     → likewise
     helperCommand(params)  → Node: [execPath, "-e", HELPER_SCRIPT, json]               Binary: [execPath, "__update-helper", json]
     assetsDir()            → Binary: dirname(execPath); Node: unused
-    webDist()              → Binary: assetsDir()/web; Node: resolve @av-pi-studio/web-client
 ```
 
 `agents.providers.pi.command` still overrides the Pi command on both runtimes, so a host with Node can
@@ -164,7 +161,7 @@ same result.
 | Restart, then timeline and todos of the process-less agent, then a follow-up prompt | Works |
 | API-key login and logout, in a throwaway Pi home | Works |
 | OAuth login | Starts and reaches its first prompt; a full login was not done |
-| Relay protocol 2: terminal and a 16 MiB file through a local relay | Works |
+| Relay protocol 2 (removed since): terminal and a 16 MiB file through a local relay | Works |
 | `pi install npm:…` and loading the package, with no Node or npm on `PATH` | Works with the `bun` script and `npmCommand` (set in Pi's settings file then) |
 | Cross-compile: Linux arm64, Linux x64 musl, macOS arm64 and x64, Windows x64 | All build; none were run |
 

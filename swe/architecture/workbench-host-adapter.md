@@ -1,6 +1,9 @@
 # Architecture — Workbench Host Adapter
 
 > **Status: built on `feat/workbench` (sprint 093, 2026-11-14); released with the workbench package. Extended for the desktop host in sprints 103–110 (2026-11-20): `dialogs.prompt` removed; `preview`, `daemons`, `app.minDaemonVersion` and the `saveTarget` option added; external links go through the host. Milestone 2 (sprints 112–117, 2026-11-22): the desktop host's `connection.createTransport` picks a Rust-owned proxy for `local` and `direct` entries and `onResume` hears the app's resume event, with no change to this contract; the registry view's `secretStore` was added. Milestone 3, sprint 119 (2026-11-22): `files.upload` and `files.saveToDisk` take `TransferOptions` (progress, state, abort; `UploadOptions` is gone) and the browser host honours it. Checked live in the desktop app on Linux; the contract below is `packages/workbench/src/host/types.ts`.**
+
+> **Changed by [../features/sunset-relay-web-client.md](../features/sunset-relay-web-client.md).** The relay, pairing links and `packages/web-client` are gone. The contract below no longer has them (`packages/workbench/src/host/types.ts` is authoritative); the milestone 4 note after this one and the history tables are records.
+
 > **Amended by [../features/desktop-relay-ssh.md](../features/desktop-relay-ssh.md) (2026-11-22, milestone 4; sprints 126 and 129).** The desktop host's `connection.createTransport` returns the proxied transport for a current entry of every kind (`relay` and `ssh` included); a refused `transport_open` with one of the SDK's relay reasons rejects with a `RelayConnectError` of that reason for a relay entry. `resolveCurrent` answers an address for every kind, never a pairing link. `HostDaemons` gained SSH entries, `remote`, `sshHosts()` (see the table of changes below).
 
 > Part of: [../MAIN-SCOPE.md](../MAIN-SCOPE.md)
@@ -17,8 +20,8 @@ to replace exactly those calls: storage, clipboard, dialogs, links, the launch U
 creation, reconnect timing, file transfer and the pdf.js runtime.
 
 The host adapter is one object, supplied by the embedding shell, that the workbench uses for all of
-them. `web-client` passes a browser implementation that behaves as the code does today. The desktop
-app passes one backed by Tauri and Rust. Nothing else in the workbench knows which shell it runs in.
+them. The desktop app passes one backed by Tauri and Rust; the same frontend in a plain browser
+(`npm run dev:ui`, development only) uses the browser implementation. Nothing else in the workbench knows which shell it runs in.
 
 ## Current state (verified in code, pi-studio 0.0.117)
 
@@ -113,7 +116,7 @@ interface TransferOptions {                     // of `upload` and `saveToDisk`;
 `HostDaemons` and its types (optional; the desktop host supplies them, the browser host does not):
 
 ```ts
-interface DaemonEntryView { id: string; kind: "local" | "direct" | "relay" | "ssh"; name: string;
+interface DaemonEntryView { id: string; kind: "local" | "direct" | "ssh"; name: string;
                             address?: string; ssh?: SshEntryView; hasPassword: boolean }   // never a secret
 interface SshEntryView { host: string; user?: string; port?: number; identityFile?: string; jump?: string;
                          daemonPort: number; hasSshPassword: boolean; hasPassphrase: boolean }
@@ -134,16 +137,15 @@ type RemoteDaemonState =   // the current `ssh` entry's daemon; in memory
 
 type NewDaemon =
   | { kind: "direct"; name: string; address: string; password?: string }
-  | { kind: "relay"; name: string; pairingLink: string }
   | { kind: "ssh"; name: string; host: string; user?: string; port?: number; identityFile?: string;
       jump?: string; daemonPort?: number; password?: string; sshPassword?: string; passphrase?: string };
-interface DaemonPatch { name?: string; address?: string; password?: string | null; pairingLink?: string;
+interface DaemonPatch { name?: string; address?: string; password?: string | null;
                         host?: string; user?: string | null; port?: number | null; identityFile?: string | null;
                         jump?: string | null; daemonPort?: number; sshPassword?: string | null;
                         passphrase?: string | null }   // null clears; wrong_kind for a field the kind lacks
 interface DaemonSettings { autoStartLocalDaemon: boolean; cliPath: string | null }
 
-type DaemonErrorCode = "invalid_name" | "name_taken" | "invalid_address" | "invalid_link" | "too_many"
+type DaemonErrorCode = "invalid_name" | "name_taken" | "invalid_address" | "too_many"
   | "not_found" | "wrong_kind" | "local_not_removable" | "unsupported" | "cli_missing" | "cli_outdated"
   | "busy" | "no_current" | "local_stopped" | "not_healthy" | "timeout" | "bad_output" | "spawn_failed"
   | "secret_missing" | "secret_unavailable" | "secret_store_failed"   // the last three: the secret store (sprint 113)
@@ -174,8 +176,8 @@ Supporting types:
 
 | Type | Meaning |
 |---|---|
-| `ConnectIntent` | `{ url?: string; password?: string; cwd?: string; connect: boolean }`. `url` may be an address or a pairing link (the browser host's launch); every field pre-fills the connection bar. The desktop host's `resolveCurrent` leaves `password` out and answers an address only, for every kind: the entry's own, the relay's for a relay entry, `ws://127.0.0.1:<daemonPort>` for an SSH entry; Rust reads every secret |
-| `ConnectTarget` | The result of today's `resolveConnectTarget`: `{ mode: "direct"; url } \| { mode: "relay"; url; daemonPublicKey: Uint8Array }` |
+| `ConnectIntent` | `{ url?: string; password?: string; cwd?: string; connect: boolean }`. `url` is a daemon address; every field pre-fills the connection bar. The desktop host's `resolveCurrent` leaves `password` out and answers an address only, for every kind: the entry's own, `ws://127.0.0.1:<daemonPort>` for an SSH entry; Rust reads every secret |
+| `ConnectTarget` | Where `connect()` dials: `{ url: string }`, a daemon address |
 | `UploadSource` | `{ name: string; readonly size?: number }` plus host-private data. The browser host wraps a `File`; a native host may accept its own kind. Opaque to the workbench, which reads only `name` and `size`; every host must accept a `Blob`, because the workbench makes `File`s itself |
 | `ViewableFile` | `{ url: string; mimeType?: string; fileName?: string; release(): void }` |
 
@@ -188,11 +190,11 @@ Supporting types:
 | `clipboard.writeText` | Rejects on failure. Callers report the failure to the user |
 | `dialogs.*` | Resolve when the user answers. `confirm` resolves `false` on dismissal. There is no text prompt: session rename is an in-app dialog of the workbench, in both clients, and the host guard test forbids `window.prompt` and `dialogs.prompt` |
 | `links.openExternal` | Optional. Every link the workbench classifies as external (login dialog, messages, Markdown files) goes through it when present, and the default navigation is suppressed; when absent the link opens in a new tab (`target="_blank"`, `rel="noreferrer"`). An empty `href` is not external: the label is drawn as text |
-| `launch.initialConnect` | Read once at boot. `null` means "no intent": show the connection fields. `connect: true` connects immediately; a pairing link always connects |
+| `launch.initialConnect` | Read once at boot. `null` means "no intent": show the connection fields. `connect: true` connects immediately |
 | `launch.agentDeepLink.current` | The pending agent id at boot, or `null` |
 | `launch.agentDeepLink.subscribe` | Fires for each later deep-link request while the app is open |
 | `launch.agentDeepLink.consume` | Called after a target is applied or rejected, so it is not applied again. The browser host strips `agent=` from the URL fragment |
-| `connection.createTransport` | Returns the transport `DaemonClient` uses, or `undefined` for the SDK default. Called once per `connect()`. The transport must honour the `Transport` contract: frames in wire order, binary delivered as `ArrayBuffer`. The desktop host returns a proxied transport (Rust owns the socket to the daemon) for a current entry of any kind (`local`, `direct`, `relay`, `ssh`), and the browser host's choice when there is no current entry ([The desktop host](#the-desktop-host)) |
+| `connection.createTransport` | Returns the transport `DaemonClient` uses, or `undefined` for the SDK default. Called once per `connect()`. The transport must honour the `Transport` contract: frames in wire order, binary delivered as `ArrayBuffer`. The desktop host returns a proxied transport (Rust owns the socket to the daemon) for a current entry of any kind (`local`, `direct`, `ssh`), and the browser host's choice when there is no current entry ([The desktop host](#the-desktop-host)) |
 | `connection.timers` | Passed to `ReconnectionManager`. Must keep firing when the window is hidden |
 | `connection.onResume` | Fires when the host believes a stale connection may need checking: the window became visible, the network came back, the machine woke. The workbench decides what to do (`resolveResumeAction`, unchanged) |
 | `files.upload` | Stores `source` at `<dir>/<source.name>` on the daemon. Resolves when the daemon has confirmed the file is written (`fileTransferAck`; an older daemon resolves when the bytes have left the machine); rejects with the daemon's reason. `options` is a `TransferOptions`: `onProgress(done, total?)` is the bytes sent so far and the source's size when known; `signal` aborting stops the upload and rejects with an error named `AbortError`; `onStateChange` is for hosts that queue or wait (the browser host never calls it). The browser host passes the `File` to the SDK as the chunk source (sprint-096/task-005), with `onProgress` and `signal`. The workbench then refreshes the explorer listing |
@@ -201,7 +203,7 @@ Supporting types:
 | `files.pickUploads` | Optional. When present, the explorer's upload action calls it instead of opening an `<input type="file">` |
 | `pdf` | Optional. `createWorker` returns a pdf.js worker; `assetBaseUrl` is where the pdf.js data directories are served (trailing slash) |
 | `preview` | Optional. Where the HTML viewer's document is loaded from. `origin`: the viewer hands the assembled document to `mount` and loads its frame from the returned `url` (same sandbox tokens, never `allow-same-origin`) instead of `srcdoc`; it calls `release` once a newer document replaces it and on unmount; a `mount` that rejects shows the viewer's error state. `inert`: scripts cannot run on this host; the viewer keeps `srcdoc` and says so. Absent: `srcdoc`, unchanged |
-| `daemons` | Optional. A daemon registry with a local daemon. When present, the connection bar becomes a switcher, a Daemons screen exists, and connection boot calls `daemons.resolveCurrent()` instead of reading `launch.initialConnect()`. `snapshot()` is synchronous and never holds a password or a pairing link; its optional `secretStore` (`"keychain" \| "file"`) says where the host keeps them: with `file` the Daemons screen shows one line (kept in a file only this user can read, because no keychain is available), with `keychain` or when absent it shows nothing; `snapshot().remote` is the state of the current SSH entry's daemon (`RemoteDaemonState`) or `null`; `subscribe` fires after any change to the registry, the settings, the local daemon's state or the remote one's; a rejected call carries a `DaemonError` code; `local.*` and `remote.*` resolve once the action is accepted and the outcome arrives as a state change; `sshHosts()` lists the `Host` names of `~/.ssh/config` for the SSH form; `switchTo` reloads the page. Shape and rules: [../features/desktop-daemon-registry.md](../features/desktop-daemon-registry.md) § Public contract and [../features/desktop-relay-ssh.md](../features/desktop-relay-ssh.md) § 9. Absent: the address and password fields, unchanged |
+| `daemons` | Optional. A daemon registry with a local daemon. When present, the connection bar becomes a switcher, a Daemons screen exists, and connection boot calls `daemons.resolveCurrent()` instead of reading `launch.initialConnect()`. `snapshot()` is synchronous and never holds a password; its optional `secretStore` (`"keychain" \| "file"`) says where the host keeps them: with `file` the Daemons screen shows one line (kept in a file only this user can read, because no keychain is available), with `keychain` or when absent it shows nothing; `snapshot().remote` is the state of the current SSH entry's daemon (`RemoteDaemonState`) or `null`; `subscribe` fires after any change to the registry, the settings, the local daemon's state or the remote one's; a rejected call carries a `DaemonError` code; `local.*` and `remote.*` resolve once the action is accepted and the outcome arrives as a state change; `sshHosts()` lists the `Host` names of `~/.ssh/config` for the SSH form; `switchTo` reloads the page. Shape and rules: [../features/desktop-daemon-registry.md](../features/desktop-daemon-registry.md) § Public contract and [../features/desktop-relay-ssh.md](../features/desktop-relay-ssh.md) § 9. Absent: the address and password fields, unchanged |
 | `updates` | Optional ([../features/desktop-self-update.md](../features/desktop-self-update.md) § 5; built, milestone 5). The app's own update: `current()` gives the state (`idle`, `checking`, `up_to_date`, `available`, `downloading`, `restart_needed`, `cannot_install`, `failed`), `subscribe` fires on every change, `check`/`install`/`restart` run the app's `update.*` commands. When present the connection bar shows a pill at its far right; the browser host has none |
 | `usageData` | Optional ([../features/desktop-usage-data.md](../features/desktop-usage-data.md) § 6; built 2026-11-25). `current()` gives `{enabled, sending, blocked?, id?}` (`blocked`: `build`, `do_not_track`, `ci`, `scripted`), `setEnabled(enabled)` runs `settings.set shareUsageData`. When present, Settings shows a Privacy category; the browser host has none |
 | `onboarding` | Optional ([../features/desktop-onboarding.md](../features/desktop-onboarding.md) § Public contract; built 2026-11-30). `current()` gives `{stage: "new" \| "existing" \| "done", forced, localDownloadBytes?}`; while `stage` is not `"done"` the workbench renders the onboarding in place of the shell and mounts no boot hook. `setAttempt(id \| null)` records the entry added and not yet connected (the app removes a leftover one at the next start), `select(id)` makes the entry current without a page reload, `finish()` ends the onboarding (the workbench calls it at the first connection), `onTourRequest(listener)` delivers the Help menu's "Show the Welcome Tour" and returns the unsubscribe function, `setAppName("pi-studio" \| "molagent")` stores the app's name (the workbench calls it when the onboarding ends, "molagent" after "Scientist"; the app sets the window title and `boot.app.title` follows it; sprint 164, D34). Refusals reject with a `HostOnboardingError` whose `code` is `done`, `not_found` or `busy`. The browser host has none |
@@ -216,12 +218,12 @@ Supporting types:
 | `clipboard` | Today's `copyText` |
 | `dialogs` | `window.confirm` / `alert`, wrapped in resolved promises |
 | `links` | No `openExternal`: anchors keep their native `target="_blank"` |
-| `launch` | Today's query and fragment parsing; `hashchange` subscription |
-| `connection.createTransport` | Today's branch: relay transport, bearer-subprotocol socket, or `undefined` |
+| `launch` | No connect intent, except with the developer switch `devDirect`: the page's same-origin `/daemon-ws` proxy. `#agent=` parsing with a `hashchange` subscription |
+| `connection.createTransport` | Refuses every address, except the `devDirect` proxy (`undefined`: the SDK's default socket) |
 | `connection.timers` | Worker timers with the plain-timer fallback |
 | `connection.onResume` | `visibilitychange` (hidden to visible only) and `online` |
 | `files` | Today's in-memory paths over `FileTransferClient`; with the `saveTarget` option, `saveToDisk` streams into it. `upload` passes `onProgress` and `signal` to the SDK; `saveToDisk` reports progress and honours `signal` on both of its paths. Never calls `onStateChange` |
-| `pdf` | Not provided by default; `web-client` passes it in `overrides` because only an application can import a `?worker` |
+| `pdf` | Not provided by default; the application passes it in `overrides` because only an application can import a `?worker` |
 | `app` | Required override (`title`, `version`) |
 | `preview`, `daemons`, `updates`, `usageData` | Not provided |
 
@@ -235,12 +237,11 @@ transfers. Which member comes from where: [../features/desktop-native-host.md](.
 
 `connection` is the browser host's with two changes (`src/host/connection.ts`; built in milestone 2,
 [../features/desktop-transport-bridge.md](../features/desktop-transport-bridge.md) § 4):
-`createTransport` returns, when the registry has a current entry (of any kind: `local`, `direct`,
-`relay` or `ssh`; the entry's kind decides, not the target's shape), the SDK's WebSocket transport whose `connect(url)`
+`createTransport` returns, when the registry has a current entry (of any kind: `local`, `direct`
+or `ssh`), the SDK's WebSocket transport whose `connect(url)`
 first calls the app's `transport_open` and connects to the single-use loopback address it answers,
 so Rust holds the socket to the daemon and every secret (`options.password` is ignored); a refusal
-of `transport_open` with one of the SDK's eight relay reasons rejects with a `RelayConnectError` of that reason when the entry is `relay`,
-and is a plain `Error` otherwise; with no current entry it returns what the browser host returns. `onResume` adds
+of `transport_open` rejects with a plain `Error`; with no current entry it returns what the browser host returns. `onResume` adds
 the app's `connection_resume` event (wake, network change) to the browser triggers. `timers` is
 unchanged. The registry view the host reads carries `secretStore` (`"keychain"` or `"file"`; absent
 when the app's store is in memory) and the host's `resolveCurrent` answers no secret for any entry

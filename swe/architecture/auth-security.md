@@ -1,8 +1,7 @@
 # Auth & Security Boundaries — Clean Room Scope
 
 > Part of: [MAIN-SCOPE.md](../MAIN-SCOPE.md)
-> Related scopes: [relay-e2ee.md](relay-e2ee.md), [websocket-protocol.md](websocket-protocol.md),
-> [config.md](config.md)
+> Related scopes: [websocket-protocol.md](websocket-protocol.md), [config.md](config.md)
 
 ## Purpose
 
@@ -18,8 +17,9 @@ Docker's daemon: the boundary is access to the socket/listening address.
   - Every WebSocket upgrade must include subprotocol `Sec-WebSocket-Protocol: pi-studio.bearer.<password>`
     (browsers can't set custom WS headers, so the token rides in the subprotocol).
   - HTTP serves only `/api/health`, which is exempt.
-- Intended for direct-TCP exposure (e.g. `tcp://host:port?ssl=true&password=...`). It is **not** a
-  substitute for the relay's E2E encryption on untrusted networks.
+- Intended for direct-TCP exposure (e.g. `tcp://host:port?ssl=true&password=...`). It authenticates and
+  does **not** encrypt: the daemon serves plain `ws://`, so on an untrusted network use SSH, a VPN or a
+  TLS-terminating proxy.
 
 ### Host-header allowlist (DNS rebinding defense)
 - Every HTTP request and WS upgrade validates the `Host` header against an allowlist (Vite-style).
@@ -53,7 +53,9 @@ on http request / ws upgrade:
   and symlink checks stay in the daemon file service. Workspace-relative paths are a UI convenience,
   **not** a security boundary.
 - **Beyond loopback** (bind `0.0.0.0`, tunnels, Docker publish) is the operator's responsibility;
-  setting a password is strongly recommended; the relay is the supported remote path.
+  a password is required for a non-loopback bind (`unprotected_bind` otherwise). The supported remote
+  path is the desktop app over SSH, which leaves the daemon on loopback
+  ([../features/desktop-relay-ssh.md](../features/desktop-relay-ssh.md)).
 - **Agent auth:** Pi-Studio never stores or transmits provider API keys; each agent CLI handles its own
   credentials and runs in the user's context.
 
