@@ -123,11 +123,7 @@ fn an_update_names_only_what_the_kind_has() {
         p["id"] = json!(direct);
         assert_eq!(s.execute("daemon.update", p).unwrap_err().to_string(), "wrong_kind");
     }
-    for p in [json!({"address": "x"}), json!({"pairingLink": "x"})] {
-        let mut p = p;
-        p["id"] = json!(ssh);
-        assert_eq!(s.execute("daemon.update", p).unwrap_err().to_string(), "wrong_kind");
-    }
+    assert_eq!(s.execute("daemon.update", json!({"id": ssh, "address": "x"})).unwrap_err().to_string(), "wrong_kind");
     assert!(!store.has(&item(&direct, "sshPassword")));
 }
 
@@ -148,7 +144,7 @@ fn the_plan_of_an_ssh_entry_is_its_loopback_daemon_and_says_which_secrets_exist(
     let DialPlan::Open(plan) = s.plan_dial(url).unwrap() else { panic!("an SSH entry plans an open") };
     assert_eq!((plan.kind, plan.url.as_str(), &plan.password), (Kind::Ssh, "ws://127.0.0.1:6767", &BridgePassword::Stored));
     assert_eq!(s.plan_bridge(url).unwrap(), plan);
-    assert_eq!(DialPlan::Open(plan.clone()).finish(&*store).unwrap(), Dial::Connect { url: "ws://127.0.0.1:6767".into() });
+    assert_eq!(DialPlan::Open(plan.clone()).into_dial(), Dial::Connect { url: "ws://127.0.0.1:6767".into() });
     assert_eq!(plan.read_password(&*store).unwrap().unwrap().expose(), "PW-daemon");
     let ssh = s.plan_ssh().unwrap();
     assert_eq!((ssh.entry.as_str(), ssh.url.as_str(), ssh.has_ssh_password, ssh.has_passphrase), (id.as_str(), "ws://127.0.0.1:6767", true, true));

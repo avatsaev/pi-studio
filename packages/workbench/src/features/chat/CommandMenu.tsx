@@ -1,5 +1,5 @@
 /**
- * CommandMenu — the `/` slash-command popup (web-client slash commands). Reuses `ModelMenu`'s
+ * CommandMenu — the `/` slash-command popup. Reuses `ModelMenu`'s
  * visual chrome (`ModelMenu.module.css`'s `.content`/`.list`/`.item`/`.label`/`.modelId`/`.state`/
  * `.stateError`) plus command-row-specific classes added to the same file
  * (`.commandContent`/`.commandItem`/`.commandItemHeader`/`.commandDescription` — a capped popup

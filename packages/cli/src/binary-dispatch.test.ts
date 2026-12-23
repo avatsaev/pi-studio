@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { daemonCommand, relayCommand } from "@av-pi-studio/server";
+import { daemonCommand } from "@av-pi-studio/server";
 
-import { parseBinaryCommand, parseDaemonOpts, parseRelayOpts } from "./binary-dispatch.js";
+import { parseBinaryCommand, parseDaemonOpts } from "./binary-dispatch.js";
 
 const binary = { isBinary: true, execPath: "/opt/pi-studio" } as const;
 const never = (): string => {
@@ -10,14 +10,10 @@ const never = (): string => {
 };
 
 describe("parseBinaryCommand", () => {
-  it("reads back what the runtime seam emits for the daemon and the relay", () => {
+  it("reads back what the runtime seam emits for the daemon", () => {
     const daemon = { host: "127.0.0.1", port: 6767, home: "/h" };
     const [, ...daemonArgs] = daemonCommand(daemon, never, binary);
     expect(parseBinaryCommand(daemonArgs)).toEqual({ kind: "daemon", opts: daemon });
-
-    const relay = { host: "0.0.0.0", port: 7000, logDir: "/h/logs" };
-    const [, ...relayArgs] = relayCommand(relay, never, binary);
-    expect(parseBinaryCommand(relayArgs)).toEqual({ kind: "relay", opts: relay });
   });
 
   it("passes everything after __pi and __skills through verbatim", () => {
@@ -62,17 +58,5 @@ describe("parseDaemonOpts", () => {
     expect(() => parseDaemonOpts('{"port":"6767","home":"/h"}')).toThrow(/port/);
     expect(() => parseDaemonOpts('{"host":1,"port":6767,"home":"/h"}')).toThrow(/host/);
     expect(() => parseDaemonOpts('{"port":6767}')).toThrow(/home/);
-  });
-});
-
-describe("parseRelayOpts", () => {
-  it("requires host, port and logDir", () => {
-    expect(parseRelayOpts('{"host":"h","port":7000,"logDir":"/l"}')).toEqual({
-      host: "h",
-      port: 7000,
-      logDir: "/l",
-    });
-    expect(() => parseRelayOpts('{"port":7000,"logDir":"/l"}')).toThrow(/host/);
-    expect(() => parseRelayOpts('{"host":"h","port":7000}')).toThrow(/logDir/);
   });
 });

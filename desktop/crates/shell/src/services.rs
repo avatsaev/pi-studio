@@ -120,7 +120,7 @@ pub type TransfersHook = Arc<dyn Fn() -> crate::transfers_view::Snapshot + Send 
 pub struct RemoteOutput {
     /// The command's exit status, as the host's shell reported it between the markers.
     pub status: i32,
-    /// What the command printed on standard output, markers removed. May hold a pairing link:
+    /// What the command printed on standard output, markers removed. May hold an older daemon's pairing link:
     /// never logged, never kept.
     pub stdout: String,
 }

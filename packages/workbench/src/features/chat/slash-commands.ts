@@ -1,5 +1,5 @@
 /**
- * Pure slash-command logic for the composer's `/` picker (sprint-040 web-client half) — kept out
+ * Pure slash-command logic for the composer's `/` picker (sprint-040 client half) — kept out
  * of `Composer.tsx`/`CommandMenu.tsx` so it's unit-testable under the root vitest config (which
  * only discovers `.test.ts` files under a node environment; `.tsx` component files are not
  * picked up there, following `model-menu-sort.ts`'s precedent).

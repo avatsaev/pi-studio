@@ -9,8 +9,7 @@ use std::sync::Arc;
 use pistudiodesktop_secrets::SecretStore;
 
 use pistudiodesktop_model::{
-    AppName, EntryId, EntryV3, Kind, LimitError, LocalState, NewEntry, Onboarding, RegistryV3, RemoteState, Secret, Settings, Update, check_link,
-    check_password,
+    AppName, EntryId, EntryV3, Kind, LimitError, LocalState, NewEntry, Onboarding, RegistryV3, RemoteState, Secret, Settings, Update, check_password,
 };
 use serde_json::{Map, Value};
 
@@ -29,7 +28,6 @@ pub(crate) struct EntryChange {
     pub(crate) name: Option<String>,
     pub(crate) address: Option<String>,
     pub(crate) password: Option<Option<Secret>>,
-    pub(crate) pairing_link: Option<Secret>,
     pub(crate) host: Option<String>,
     pub(crate) user: Option<Option<String>>,
     pub(crate) port: Option<Option<u16>>,
@@ -41,12 +39,8 @@ pub(crate) struct EntryChange {
 }
 
 /// Refuse what the registry has always refused: a secret outside 1 to its cap.
-fn check_secret(slot: Slot, secret: &Secret) -> std::result::Result<(), &'static str> {
-    match slot {
-        Slot::Password | Slot::SshPassword | Slot::SshPassphrase => check_password(secret.expose()),
-        Slot::PairingLink => check_link(secret.expose()),
-    }
-    .map_err(|e| e.code())
+fn check_secret(secret: &Secret) -> std::result::Result<(), &'static str> {
+    check_password(secret.expose()).map_err(|e| e.code())
 }
 
 /// One user's working state: the settings and the workbench's stored keys.
@@ -189,7 +183,7 @@ impl Session {
     }
 
     /// Plan `daemon.add` (see [`SecretJob`]). `secrets` are the entry's secrets, each in its slot:
-    /// a direct or SSH entry's passwords and passphrase, or a relay entry's pairing link. They are
+    /// a direct or SSH entry's passwords and passphrase. They are
     /// stored first and the registry written after, so a refused store writes nothing and the
     /// registry never says `has...` for a secret that is not stored. Pure: nothing is stored or
     /// written until the job runs.
@@ -198,7 +192,7 @@ impl Session {
         let (id, _) = self.storage.plan_add(new.clone())?;
         let mut before = Vec::new();
         for (slot, secret) in secrets {
-            check_secret(slot, &secret)?;
+            check_secret(&secret)?;
             before.push(Op { entry: id.clone(), slot, secret: Some(secret) });
         }
         Ok(SecretJob { vault: self.vault.clone(), entry: id.clone(), work: Work::Add { id, new: Some(new) }, before, after: Vec::new() })
@@ -212,7 +206,6 @@ impl Session {
             name: change.name,
             address: change.address,
             has_password: change.password.as_ref().map(Option::is_some),
-            new_link: change.pairing_link.is_some(),
             host: change.host,
             user: change.user,
             port: change.port,
@@ -225,15 +218,10 @@ impl Session {
         self.storage.plan_update(id, update.clone())?;
         let entry = self.storage.registry().get(id).map(|e| e.id.clone()).ok_or("not_found")?;
         let mut before = Vec::new();
-        let slots = [
-            (Slot::Password, change.password),
-            (Slot::SshPassword, change.ssh_password),
-            (Slot::SshPassphrase, change.passphrase),
-            (Slot::PairingLink, change.pairing_link.map(Some)),
-        ];
+        let slots = [(Slot::Password, change.password), (Slot::SshPassword, change.ssh_password), (Slot::SshPassphrase, change.passphrase)];
         for (slot, secret) in slots {
             if let Some(Some(secret)) = &secret {
-                check_secret(slot, secret)?;
+                check_secret(secret)?;
             }
             if let Some(secret) = secret {
                 before.push(Op { entry: entry.clone(), slot, secret });

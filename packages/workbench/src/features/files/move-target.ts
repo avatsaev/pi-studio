@@ -1,5 +1,5 @@
 /**
- * Pure drop-legality decision for OS-file drops (uploads) onto the explorer. The web-client test
+ * Pure drop-legality decision for OS-file drops (uploads) onto the explorer. The workbench test
  * setup has no jsdom environment, so any rule reachable only through a DOM drag event is
  * effectively untestable — the rule therefore lives here, unit-tested, rather than inside a drag
  * event handler. Internal row drags use `dropTarget` in `batch-plan.ts`.

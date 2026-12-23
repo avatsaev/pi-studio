@@ -7,17 +7,16 @@ use # Pi-Studio — Clean Room Technical Scope
 ## 1. Purpose & Summary
 
 Pi-Studio is a self-hosted, local-first system for running, monitoring, and controlling the **Pi**
-AI coding agent from desktop, mobile, web, and the terminal. The development workflow it targets is **orchestration of
+AI coding agent from desktop, mobile, and the terminal. The development workflow it targets is **orchestration of
 agents** rather than direct file editing: a user launches one or more agents inside project
 workspaces, watches their output stream in real time, approves tool-call permissions, and ships
 results — from any device.
 
 The core is a **daemon** (a long-lived Node.js process) that runs on the user's machine, spawns and
-supervises the Pi agent process (`pi --mode rpc`), and exposes a single WebSocket API. Multiple **clients** (an Expo mobile/web app, an Electron desktop wrapper, and a
-Commander.js CLI) connect to the daemon — directly on localhost/LAN, remotely through an
-end-to-end encrypted **relay**, or from Electron desktop through an **SSH gateway tunnel** to a
-remote daemon's localhost listener. Code never leaves the user's machine; Pi-Studio manages no API keys and
-adds no inference cost (bring-your-own-keys). The daemon, CLI and relay have no telemetry and there is no forced
+supervises the Pi agent process (`pi --mode rpc`), and exposes a single WebSocket API. Multiple **clients** (the
+desktop app and a Commander.js CLI) connect to the daemon — directly on localhost/LAN, or from the desktop app
+over SSH to a remote daemon's localhost listener. Code never leaves the user's machine; Pi-Studio manages no API keys and
+adds no inference cost (bring-your-own-keys). The daemon and CLI have no telemetry and there is no forced
 login; the published desktop app sends anonymous usage data, on by default and off in Settings → Privacy
 ([features/desktop-usage-data.md](features/desktop-usage-data.md)).
 
@@ -34,13 +33,12 @@ capability flags.
 | Client framework    | **Pi-Studio: React 19 + Vite (DOM)** — web + Electron only (reference app uses Expo/React-Native-Web for iOS/Android/web) | Mobile dropped; see the render-stack note below |
 | Desktop wrapper     | Electron                                                          | Bundles + manages its own daemon subprocess; wraps the Vite web build |
 | CLI                 | Commander.js                                                      | Docker-style commands; same WS protocol                       |
-| Transport           | WebSocket (JSON text frames + small binary framing)               | Direct, via relay, or tunneled through SSH in Electron        |
-| Relay crypto        | Curve25519 ECDH + XSalsa20-Poly1305 (NaCl `box`), tweetnacl       | Zero-knowledge relay                                          |
+| Transport           | WebSocket (JSON text frames + small binary framing)               | Direct, or tunneled through SSH from the desktop app          |
 | Persistence         | File-based JSON under `$PI_STUDIO_HOME`                           | Zod-validated, atomic temp-file rename; no DB, no migrations  |
 | Package manager     | npm workspaces (monorepo)                                         | Cross-package generated `.d.ts` declarations                  |
 | Lint/format         | oxlint / oxfmt                                                    |                                                               |
 | Styling (app)       | **Pi-Studio: CSS custom properties (theme tokens) + CSS Modules** (reference app uses Unistyles) | Same token vocabulary; DOM medium |
-| Build (web/desktop) | **Pi-Studio: Vite**, one `web` target (`dist/web`). The build-target switch and its `electron` target were removed 2026-11-14; the desktop client (Tauri, separate repo) consumes `@av-pi-studio/workbench` |                                                               |
+| Build (desktop UI)  | **Pi-Studio: Vite**; the desktop client (Tauri, `desktop/`) consumes `@av-pi-studio/workbench` |                                                               |
 | Website             | TanStack Router + Cloudflare Workers                              | Marketing/docs (`pi-studio.sh`), out of scope here            |
 
 > **Render-stack decision (Pi-Studio).** The reference app is a cross-platform Expo / React-Native-Web
@@ -78,24 +76,22 @@ module and ships prebuilt binaries for common platforms.
 ## 3. High-Level Architecture
 
 ```
-   ┌──────────────┐   ┌──────────────┐   ┌──────────────┐   ┌──────────────┐
-   │  Mobile App  │   │   Web App    │   │ Desktop App  │   │     CLI      │
-   │   (Expo RN)  │   │  (browser)   │   │  (Electron)  │   │ (Commander)  │
-   └──────┬───────┘   └──────┬───────┘   └──────┬───────┘   └──────┬───────┘
-          │                  │                  │ (also spawns      │
-          │   WebSocket (direct on LAN, via E2EE relay, or Electron SSH tunnel) │
-          └──────────────────┴───────┬──────────┴──────────────────────────────┘
-                                      │
-                              ┌───────▼────────┐        outbound, E2EE
-                              │     Daemon     │◄──────────────────────┐
-                              │   (Node.js)    │                       │
-                              └───────┬────────┘                 ┌─────┴─────┐
-        ┌──────────────┬─────────────┼──────────────────────┤   Relay   │
-        │              │             │                      └───────────┘
-   ┌────▼───┐    ┌─────▼────┐  ┌─────▼─────┐   (zero-knowledge
-   │  Pi    │    │ Timeline │  │ Terminals │    bridge for remote
-   │ Agent  │    │  Store   │  │  (PTY)    │    access)
-   └────┬───┘    └──────────┘  └───────────┘
+   ┌──────────────┐   ┌──────────────┐
+   │ Desktop App  │   │     CLI      │
+   │   (Tauri)    │   │ (Commander)  │
+   └──────┬───────┘   └──────┬───────┘
+          │  WebSocket (direct, or over SSH from the desktop app)
+          └──────────┬───────┘
+                     │
+             ┌───────▼────────┐
+             │     Daemon     │
+             │   (Node.js)    │
+             └───────┬────────┘
+        ┌────────────┼───────────────┐
+   ┌────▼───┐  ┌─────▼────┐   ┌──────▼────┐
+   │  Pi    │  │ Timeline │   │ Terminals │
+   │ Agent  │  │  Store   │   │  (PTY)    │
+   └────┬───┘  └──────────┘   └───────────┘
         │ child process (RPC)
    ┌────▼──────────────────────────────────────────────┐
    │ Pi agent  (pi --mode rpc)                           │
@@ -106,16 +102,12 @@ module and ships prebuilt binaries for common platforms.
 ```
 
 - **Daemon** — Source of truth. Spawns/supervises agent sessions, owns the canonical timeline,
-  exposes the WebSocket API, manages terminals/workspaces/git, optionally
-  dials a relay. (`packages/server`)
+  exposes the WebSocket API, manages terminals/workspaces/git. (`packages/server`)
 - **Protocol** — Shared wire schemas, binary frame codecs, endpoint parsing, provider manifest,
   capability flags. Depended on by everyone; depends on no one. (`packages/protocol`)
 - **Client** — Low-level daemon WebSocket driver + higher-level `Pi-StudioClient` SDK facade used by
-  the web client and CLI. (`packages/client`)
-- **Web Client** — The browser shell: a thin Vite SPA that renders the workbench with a browser host
-  (build-time brand title/favicon, pdf.js worker). Ships the static `dist/web` that the
-  Docker image serves. (`packages/web-client`)
-- **UI Library** — Publishable React design system extracted from the web client: primitives,
+  the workbench and CLI. (`packages/client`)
+- **UI Library** — React design system: primitives,
   theme/tokens/appearance, accent-only brand injection, one prebuilt stylesheet. Depends on no
   workspace package; see `swe/grills/ui-library.md`. (`packages/ui-library`)
 - **UI Gallery** — Private Vite+React gallery app that renders every primitive family against the
@@ -123,15 +115,13 @@ module and ships prebuilt binaries for common platforms.
 - **Workbench** — *Built (sprints 091–094, release wiring in 095; first npm release with the merge of `feat/workbench`).*
   Publishable library holding the application itself (connection, sessions, chat/timeline, composer,
   files and viewers, git, terminals, settings; features, stores, reducers) behind a host adapter, so
-  the browser shell and the desktop app share one UI; see `architecture/workbench-package.md` and
+  the desktop app renders it; see `architecture/workbench-package.md` and
   `architecture/workbench-host-adapter.md`. (`packages/workbench`)
 - **CLI** — Terminal client; can also start/manage a local daemon. (`packages/cli`)
 - **Desktop** — Native shell around the same UI. *Direction changed 2026-11-14:* built as a Tauri
   app with a Rust backend in a separate repository (`pi-studio-desktop`), consuming the workbench
   from npm. The Electron shell described in
   `features/desktop-app.md` was never built in this repository (`packages/desktop` does not exist).
-- **Relay** — E2EE bridge for remote access. Client and daemon channels with identical API.
-  (`packages/relay`)
 - **SSH gateway** — Electron-only SSH local-port tunnel to a remote daemon's localhost WebSocket
   listener; keeps the daemon protocol unchanged. (`packages/desktop`, app runtime integration)
 
@@ -139,7 +129,7 @@ module and ships prebuilt binaries for common platforms.
 
 | Path                                                                              | Responsibility                                                     |
 | --------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `packages/server/src/server/bootstrap.ts`                                         | Daemon init: HTTP server, WS server, agent manager, storage, relay |
+| `packages/server/src/server/bootstrap.ts`                                         | Daemon init: HTTP server, WS server, agent manager, storage        |
 | `packages/server/src/server/websocket-server.ts`                                  | WS connection mgmt, hello handshake, binary frame routing          |
 | `packages/server/src/server/session.ts`                                           | Per-client session state, subscriptions, terminal ops              |
 | `packages/server/src/server/agent/agent-manager.ts`                               | Agent lifecycle state machine, timeline tracking, subscribers      |
@@ -148,7 +138,6 @@ module and ships prebuilt binaries for common platforms.
 | `packages/server/src/server/agent/providers/`                                     | Pi provider adapter (+ in-process mock for tests)                  |
 | `packages/server/src/server/agent/provider-manifest.ts`                           | Provider/mode UI metadata + definitions                            |
 | `packages/server/src/server/agent/provider-registry.ts`                           | Provider client factories                                          |
-| `packages/server/src/daemon/relay-transport.ts`                                   | Outbound relay connection (control + per-client data sockets)      |
 | `packages/server/src/server/checkout/`, `workspace-git-service.ts`                | Git status/diff/branch/PR operations                               |
 | `packages/server/src/server/worktree/`, `pi-studio-worktree-service.ts`           | Pi-Studio-managed git worktrees                                    |
 | `packages/server/src/server/workspace-registry.ts`, `*-reconciliation-service.ts` | Project/workspace registries                                       |
@@ -160,10 +149,8 @@ module and ships prebuilt binaries for common platforms.
 | `packages/client/src/daemon-client.ts`                                            | Low-level WS driver                                                |
 | `packages/client/src/index.ts`                                                    | `Pi-StudioClient` SDK facade                                       |
 | `packages/workbench/src/`                                                         | The client application (features, stores, timeline, workspace, host adapter, shell components) |
-| `packages/web-client/src/`                                                        | Browser shell: `main.tsx`, brand override, build config |
 | `packages/cli/src/commands/`                                                      | CLI command tree                                                   |
 | _(separate repo `pi-studio-desktop`)_                                              | Tauri + Rust desktop app; consumes `@av-pi-studio/workbench` |
-| `packages/relay/src/`                                                             | Relay server, E2EE channel, control frames, session id             |
 
 ## 5. Data Model Overview
 
@@ -189,7 +176,6 @@ Key files on disk:
 $PI_STUDIO_HOME/
 ├── config.json                        # Daemon config (mutable, Zod-validated)
 ├── server-id                          # Stable daemon id "srv_<base64url>"
-├── daemon-keypair.json                # E2EE relay keypair (mode 0600)
 ├── pi-studio.pid                          # PID lock
 ├── daemon.log                         # Rotating logs
 ├── agents/{sanitized-cwd}/{id}.json   # One file per agent (record + timeline rows)
@@ -206,7 +192,6 @@ record, project, workspace shapes are reproduced there as field tables.
 | ----------- | ------------------------------------------- | ---------------------- | -------------------------------------------------------------------------------------------- |
 | Pi          | Provider (the only agent provider in scope) | `pi --mode rpc`        | Process-backed; `--append-system-prompt`; reads JSONL session dir for import |
 | GitHub      | PR/issue attach, PR create/merge            | `gh` CLI / GitHub API  | `services/github-service.ts`                                                                 |
-| Relay       | Remote access                               | WebSocket + NaCl box   | Self-hosted (`packages/relay`, Node)                                                         |
 | SSH gateway | Desktop remote access via existing SSH host | SSH direct-tcpip tunnel | **Not built.** Desktop app only (the Tauri client, desktop milestone 4; the owner's decisions of 2026-11-21 are at the top of `architecture/ssh-gateway-connections.md`, whose body was written for the Electron plan); daemon remains bound to remote `127.0.0.1:6767` |
 
 ### Configuration surface (selected env vars)
@@ -219,12 +204,9 @@ record, project, workspace shapes are reproduced there as field tables.
 | `PI_STUDIO_PASSWORD`                                         | No       | Shared-secret daemon password (bcrypt-hashed)      | none                                    |
 | `PI_STUDIO_HOSTNAMES`                                        | No       | Host header allowlist (comma-sep; `true` disables) | `localhost`, `*.localhost`, literal IPs |
 | `PI_STUDIO_PI_HOME`                                           | No       | Redirect the bundled Pi CLI's own `.pi` config dir | `~/.pi` (Pi CLI's own default)          |
-| `PI_STUDIO_RELAY_ENDPOINT`                                   | No       | Relay internal endpoint                            | —                                       |
-| `PI_STUDIO_RELAY_PUBLIC_ENDPOINT`                            | No       | Relay client-facing endpoint                       | —                                       |
-| `PI_STUDIO_RELAY_USE_TLS` / `PI_STUDIO_RELAY_PUBLIC_USE_TLS` | No       | Relay TLS                                          | `false`                                 |
 
-Config file `config.json` (`PersistedConfigSchema`) holds daemon listen/auth/relay/devAllowedOrigins,
-provider overrides (`agents.providers`), and `app.baseUrl`. Per-project `pi-studio.json` holds worktree `setup`/`teardown` commands and named
+Config file `config.json` (`PersistedConfigSchema`) holds daemon listen/auth/devAllowedOrigins and
+provider overrides (`agents.providers`). Per-project `pi-studio.json` holds worktree `setup`/`teardown` commands and named
 `scripts` (including `type: "service"` entries). See
 [architecture/config.md](architecture/config.md).
 
@@ -235,7 +217,7 @@ provider overrides (`agents.providers`), and `app.baseUrl`. Per-project `pi-stud
   `npm run dev:desktop` (Electron). Repo dev state lives under `.dev/pi-studio-home`.
 - **Run (prod):** desktop app auto-starts a bundled daemon; or `npm install -g @av-pi-studio/cli` then
   `pi-studio` / `pi-studio daemon start` (on `127.0.0.1:6767`).
-- **Build:** layered — `build:protocol` → `build:client` → `build:server` (also builds relay, cli).
+- **Build:** layered — `build:protocol` → `build:client` → `build:server` (also builds cli).
   Always build owning packages before diagnosing cross-package type errors.
 - **Test:** Vitest per-file (`npx vitest run <file>`). Maestro for mobile. Never run the whole suite
   locally; use CI.
@@ -284,19 +266,19 @@ provider overrides (`agents.providers`), and `app.baseUrl`. Per-project `pi-stud
 | [features/desktop-app.md](features/desktop-app.md)                       | feature      | **Superseded (2026-11-14)** — Electron shell: daemon supervision, windows, browser panes, updates. Desktop is now a Tauri app in a separate repository |
 | [features/desktop-client-protocol-followups.md](features/desktop-client-protocol-followups.md) | feature      | Additive protocol work the desktop client needs: `hello.platform`, paced file transfer with an upload completion push, fixtures for file transfer and terminals (incl. binary frames) — **shipped (sprint-096; first carried by 0.0.118)** |
 | [features/desktop-client-protocol-followups-2.md](features/desktop-client-protocol-followups-2.md) | feature      | Second round for the desktop client: download by path with ranges, size, resume validator and cancel (the download token is **removed**), `hello.agentStreams` (`all`/`none`), `--json` on `daemon start/restart/pair/stop`, fixtures `formatVersion` 2 — **shipped (sprints 097 and 098, 2026-11-15; first carried by 0.0.119)** |
-| [features/relay-multi-client.md](features/relay-multi-client.md) | feature      | Several clients per daemon through the relay, with transfer parity: one daemon socket per client piped by the relay, binary frames, backpressure, message counters on the NaCl box, refusal reasons, fixed-key fixtures; hard cut, pairing unchanged — **built (sprints 099–101, 2026-11-15); ships with the next release after 0.0.120** |
+| [features/relay-multi-client.md](features/relay-multi-client.md) | feature      | **Retired** (relay removed). Several clients per daemon through the relay. |
 | [features/desktop-native-host.md](features/desktop-native-host.md) | feature      | Desktop milestone 1, part 1: a desktop `WorkbenchHost` (settings and per-daemon state in Rust-owned files, native confirm/alert, external links, save to disk through a native dialog, HTML preview on its own origin), in-app session rename for both clients, and removal of the template's sample from the Rust side — **built on `feat/desktop-client` (sprints 102–106), checked live on Linux 2026-11-20; every criterion ticked on Linux evidence but the OS file drag; macOS and Windows not run** |
 | [features/desktop-daemon-registry.md](features/desktop-daemon-registry.md) | feature      | Desktop milestone 1, part 2: a daemon registry owned by Rust (local, direct, relay entries), switching from the native menu and the connection bar, a Daemons screen, and supervision of this machine's daemon through an installed `pi-studio` CLI — **built (sprints 107–111, merged), checked live on Linux 2026-11-20 and by the automated checks on macOS and Windows; 15 of 17 criteria ticked, two open (a real version manager and a Dock launch, `wrong_key` live); desktop milestone 1 done for Linux** |
 | [features/desktop-transport-bridge.md](features/desktop-transport-bridge.md) | feature      | Desktop milestone 2: the socket to the daemon of a local or direct entry moves into Rust behind `connection.createTransport` (relay entries stay on the webview's socket), secrets move to the OS keychain, and Rust signals wake and network changes; started with an IPC benchmark that was a gate — **built and checked 2026-11-22 (sprints 112–117): the gate failed for a bridge over Tauri's channel, the owner chose a loopback WebSocket proxy owned by Rust (decision T5), and it is built and checked on Linux and on the macOS and Windows runners; open: a real-machine sleep, an unsigned macOS build's keychain prompts, a firewall prompt and the upload's `bufferedAmount` pause on Windows (`notes/desktop-ipc-benchmark.md`, `desktop/docs/platform-checks.md`)** |
 | [features/desktop-transfer-engine.md](features/desktop-transfer-engine.md) | feature      | Desktop milestone 3: uploads (from a native picker) and saves to disk run in Rust on a second, quiet connection to the daemon of a local or direct entry, up to three at once, with recovery after a dropped connection; the explorer shows a line per activity with a percentage and Cancel, in the browser client too; the daemon writes an upload to a temporary file, renames it when complete, and paces it — **built (sprints 118–123) and checked on Linux 2026-11-22; from the grill `grills/desktop-transfer-engine.md` (D1–D20, S1–S12), revised for the owner's no-compatibility rule (R1–R4). macOS and Windows not checked (owner, 2026-11-22). One mark missed, open for the owner: the daemon grew 94 MiB against 64 MiB on a fresh daemon's first 5 GiB upload** |
-| [features/desktop-relay-ssh.md](features/desktop-relay-ssh.md) | feature      | Desktop milestone 4: relay protocol 2 moves into Rust (the pairing link no longer reaches the page; transfers for a relay entry run in the engine), and a new entry kind `ssh` reaches a loopback daemon over an SSH `direct-tcpip` channel (key file, agent, password, `~/.ssh/config` with jump hosts, the app's own `known_hosts`), with a Start button that runs `pi-studio daemon start` on the host — **built (sprints 124–130) and checked on Linux 2026-11-22; from the grill `grills/desktop-relay-ssh.md` (D1–D23, S1–S16). macOS and Windows built, not run (owner). Installing the daemon over SSH is deferred to milestone 6 (owner). Open: `-lic` seen on bash only** |
+| [features/desktop-relay-ssh.md](features/desktop-relay-ssh.md) | feature      | **Relay half retired.** Desktop milestone 4: relay protocol 2 moves into Rust (the pairing link no longer reaches the page; transfers for a relay entry run in the engine), and a new entry kind `ssh` reaches a loopback daemon over an SSH `direct-tcpip` channel (key file, agent, password, `~/.ssh/config` with jump hosts, the app's own `known_hosts`), with a Start button that runs `pi-studio daemon start` on the host — **built (sprints 124–130) and checked on Linux 2026-11-22; from the grill `grills/desktop-relay-ssh.md` (D1–D23, S1–S16). macOS and Windows built, not run (owner). Installing the daemon over SSH is deferred to milestone 6 (owner). Open: `-lic` seen on bash only** |
 | [features/desktop-self-update.md](features/desktop-self-update.md) | feature      | Desktop app self-update through the Tauri updater: the app checks at launch and once a day, shows "Update <N>" next to the version, installs after one click (a `.deb` through `pkexec`) and restarts after a second; every release proves on GitHub's Linux, macOS and Windows machines that it can update and be updated before the manifest offers it — **built (sprints 131–134), released and seen working on macOS by the owner (0.3.0 → 0.3.1, 2026-11-24). OS code signing is last on the roadmap (owner)** |
 | [features/single-binary-daemon.md](features/single-binary-daemon.md) | feature      | Desktop milestone 6: `pi-studio` as one executable per system (macOS arm64/x64, Linux x64/arm64) in every release; the desktop app downloads the version pinned in its build, checks it and runs the local daemon from it (no Node, no installed CLI); the binary takes over an npm daemon's folder and port; "Install the command-line tool" — **built 2026-11-24 (sprints 139–145), checked live on Linux; macOS only by the smoke test on a runner; from the grill `grills/single-binary-daemon.md`** |
 | [features/desktop-ssh-daemon-install.md](features/desktop-ssh-daemon-install.md) | feature      | Desktop milestone 6: Install on an SSH host — the app sends the pinned binary over the SSH connection, unpacks it under the host's `~/.pi-studio/bin/` and starts it; a running npm daemon is used until it stops — **built 2026-11-24 (sprints 143–145), checked live on Linux against real OpenSSH hosts** |
 | [features/desktop-ssh-daemon-stop-restart.md](features/desktop-ssh-daemon-stop-restart.md) | feature      | The Daemons screen stops and restarts the current SSH entry's daemon like the local one: `daemon.remote.stop` / `.restart` run the app's binary on the host, the window disconnects on a stop and reconnects after a restart — **built 2026-12-11 (sprint 183), live-checked on Linux against a real OpenSSH host; macOS and Windows hosts not run** |
 | [features/steering-queue-controls.md](features/steering-queue-controls.md) | feature      | Edit, Send now and Send all now on queued steering messages: Edit takes one back into the composer (text and images, merged before the draft), Send now stops the turn and sends it, Send all now (a bar above the composer) does that with the oldest and leaves the rest queued in order; the daemon keeps a copy of each agent's queue and puts the other messages back after Pi's whole-queue clear; queued rows show in every window — **built 2026-12-11 (sprint 184), live-checked with real Pi in two browser windows; desktop window not run** |
 | [features/desktop-usage-data.md](features/desktop-usage-data.md) | feature      | Anonymous usage data from the desktop app to PostHog Cloud EU: a random ID, system, CPU, version, installer, language, daemon entries by kind; `app_started`, a daily event, `app_closed` with the duration; country only, no IP; on by default, off in Settings → Privacy, published installers only, off under `DO_NOT_TRACK`, `CI` and scripted runs — **specified 2026-11-25, not built; from the grill `grills/desktop-usage-telemetry.md` (D1–D17, P1–P11)** |
-| [features/desktop-onboarding.md](features/desktop-onboarding.md) | feature      | Desktop first-launch onboarding filling the window: five welcome screens, persona ("Coding" / "Scientist"), where the daemon runs (this machine, SSH with install, address, pairing link) with nothing downloaded before the choice, a skippable model-provider step, a summary; existing installs skip the daemon step; Help → "Show the Welcome Tour" — **built 2026-11-30 (sprints 159–163); checked live on Linux (not SSH, not the Help item end to end), macOS and Windows pending; from the grill `grills/desktop-onboarding.md` (D1–D27, P1–P18)**. Addition 2026-12-06 (grill round 6, D28–D34): "Scientist" runs pi-molagent's `/molagent:onboarding` in a step of its own, and the app is named "MolAgent" — **built 2026-12-06 (sprint 164), checked live on Linux** |
+| [features/desktop-onboarding.md](features/desktop-onboarding.md) | feature      | Desktop first-launch onboarding filling the window: five welcome screens, persona ("Coding" / "Scientist"), where the daemon runs (this machine, SSH with install, address) with nothing downloaded before the choice, a skippable model-provider step, a summary; existing installs skip the daemon step; Help → "Show the Welcome Tour" — **built 2026-11-30 (sprints 159–163); checked live on Linux (not SSH, not the Help item end to end), macOS and Windows pending; from the grill `grills/desktop-onboarding.md` (D1–D27, P1–P18)**. Addition 2026-12-06 (grill round 6, D28–D34): "Scientist" runs pi-molagent's `/molagent:onboarding` in a step of its own, and the app is named "MolAgent" — **built 2026-12-06 (sprint 164), checked live on Linux** |
 | [features/extension-packs-settings.md](features/extension-packs-settings.md) | feature      | The `molagent` pack renamed `science`, an explicit deselection uninstalls what Pi Studio installed, every pack listed with `syncInProgress` and an `extension_packs_changed` broadcast, and a Settings → Extensions panel with pack switches — **built 2026-11-30 (sprints 159–163); live-checked** |
 | [features/timeline-figures.md](features/timeline-figures.md) | feature | A `show_figure` tool built into the daemon (a Pi extension loaded with `-e`): the agent shows a plot or image as a timeline row with title, caption and links to its script and data; the image is a snapshot under `$PI_STUDIO_HOME/figures/`; the model looks at a downscaled copy by default; inline `![](path)` images refresh when their file changes — **built 2026-12-10 (sprints 179–180)** |
 | [features/managed-python.md](features/managed-python.md) | feature | The Science pack brings its Python: where the host's `python3` lacks numpy, pandas or Matplotlib, the daemon installs a pinned environment with `uv` under `$PI_STUDIO_HOME/python/`, in the background, shown on the pack's row; `PI_STUDIO_PYTHON` tells the pack — **built 2026-12-10 (sprints 181–182)** |
@@ -331,7 +313,7 @@ provider overrides (`agents.providers`), and `app.baseUrl`. Per-project `pi-stud
 | [features/keyboard-shortcuts.md](features/keyboard-shortcuts.md)         | feature (UI) | Global shortcut registry, focus-scope dispatch, customizable overrides        |
 | [features/localization.md](features/localization.md)                     | feature (UI) | i18next-based multi-language UI, live language switching                      |
 | [features/white-label-branding.md](features/white-label-branding.md)     | feature (UI) | Build-time brand config: product name/title, accent colors, logo/icons        |
-| [features/web-ui-agent-deep-link.md](features/web-ui-agent-deep-link.md) | feature (UI) | shipped (sprint-082) — Web UI `#agent=<agentId>` URL-fragment deep link: selects that agent's chat after connect + restore, coexists with `#offer=`, unknown-agent notice |
+| [features/web-ui-agent-deep-link.md](features/web-ui-agent-deep-link.md) | feature (UI) | **Retired** (web client removed). `#agent=<agentId>` URL-fragment deep link. |
 | [features/daemon-status-rpc.md](features/daemon-status-rpc.md)           | feature      | **Shipped (sprint-084/085).** `daemonObservability` flag: `daemon_status_*` (version, uptime, cpu/mem, event-loop lag, agents by status, connected clients) + 5 s subscribe push |
 | [features/daemon-log-streaming.md](features/daemon-log-streaming.md)     | feature      | **Shipped (sprint-085).** `daemon_logs_subscribe/_unsubscribe` + `daemon_log_lines`: pino tap, in-memory tail ≤ 1000, minLevel filter, 200 lines/s cap with dropped counter |
 | [features/agent-status-line.md](features/agent-status-line.md)           | feature (UI) | Built 2026-12-08. One status line above the composer: current activity, elapsed time, double-Esc stop, waiting-for-answer; absorbs compaction status, replaces the turn sweep |
@@ -339,6 +321,7 @@ provider overrides (`agents.providers`), and `app.baseUrl`. Per-project `pi-stud
 | [features/timeline-copy-actions.md](features/timeline-copy-actions.md)   | feature (UI) | Built 2026-12-08. Copy on code blocks, tables (Markdown/CSV), assistant and user rows |
 | [features/model-favourites.md](features/model-favourites.md)             | feature (UI) | Built 2026-12-08. Star models in the menu (listed first), Settings → Models to reorder/remove, Alt+] / Alt+[ cycle; per device |
 | [features/mcp-servers.md](features/mcp-servers.md)                       | feature      | Scoped and planned 2026-12-19 (sprints 201–205), not built (grill `grills/mcp-servers.md`). Settings → MCP Servers manages Pi's built-in MCP config (`<agentDir>/mcp.json`, global only) on local and remote daemons: `mcp_servers_*` family, write-only secrets, single-flight `pi mcp list` status, hidden `pi-studio-reload`, reaper ignores MCP children, `server › tool` cards with nested codemode calls (`parentCallId`); panel OAuth sign-in deferred |
+| [features/sunset-relay-web-client.md](features/sunset-relay-web-client.md) | feature | Sprints 206–210: removes the relay transport, pairing links, `packages/relay` and `packages/web-client`. |
 
 ### Architecture
 
@@ -347,8 +330,8 @@ provider overrides (`agents.providers`), and `app.baseUrl`. Per-project `pi-stud
 | [architecture/daemon-bootstrap.md](architecture/daemon-bootstrap.md)           | architecture | Daemon startup, PID lock, server id, shutdown                                 |
 | [architecture/single-binary-daemon.md](architecture/single-binary-daemon.md)   | architecture | The daemon, Pi, the `skills` CLI and the CLI as one Bun-compiled executable: the build, the hidden sub-commands, the runtime seam for spawn sites, the Bun terminal backend, Pi's settings replaced in-process; the spike's measurements of 2026-11-22 — **built 2026-11-24 (sprints 139–145)** |
 | [architecture/websocket-protocol.md](architecture/websocket-protocol.md)       | architecture | Wire envelopes, handshake, RPC namespacing, capability gating, compat rules   |
-| [architecture/relay-e2ee.md](architecture/relay-e2ee.md)                       | architecture | Relay transport, ECDH/NaCl box encryption, pairing                            |
-| [architecture/relay-protocol.md](architecture/relay-protocol.md)               | architecture | Relay protocol 2: control frames, pairing, close codes, limits, the encrypted channel (key exchange, salt and counter nonce, records) — **built (sprints 099–101, 2026-11-15)**; replaces the wire sections of `relay-e2ee.md` |
+| [architecture/relay-e2ee.md](architecture/relay-e2ee.md)                       | architecture | **Retired.** Relay transport, NaCl box encryption, pairing                    |
+| [architecture/relay-protocol.md](architecture/relay-protocol.md)               | architecture | **Retired.** Relay protocol 2.                                                |
 | [architecture/persistence.md](architecture/persistence.md)                     | architecture | File-based JSON stores, Zod schemas, atomic writes, all entity shapes         |
 | [architecture/auth-security.md](architecture/auth-security.md)                 | architecture | Password auth, host allowlist, WebSocket Origin check, DNS rebinding, trust boundaries |
 | [architecture/agent-lifecycle.md](architecture/agent-lifecycle.md)             | architecture | Lifecycle state machine, archive (soft delete), cascade                       |
@@ -399,9 +382,6 @@ provider overrides (`agents.providers`), and `app.baseUrl`. Per-project `pi-stud
       on a real Mac in this milestone (owner's choice of proof), and the server suite never ran under
       Bun — see [features/single-binary-daemon.md § TODO(verify)](features/single-binary-daemon.md)
       and [features/desktop-ssh-daemon-install.md § TODO(verify)](features/desktop-ssh-daemon-install.md).
-- [x] Replay protection within a live relay session: closed by relay protocol 2 (counter nonces,
-      strict order, daemon-chosen salt; a second client no longer evicts the first) — see
-      [architecture/relay-protocol.md](architecture/relay-protocol.md).
 - [ ] Window-state persistence and per-window browser panes in desktop are v1-limited; confirm
       current scope before reimplementing multi-window.
 - [x] Skills manager backend: whether `pi install` preserves an existing same-identity entry's
@@ -431,7 +411,7 @@ provider overrides (`agents.providers`), and `app.baseUrl`. Per-project `pi-stud
       as sprint-087. **Shipped in sprint-087** (daemon now binds `127.0.0.1:6767` by default).
 - [x] Tool-permission channel is dormant in production: `PermissionService.requestPermission` and
       `cancelPending` have no non-test caller, the Pi adapter's `getPendingPermissions()` returns
-      `[]`, `interrupt_agent` does not call `cancelPending`, and the web client has no permission UI.
+      `[]`, `interrupt_agent` does not call `cancelPending`, and the workbench has no permission UI.
       Pi's questions travel on `agent_ui_*` instead ([features/extension-ui-rpc.md](features/extension-ui-rpc.md));
       the dashboard answers those (brief D36). **Decided 2026-11-13: retire the family** (daemon
       service, contract members, MCP tools, CLI `permit`; wire schemas kept unread). **Resolved: retired in sprint-086.**
@@ -487,14 +467,7 @@ provider overrides (`agents.providers`), and `app.baseUrl`. Per-project `pi-stud
       round-trip test; out-of-tree readers of `transferToken` were not checked; the agent-stream mode
       was live-checked with the mock provider only (no real Pi turn, no live relay) — see
       [features/desktop-client-protocol-followups-2.md § TODO(verify)](features/desktop-client-protocol-followups-2.md).
-- [ ] Relay multi-client, still open: the 100 MiB frame-size limit is confirmed but rests on no
-      measurement; S9 (outdated daemon vs stale browser tab by silence) still awaits the owner's
-      confirmation (it was built as specified and checked live with the 0.0.120 SDK, not a 0.0.120
-      browser tab); relay throughput was measured on loopback only; `fern check` was not run. An
-      old daemon answering the relay's pings was run (8+ minutes, no redial) — see
-      [features/relay-multi-client.md § TODO(verify)](features/relay-multi-client.md) and
-      [architecture/relay-protocol.md § TODO(verify)](architecture/relay-protocol.md).
-- [ ] Desktop onboarding (built 2026-11-30): C1 (direct and relay daemons older than the minimum keep
+- [ ] Desktop onboarding (built 2026-11-30): C1 (direct daemons older than the minimum keep
       connecting with a toast) awaits the owner; not yet checked: the SSH choice, the Help item end to end,
       the provider step with a credential, the release's `update-check` and the macOS/Windows runners
       (sprint 163 tasks 002 and 003 are blocked on them); `ResourceService`'s `skills_changed` after a pack

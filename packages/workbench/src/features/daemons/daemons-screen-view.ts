@@ -22,9 +22,7 @@ import {
 } from "./daemon-presentation.js";
 import { type DaemonsSnapshot } from "./use-daemons.js";
 
-export type EntryAction = "open" | "replaceLink" | "edit" | "remove";
-
-export const LINK_INVALID_LABEL = "Pairing link no longer valid";
+export type EntryAction = "open" | "edit" | "remove";
 
 /** A short explanation under an entry's state. */
 export interface LocalNotice {
@@ -115,13 +113,11 @@ export interface RemoteRowView {
 export interface EntryRowView {
   id: string;
   name: string;
-  /** "This machine", "Address", "Relay" or "SSH". */
+  /** "This machine", "Address" or "SSH". */
   kindLabel: string;
   /** A direct entry's address as typed, or an SSH entry's `user@host:port`; `null` for the others. */
   address: string | null;
   current: boolean;
-  /** A relay entry whose pairing link stopped working (memory only); the row offers "Replace link". */
-  linkInvalid: boolean;
   /** In display order. `open` is absent on the current entry, `remove` on the local one. */
   actions: EntryAction[];
   /** The local entry's state and actions; `null` for every other entry. */
@@ -145,16 +141,13 @@ export interface DaemonsScreenView {
 }
 
 export const FILE_SECRET_STORE_NOTE =
-  "Passwords and pairing links are kept in a file only this user can read, because no keychain is available.";
+  "Passwords are kept in a file only this user can read, because no keychain is available.";
 
 const KIND_LABELS: Record<DaemonEntryView["kind"], string> = {
   local: "This machine",
   direct: "Address",
-  relay: "Relay",
   ssh: "SSH",
 };
-
-const NO_LINKS: ReadonlySet<string> = new Set();
 
 function localNotice(local: DaemonsSnapshot["local"]): LocalNotice | null {
   switch (local.state) {
@@ -206,17 +199,11 @@ export function remoteNotice(remote: RemoteDaemonState): LocalNotice | null {
   }
 }
 
-function entryRow(
-  entry: DaemonEntryView,
-  snapshot: DaemonsSnapshot,
-  invalidLinks: ReadonlySet<string>,
-): EntryRowView {
+function entryRow(entry: DaemonEntryView, snapshot: DaemonsSnapshot): EntryRowView {
   const current = entry.id === snapshot.currentId;
   const isLocal = entry.kind === "local";
-  const linkInvalid = entry.kind === "relay" && invalidLinks.has(entry.id);
   const actions: EntryAction[] = [];
   if (!current) actions.push("open");
-  if (linkInvalid) actions.push("replaceLink");
   actions.push("edit");
   if (!isLocal) actions.push("remove");
 
@@ -246,7 +233,6 @@ function entryRow(
     kindLabel: KIND_LABELS[entry.kind],
     address: entryAddress(entry),
     current,
-    linkInvalid,
     actions,
     local,
     remote,
@@ -274,10 +260,9 @@ export function bannerView(
 export function buildDaemonsScreenView(
   snapshot: DaemonsSnapshot,
   error: DaemonFailure | null,
-  invalidLinks: ReadonlySet<string> = NO_LINKS,
 ): DaemonsScreenView {
   return {
-    rows: snapshot.entries.map((entry) => entryRow(entry, snapshot, invalidLinks)),
+    rows: snapshot.entries.map((entry) => entryRow(entry, snapshot)),
     banner: bannerView(error, snapshot.local),
     secretStoreNote: snapshot.secretStore === "file" ? FILE_SECRET_STORE_NOTE : null,
   };

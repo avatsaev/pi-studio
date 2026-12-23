@@ -1,7 +1,7 @@
 # `@av-pi-studio/ui-library` — AGENTS.md
 
 Reusable React UI primitives, theme system and global styles for Pi-Studio client apps.
-**Private workspace package, not published to npm.** Consumed by `packages/web-client`, `packages/workbench` and the
+**Private workspace package, not published to npm.** Consumed by `packages/workbench` and the
 desktop app (Vite aliases to `src/`) and `packages/ui-gallery` (via the built `dist`). Consumer guide: `README.md`. Visual language / token reference: `DESIGN_SYSTEM.md`.
 
 ---
@@ -9,7 +9,7 @@ desktop app (Vite aliases to `src/`) and `packages/ui-gallery` (via the built `d
 ## Purpose
 
 Vite web SPAs and Electron renderers only: React `^19` (peer), no SSR, no React Native. The package
-is **self-contained** — it must never import from `web-client` or any other `@av-pi-studio/*`
+is **self-contained** — it must never import from any other `@av-pi-studio/*`
 workspace package.
 
 ---
@@ -73,7 +73,7 @@ npm run clean -w packages/ui-library
 `breakpoints` into `dist/`, **one** `dist/styles.css` with scoped class names
 `piui-<Component>_<class>_<hash5>`, and copies `reset.css` verbatim. `tsc -b`
 (`emitDeclarationOnly`) writes the `.d.ts` files. `ui-gallery` and the root `npm run build` need `dist`,
-so build this package first (root order: protocol → relay → client → ui-library → server → web-client →
+so build this package first (root order: protocol → client → ui-library → workbench → server →
 ui-gallery → cli).
 
 ---
@@ -81,7 +81,7 @@ ui-gallery → cli).
 ## Invariants
 
 - **No workspace imports.** Relative imports only inside the library; runtime deps are only those in
-  `package.json` (radix, lucide-react, clsx, zustand, zod). Never `@av-pi-studio/*` or `web-client` paths.
+  `package.json` (radix, lucide-react, clsx, zustand, zod). Never `@av-pi-studio/*` paths.
 - **Tokens only.** CSS reads `var(--pi-*)`/`var(--syntax-*)` with no fallback values and no literal
   `font-size` (use `var(--pi-font-size-<rung>)`; CSS font sizes are `rem` via the bridge). Enforced by
   `theme/token-guard.test.ts`.
@@ -107,7 +107,7 @@ ui-gallery → cli).
 Node-only Vitest (no DOM): token guard (`theme/token-guard.test.ts` runs `findTokenProblems` over this
 package's own sources), `dev-warnings`, appearance store, `ui/*` logic and the two stores. Run from the
 repo root (`npm test`; the root `vitest.config.ts` aliases the package to `src/`). Sibling guards:
-`packages/web-client/src/design-tokens.test.ts`, `packages/ui-gallery/src/design-tokens.test.ts`.
+`packages/workbench/src/design-tokens.test.ts`, `packages/ui-gallery/src/design-tokens.test.ts`.
 
 ---
 

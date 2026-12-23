@@ -24,9 +24,7 @@ describe("in-memory registry", () => {
     const d = createTestDaemons();
     expect(await codeOf(d.remove("local"))).toBe("local_not_removable");
     expect(await codeOf(d.remove("nope"))).toBe("not_found");
-    expect(await codeOf(d.add({ kind: "relay", name: "  ", pairingLink: "x" }))).toBe(
-      "invalid_name",
-    );
+    expect(await codeOf(d.add({ ...direct, name: "  " }))).toBe("invalid_name");
   });
 
   it("notifies once per change and never exposes secrets", async () => {
@@ -34,13 +32,13 @@ describe("in-memory registry", () => {
     const listener = vi.fn();
     d.subscribe(listener);
     const added = await d.add({ ...direct, password: "pw" });
-    await d.add({ kind: "relay", name: "R", pairingLink: "pair://secret" });
+    await d.add({ kind: "ssh", name: "R", host: "box", sshPassword: "secret" });
     expect(listener).toHaveBeenCalledTimes(2);
     expect(added.hasPassword).toBe(true);
     expect(JSON.stringify(d.snapshot())).not.toMatch(/pw|secret/);
     await d.update(added.id, { password: null });
     expect(d.snapshot().entries.find((e) => e.id === added.id)?.hasPassword).toBe(false);
-    expect(await codeOf(d.update(added.id, { pairingLink: "x" }))).toBe("wrong_kind");
+    expect(await codeOf(d.update(added.id, { host: "x" }))).toBe("wrong_kind");
   });
 });
 
@@ -51,17 +49,17 @@ describe("resolveCurrent", () => {
     );
   });
 
-  it("resolves direct and relay entries", async () => {
+  it("resolves direct and SSH entries", async () => {
     const d = createTestDaemons({
       entries: [
         { ...direct, id: "d", password: "pw" },
-        { kind: "relay", name: "R", pairingLink: "pair://x", id: "r" },
+        { kind: "ssh", name: "R", host: "box", daemonPort: 7000, id: "r" },
       ],
       currentId: "d",
     });
     expect(await d.resolveCurrent()).toEqual({ url: "ws://work:1", password: "pw", connect: true });
     void d.switchTo("r");
-    expect(await d.resolveCurrent()).toEqual({ url: "pair://x", connect: true });
+    expect(await d.resolveCurrent()).toEqual({ url: "ws://127.0.0.1:7000", connect: true });
     expect(d.switches).toEqual(["r"]);
   });
 

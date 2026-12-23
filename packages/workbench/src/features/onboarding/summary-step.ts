@@ -34,7 +34,6 @@ const KIND_LABELS: Record<DaemonKind, string> = {
   local: "This machine",
   ssh: "SSH host",
   direct: "Address",
-  relay: "Pairing link",
 };
 
 /** The pack request as the store holds it. */

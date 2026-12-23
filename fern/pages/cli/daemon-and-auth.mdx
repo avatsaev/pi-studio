@@ -1,19 +1,17 @@
 ---
 title: Daemon & Auth
-subtitle: Start the daemon, pair clients, and log in to model providers.
+subtitle: Start the daemon and log in to model providers.
 ---
 
 ## `daemon`
 
 | Command | Description |
 |---|---|
-| `daemon start` | Spawn a local daemon if one isn't already running, then print a pairing QR |
+| `daemon start` | Spawn a local daemon if one isn't already running |
 | `daemon stop` | Send `SIGTERM` to the local daemon and wait up to 10 s for it to exit (`still_running` if it does not) |
 | `daemon restart` | Stop (waiting for the old process to exit), then start the local daemon |
 | `daemon status` | Print health + PID |
 | `daemon set-password <pw>` | Bcrypt-hash a password into `$PI_STUDIO_HOME/config.json` |
-| `daemon pair` | Print the pairing URL/QR for an already-running daemon |
-| `daemon rotate-key` | Mint a fresh pairing keypair — revokes every previously issued pairing link/QR |
 
 `pi-studio onboard` (top-level) is an alias for `daemon start`'s behavior, and bare `pi-studio`
 does the same thing. Starting on a non-loopback `-H` host with no password (`PI_STUDIO_PASSWORD` or
@@ -23,7 +21,7 @@ variables and `config.json` fields that shape how a started daemon behaves.
 
 A `config.json` that is not valid JSON, or fails its schema, stops the daemon from starting: the
 daemon never falls back to defaults, because that would run it without its password. `daemon start`,
-`restart`, `pair` and `extensions list --local` print what is wrong, name the file and exit non-zero
+`restart` and `extensions list --local` print what is wrong, name the file and exit non-zero
 (under `--json`, one line with `"error": "config_unreadable"`); `set-password` refuses a file that is
 not valid JSON the same way. Nothing rewrites the file. Fix it or move it aside, then start again.
 
@@ -49,18 +47,6 @@ pi-studio auth status
   `--api-key` with an explicit provider for non-interactive setups. Secrets are never echoed, and
   the store is written `0600`.
 </Note>
-
-## `relay`
-
-| Command | Description |
-|---|---|
-| `relay start [--listen <host:port>]` | Spawn a local relay server (default `0.0.0.0:7000`), wait for health |
-| `relay stop` | Send `SIGTERM` to the local relay |
-| `relay status [--listen <host:port>]` | Print up/down for the relay at that address |
-
-Runs as its own managed process, entirely decoupled from daemon lifecycle. Point a daemon at it
-via `daemon.relay.endpoint` in `config.json` (or `PI_STUDIO_RELAY_ENDPOINT`), not through this
-command — see [E2EE relay](/configuration/relay) for the full picture of when and why to run one.
 
 ## `pi`
 

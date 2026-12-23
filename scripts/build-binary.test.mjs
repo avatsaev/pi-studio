@@ -88,9 +88,9 @@ test("parseArgs takes --version and --out-dir in both spellings, and only when g
   assert.throws(() => parseArgs(["--version", "1.2.3"]), /--target is required/);
 });
 
-test("withVersion relabels the three compiled version modules for the callback only", () => {
+test("withVersion relabels the compiled version modules for the callback only", () => {
   const root = mkdtempSync(join(tmpdir(), "build-binary-version-"));
-  const files = ["server", "cli", "relay"].map((name) => {
+  const files = ["server", "cli"].map((name) => {
     mkdirSync(join(root, "packages", name, "dist"), { recursive: true });
     const file = join(root, "packages", name, "dist", "version.generated.js");
     writeFileSync(file, `export const PACKAGE_VERSION = "0.0.130";\n//# sourceMappingURL=x.map`);
@@ -119,7 +119,7 @@ test("withVersion relabels the three compiled version modules for the callback o
   assert.match(readFileSync(files[1], "utf8"), /"0\.0\.130"/, "restored after a failed build");
 
   // A missing module fails before anything is written (nothing to restore, nothing left changed).
-  rmSync(files[2]);
+  rmSync(files[1]);
   assert.throws(() => withVersion(root, "0.0.9004", () => undefined), /ENOENT/);
   assert.match(readFileSync(files[0], "utf8"), /"0\.0\.130"/);
 });

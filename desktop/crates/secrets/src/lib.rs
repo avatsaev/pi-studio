@@ -1,5 +1,5 @@
 //! The secret store: small secrets (a direct, local or SSH entry's daemon password, an SSH entry's
-//! account password and key passphrase, a relay entry's pairing link) kept apart from the registry file.
+//! account password and key passphrase) kept apart from the registry file.
 //!
 //! [`SecretStore`] is the contract. It has three backends: [`KeychainStore`] (the operating system's
 //! keychain; [`KeychainStore::probe`] says within two seconds whether there is one), [`FileStore`]
@@ -20,12 +20,15 @@ mod memory;
 
 use std::fmt;
 
-use pistudiodesktop_model::{EntryId, MAX_LINK_CHARS, MAX_PASSWORD_CHARS};
+use pistudiodesktop_model::{EntryId, MAX_PASSWORD_CHARS};
 
 pub use fake::{FakeFailure, FakeKeychain};
 pub use file::{FILE_NAME, FileStore, Opened, Reset};
 pub use keychain::{KeychainStore, PROBE_TIMEOUT, SERVICE, Scope};
 pub use memory::MemoryStore;
+
+/// The longest pairing link an earlier version stored, in characters.
+const MAX_LINK_CHARS: usize = 4096;
 
 /// A secret string. `Debug` and `Display` print a placeholder; there is no `Serialize`.
 #[derive(Clone, PartialEq, Eq)]
@@ -59,6 +62,8 @@ impl fmt::Display for Secret {
 pub enum SecretKind {
     /// The daemon's password.
     Password,
+    /// The pairing link of a relay entry, a kind the registry no longer has: named only so that an
+    /// item an earlier version stored can be deleted, and does not make `secrets.json` unreadable.
     PairingLink,
     /// An SSH entry's account password.
     SshPassword,

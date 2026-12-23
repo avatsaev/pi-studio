@@ -5,20 +5,16 @@
  *  - `host:port` / `host`                      → direct (default port 6767)
  *  - `tcp://host:port?ssl=&password=`          → direct, with ssl/password params
  *  - `ws://host:port` / `wss://host:port`      → direct (wss ⇒ ssl)
- *  - `relay://relayHost[:port]/<relayId>?...`  → relay
  */
 
 /** Default daemon listen port (MAIN-SCOPE §2: `127.0.0.1:6767`). */
 export const DEFAULT_DAEMON_PORT = 6767;
 
 export interface EndpointDescriptor {
-  kind: "direct" | "relay";
   host: string;
   port: number;
   ssl: boolean;
   password?: string;
-  /** Relay channel/server id (relay endpoints only). */
-  relayId?: string;
   /** The original input string. */
   raw: string;
 }
@@ -53,7 +49,7 @@ export function parseEndpoint(input: string, opts?: { defaultPort?: number }): E
   if (!schemeMatch) {
     // Bare `host` or `host:port`.
     const { host, port } = splitHostPort(raw, defaultPort);
-    return { kind: "direct", host, port, ssl: false, raw };
+    return { host, port, ssl: false, raw };
   }
 
   const scheme = (schemeMatch[1] as string).toLowerCase();
@@ -61,27 +57,11 @@ export function parseEndpoint(input: string, opts?: { defaultPort?: number }): E
   const params = url.searchParams;
   const password = params.get("password") ?? undefined;
 
-  if (scheme === "relay") {
-    const port = url.port ? Number(url.port) : defaultPort;
-    const relayId = url.pathname.replace(/^\/+/, "") || params.get("relayId") || undefined;
-    const ssl = truthyFlag(params.get("ssl")) || truthyFlag(params.get("tls"));
-    return {
-      kind: "relay",
-      host: url.hostname,
-      port,
-      ssl,
-      ...(password !== undefined ? { password } : {}),
-      ...(relayId ? { relayId } : {}),
-      raw,
-    };
-  }
-
-  // direct schemes: tcp, ws, wss, http, https
+  // Schemes: tcp, ws, wss, http, https
   const sslFromScheme = scheme === "wss" || scheme === "https";
   const ssl = sslFromScheme || truthyFlag(params.get("ssl")) || truthyFlag(params.get("tls"));
   const port = url.port ? Number(url.port) : defaultPort;
   return {
-    kind: "direct",
     host: url.hostname,
     port,
     ssl,

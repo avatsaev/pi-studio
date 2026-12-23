@@ -82,7 +82,7 @@ export const bash = (container, script, opts) => exec(container, ["bash", "-c", 
 // ─── Registry and publishing ─────────────────────────────────────────────────────────────────────
 
 /** Workspace packages the CLI install needs, in dependency order (cli last, as in `publish.sh`). */
-export const PUBLISH_ORDER = ["protocol", "relay", "client", "server", "cli"];
+export const PUBLISH_ORDER = ["protocol", "client", "server", "cli"];
 
 /** Refuses anything that is not a loopback registry: the check never publishes anywhere else. */
 export function assertLocalRegistry(url) {
@@ -279,8 +279,7 @@ export async function listeningAddresses(container, port) {
 export async function loadSdk(repo) {
   const req = createRequire(path.join(repo, "package.json"));
   const client = await import(pathToFileURL(req.resolve("@av-pi-studio/client")).href);
-  const pairing = await import(pathToFileURL(path.join(repo, "packages/cli/dist/pairing.js")).href);
-  return { ...client, buildPairingUrl: pairing.buildPairingUrl, WebSocket: req("ws") };
+  return { ...client, WebSocket: req("ws") };
 }
 
 /**
@@ -289,20 +288,9 @@ export async function loadSdk(repo) {
  */
 export async function openClient(sdk, opts) {
   const { DaemonClient, PiStudioClient, ReconnectionManager } = sdk;
-  let transport;
-  let url;
-  if (opts.pairingUrl) {
-    const offer = sdk.parsePairingUrl(opts.pairingUrl);
-    url = sdk.relayDialUrl(offer.relay);
-    transport = sdk.createRelayTransport({
-      daemonPublicKey: offer.publicKey,
-      factory: (u) => new sdk.WebSocket(u),
-    });
-  } else {
-    url = `ws://127.0.0.1:${opts.port}`;
-    const protocols = opts.password ? [`pi-studio.bearer.${opts.password}`] : [];
-    transport = sdk.createWebSocketTransport((u) => new sdk.WebSocket(u, protocols));
-  }
+  const url = `ws://127.0.0.1:${opts.port}`;
+  const protocols = opts.password ? [`pi-studio.bearer.${opts.password}`] : [];
+  const transport = sdk.createWebSocketTransport((u) => new sdk.WebSocket(u, protocols));
   const daemon = new DaemonClient({
     url,
     clientId: opts.name,

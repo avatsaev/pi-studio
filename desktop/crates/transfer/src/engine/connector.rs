@@ -6,7 +6,7 @@ use pistudiodesktop_net::{DaemonSocket, DialError, ErrorCode};
 /// Gives the engine an open WebSocket to the daemon of the current entry, whenever it asks.
 ///
 /// The app implements it: it reads the current entry and its secret, and opens the daemon as the
-/// entry's kind says (a [`net::dial`](pistudiodesktop_net::dial), or a relay's channel) with the
+/// entry's kind says (a [`net::dial`](pistudiodesktop_net::dial), or an SSH channel) with the
 /// message limit [`Limits::max_message_bytes`](crate::Limits::max_message_bytes) (the engine refuses
 /// a socket that does not carry it). A test implements it over the address of the stand-in daemon.
 pub trait Connector: Send + Sync + 'static {
@@ -15,11 +15,11 @@ pub trait Connector: Send + Sync + 'static {
 }
 
 /// The codes that fail every transfer at once, whatever a connector says about retrying: the password
-/// or the daemon's key, the address, the link, the certificate, the host key, the app's own state and
+/// or the login key, the address, the certificate, the host key, the app's own state and
 /// the daemon's version do not mend by waiting (spec § The connection and its recovery, and
 /// `desktop-relay-ssh.md` § What the engine retries). Every other code is retried, `handshake`
 /// included (S9).
-pub const FINAL_CODES: [&str; 21] = [
+pub const FINAL_CODES: [&str; 17] = [
     "unauthorized",
     "host_not_allowed",
     "tls",
@@ -30,11 +30,6 @@ pub const FINAL_CODES: [&str; 21] = [
     "unsupported",
     "unsupported_daemon",
     "protocol",
-    // The relay's reasons that no retry mends, and a link that does not parse.
-    "wrong_key",
-    "daemon_outdated",
-    "protocol_error",
-    "invalid_link",
     // An SSH entry's: every login refused, a host key to trust or that changed, a key that needs a
     // passphrase or cannot be read, a server that forbids forwarding, a config that does not parse.
     "auth_failed",
@@ -49,8 +44,8 @@ pub const FINAL_CODES: [&str; 21] = [
 /// A socket that could not be opened. `message` is written for a person and never holds a password.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectError {
-    /// The code the page sees: a dial's (`unreachable`, `unauthorized`, `tls`, …), a relay's
-    /// (`daemon_offline`, `wrong_key`, …) or the app's own (`secret_missing`, `no_current`, …).
+    /// The code the page sees: a dial's (`unreachable`, `unauthorized`, `tls`, …), an SSH session's
+    /// (`auth_failed`, `ssh_lost`, …) or the app's own (`secret_missing`, `no_current`, …).
     pub code: &'static str,
     /// The words for the user.
     pub message: String,

@@ -2,10 +2,9 @@
 
 The Pi-Studio client application as a library: connection, sessions, chat and timeline, composer,
 files and viewers, git, terminals and settings, for any React 19 shell that talks to a Pi-Studio
-daemon. `@av-pi-studio/web-client` (the browser app) and the desktop app are both thin shells over
-it.
+daemon. The desktop app is a thin shell over it.
 
-**Private workspace package: it is not published to npm.** Both shells build it from source through
+**Private workspace package: it is not published to npm.** The shell builds it from source through
 Vite aliases (`@av-pi-studio/workbench` → `packages/workbench/src/index.ts`); the snippets below show
 the shape of a shell and its imports, not an `npm install`.
 
@@ -79,7 +78,7 @@ onboarding instead of the shell and the boot sequence until it ends; a host with
 browser) is unaffected. A custom shell does not get the onboarding.
 
 The onboarding (`features/onboarding/`) is the desktop's first launch: five welcome screens, the choice of
-work (Coding or Scientist), where the daemon runs (this machine, SSH, address, pairing link, each started
+work (Coding or Scientist), where the daemon runs (this machine, SSH or address, each started
 only on the person's choice), an optional model-provider step, for "Scientist" a research-interests step (the installed pack's skill categories as checkboxes, saved with `setSkillCategories`), and a summary; the Help menu's "Show the
 Welcome Tour" replays the welcome through `onboarding.onTourRequest`. The persona selects extension packs,
 which Settings → Extensions (`features/extensions/`, shown when the daemon reports the extension-pack
@@ -126,7 +125,7 @@ provider. Mount `ToastViewport` and `Announcer` yourself (the default shell does
 | `WorkbenchProvider` | Host installation, theme, query cache. Props: `host?`, `children` |
 | `WorkbenchBoot` | The boot sequence (connect intent, deep links, session/terminal restore, shortcuts, resume). Renders nothing; mount one |
 | `WorkspaceShell` | The default three-column layout |
-| `ConnectionBar` | Top bar: brand, status, pairing link (browser) or daemon switcher (desktop), connect, panel toggles, settings |
+| `ConnectionBar` | Top bar: brand, status, daemon switcher (desktop), connect, panel toggles, settings |
 | `SessionList` | Left sidebar: workspaces and conversations |
 | `PaneArea` | Split panes and tabs (chat, files, terminals) |
 | `RightSidebar` | Files and git changes |
@@ -143,8 +142,8 @@ Entries: `.` (the above), `./styles.css`, `./fonts.css`, `./vite` (Node, for `vi
 
 ## The host
 
-Everything browser-bound goes through one object, `WorkbenchHost`, passed as `host`. `web-client`
-passes `createBrowserHost(...)`; a desktop shell implements its own. It is installed on the first
+Everything browser-bound goes through one object, `WorkbenchHost`, passed as `host`. A browser page
+passes `createBrowserHost(...)` (UI development only); a desktop shell implements its own. It is installed on the first
 render; the first host wins (a later different one is ignored, with a development warning).
 
 | Member | Contract |
@@ -154,9 +153,9 @@ render; the first host wins (a later different one is ignored, with a developmen
 | `clipboard.writeText(text)` | Promise; rejects on failure |
 | `dialogs.confirm/alert` | Promises. Dismissal resolves `false` / nothing. Session rename is not a host dialog: the workbench draws its own |
 | `links.openExternal?(url)` | Optional. When present, every external link (login dialog, messages, Markdown files) calls it and the default navigation is suppressed; when absent the link opens in a new tab (`target="_blank"`, `rel="noreferrer"`) |
-| `launch.initialConnect()` | Read once at boot: `{ url?, password?, cwd?, connect } \| null`. `url` may be a pairing link. The browser host reads `?pair=` and an own-URL `#offer=` only; the desktop app ignores `password` on a registry connect |
+| `launch.initialConnect()` | Read once at boot: `{ url?, password?, cwd?, connect } \| null`. The browser host returns one only under `devDirect`; the desktop app ignores `password` on a registry connect |
 | `launch.agentDeepLink` | `{ current(), subscribe(listener), consume() }`: "open this agent" requests |
-| `connection.createTransport(target, { password })` | The `Transport` for one connect, or `undefined` for the SDK's WebSocket (the browser host only builds a relay transport, refuses a direct target, and allows the same-origin `/daemon-ws` under `createBrowserHost({ devDirect })`). `target` is `{ mode: "direct", url }` or `{ mode: "relay", url, daemonPublicKey }`. **A transport must deliver frames in wire order and binary frames as `ArrayBuffer`.** Throwing fails that connect with your message |
+| `connection.createTransport(target, { password })` | The `Transport` for one connect, or `undefined` for the SDK's WebSocket (the browser host refuses every address except the same-origin `/daemon-ws` under `createBrowserHost({ devDirect })`). `target` is `{ url }`. **A transport must deliver frames in wire order and binary frames as `ArrayBuffer`.** Throwing fails that connect with your message |
 | `connection.timers` | `setTimer`/`clearTimer` for reconnect backoff; must keep firing while the window is hidden |
 | `connection.onResume(listener)` | Fire on wake, focus or network change; the workbench decides whether to probe or reconnect |
 | `files.upload(dir, source, options?)` | Upload `source` (`{ name, size? }`; you must also accept a browser `File`) to `<dir>/<name>`. Resolve only once the daemon has confirmed the write (the SDK does this when the daemon advertises `fileTransferAck`) and reject with the daemon's reason. `options` is a `TransferOptions` (below). The explorer shows a percentage from `onProgress`. The browser host passes the `File` itself to the SDK (no `arrayBuffer()`), so a large upload does not sit in memory |

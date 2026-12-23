@@ -1,6 +1,6 @@
 # Contributing to Pi-Studio
 
-Developer setup, running the daemon, the web UI and the desktop app from a checkout, tests, working
+Developer setup, running the daemon, the UI and the desktop app from a checkout, tests, working
 with a coding agent, and the monorepo layout. For using Pi-Studio as an end user, see
 [`README.md`](README.md) and [`packages/cli/README.md`](packages/cli/README.md).
 
@@ -52,8 +52,6 @@ By default the production daemon:
 - stores all state under **`$PI_STUDIO_HOME`** (default **`~/.pi-studio`**)
 - writes rotating NDJSON logs to **`$PI_STUDIO_HOME/logs/`**
 - writes a PID lock at **`$PI_STUDIO_HOME/pi-studio.pid`**
-- generates a persistent Curve25519 keypair at **`$PI_STUDIO_HOME/daemon-keypair.json`** (used for
-  relay pairing; see [Relay](README.md#optional-e2ee-relay-reaching-a-daemon-behind-natfirewall))
 - registers the **full** RPC surface (agents, terminals, git/worktrees, projects, files,
   providers) — this is the real daemon (`bootstrap.ts`), not a stub
 
@@ -93,7 +91,7 @@ what the CLI README's `pi-studio` commands map to:
 # log in to a model provider (the `pi` provider needs one — see [The `pi` provider](README.md#the-pi-provider) in the README)
 node packages/cli/dist/cli.js auth login
 
-# start a local daemon (if one isn't already running) and print a pairing QR code
+# start a local daemon (if one isn't already running)
 node packages/cli/dist/cli.js daemon start
 
 # report daemon health / stop it
@@ -102,9 +100,6 @@ node packages/cli/dist/cli.js daemon stop
 
 # set a daemon password (bcrypt-hashed into config.json; enforced on next start)
 node packages/cli/dist/cli.js daemon set-password hunter2
-
-# revoke every pairing link/QR ever issued (e.g. one leaked) — mints a fresh keypair and restarts
-node packages/cli/dist/cli.js daemon rotate-key
 ```
 
 > Tip: `npm link` inside `packages/cli` (or installing the package) exposes the `pi-studio` binary on
@@ -121,23 +116,21 @@ node packages/cli/dist/cli.js --host workstation.local:6767 ls   # target a remo
 
 Run `node packages/cli/dist/cli.js --help` for the full command tree (`agent` and its aliases
 `run`/`ls`/`attach`/`logs`/`send`/`steer`, `auth`, `daemon`, `extensions`, `terminal`, `provider`,
-`worktree`, `relay`, `pi`, `update`).
+`worktree`, `pi`, `update`).
 
-### Web UI dev server
+### UI dev server
 
-`@av-pi-studio/web-client` is the production browser shell: a thin Vite 6 app that renders
-`@av-pi-studio/workbench` (the React 19 application shown in the README's screenshots) with a
-browser host. The UI code lives in `packages/workbench`; both are resolved from source, so edits
-there hot-reload. It talks to the daemon only through the `@av-pi-studio/client` SDK (never a raw
-WebSocket).
-For UI work, run it under Vite with hot reload:
+The UI code lives in `packages/workbench` (the React 19 application shown in the README's screenshots).
+It talks to the daemon only through the `@av-pi-studio/client` SDK (never a raw WebSocket). For UI
+work, run the desktop frontend in a plain browser under Vite with hot reload; the packages are resolved
+from source, so edits there hot-reload:
 
 ```bash
 # run the dev daemon (mock provider, no credentials) in one terminal
 npm run dev:daemon
 
 # run the Vite dev server in another
-npm run dev -w packages/web-client        # http://localhost:5173
+npm run dev:ui        # http://localhost:5173
 ```
 
 The dev page has no address or password field: it connects by itself to the Vite server's
@@ -145,8 +138,7 @@ The dev page has no address or password field: it connects by itself to the Vite
 owns that port, start the dev daemon elsewhere (`PI_STUDIO_LISTEN=127.0.0.1:6790 npm run dev:daemon`)
 and point the proxy at it (`PI_STUDIO_DAEMON_PORT=6790`, also `PI_STUDIO_DAEMON_HOST`). Keep the page
 on port 5173: the dev daemon accepts a browser only from `http://localhost:5173` and
-`http://127.0.0.1:5173`. To build the static bundle: `npm run build:web-client` (emits
-`packages/web-client/dist/web`).
+`http://127.0.0.1:5173`. Only the dev build connects this way.
 
 > `npm run dev:daemon` runs `dev-main.js` → `dev-bootstrap.ts`, a **reduced** dev daemon (mock
 > provider, in-memory state, a subset of the handlers that includes terminals and file transfer) for
@@ -219,7 +211,7 @@ Every push to `main` publishes a release (npm, the daemon binaries and, when the
 desktop installers), so a change goes through a pull request. Before opening one:
 
 - the checks above pass, for the root and, when `desktop/` or a package the app builds from changed
-  (workbench, ui-library, client, relay, protocol), for the desktop;
+  (workbench, ui-library, client, protocol), for the desktop;
 - a bug fix comes with a test that fails without it;
 - each change a user sees has a changelog fragment in `changes/` (format in
   [`changes/README.md`](changes/README.md)); a pull request that changes nothing a user sees gets the
@@ -235,16 +227,14 @@ accepted under the project's [MIT licence](LICENSE).
 packages/
   protocol/    wire schemas + shared protocol types (zero workspace deps)
   client/      low-level daemon WS driver + PiStudioClient SDK facade
-  server/      the daemon (agents, terminals, git, projects, relay transport)
-  cli/         pi-studio terminal client + local daemon/relay lifecycle control
-  relay/       relay protocol 2 (standalone relay server, E2EE channel primitives shared by daemon and client)
-  web-client/  browser shell: renders the workbench, ships the static SPA
+  server/      the daemon (agents, terminals, git, projects)
+  cli/         pi-studio terminal client + local daemon lifecycle control
   ui-library/  React design system (primitives, themes, tokens)
-  workbench/   the client application as a library (web-client and the desktop app consume it)
+  workbench/   the client application as a library (the desktop app consumes it)
   ui-gallery/  private gallery app that renders the built ui-library
 desktop/   Pi Studio Desktop: a Cargo workspace (Tauri) with its own gate; see desktop/AGENTS.md
 swe/       specifications + the sprint implementation plan (av-swe layout)
-docker/    Dockerfiles + compose for the daemon, relay and web UI
+docker/    Dockerfile + compose for the daemon
 changes/   changelog fragments, one per user-visible change; the release notes are made from them
 fern/      the user-facing docs site
 scripts/   release, publish and single-binary build scripts
@@ -254,13 +244,11 @@ Compile-time dependency graph:
 
 ```
 protocol  ─────────────────────────────► (no workspace deps)
-relay     ─────────────────────────────► (no workspace deps)
-client    ──────► protocol, relay
-server    ──────► protocol, relay
-cli       ──────► protocol, client, relay, server  (server: to start the daemon, not to import its runtime)
+client    ──────► protocol
+server    ──────► protocol
+cli       ──────► protocol, client, server  (server: to start the daemon, not to import its runtime)
 ui-library ─────────────────────────────► (no workspace deps)
 workbench ──────► protocol, client, ui-library
-web-client──────► protocol, client, ui-library, workbench
 ui-gallery──────► ui-library
 ```
 

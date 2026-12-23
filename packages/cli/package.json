@@ -32,7 +32,6 @@
   "dependencies": {
     "@av-pi-studio/client": "^0.3.22",
     "@av-pi-studio/protocol": "^0.3.22",
-    "@av-pi-studio/relay": "^0.3.22",
     "@av-pi-studio/server": "^0.3.22",
     "@earendil-works/pi-coding-agent": "^1.11.0",
     "@inquirer/prompts": "^8.5.2",

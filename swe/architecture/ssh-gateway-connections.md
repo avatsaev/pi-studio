@@ -5,6 +5,10 @@
 > [daemon-bootstrap.md](daemon-bootstrap.md), [relay-e2ee.md](relay-e2ee.md),
 > [../features/desktop-app.md](../features/desktop-app.md)
 
+> **The relay was removed** ([../features/sunset-relay-web-client.md](../features/sunset-relay-web-client.md)):
+> SSH is the supported way to reach a daemon on another machine without opening its port. Relay
+> mentions below are a record.
+
 > **Status (2026-11-22): built for desktop milestone 4 (sprints 124–129), specified in
 > [../features/desktop-relay-ssh.md](../features/desktop-relay-ssh.md).** That document
 > is the specification for the desktop client and supersedes this one. The body below was written

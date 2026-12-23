@@ -1,7 +1,7 @@
 /**
  * DaemonStep — where the daemon runs (`swe/features/desktop-onboarding.md` § 4; grill D3, D21, D27, P3,
- * P4, P8, P10). Four cards as a radio group ("This machine", an SSH host, an address, a pairing
- * link); the chosen kind's form below them (`DaemonForm` with the kind fixed) or nothing for "This
+ * P4, P8, P10). Three cards as a radio group ("This machine", an SSH host, an address); the chosen
+ * kind's form below them (`DaemonForm` with the kind fixed) or nothing for "This
  * machine"; then, once submitted, the progress with the Daemons screen's texts. A failure shows its
  * reason with Retry and "Choose another"; nothing leads back while the connection is awaited (D27).
  * On the existing stage (D20) only the progress shows: no choice is offered.

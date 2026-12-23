@@ -21,7 +21,7 @@ describe("keychainScope", () => {
 
   it("names an account <scope>/<entry>/<kind>", () => {
     expect(keychainAccount("abc", "id1")).toBe("abc/id1/password");
-    expect(keychainAccount("abc", "id1", "pairingLink")).toBe("abc/id1/pairingLink");
+    expect(keychainAccount("abc", "id1", "sshPassword")).toBe("abc/id1/sshPassword");
   });
 });
 

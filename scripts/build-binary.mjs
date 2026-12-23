@@ -4,7 +4,7 @@
 // compiled `dist/`); uses the Bun pinned in the root package.json.
 //
 //   dist-binary/pi-studio-<version>-<target>/       the version folder (S4 of the feature spec)
-//     pi-studio                                       the executable: CLI, daemon, relay, Pi, skills
+//     pi-studio                                       the executable: CLI, daemon, Pi, skills
 //     bun                                             `#!/bin/sh` script: the same executable as Bun
 //     package.json README.md CHANGELOG.md docs/ theme/ assets/ export-html/ photon_rs_bg.wasm
 //                                                     what Pi reads from the executable's folder
@@ -137,7 +137,7 @@ export function parseArgs(argv) {
 }
 
 /** The compiled packages whose `dist/version.generated.js` Bun bundles as the executable's version. */
-const VERSIONED_PACKAGES = ["server", "cli", "relay"];
+const VERSIONED_PACKAGES = ["server", "cli"];
 
 /** The compiled `version.generated.js` of `version` (tsc's output of `gen-version.mjs`' module). */
 export function versionModule(version) {
@@ -145,7 +145,7 @@ export function versionModule(version) {
 }
 
 /**
- * Runs `fn` while the three packages' compiled version modules under `root` say `version`, then
+ * Runs `fn` while the two packages' compiled version modules under `root` say `version`, then
  * puts every file back byte for byte, also when `fn` throws: the checkout's `dist/` is never left
  * relabelled.
  */

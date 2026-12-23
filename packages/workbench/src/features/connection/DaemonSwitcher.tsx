@@ -20,7 +20,6 @@ import {
   useToastStore,
 } from "@av-pi-studio/ui-library";
 import { getHost } from "../../host/install.js";
-import { LINK_INVALID_LABEL } from "../daemons/daemons-screen-view.js";
 import { useDaemonsStore } from "../daemons/daemons-store.js";
 import { connectionDot } from "./connection-presentation.js";
 import {
@@ -112,9 +111,6 @@ export function DaemonSwitcher({
             </span>
             <span className={styles.switcherItemName}>{item.name}</span>
             <span className={styles.switcherItemKind}>{item.kindLabel}</span>
-            {item.linkInvalid && (
-              <span className={styles.switcherItemInvalid}>{LINK_INVALID_LABEL}</span>
-            )}
           </MenuItem>
         ))}
         {view.items.length > 0 && <MenuSeparator />}

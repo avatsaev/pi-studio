@@ -35,7 +35,6 @@
   },
   "dependencies": {
     "@av-pi-studio/protocol": "^0.3.22",
-    "@av-pi-studio/relay": "^0.3.22",
     "@earendil-works/pi-coding-agent": "^1.11.0",
     "@xterm/addon-serialize": "^0.14.0",
     "@xterm/headless": "^6.0.0",
@@ -49,7 +48,6 @@
     "skills": "1.7.4",
     "strip-ansi": "^7.1.2",
     "tree-kill": "^1.2.2",
-    "tweetnacl": "^1.0.3",
     "which": "^5.0.0",
     "ws": "^8.21.0",
     "zod": "^3.23.0"

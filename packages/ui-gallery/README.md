@@ -16,5 +16,5 @@ npm run dev -w packages/ui-gallery      # Vite dev server
 npm run build -w packages/ui-gallery    # typecheck + production build
 ```
 
-The root `npm run build` builds it after `web-client` and before `cli`. Its appearance is persisted
+The root `npm run build` builds it after `server` and before `cli`. Its appearance is persisted
 under its own storage key, `pi-ui-gallery-appearance`.

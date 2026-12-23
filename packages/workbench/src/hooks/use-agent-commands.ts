@@ -1,6 +1,6 @@
 /**
  * `use-agent-commands` — TanStack Query wrapper over `agent_list_commands_request`
- * (`client.agent(id).listCommands()`, sprint-040 web-client half). Read-through by
+ * (`client.agent(id).listCommands()`, sprint-040 client half). Read-through by
  * `["agents","commands",sessionId]`, no `staleTime`/`gcTime`/`retry` override of its own (unlike
  * `use-provider-models.ts`, whose sessionless answer can cost the daemon a Pi process), so a subsequent open of the `/` menu — including the
  * auto-open that fires on every `/` keystroke — shows the cached rows immediately

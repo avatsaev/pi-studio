@@ -26,7 +26,7 @@ mod update_cmds;
 pub use cli_tool_cmds::{CliToolHost, UNAVAILABLE as CLI_TOOL_UNAVAILABLE, is_cli_tool_command, run_cli_tool};
 pub use commands::{CommandSpec, command_specs, find};
 pub use error::{EngineError, Result};
-pub use local::{BridgePassword, BridgePlan, Dial, DialPlan, LocalRequest, relay_address};
+pub use local::{BridgePassword, BridgePlan, Dial, DialPlan, LocalRequest};
 #[cfg(not(target_arch = "wasm32"))]
 pub use remote::SshSecrets;
 pub use remote::{RemoteAction, RemoteRequest, SshPlan};

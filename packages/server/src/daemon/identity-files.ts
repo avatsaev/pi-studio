@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import {
-  chmodSync,
   closeSync,
   existsSync,
   fsyncSync,
@@ -12,27 +11,20 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import nacl from "tweetnacl";
 
 import type { Logger } from "../logging/logger.js";
 
 /**
- * The daemon's two identity files in `$PI_STUDIO_HOME`: `server-id` (the stable id clients see) and
- * `daemon-keypair.json` (the Curve25519 pair behind every pairing link). Losing either is never
- * silent: a file that cannot be used is set aside as `<name>.corrupt-<UTC timestamp>`, one error is
- * logged and a new value is written atomically. A missing file is created quietly.
+ * The daemon's identity file in `$PI_STUDIO_HOME`: `server-id` (the stable id clients see). Losing
+ * it is never silent: a file that cannot be used is set aside as `<name>.corrupt-<UTC timestamp>`,
+ * one error is logged and a new value is written atomically. A missing file is created quietly.
  *
- * Synchronous, like `startDaemon`, which needs both values before it listens — so these do not use
+ * Synchronous, like `startDaemon`, which needs the value before it listens — so this does not use
  * the async helpers of `persistence/atomic-store.ts` (same temp-file-then-rename, same file names).
  */
 
-/** The daemon's Curve25519 pair for pairing (architecture/relay-e2ee.md § Pairing), as base64. */
-export interface DaemonKeypair {
-  publicKeyB64: string;
-  secretKeyB64: string;
-}
-
 const SERVER_ID_FILE = "server-id";
+/** The secret key of the removed relay pairing; deleted at start. */
 const KEYPAIR_FILE = "daemon-keypair.json";
 
 /** `20261125T143012Z`: a UTC timestamp that is a valid file name on every platform. */
@@ -128,80 +120,12 @@ export function resolveServerId(home: string, logger: Logger, override?: string)
   return id;
 }
 
-/** A new random pair; nothing is written. */
-export function generateDaemonKeypair(): DaemonKeypair {
-  const { publicKey, secretKey } = nacl.box.keyPair();
-  return {
-    publicKeyB64: Buffer.from(publicKey).toString("base64"),
-    secretKeyB64: Buffer.from(secretKey).toString("base64"),
-  };
-}
-
-/** Write `keypair` to `<home>/daemon-keypair.json` atomically, owner-only (0600): it holds the secret key. */
-export function writeDaemonKeypair(home: string, keypair: DaemonKeypair): void {
-  writeFileAtomicSync(join(home, KEYPAIR_FILE), JSON.stringify(keypair), 0o600);
-}
-
-/** The pair in `text`, or why it is not one. */
-function parseKeypair(text: string): DaemonKeypair | string {
-  let parsed: Partial<Record<keyof DaemonKeypair, unknown>> | null;
-  try {
-    parsed = JSON.parse(text) as Partial<Record<keyof DaemonKeypair, unknown>> | null;
-  } catch (error) {
-    return `invalid JSON: ${errorText(error)}`;
-  }
-  const publicKeyB64 = parsed?.publicKeyB64;
-  const secretKeyB64 = parsed?.secretKeyB64;
-  if (typeof publicKeyB64 !== "string" || !publicKeyB64) return "publicKeyB64 is missing";
-  if (typeof secretKeyB64 !== "string" || !secretKeyB64) return "secretKeyB64 is missing";
-  return { publicKeyB64, secretKeyB64 };
-}
-
-/**
- * Read (or generate + persist) the daemon's stable Curve25519 keypair for pairing. Stored as base64
- * at `<home>/daemon-keypair.json`; the CLI's `readDaemonPublicKey()` reads the same file/shape to
- * build the pairing QR URL.
- *
- * A file that cannot be used is set aside and replaced by a new pair, with an error that says every
- * pairing link is revoked: a pairing link's `offer=` key IS the credential for a relay connection.
- * A write that fails is logged and the pair is used for this run only.
- */
-export function resolveDaemonKeypair(home: string, logger: Logger): DaemonKeypair {
+/** Delete `<home>/daemon-keypair.json`, a secret nothing uses. A failure is logged, never thrown. */
+export function removeDaemonKeypair(home: string, logger: Logger): void {
   const path = join(home, KEYPAIR_FILE);
-
-  let damaged: string | undefined;
   try {
-    const parsed = parseKeypair(readFileSync(path, "utf8"));
-    if (typeof parsed !== "string") {
-      // Contains the secret key — re-tighten files written before mode 0600 was enforced.
-      try {
-        chmodSync(path, 0o600);
-      } catch {
-        /* best-effort */
-      }
-      return parsed;
-    }
-    damaged = parsed;
+    rmSync(path, { force: true });
   } catch (error) {
-    if (!isAbsent(error)) {
-      damaged = `unreadable: ${errorText(error)}`;
-    }
+    logger.warn({ path, err: errorText(error) }, "old daemon key pair could not be deleted");
   }
-  const keypair = generateDaemonKeypair();
-  if (
-    damaged &&
-    !setAsideSync(path, damaged, "pairing links are revoked and devices must pair again", logger)
-  ) {
-    return keypair;
-  }
-
-  try {
-    writeDaemonKeypair(home, keypair);
-  } catch (error) {
-    logger.error(
-      { path, err: errorText(error) },
-      "daemon key pair could not be written; this run uses a pair that changes at the next start, so pairing links stop working then",
-    );
-  }
-  return keypair;
 }

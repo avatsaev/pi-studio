@@ -83,7 +83,7 @@ export interface ConnectOptions {
   password?: string;
   /** `$PI_STUDIO_HOME` override (for the client-id store). */
   home?: string;
-  /** Inject a transport (tests / relay). Defaults to a direct WebSocket transport. */
+  /** Inject a transport (tests). Defaults to a direct WebSocket transport. */
   transport?: Transport;
   /** Override the resolved client id (tests). */
   clientId?: string;

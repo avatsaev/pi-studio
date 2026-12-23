@@ -88,7 +88,7 @@ event.
 
 `assistant_message.final` / `reasoning.final` exist so a renderer can close a block the instant the
 model stops writing prose — before the (possibly large) tool-call payload streams, and long before
-the terminal `turn_completed`, which can be minutes away. `packages/web-client` renders markdown
+the terminal `turn_completed`, which can be minutes away. `packages/workbench` renders markdown
 live for an open block (per-block, so the cost never scales with message length — see its
 `timeline/streaming-split.ts`), and uses these markers to swap that split render for one canonical
 full parse, complete with syntax highlighting, diagrams and math.
@@ -175,10 +175,10 @@ message Pi did not receive from a client (an extension's `sendUserMessage`) maps
 deliberately dropped, either handled elsewhere or not meaningful as a timeline event. Any other
 unrecognized `type`/`kind` also maps to `null` (no event).
 
-## Consumer: the web client
+## Consumer: the workbench
 
 Every `AgentStreamEvent` a session receives passes through one entry point,
-`applyAgentStreamEvent()` (`packages/web-client/src/hooks/agent-stream-events.ts`), which does two
+`applyAgentStreamEvent()` (`packages/workbench/src/hooks/agent-stream-events.ts`), which does two
 things per event:
 
 **1. Timeline rendering (all 11 kinds handled).** Unconditionally calls
@@ -238,7 +238,7 @@ partials.
 ### Timeline rows (client-local render model, not wire events)
 
 The reducer above folds `AgentStreamEvent`s into `TimelineRow`s
-(`packages/web-client/src/timeline/row-model.ts`), rendered by `Timeline.tsx`:
+(`packages/workbench/src/timeline/row-model.ts`), rendered by `Timeline.tsx`:
 
 | Row `kind`  | Rendered by      | Produced from                                                    |
 | ------------ | ----------------- | -------------------------------------------------------------------- |

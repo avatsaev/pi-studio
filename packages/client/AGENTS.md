@@ -1,8 +1,8 @@
 # `@av-pi-studio/client` — AGENTS.md
 
 Low-level WebSocket driver (`DaemonClient`) and high-level SDK facade (`PiStudioClient`), plus
-relay E2EE transport, pairing, and binary-frame demux (terminal + file-transfer). This package is
-consumed by `cli` and the `workbench` (rendered by `web-client`).
+binary-frame demux (terminal + file-transfer). This package is
+consumed by `cli` and the `workbench`.
 
 ---
 
@@ -10,7 +10,7 @@ consumed by `cli` and the `workbench` (rendered by `web-client`).
 
 Provides:
 
-1. **`DaemonClient`** — low-level: WebSocket (or relay) transport, `hello` handshake, JSON+binary
+1. **`DaemonClient`** — low-level: WebSocket transport, `hello` handshake, JSON+binary
    framing, RPC correlation (request → response by `requestId`), ping/pong liveness, session-message
    and binary-frame fan-out, and a pluggable `Transport` abstraction.
 2. **`PiStudioClient`** — high-level facade: typed handles for agents, workspaces, and providers
@@ -23,15 +23,12 @@ Provides:
    `Begin → Chunk* → End` frames to a sink or collecting them into one buffer, with progress and
    abort, and drives chunked uploads the other way
    (request an upload stream, then push `Begin → Chunk* → End` frames the server writes to disk).
-6. **`createRelayTransport`** + **`parsePairingUrl`** — the client side of the E2EE relay: connects
-   through a relay server instead of directly to the daemon, using the same `Transport` interface
-   as a direct WebSocket, so `DaemonClient` doesn't need to know which one it's using.
-7. **Extension UI SDK** (`agent-ui-state.ts` + `agent-ui-controller.ts`, sprint-067) — the client
+6. **Extension UI SDK** (`agent-ui-state.ts` + `agent-ui-controller.ts`, sprint-067) — the client
    consumer of the daemon's `agent_ui_*` wire family (sprint-066): a pure reducer/selectors module
    (including resolved-dialog retention and in-flight submission tracking, sprint-067/task-005)
    plus a controller wiring layer over `PiStudioClient`. **Nothing in this repo renders it yet** —
    see § Extension UI below.
-8. **Agent Todos SDK** (`agent-todos-state.ts`, sprint-079/task-008) — the client consumer of the
+7. **Agent Todos SDK** (`agent-todos-state.ts`, sprint-079/task-008) — the client consumer of the
    daemon's `agent_todos_*` wire family (sprint-079): `PiStudioClient.listAgentTodos`/
    `onAgentTodosUpdate`/`hasAgentTodosCapability`, plus a pure per-agent last-value-wins reducer
    with reconnect-safe `seq` reset. No controller layer here — the consumer (sprint-080's
@@ -45,10 +42,7 @@ Provides:
 src/
   index.ts                    Public barrel (re-exports everything below).
   transport.ts                Transport interface + AnyWebSocket/WsFactory + createWebSocketTransport().
-  relay-transport.ts          createRelayTransport() + relayDialUrl() + RelayConnectError — protocol-2 E2EE relay Transport (same interface as direct WS).
-  relay-transport.test.ts
-  pairing.ts                  parsePairingUrl() — parse the pairing-URL fragment (offer + host or offer + relay/relayTls). `pairing-link.vectors.json` (next to it) is the shared test file: `pairing.test.ts` and the desktop's Rust parser (`desktop/crates/model/src/pairing.rs`) both read it.
-  daemon-client.ts            DaemonClient — WS/relay driver, handshake, RPC, liveness.
+  daemon-client.ts            DaemonClient — WS driver, handshake, RPC, liveness.
   daemon-client.test.ts
   pistudio-client.ts          PiStudioClient — high-level SDK facade + agent/workspace/provider handles + Extension UI + Agent Todos SDK surface.
   pistudio-client.test.ts
@@ -76,8 +70,7 @@ src/
 
 ## `Transport` interface (`transport.ts`)
 
-The abstraction shared by direct WebSocket and relay transports — `DaemonClient` only ever talks
-to this interface, never to a raw socket:
+`DaemonClient` only ever talks to this interface, never to a raw socket:
 
 ```ts
 interface Transport {
@@ -109,48 +102,11 @@ truncated downloaded/inline images with the bottom rows missing). Node `ws` alwa
 is dead in normal operation now; kept only as a defensive fallback for a `WebSocket`-like object
 that ignores `binaryType`.
 
-`createRelayTransport({ sessionId?, daemonPublicKey, factory?, connectTimeoutMs? })`
-(`relay-transport.ts`) — implements the identical `Transport` interface over an E2EE relay,
-protocol 2 (`swe/architecture/relay-protocol.md`). `connect(url)` dials the relay's own WebSocket
-address (NOT the daemon's — build it from a pairing offer's `relay` info via `relayDialUrl()`),
-sets `binaryType = "arraybuffer"`, sends `relay_client_connect { v: 2, sessionId }` (`sessionId`
-defaults to `deriveRelaySessionId(daemonPublicKey)`, the id the daemon registers under), waits for
-`relay_paired`, then runs `createClientChannel` (`@av-pi-studio/relay`) over the same socket with a
-**fresh ephemeral** keypair. It resolves only once the channel's `ready` box has opened (`isOpen`
-turns true then) — no app RPC (including `hello`) can cross the wire before. Text and binary are
-channel records, each one binary WebSocket frame (no base64, no JSON wrapper); `onMessage`
-delivers strings and `ArrayBuffer`s synchronously in wire order.
-
-`connect()` never hangs: it settles within `connectTimeoutMs` (default 15 000, `RELAY_DEFAULTS`)
-and the same transport can `connect` again after a close or a refusal (that is how `DaemonClient`
-reconnects; each attempt opens a fresh socket and a fresh channel, and a late event from an
-earlier attempt is ignored). A second `connect` while one is connecting or open rejects. A failed connect also calls `onClose` (once, code 1006) after rejecting, exactly like a failed direct WebSocket: `DaemonClient.connect()` only leaves `connecting` through `onClose`, so without it a refused client stays "connecting" and never retries. Every failure is a
-`RelayConnectError` (`Error` subclass, `reason: RelayConnectReason`, user-facing `message`):
-close 4102 → `daemon_offline`, 4103 → `daemon_unresponsive`, 4104 → `too_many_clients`, 4105 →
-`daemon_outdated`, 4200 after pairing (the `ready` box failed) → `wrong_key`, connect limit →
-`timeout` (socket closed), socket error/close with no close frame before `relay_paired` →
-`relay_unreachable`, anything else (4100, other codes, unexpected frames) → `protocol_error`. A
-refusal is an ordinary failed connect (no reconnect policy here). After connect, a channel failure
-closes the socket with 4200 `channel_error`: `onError` gets the cause, then `onClose`; a close
-forwarded from the daemon reaches `onClose` with its code and reason. `close()` fires `onClose`
-once with the given code.
-
 `Transport.bufferedAmount` is **optional**: bytes accepted by `sendText`/`sendBinary` but not yet
 handed to the network. `createWebSocketTransport` returns the socket's `bufferedAmount` (`undefined`
-when there is no socket); `createRelayTransport` returns its relay socket's `bufferedAmount` too —
-the channel encrypts and writes synchronously, so that queue is exactly the ciphertext (no base64
-inflation) still waiting to leave. A transport that cannot report it (the desktop app's Rust bridge,
+when there is no socket). A transport that cannot report it (the desktop app's Rust bridge,
 any out-of-tree implementation) simply omits the property: `FileTransferClient.upload` then treats
 it as never congested and does not pace. `DaemonClient.bufferedAmount` forwards it.
-
-`parsePairingUrl(input)` (`pairing.ts`) parses a pairing URL's fragment
-(`#offer=<base64>&host=...` or, for a relay-routed daemon, `#offer=<base64>&relay=<endpoint>
-&relayTls=<0|1>`) into `{ publicKeyB64, publicKey, host? }` or `{ publicKeyB64, publicKey, relay:
-{ endpoint, useTls } }` — `host` and `relay` are mutually exclusive, matching
-`packages/cli/src/pairing.ts#buildPairingUrl`'s output. `publicKey` feeds `createRelayTransport`'s
-`daemonPublicKey` directly; `relay` feeds `relayDialUrl()` + the transport's default session id.
-Returns `null` (never throws) if no `offer` param is present — callers must treat that as "not a
-valid pairing link," never fall back to an unauthenticated connection.
 
 ---
 
@@ -199,7 +155,7 @@ valid pairing link," never fall back to an unauthenticated connection.
   protocolVersion?: number; // Defaults to PROTOCOL_VERSION = 1
   appVersion?: string;
   capabilities?: Record<string, boolean>; // CLIENT_CAPS flags to advertise
-  transport?: Transport;    // Inject for tests or relay; defaults to createWebSocketTransport()
+  transport?: Transport;    // Inject for tests or a host; defaults to createWebSocketTransport()
   rpcTimeoutMs?: number;    // Default RPC timeout; operation-level only, no socket teardown
   now?: () => number;       // Inject clock for deterministic tests
 }
@@ -302,7 +258,7 @@ set comfortably above that per-spawn bound.
 120 s for preview and its `skills add` spawn at 600 s for install, so each SDK
 timeout is set above the corresponding daemon-side bound. `detectSkillSource` (the pure
 npm/git/skills-repo/local-path classifier) is re-exported from `pistudio-client.ts` — sourced from
-`@av-pi-studio/protocol`'s `source-detect.ts` — purely for the web client's install dialog to
+`@av-pi-studio/protocol`'s `source-detect.ts` — purely for the workbench's install dialog to
 classify a pasted source string client-side before calling `previewSkillSource()`; the daemon
 always re-runs detection authoritatively and never trusts a client-sent `kind`.
 
@@ -480,21 +436,17 @@ regression test in `pistudio-client.test.ts`:
   `{ ok: false, error: "connection_lost" }` rather than hanging; events for a stale flowId are
   dropped; every subscription is released exactly once when the flow settles. This guarantee used
   to have a gap: a `respond`/`provider_auth_respond_request` RPC that timed out (the daemon peer
-  unreachable but the client's own socket never closing — e.g. the daemon dying behind a relay,
-  where the client's WS to the relay itself stays open) left `handleProviderAuthPrompt`'s catch
+  unreachable but the client's own socket never closing — e.g. the daemon dying behind a proxy
+  whose socket to the client stays open) left `handleProviderAuthPrompt`'s catch
   block firing a best-effort `provider_auth_cancel_request` and swallowing the outcome, never
   calling `settleProviderAuthFlow` — the dialog hung forever with no error, discovered live during
-  sprint-065/task-007's relay-path kill-mid-flow verification. Fixed: that catch now settles
+  sprint-065/task-007's kill-mid-flow verification. Fixed: that catch now settles
   `{ ok: false, error: "connection_lost" }` unconditionally (the best-effort cancel still fires
   alongside, but the flow's own promise no longer waits on it). Bound by the client's default
   `rpcTimeoutMs` (30 s; the workbench keeps it — nothing sets a long app-wide value). The login
   request itself is answered at once with `{flowId}` and the flow runs on pushed events, so a login
   that takes minutes never waits on an RPC (tested with fake timers). A daemon that stops answering
-  is reported by the next RPC's timeout after 30 s, not half an hour. That was
-  written against relay protocol 1, which had no peer-liveness signal. Under protocol 2 a dead
-  daemon data socket closes the client's paired socket (relay forwards the close, or
-  `4108 ping_timeout`/`4109
-  peer_closed`), so a relay-mediated daemon death now reaches `onClose` promptly.
+  is reported by the next RPC's timeout after 30 s, not half an hour.
 
 ### `importAgentSession(daemon, args)` (named export)
 
@@ -769,21 +721,11 @@ files.stop(); // stop routing; pending downloads and uploads are rejected
 - **`clientId` must be stable** across reconnects (same session identity).
 - **`hello` is re-sent on every `connect()` call**, including reconnects — `DaemonClient` always
   sends the same capabilities map so reconnect rehydrates them transparently.
-- **`createRelayTransport` supports `sendBinary()`.** Terminal I/O and file-transfer chunks work
-  over relay as channel binary records (one raw binary WebSocket frame each, no base64 — see
-  `@av-pi-studio/relay`'s README § Wire protocol); `DaemonClient.onTerminalFrame`/
-  `onFileTransferFrame` receive them identically regardless of transport.
-- **`createRelayTransport` always generates a FRESH ephemeral keypair per channel** — never reuse
-  one across connections; only the daemon's public key (from the pairing offer) is persistent. The
-  rendezvous **session id** is a separate, non-secret routing label — deterministic by default
-  (`deriveRelaySessionId(daemonPublicKey)`), unlike the keypair — so it staying the same across
-  reconnects does NOT weaken "new session → new keys" (architecture/relay-e2ee.md § Error
-  Handling): the shared key still comes from the fresh ephemeral keypair, never from the session id.
 - **`randomId()`** (exported from `daemon-client.ts`) is the one portable id generator for both RPC
   `requestId`s and `FileTransferClient.upload()`'s `transferId` — `crypto.randomUUID` where
   available, else a `Date.now()`+`Math.random()` fallback. `crypto.randomUUID` requires a secure
   context and is NOT guaranteed present in every browser/webview the client runs in (regression
-  hit in practice: an insecure-context web-client build threw `crypto.randomUUID is not a
+  hit in practice: an insecure-context browser build threw `crypto.randomUUID is not a
 function` on upload) — never call `crypto.randomUUID()` directly in this package; use
   `randomId()`.
 

@@ -417,7 +417,6 @@ describe("daemonErrorView", () => {
         "invalid_name",
         "name_taken",
         "invalid_address",
-        "invalid_link",
         "too_many",
         "not_found",
         "wrong_kind",

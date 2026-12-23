@@ -83,7 +83,7 @@ fn execute(app: &mut AppShell, params: &Value) -> Result<Value, String> {
 /// Everything the frontend draws, and everything `ui.inspect` returns: what a person sees is
 /// what an agent reads. `connection` is what an agent reads about how the app reaches daemons:
 /// the kind of secret store (`keychain`, `file` or `memory`), never a secret; the proxied
-/// connections now (`transports`: entry id, how it goes (`via`: `direct`, `relay` or `ssh`), state and four counters plus the peak bytes held in
+/// connections now (`transports`: entry id, how it goes (`via`: `direct` or `ssh`), state and four counters plus the peak bytes held in
 /// each direction, from the app's [`crate::Services::transports`] hook; empty without one), the SSH session (`ssh: { state, hops, channels }`, counts only)
 /// and the last connection error (`lastError: { code, atMs }` or null); and the counts of resume signals
 /// sent since launch (`resumeSignals: { wake, network }`). `transfers` is the transfer engine's view (the launch

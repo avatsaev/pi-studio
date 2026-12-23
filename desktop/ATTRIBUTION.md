@@ -17,7 +17,6 @@ permissive licence: `ISC`, `MIT`, `BSD-2-Clause`, `BSD-3-Clause`, `Apache-2.0`, 
 | built frontend, `pdfjs/iccs/` | CGATS001 compatible colour profile | See its `LICENSE` | npm `pdfjs-dist` | CC0-1.0 |
 | built frontend, `pdfjs/wasm/` | OpenJPEG, JBIG2 (PDFium) and qcms decoders | Their authors; see the `LICENSE_*` files beside them | npm `pdfjs-dist` | BSD-2-Clause, BSD-3-Clause, MIT |
 | Rust dependency `russh`, `russh-cryptovec`, `russh-util`, `pageant` (SSH client, milestone 4) | russh | Warp Technologies and contributors | crates.io, built with `ring`, not `aws-lc-rs` | Apache-2.0 |
-| Rust dependency `crypto_box`, `crypto_secretbox`, `salsa20`, `poly1305` (relay channel, milestone 4) | RustCrypto NaCl compatibility crates | RustCrypto developers | crates.io | Apache-2.0 OR MIT |
 | Rust dependencies of `russh`: `ssh-key`, `ssh-cipher`, `ssh-encoding`, `rsa`, `ecdsa`, `p256`, `p384`, `p521`, `ed25519`, `ml-kem`, `aes-gcm`, `scrypt`, `pbkdf2`, `argon2`, `blake2`, `sha3` and the RustCrypto traits and formats crates under them (`aead`, `cipher`, `der`, `pkcs1`, `pkcs5`, `pkcs8`, `spki`, `sec1`, `signature`, `elliptic-curve`, and others) | RustCrypto | RustCrypto developers | crates.io | Apache-2.0 OR MIT |
 | Rust dependencies `curve25519-dalek`, `ed25519-dalek` | dalek-cryptography | Isis Lovecruft, Henry de Valence and contributors | crates.io | BSD-3-Clause |
 | Rust dependency `fiat-crypto` | Fiat Cryptography | MIT PLV | crates.io | MIT OR Apache-2.0 OR BSD-1-Clause |
@@ -34,6 +33,5 @@ app bundles; the browser client ships the same files. The project's own code, th
 To change the icon, edit `apps/pistudiodesktop/src-tauri/icons/icon.svg` and run
 `npx tauri icon src-tauri/icons/icon.svg -o <scratch folder>` in `apps/pistudiodesktop`, then copy
 the five files `tauri.conf.json` lists, and `icon.png`, into `src-tauri/icons/` (the command also makes Android,
-iOS and Windows Store sizes the app does not use). Copy `icon.svg` to the web favicon
-(`packages/web-client/public/favicon.svg`), the README icon (`packages/cli/assets/icon.svg`) and the docs
+iOS and Windows Store sizes the app does not use). Copy `icon.svg` to the README icon (`packages/cli/assets/icon.svg`) and the docs
 favicon (`fern/assets/favicon.svg`), and update the icon inlined in `fern/assets/logo-*.svg`.

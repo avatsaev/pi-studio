@@ -6,14 +6,8 @@ export const CLIENT_PACKAGE = "@av-pi-studio/client" as const;
 /** Proves the client consumes protocol's emitted declarations. */
 export const PROTOCOL_DEP = PROTOCOL_PACKAGE;
 
-// Transport abstraction (direct WS; relay rides the same API).
+// Transport abstraction (direct WebSocket by default; tests and hosts inject their own).
 export * from "./transport.js";
-
-// Client-side relay E2EE transport (same Transport API as direct WS).
-export * from "./relay-transport.js";
-
-// Pairing-URL fragment parsing (relay offer key).
-export * from "./pairing.js";
 
 // Low-level daemon WebSocket driver.
 export * from "./daemon-client.js";

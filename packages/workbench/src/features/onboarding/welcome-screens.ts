@@ -63,7 +63,7 @@ export const WELCOME_SCREENS: readonly WelcomeScreen[] = [
   {
     step: "welcome-5",
     headline: "Work from anywhere",
-    text: "Run the daemon on this machine, on a server you reach over SSH or at a network address. Or connect to one that is already running through a pairing link.",
+    text: "Run the daemon on this machine, on a server you reach over SSH or at a network address. Or connect to one that is already running.",
     still: welcome5,
     alt: "The daemon switcher listing this machine, a daemon at a network address and two SSH hosts",
   },

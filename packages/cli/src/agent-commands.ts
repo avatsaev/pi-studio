@@ -445,9 +445,8 @@ export async function inspectAgent(
  * not raw `AgentStreamEvent`s: `{kind:"other", event}` for a standalone row, or
  * `{kind:"assistant"|"tool_call", events:[...]}` for a collapsed group (adjacent assistant/
  * reasoning chunks, or a tool call's start/status/end rows sharing one `callId`). The wire
- * contract only promises `items: unknown[]` (protocol has no strict union for this shape yet —
- * `packages/web-client/src/lib/protocol/events.ts` documents and flattens the same shape for the
- * web UI). Flatten to the underlying events here before formatting, or a grouped item's `kind`
+ * contract only promises `items: unknown[]` (protocol has no strict union for this shape yet).
+ * Flatten to the underlying events here before formatting, or a grouped item's `kind`
  * ("assistant"/"tool_call") gets mistaken for an `AgentStreamEvent` kind — `tool_call` then reads
  * a nonexistent top-level `.tool` and throws `Cannot use 'in' operator to search for 'command' in
  * undefined`, and `assistant` falls through `formatStreamEvent`'s default case as a raw JSON dump.

@@ -5,7 +5,7 @@ subtitle: What the Pi Studio desktop app sends about its use, and how to turn it
 
 The published Pi Studio desktop app sends a few anonymous usage events to
 [PostHog](https://posthog.com) (EU cloud) so the project can see how many people use it, on which
-systems and versions. The daemon, the CLI, the relay and the browser client send nothing.
+systems and versions. The daemon and the CLI send nothing.
 
 ## When
 
@@ -26,7 +26,7 @@ Every event carries:
 - the operating system (`macos`, `windows`, `linux`) and CPU (`x86_64`, `aarch64`);
 - the app version and how it was installed (`appimage`, `deb`, `rpm`, `app`, `nsis`, `msi`);
 - the system language, such as `en-US`;
-- how many daemon entries of each kind you have (local, direct, relay, SSH): counts only.
+- how many daemon entries of each kind you have (local, direct, SSH): counts only.
 
 Never sent: daemon names, addresses or host names, paths, project, workspace, agent, model or
 provider names, or anything you wrote.

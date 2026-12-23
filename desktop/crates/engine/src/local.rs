@@ -43,10 +43,8 @@ pub(crate) struct LocalQueue {
 /// What to do to open the current entry.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Dial {
-    /// Connect to `url`: the address of a local or direct entry, or a relay entry's host hint
-    /// (`ws(s)://<relay host>`, derived from its pairing link; [`relay_address`]). This is what the
-    /// page is told, so it holds no password and no link: both are read by the transport bridge
-    /// ([`BridgePlan`]), in Rust, for its own dial.
+    /// Connect to `url`: the entry's address. This is what the page is told, so it holds no
+    /// password: that is read by the transport bridge ([`BridgePlan`]), in Rust, for its own dial.
     Connect { url: String },
     /// The local daemon is stopped and the setting asks for it to be started first.
     StartNeeded,
@@ -54,57 +52,30 @@ pub enum Dial {
     Wait,
 }
 
-/// What to dial, before a secret that lives in the store has been read. The session answers with
-/// this because a store read may block (a keychain waits for the user), and the thread that
-/// owns the session must keep answering; the caller finishes it where blocking is allowed.
+/// What to do to open the current entry, as the session plans it: like [`Dial`], but with where the
+/// password is, for the transport bridge ([`Session::plan_bridge`]). Nothing is read from the store.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DialPlan {
-    /// Nothing to read: the answer is final.
-    Ready(Dial),
-    /// A local or direct entry: its address and where its password is. The page is told the
-    /// address only ([`DialPlan::finish`] never reads the password); the transport bridge dials
-    /// with it ([`Session::plan_bridge`]).
+    /// The entry's address and where its password is.
     Open(BridgePlan),
-    /// The relay entry `entry`, whose pairing link the store holds: the page is told the relay's
-    /// address, which `finish` derives from the link without answering it.
-    PairingLink { entry: EntryId },
+    /// See [`Dial::StartNeeded`].
+    StartNeeded,
+    /// See [`Dial::Wait`].
+    Wait,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl DialPlan {
-    /// Read what the plan needs from `store`: only a relay entry's pairing link, of which the
-    /// page is told the relay's address and nothing else. A local or direct entry's password is
-    /// never read here. This may block until the user answers a system prompt: never call it on
-    /// the thread that owns
-    /// the session. `Err` is the code `resolveCurrent` rejects with: `secret_missing` when the
-    /// store has no such item (it was removed behind the app's back), `secret_unavailable` when
-    /// it could not be read.
-    pub fn finish(self, store: &dyn pistudiodesktop_secrets::SecretStore) -> std::result::Result<Dial, &'static str> {
-        use crate::secret::{Slot, key, read_code};
-        Ok(match self {
-            DialPlan::Ready(dial) => dial,
+    /// What the page is told: the address, never where the password is.
+    pub fn into_dial(self) -> Dial {
+        match self {
             DialPlan::Open(plan) => Dial::Connect { url: plan.url },
-            DialPlan::PairingLink { entry } => {
-                let link = read_code(store.get(&key(&entry, Slot::PairingLink)))?;
-                Dial::Connect { url: relay_address(link.expose())? }
-            }
-        })
+            DialPlan::StartNeeded => Dial::StartNeeded,
+            DialPlan::Wait => Dial::Wait,
+        }
     }
 }
 
-/// The address the page (and the bridge's address check) uses for a relay entry, from its pairing
-/// link: `wss://<relay>` or `ws://<relay>`, or `ws://<host>` for a link with a host hint. Never the
-/// link. `Err` is `invalid_link`.
-pub fn relay_address(link: &str) -> std::result::Result<String, &'static str> {
-    use pistudiodesktop_model::pairing::{Target, parse};
-    Ok(match parse(link).map_err(|_| "invalid_link")?.target {
-        Target::Relay { host, tls } => format!("{}://{host}", if tls { "wss" } else { "ws" }),
-        Target::Direct { host } => format!("ws://{host}"),
-    })
-}
-
-/// Where the secret a bridged connection needs comes from: a local or direct entry's password, a
-/// relay entry's pairing link.
+/// Where the password a bridged connection needs comes from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BridgePassword {
     /// The entry has none.
@@ -116,11 +87,10 @@ pub enum BridgePassword {
 }
 
 /// What the transport bridge needs to know about the current entry before it dials: which entry
-/// and of what kind, the address to dial and where its secret is. For a local entry the address is
-/// the running daemon's, for a direct entry the stored one; for a relay entry it is the relay's
-/// ([`relay_address`]), known here only when the link is held in memory: with the link in the
-/// store `url` is empty and the caller derives it from the link it reads. Like [`DialPlan`], it
-/// never reads the store.
+/// and of what kind, the address to dial and where its password is. For a local entry the address is
+/// the running daemon's, for a direct entry the stored one, for an SSH entry the daemon's on the
+/// host's loopback. It never reads the store: a read may block (a keychain waits for the user), and
+/// the thread that owns the session must keep answering.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BridgePlan {
     pub entry: EntryId,
@@ -131,18 +101,16 @@ pub struct BridgePlan {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl BridgePlan {
-    /// The entry's secret, read from `store` when it lives there: a local or direct entry's
-    /// password, a relay entry's pairing link. This may block until the user answers a system
+    /// The entry's password, read from `store` when it lives there. This may block until the user answers a system
     /// prompt: never call it on the thread that owns the session. `Err` is
     /// `secret_missing` (the registry says the entry has one and the store has none) or
     /// `secret_unavailable` (the store could not be read).
     pub fn read_password(&self, store: &dyn pistudiodesktop_secrets::SecretStore) -> std::result::Result<Option<Secret>, &'static str> {
         use crate::secret::{Slot, key, read_code};
-        let slot = if self.kind == Kind::Relay { Slot::PairingLink } else { Slot::Password };
         match &self.password {
             BridgePassword::None => Ok(None),
             BridgePassword::Held(password) => Ok(Some(password.clone())),
-            BridgePassword::Stored => Ok(Some(Secret::new(read_code(store.get(&key(&self.entry, slot)))?.expose()))),
+            BridgePassword::Stored => Ok(Some(Secret::new(read_code(store.get(&key(&self.entry, Slot::Password)))?.expose()))),
         }
     }
 }
@@ -205,22 +173,15 @@ impl Session {
         self.mark_changed();
     }
 
-    /// What to dial for the current entry, as far as the session can say without touching the
-    /// secret store: a relay entry's plan says which item to read (the pairing link, the address)
-    /// and the caller reads it ([`DialPlan::finish`]) on a thread that may block. A local or
-    /// direct entry's plan names where its password is and `finish` leaves it unread. Not a
-    /// command. `dial_address` builds the URL of a running local daemon from its host and port.
+    /// What to dial for the current entry, without touching the secret store: the plan names where
+    /// the password is. Not a command.
+    /// `dial_address` builds the URL of a running local daemon from its host and port.
     /// `Err` is the code `resolveCurrent` rejects with.
     pub fn plan_dial(&self, dial_address: impl Fn(&str, u16) -> String) -> std::result::Result<DialPlan, &'static str> {
         let id = self.current_entry_id().ok_or("no_current")?;
         let entry = self.registry().get(id.as_str()).ok_or("no_current")?;
         match entry.kind {
             Kind::Direct => Ok(self.plan_open(entry, entry.address.clone().ok_or("not_found")?)),
-            Kind::Relay => Ok(match self.held_secret(&entry.id) {
-                // With the link held in memory there is nothing to read: the page is told its address.
-                Some(link) => DialPlan::Ready(Dial::Connect { url: relay_address(link.expose())? }),
-                None => DialPlan::PairingLink { entry: entry.id.clone() },
-            }),
             // The page and the bridge's address check see the tunnel's far end: the daemon's own
             // port on the host's loopback, as the host sees it (`ssh_plan` has the rest).
             Kind::Ssh => Ok(self.plan_open(entry, crate::remote::ssh_address(entry.daemon_port.ok_or("not_found")?))),
@@ -228,7 +189,7 @@ impl Session {
                 LocalState::Unsupported => Err("unsupported"),
                 LocalState::Outdated { .. } => Err("outdated"),
                 LocalState::Running { host, port } => Ok(self.plan_open(entry, dial_address(host, *port))),
-                LocalState::Stopped if self.settings().auto_start_local_daemon => Ok(DialPlan::Ready(Dial::StartNeeded)),
+                LocalState::Stopped if self.settings().auto_start_local_daemon => Ok(DialPlan::StartNeeded),
                 LocalState::Stopped => Err("local_stopped"),
                 LocalState::Failed { reason, .. } => Err(reason.code()),
                 LocalState::Checking
@@ -236,32 +197,19 @@ impl Session {
                 | LocalState::Installing
                 | LocalState::Starting
                 | LocalState::Stopping
-                | LocalState::Updating => Ok(DialPlan::Ready(Dial::Wait)),
+                | LocalState::Updating => Ok(DialPlan::Wait),
             },
         }
     }
 
     /// What the transport bridge dials for the current entry, as far as the session can say without
     /// touching the secret store. `Err` is a code of `transport_open`: `local_not_ready` while the
-    /// local daemon is stopped to be started or changing state, `no_current`, `invalid_link` for a
-    /// held link that does not parse, and the codes of [`Session::plan_dial`] for a local daemon
-    /// that cannot be reached at all.
+    /// local daemon is stopped to be started or changing state, `no_current`, and the codes of
+    /// [`Session::plan_dial`] for a local daemon that cannot be reached at all.
     pub fn plan_bridge(&self, dial_address: impl Fn(&str, u16) -> String) -> std::result::Result<BridgePlan, &'static str> {
-        let id = self.current_entry_id().ok_or("no_current")?;
-        let entry = self.registry().get(id.as_str()).ok_or("no_current")?;
-        if entry.kind == Kind::Relay {
-            return Ok(match self.held_secret(&entry.id) {
-                Some(link) => {
-                    BridgePlan { entry: entry.id.clone(), kind: Kind::Relay, url: relay_address(link.expose())?, password: BridgePassword::Held(link.clone()) }
-                }
-                None => BridgePlan { entry: entry.id.clone(), kind: Kind::Relay, url: String::new(), password: BridgePassword::Stored },
-            });
-        }
         match self.plan_dial(dial_address)? {
             DialPlan::Open(plan) => Ok(plan),
-            DialPlan::Ready(Dial::StartNeeded | Dial::Wait) => Err("local_not_ready"),
-            // Only a relay entry plans a link, and it returned above.
-            DialPlan::Ready(Dial::Connect { .. }) | DialPlan::PairingLink { .. } => Err("internal"),
+            DialPlan::StartNeeded | DialPlan::Wait => Err("local_not_ready"),
         }
     }
 
@@ -530,14 +478,9 @@ mod tests {
         use crate::DialPlan;
         use crate::test_store::FakeStore;
 
-        /// A pairing link `model::pairing` reads.
-        const LINK: &str = "#offer=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&host=l";
-        const TLS_RELAY_LINK: &str = "#offer=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&relay=https://relay.example:8443/&relayTls=1";
-        const PLAIN_RELAY_LINK: &str = "#offer=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&relay=relay.example";
-
-        /// What a caller that may block gets: the plan, then the store read.
+        /// What the page is told.
         fn resolve(s: &Session) -> std::result::Result<Dial, &'static str> {
-            s.plan_dial(url)?.finish(&*s.secret_store())
+            s.plan_dial(url).map(DialPlan::into_dial)
         }
 
         fn expect_url(d: Dial) -> String {
@@ -562,18 +505,12 @@ mod tests {
         }
 
         #[test]
-        fn direct_and_relay() {
+        fn a_direct_entry_is_dialled_at_its_address() {
             let mut s = Session::new();
             with_entry(&mut s, json!({"kind": "direct", "name": "D", "address": "h:1", "password": "pw"}));
             assert_eq!(expect_url(resolve(&s).unwrap()), "h:1");
             with_entry(&mut s, json!({"kind": "direct", "name": "N", "address": "h:2"}));
             assert_eq!(expect_url(resolve(&s).unwrap()), "h:2");
-            with_entry(&mut s, json!({"kind": "relay", "name": "R", "pairingLink": LINK}));
-            assert_eq!(expect_url(resolve(&s).unwrap()), "ws://l", "a link with a host hint is answered as that host");
-            with_entry(&mut s, json!({"kind": "relay", "name": "T", "pairingLink": TLS_RELAY_LINK}));
-            assert_eq!(expect_url(resolve(&s).unwrap()), "wss://relay.example:8443");
-            with_entry(&mut s, json!({"kind": "relay", "name": "P", "pairingLink": PLAIN_RELAY_LINK}));
-            assert_eq!(expect_url(resolve(&s).unwrap()), "ws://relay.example");
         }
 
         #[test]
@@ -581,10 +518,7 @@ mod tests {
             use super::super::{BridgePassword, BridgePlan};
             let (mut s, store) = session_with_store();
             let id = with_entry(&mut s, json!({"kind": "direct", "name": "D", "address": "h:1", "password": "pw"}));
-            let rid = with_entry(&mut s, json!({"kind": "relay", "name": "R", "pairingLink": LINK}));
             let calls = store.calls.load(Ordering::SeqCst);
-            assert_eq!(s.plan_dial(url), Ok(DialPlan::PairingLink { entry: EntryId::parse(&rid).unwrap() }));
-            s.execute("daemon.switch", json!({"id": id})).unwrap();
             let entry = EntryId::parse(&id).unwrap();
             assert_eq!(s.plan_dial(url), Ok(DialPlan::Open(BridgePlan { entry, kind: Kind::Direct, url: "h:1".into(), password: BridgePassword::Stored })));
             assert_eq!(store.calls.load(Ordering::SeqCst), calls, "planning never calls the store");
@@ -605,25 +539,6 @@ mod tests {
             store.fail_get.store(true, Ordering::SeqCst);
             assert_eq!(expect_url(resolve(&s).unwrap()), "h:1");
             assert_eq!(store.calls.load(Ordering::SeqCst), calls, "the page's dial never calls the store");
-        }
-
-        #[test]
-        fn a_relay_link_deleted_behind_the_apps_back_is_secret_missing() {
-            let (mut s, store) = session_with_store();
-            let rid = with_entry(&mut s, json!({"kind": "relay", "name": "R", "pairingLink": LINK}));
-            assert_eq!(expect_url(resolve(&s).unwrap()), "ws://l");
-            store.take(&format!("{rid}/pairingLink"));
-            assert_eq!(resolve(&s), Err("secret_missing"));
-        }
-
-        #[test]
-        fn a_store_that_cannot_be_read_is_secret_unavailable() {
-            let (mut s, store) = session_with_store();
-            with_entry(&mut s, json!({"kind": "relay", "name": "R", "pairingLink": LINK}));
-            store.fail_get.store(true, Ordering::SeqCst);
-            assert_eq!(resolve(&s), Err("secret_unavailable"));
-            store.fail_get.store(false, Ordering::SeqCst);
-            assert!(resolve(&s).is_ok());
         }
 
         #[test]
@@ -654,32 +569,6 @@ mod tests {
             let plain = s.plan_bridge(url).unwrap();
             assert_eq!((plain.url.as_str(), &plain.password), ("h:2", &BridgePassword::None));
             assert_eq!(plain.read_password(&*s.secret_store()), Ok(None));
-        }
-
-        #[test]
-        fn a_relay_entry_is_bridged_with_its_link_read_from_the_store() {
-            use super::super::{BridgePassword, BridgePlan};
-            let (mut s, store) = session_with_store();
-            let rid = with_entry(&mut s, json!({"kind": "relay", "name": "R", "pairingLink": LINK}));
-            let entry = EntryId::parse(&rid).unwrap();
-            let calls = store.calls.load(Ordering::SeqCst);
-            let plan = s.plan_bridge(url).unwrap();
-            assert_eq!(plan, BridgePlan { entry, kind: Kind::Relay, url: String::new(), password: BridgePassword::Stored });
-            assert_eq!(store.calls.load(Ordering::SeqCst), calls, "planning never calls the store");
-            assert_eq!(plan.read_password(&*s.secret_store()).unwrap().map(|p| p.expose().to_owned()), Some(LINK.to_owned()));
-            store.take(&format!("{rid}/pairingLink"));
-            assert_eq!(plan.read_password(&*s.secret_store()), Err("secret_missing"));
-            store.fail_get.store(true, Ordering::SeqCst);
-            assert_eq!(plan.read_password(&*s.secret_store()), Err("secret_unavailable"));
-        }
-
-        #[test]
-        fn the_relay_address_is_derived_from_the_link_and_is_never_the_link() {
-            use super::super::relay_address;
-            assert_eq!(relay_address(LINK), Ok("ws://l".to_owned()));
-            assert_eq!(relay_address(TLS_RELAY_LINK), Ok("wss://relay.example:8443".to_owned()));
-            assert_eq!(relay_address(PLAIN_RELAY_LINK), Ok("ws://relay.example".to_owned()));
-            assert_eq!(relay_address("not a link"), Err("invalid_link"));
         }
 
         #[test]

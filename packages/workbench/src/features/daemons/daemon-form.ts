@@ -5,12 +5,11 @@
  * removing).
  *
  * A stored secret is never an input here: `DaemonEntryView` has none, the edit form starts with an
- * empty password and an empty "Replace link", and an untouched field is absent from the patch.
+ * empty password, and an untouched field is absent from the patch.
  *
  * Pure — no React, no host access — so it is unit-testable in the node env.
  */
 
-import { parsePairingUrl } from "@av-pi-studio/client";
 import {
   type DaemonEntryView,
   type DaemonPatch,
@@ -23,14 +22,13 @@ import { daemonErrorView, type DaemonFailure } from "./daemon-presentation.js";
 /** What a form is for: a new entry (of a kind the user picks) or an existing one. */
 export type FormMode = { type: "add" } | { type: "edit"; entry: DaemonEntryView };
 
-export type FormKind = "direct" | "relay" | "ssh";
+export type FormKind = "direct" | "ssh";
 
 /** Where a message is drawn: next to a field, or at the form. */
 export type FormField =
   | "name"
   | "address"
   | "password"
-  | "link"
   | "host"
   | "user"
   | "port"
@@ -56,8 +54,6 @@ export interface FormFields {
   password: string;
   /** Edit: the user asked to remove the saved password. */
   clearPassword: boolean;
-  /** Add relay: the link. Edit relay: the replacement, empty to keep the link. */
-  pairingLink: string;
   /** SSH: the host or alias, and what is typed for the optional connection fields ("" = none). */
   host: string;
   user: string;
@@ -76,8 +72,6 @@ export interface FormFields {
 
 export const NAME_BLANK = "Give this daemon a name.";
 export const ADDRESS_BLANK = "Enter the daemon's address.";
-export const ADDRESS_IS_LINK = "This is a pairing link. Add it as a relay daemon instead.";
-export const LINK_BLANK = "Paste the pairing link.";
 export const SAVE_FAILED = "This daemon could not be saved.";
 export const HOST_BLANK = "Enter the host.";
 
@@ -101,16 +95,15 @@ export function initialAddFields(kind: FormKind = "direct"): FormFields {
     address: "",
     password: "",
     clearPassword: false,
-    pairingLink: "",
     ...SSH_BLANKS,
   };
 }
 
-/** Name and address (or SSH settings) as saved; secrets and link empty, whatever is stored. */
+/** Name and address (or SSH settings) as saved; secrets empty, whatever is stored. */
 export function initialEditFields(entry: DaemonEntryView): FormFields {
   const ssh = entry.ssh;
   return {
-    ...initialAddFields(entry.kind === "relay" || entry.kind === "ssh" ? entry.kind : "direct"),
+    ...initialAddFields(entry.kind === "ssh" ? "ssh" : "direct"),
     name: entry.name,
     address: entry.address ?? "",
     ...(ssh === undefined
@@ -131,9 +124,6 @@ export function chooseSshHost(fields: FormFields, alias: string): FormFields {
   return { ...fields, host: alias, name: fields.name.trim() === "" ? alias : fields.name };
 }
 
-/** The name a pairing-link form starts with when it is embedded with a fixed kind. */
-export const PAIRED_DAEMON_NAME = "Paired daemon";
-
 /** The host part of a typed address (`ws://10.0.0.9:6767/x` gives `10.0.0.9`); "" when none. */
 export function addressHost(address: string): string {
   const text = address.trim();
@@ -143,12 +133,6 @@ export function addressHost(address: string): string {
   } catch {
     return "";
   }
-}
-
-/** The name an embedded form starts with: the given one, else "Paired daemon" for a link. */
-export function initialPrefillName(kind: FormKind, initialName: string | undefined): string {
-  if (initialName !== undefined) return initialName;
-  return kind === "relay" ? PAIRED_DAEMON_NAME : "";
 }
 
 /** The address was typed: the name follows its host part until the user has edited the name. */
@@ -195,10 +179,6 @@ export interface FormView {
   /** Add only: the kind choice. */
   showKind: boolean;
   showAddress: boolean;
-  showPassword: boolean;
-  showLink: boolean;
-  linkLabel: string;
-  linkPlaceholder: string;
   password: PasswordFieldView;
   showSsh: boolean;
   sshPassword: PasswordFieldView;
@@ -207,7 +187,6 @@ export interface FormView {
 
 export const KIND_OPTIONS: { value: FormKind; label: string }[] = [
   { value: "direct", label: "Address" },
-  { value: "relay", label: "Relay (pairing link)" },
   { value: "ssh", label: "SSH" },
 ];
 
@@ -249,10 +228,6 @@ export function formView(mode: FormMode, fields: FormFields, fixedKind = false):
     submitLabel: editing ? "Save" : "Add",
     showKind: !editing && !fixedKind,
     showAddress: kind === "direct",
-    showPassword: kind !== "relay",
-    showLink: kind === "relay",
-    linkLabel: editing ? "Replace link" : "Pairing link",
-    linkPlaceholder: editing ? "Leave empty to keep the saved link" : "Paste the pairing link",
     password: secretView(entry?.hasPassword === true, fields.clearPassword),
     showSsh: kind === "ssh",
     sshPassword: secretView(entry?.ssh?.hasSshPassword === true, fields.clearSshPassword),
@@ -285,15 +260,7 @@ function portOf(port: string): number | undefined {
 /** The address field's message, or `undefined` when the address can be saved. */
 export function addressProblem(address: string): string | undefined {
   if (address.trim() === "") return ADDRESS_BLANK;
-  if (parsePairingUrl(address) !== null) return ADDRESS_IS_LINK;
   if (!isDialableTarget(address)) return daemonErrorView("invalid_address").message;
-  return undefined;
-}
-
-/** The link field's message, or `undefined` when the text is a pairing link. */
-export function linkProblem(link: string): string | undefined {
-  if (link.trim() === "") return LINK_BLANK;
-  if (parsePairingUrl(link.trim()) === null) return daemonErrorView("invalid_link").message;
   return undefined;
 }
 
@@ -313,17 +280,6 @@ export type BuildResult<T> = { ok: true; value: T } | { ok: false; errors: FormE
 export function buildNewDaemon(fields: FormFields): BuildResult<NewDaemon> {
   const name = fields.name.trim();
   if (fields.kind === "ssh") return buildNewSsh(fields, name);
-  if (fields.kind === "relay") {
-    const errors = problems([
-      ["name", nameProblem(fields.name)],
-      ["link", linkProblem(fields.pairingLink)],
-    ]);
-    if (Object.keys(errors).length > 0) return { ok: false, errors };
-    return {
-      ok: true,
-      value: { kind: "relay", name, pairingLink: fields.pairingLink.trim() },
-    };
-  }
   const errors = problems([
     ["name", nameProblem(fields.name)],
     ["address", addressProblem(fields.address)],
@@ -382,24 +338,19 @@ export function buildPatch(entry: DaemonEntryView, fields: FormFields): BuildRes
   const name = fields.name.trim();
   const nameChanged = name !== entry.name;
   const addressChanged = entry.kind === "direct" && fields.address !== (entry.address ?? "");
-  const linkTyped = entry.kind === "relay" && fields.pairingLink.trim() !== "";
 
   const errors = problems([
     // An unchanged name is the saved one and is not re-checked.
     ["name", nameChanged ? nameProblem(fields.name) : undefined],
     ["address", addressChanged ? addressProblem(fields.address) : undefined],
-    ["link", linkTyped ? linkProblem(fields.pairingLink) : undefined],
   ]);
   if (Object.keys(errors).length > 0) return { ok: false, errors };
 
   const patch: DaemonPatch = {};
   if (nameChanged) patch.name = name;
   if (addressChanged) patch.address = fields.address;
-  if (entry.kind !== "relay") {
-    if (fields.password !== "") patch.password = fields.password;
-    else if (fields.clearPassword && entry.hasPassword) patch.password = null;
-  }
-  if (linkTyped) patch.pairingLink = fields.pairingLink.trim();
+  if (fields.password !== "") patch.password = fields.password;
+  else if (fields.clearPassword && entry.hasPassword) patch.password = null;
   return { ok: true, value: patch };
 }
 
@@ -459,11 +410,6 @@ function buildSshPatch(
   return { ok: true, value: patch };
 }
 
-/** Whether saving this edit gives a relay entry a new pairing link. */
-export function linkReplaced(entry: DaemonEntryView, fields: FormFields): boolean {
-  return entry.kind === "relay" && fields.pairingLink.trim() !== "";
-}
-
 export function isEmptyPatch(patch: DaemonPatch): boolean {
   return Object.keys(patch).length === 0;
 }
@@ -490,8 +436,6 @@ export function refusalErrors(code: DaemonFailure): FormErrors {
       return { name: message };
     case "invalid_address":
       return { address: message };
-    case "invalid_link":
-      return { link: message };
     case "invalid_host":
       return { host: message };
     case "invalid_user":

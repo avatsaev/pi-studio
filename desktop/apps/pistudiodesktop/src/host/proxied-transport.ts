@@ -1,4 +1,4 @@
-import { createWebSocketTransport, RelayConnectError, type RelayConnectReason, type Transport } from "@av-pi-studio/client";
+import { createWebSocketTransport, type Transport } from "@av-pi-studio/client";
 
 import { type Ipc } from "./ipc.js";
 
@@ -8,24 +8,6 @@ import { type Ipc } from "./ipc.js";
  */
 export const LOCAL_CONNECTION_MESSAGE =
   "Pi Studio could not open its own local connection. Security software may be blocking 127.0.0.1; allow Pi Studio to use the loopback address and try again.";
-
-const RELAY_REASONS: ReadonlySet<string> = new Set<RelayConnectReason>([
-  "daemon_offline",
-  "daemon_unresponsive",
-  "too_many_clients",
-  "daemon_outdated",
-  "timeout",
-  "wrong_key",
-  "relay_unreachable",
-  "protocol_error",
-]);
-
-/** The SDK's relay reason a refused `transport_open` carries as its `code`, if it carries one. */
-function relayReasonOf(error: unknown): RelayConnectReason | undefined {
-  if (typeof error !== "object" || error === null || !("code" in error)) return undefined;
-  const { code } = error as { code: unknown };
-  return typeof code === "string" && RELAY_REASONS.has(code) ? (code as RelayConnectReason) : undefined;
-}
 
 function commandMessage(error: unknown): string {
   if (typeof error === "string") return error;
@@ -48,15 +30,9 @@ function localUrlOf(answer: unknown): string | undefined {
 /**
  * A `Transport` that asks Rust (`transport_open`) where to connect, then is the SDK's own
  * WebSocket transport pointed at the loopback address Rust answered. Every member but `connect`
- * is the inner transport's; each `connect` (also after a close) is a new `transport_open`. With
- * `relay` set, a refusal whose code is one of the SDK's relay reasons rejects with a
- * `RelayConnectError`, so the workbench shows the relay's own message.
+ * is the inner transport's; each `connect` (also after a close) is a new `transport_open`.
  */
-export function createProxiedTransport(
-  ipc: Ipc,
-  createInner: () => Transport = createWebSocketTransport,
-  relay = false,
-): Transport {
+export function createProxiedTransport(ipc: Ipc, createInner: () => Transport = createWebSocketTransport): Transport {
   const inner = createInner();
   return {
     get onMessage() {
@@ -90,15 +66,15 @@ export function createProxiedTransport(
       // A refused `transport_open` is a connection that never opened. The SDK's own transport
       // reports that as a close after the rejection, and the daemon client leaves "connecting"
       // (so the bar shows the message and Retry, and the reconnect ladder runs) only on a close.
-      const neverOpened = (message: string, reason?: RelayConnectReason): Error => {
+      const neverOpened = (message: string): Error => {
         inner.onClose?.(NEVER_OPENED, "");
-        return reason === undefined ? new Error(message) : new RelayConnectError(reason);
+        return new Error(message);
       };
       let answer: unknown;
       try {
         answer = await ipc.invoke("transport_open", { url });
       } catch (error) {
-        throw neverOpened(commandMessage(error), relay ? relayReasonOf(error) : undefined);
+        throw neverOpened(commandMessage(error));
       }
       const localUrl = localUrlOf(answer);
       if (localUrl === undefined) throw neverOpened(LOCAL_CONNECTION_MESSAGE);

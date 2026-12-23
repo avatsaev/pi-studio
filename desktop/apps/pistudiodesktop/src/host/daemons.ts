@@ -27,7 +27,6 @@ const CODES: Record<DaemonErrorCode, true> = {
   invalid_name: true,
   name_taken: true,
   invalid_address: true,
-  invalid_link: true,
   too_many: true,
   not_found: true,
   wrong_kind: true,
@@ -97,9 +96,9 @@ function isIntent(value: unknown): value is ConnectIntent {
   return isRecord(value) && typeof value.connect === "boolean";
 }
 
-/** Said once per removed entry whose saved password or pairing link the secret store would not delete. */
+/** Said once per removed entry whose saved password the secret store would not delete. */
 export const SECRET_NOT_REMOVED_TEXT =
-  "The daemon was removed, but its saved password or pairing link could not be deleted from the secret store. It is still stored there.";
+  "The daemon was removed, but its saved password could not be deleted from the secret store. It is still stored there.";
 
 /**
  * The daemon registry for the workbench: the view held in memory from the boot snapshot, replaced
@@ -108,8 +107,7 @@ export const SECRET_NOT_REMOVED_TEXT =
  * the person (a toast): the one thing an answer can say that no rejection does.
  *
  * The intent `resolveCurrent` returns holds no password: a local or direct entry's socket is
- * Rust's, which reads the password itself. For a relay entry its `url` is the pairing link: it is
- * handed over and kept nowhere here, and no log call receives it.
+ * Rust's, which reads the password itself.
  */
 export function createDesktopDaemons(
   initial: DaemonsView,

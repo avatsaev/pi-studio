@@ -282,7 +282,6 @@ const ERROR_VIEWS: Record<DaemonFailure, Omit<DaemonErrorView, "isError"> & { is
   invalid_name: { message: "The name must be 1 to 64 characters." },
   name_taken: { message: "Another daemon already has this name." },
   invalid_address: { message: "This is not a valid daemon address." },
-  invalid_link: { message: "This is not a valid pairing link." },
   too_many: { message: "No more than 64 daemons can be saved." },
   not_found: { message: "This daemon no longer exists." },
   wrong_kind: { message: "This change does not apply to this kind of daemon." },
@@ -324,7 +323,7 @@ const ERROR_VIEWS: Record<DaemonFailure, Omit<DaemonErrorView, "isError"> & { is
     detail: "Repair or remove the file, then retry.",
   },
   secret_missing: {
-    message: "The saved password or pairing link for this daemon was not found.",
+    message: "The saved password for this daemon was not found.",
     detail: "Edit the daemon and enter it again.",
   },
   secret_unavailable: {
@@ -332,7 +331,7 @@ const ERROR_VIEWS: Record<DaemonFailure, Omit<DaemonErrorView, "isError"> & { is
     detail: "Check that your keychain is unlocked, then try again.",
   },
   secret_store_failed: {
-    message: "The password or pairing link could not be saved.",
+    message: "The password could not be saved.",
     detail: "Nothing was changed. Check that your keychain is unlocked, then try again.",
   },
   invalid_host: { message: "This is not a valid host name or address." },

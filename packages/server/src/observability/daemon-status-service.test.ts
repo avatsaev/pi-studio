@@ -12,15 +12,12 @@ import {
 
 function fakeSession(
   clientId: string,
-  opts: Partial<
-    Pick<Session, "connectedAt" | "appVersion" | "remoteAddress" | "transport" | "platform">
-  > = {},
+  opts: Partial<Pick<Session, "connectedAt" | "appVersion" | "remoteAddress" | "platform">> = {},
 ): Session {
   return {
     clientId,
     clientType: "web",
     connectedAt: 1000,
-    transport: "direct",
     ...opts,
   } as unknown as Session;
 }
@@ -80,7 +77,7 @@ describe("DaemonStatusService", () => {
   it("builds a full snapshot: static facts, agent counts (non-zero keys), sorted clients", () => {
     const sampler = makeSampler();
     const sessions = [
-      fakeSession("b", { connectedAt: 2000, transport: "relay" }),
+      fakeSession("b", { connectedAt: 2000 }),
       fakeSession("z", { connectedAt: 1000, appVersion: "dash/1", remoteAddress: "::1" }),
       fakeSession("a", { connectedAt: 1000 }),
     ];
@@ -114,7 +111,6 @@ describe("DaemonStatusService", () => {
     });
     expect(s.clients[0]).not.toHaveProperty("appVersion");
     expect(s.clients[2]).not.toHaveProperty("remoteAddress");
-    expect(s.clients[2]!.transport).toBe("relay");
   });
 
   it("reports a session's platform in the clients list, and omits it when absent", () => {

@@ -1,13 +1,9 @@
-# Pi-Studio — daemon + E2EE relay + web UI.
+# Pi-Studio — the daemon.
 #
 # Run from this directory:  docker compose up --build
 # (build context is the repo root, one level up.)
 #
-# The daemon opts into the relay so the full client -> relay -> daemon topology runs locally.
-# The web UI is served at http://localhost:${PI_STUDIO_WEB_PORT:-8080}. It is a relay-only "Lite"
-# client: it connects with a pairing link, never straight to the daemon. Generate one with
-#   docker compose exec daemon pi-studio daemon pair
-# and open it. The CLI and the desktop app connect directly to the daemon port with the password.
+# The CLI and the desktop app connect directly to the daemon port with the password.
 # PI_STUDIO_PASSWORD is REQUIRED: the daemon listens on 0.0.0.0 inside the container and refuses
 # to start without one.
 # Point projects at the host directory you want agents to work in via PI_STUDIO_PROJECTS
@@ -16,29 +12,6 @@
 name: pi-studio
 
 services:
-  relay:
-    build:
-      context: ..
-      dockerfile: docker/relay.Dockerfile
-    image: pi-studio-relay
-    restart: unless-stopped
-    environment:
-      PI_STUDIO_RELAY_LISTEN: 0.0.0.0:7000
-    ports:
-      - "${PI_STUDIO_RELAY_PORT:-7000}:7000"
-    healthcheck:
-      test:
-        [
-          "CMD",
-          "node",
-          "-e",
-          "require('http').get('http://127.0.0.1:7000/health',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))",
-        ]
-      interval: 30s
-      timeout: 3s
-      retries: 3
-      start_period: 5s
-
   daemon:
     build:
       context: ..
@@ -48,31 +21,17 @@ services:
         INSTALL_GH: "${PI_STUDIO_INSTALL_GH:-false}"
     image: pi-studio-daemon
     restart: unless-stopped
-    depends_on:
-      relay:
-        condition: service_healthy
     environment:
       PI_STUDIO_HOME: /data
       PI_STUDIO_LISTEN: 0.0.0.0:6767
       # Required connection password (bcrypt-checked). The daemon refuses to start without it.
       PI_STUDIO_PASSWORD: "${PI_STUDIO_PASSWORD:?set PI_STUDIO_PASSWORD}"
-      PI_STUDIO_RELAY_ENABLED: "true"
-      PI_STUDIO_RELAY_ENDPOINT: relay:7000
-      PI_STUDIO_RELAY_USE_TLS: "false"
-      # Client-facing relay address — the browser can't resolve the compose-internal "relay"
-      # hostname above, so pairing links must carry this host-reachable one instead.
-      PI_STUDIO_RELAY_PUBLIC_ENDPOINT: "localhost:${PI_STUDIO_RELAY_PORT:-7000}"
-      PI_STUDIO_RELAY_PUBLIC_USE_TLS: "false"
-      # `pi-studio daemon pair` uses this as the pairing link's origin instead of the
-      # default https://app.molagent.ai (Pi-Studio's own production web-client) — point it at
-      # this LOCAL compose stack's web UI instead, so pairing links generated here actually work.
-      PI_STUDIO_APP_BASE_URL: "http://localhost:${PI_STUDIO_WEB_PORT:-8080}"
       # pi provider auth — supply an API key here, or mount ~/.pi/agent/auth.json (see volumes).
       ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
     ports:
       - "${PI_STUDIO_DAEMON_PORT:-6767}:6767"
     volumes:
-      # Persistent daemon state (agents, keypair, logs, registries).
+      # Persistent daemon state (agents, logs, registries).
       - pi-studio-data:/data
       # Host projects the agents operate on. Override with PI_STUDIO_PROJECTS=/abs/path.
       - "${PI_STUDIO_PROJECTS:-..}:/workspace"
@@ -97,21 +56,6 @@ services:
       timeout: 3s
       retries: 3
       start_period: 10s
-
-  web-client:
-    build:
-      context: ..
-      dockerfile: docker/web-client.Dockerfile
-    image: pi-studio-web-client
-    restart: unless-stopped
-    ports:
-      - "${PI_STUDIO_WEB_PORT:-8080}:8080"
-    healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/"]
-      interval: 30s
-      timeout: 3s
-      retries: 3
-      start_period: 5s
 
 volumes:
   pi-studio-data:

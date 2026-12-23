@@ -37,7 +37,6 @@ const { values: flags } = parseArgs({
     repo: { type: "string" },
     prefix: { type: "string", default: "duplive" },
     "registry-port": { type: "string", default: "14873" },
-    "relay-port": { type: "string", default: "17000" },
     "daemon-port": { type: "string", default: "16767" },
     base: { type: "string", default: "0.0.9001" },
     out: { type: "string" },
@@ -56,13 +55,10 @@ const P = flags.prefix;
 const names = {
   net: `${P}-net`,
   registry: `${P}-registry`,
-  relay: `${P}-relay`,
   daemon: `${P}-daemon`,
   nodeImage: `${P}-node`,
-  relayImage: `${P}-relay`,
 };
 const registryPort = Number(flags["registry-port"]);
-const relayPort = Number(flags["relay-port"]);
 const daemonPort = Number(flags["daemon-port"]);
 const hostRegistry = `http://127.0.0.1:${registryPort}/`;
 const innerRegistry = `http://${names.registry}:4873/`;
@@ -190,7 +186,6 @@ let sdk;
 let publisher;
 let A; // direct client 1
 let B; // direct client 2
-let R; // relay client
 
 async function cleanup() {
   for (const client of openClients) {
@@ -204,19 +199,19 @@ async function cleanup() {
     log(`\n--keep: containers ${Object.values(names).join(", ")} and ${scratch} left in place`);
     return;
   }
-  await docker(["rm", "-f", names.daemon, names.relay, names.registry], { allowFail: true });
+  await docker(["rm", "-f", names.daemon, names.registry], { allowFail: true });
   await docker(["network", "rm", names.net], { allowFail: true });
-  await docker(["rmi", "-f", names.nodeImage, names.relayImage], { allowFail: true });
+  await docker(["rmi", "-f", names.nodeImage], { allowFail: true });
   rmSync(scratch, { recursive: true, force: true });
 }
 
 let failed = false;
 try {
-  await Promise.all([freePort(registryPort), freePort(relayPort), freePort(daemonPort)]);
+  await Promise.all([freePort(registryPort), freePort(daemonPort)]);
   sdk = await loadSdk(repo);
 
   await scenario(
-    "setup: local registry, relay, daemon host, N published, N installed globally",
+    "setup: local registry, daemon host, N published, N installed globally",
     async (ev, expect) => {
       await docker(["network", "create", names.net]);
       copyFileSync(path.join(here, "verdaccio.yaml"), path.join(scratch, "verdaccio.yaml"));
@@ -254,25 +249,6 @@ try {
         here,
       ]);
       await docker([
-        "build",
-        "-f",
-        path.join(repo, "docker/relay.Dockerfile"),
-        "-t",
-        names.relayImage,
-        repo,
-      ]);
-      await docker([
-        "run",
-        "-d",
-        "--name",
-        names.relay,
-        "--network",
-        names.net,
-        "-p",
-        `127.0.0.1:${relayPort}:7000`,
-        names.relayImage,
-      ]);
-      await docker([
         "run",
         "-d",
         "--init",
@@ -306,12 +282,7 @@ try {
     "N: daemon starts on 0.0.0.0, install kind npm-global; the offer appears on every client",
     async (ev, expect) => {
       await dbash(`mkdir -p ${HOME} && cat > ${HOME}/config.json`, {
-        input: JSON.stringify({
-          daemon: {
-            relay: { enabled: true, endpoint: `${names.relay}:7000`, useTls: false },
-            extensions: { autoSync: false },
-          },
-        }),
+        input: JSON.stringify({ daemon: { extensions: { autoSync: false } } }),
       });
       const requestsBefore = await registryCliRequests();
       await startDaemon();
@@ -340,36 +311,15 @@ try {
         `registry saw ${(await registryCliRequests()) - requestsBefore} GET(s) of the cli packument since the daemon started (its automatic check)`,
       );
 
-      // The relay client: pairing link as `pi-studio daemon pair` builds it, dialled through the host port.
-      const key = JSON.parse((await dbash(`cat ${HOME}/daemon-keypair.json`)).stdout).publicKeyB64;
-      const pairingUrl = sdk.buildPairingUrl(key, {
-        baseUrl: "http://localhost:8080",
-        relay: { endpoint: `127.0.0.1:${relayPort}`, useTls: false },
-      });
-      R = await waitFor(
-        "relay client connects",
-        async () => {
-          try {
-            const c = await openClient(sdk, { name: "duplive-relay-client", pairingUrl });
-            openClients.push(c);
-            return c;
-          } catch {
-            return null;
-          }
-        },
-        { timeoutMs: 30_000, intervalMs: 1000 },
-      );
-      ev(`relay client connected through ${names.relay} (transport relay)`);
-
       await publisher.publish(V2);
       ev(`published ${V2}`);
-      const marks = [A, B, R].map((c) => c.mark());
+      const marks = [A, B].map((c) => c.mark());
       const checked = await A.pi.checkDaemonUpdate();
       expect(
         checked.state.kind === "available" && checked.state.version === V2,
         `client A's check: ${JSON.stringify(checked.state)}`,
       );
-      for (const [i, client] of [A, B, R].entries()) {
+      for (const [i, client] of [A, B].entries()) {
         const seen = await client.waitEvent(
           "available broadcast",
           (e) => e.type === "status" && e.kind === "available",
@@ -424,7 +374,7 @@ try {
         `the daemon has children (agent + terminal shell): ${oldTree.length - 1}`,
       );
 
-      const marks = [A, B, R].map((c) => c.mark());
+      const marks = [A, B].map((c) => c.mark());
       const t0 = Date.now();
       const applied = await A.pi.applyDaemonUpdate();
       expect(applied.ok === true, "apply answered ok at once");
@@ -436,7 +386,7 @@ try {
         `a second apply during the update is refused: ${JSON.stringify(second)}`,
       );
 
-      for (const [i, client] of [A, B, R].entries()) {
+      for (const [i, client] of [A, B].entries()) {
         await client.waitEvent(
           "reconnected after the restart",
           (e) => e.type === "reconnected",
@@ -489,7 +439,7 @@ try {
       ev(`installed: ${await installedVersions()}`);
       ev(`entry paths: ${await entryPaths()}`);
 
-      for (const client of [A, B, R]) {
+      for (const client of [A, B]) {
         const status = await client.pi.getDaemonUpdateStatus();
         expect(
           status.currentVersion === V2 &&
@@ -529,11 +479,11 @@ try {
       await startDaemon();
       ev(`started again: pid ${await pidFile()}, version ${await healthVersion()}`);
       await Promise.all(
-        [A, B, R].map((c) =>
+        [A, B].map((c) =>
           waitFor(`${c.name} back`, () => c.daemon.state === "open", { timeoutMs: 30_000 }),
         ),
       );
-      ev("all three clients reconnected by themselves");
+      ev("both clients reconnected by themselves");
     },
   );
 
@@ -546,10 +496,10 @@ try {
       `check: ${JSON.stringify(checked.state)}`,
     );
     const oldPid = await pidFile();
-    const marks = [A, R].map((c) => c.mark());
+    const marks = [A, B].map((c) => c.mark());
     const t0 = Date.now();
     expect((await A.pi.applyDaemonUpdate()).ok === true, "apply answered ok");
-    for (const [i, client] of [A, R].entries()) {
+    for (const [i, client] of [A, B].entries()) {
       await client.waitEvent("reconnected", (e) => e.type === "reconnected", marks[i], 300_000);
       ev(
         `${client.name}: broadcasts ${JSON.stringify(client.kindsSince(marks[i]))}, reconnected ${Math.round((Date.now() - t0) / 1000)} s after the apply`,

@@ -1,24 +1,20 @@
 /**
- * ConnectionBar — the app's top row: brand + version, the connection status pill, the pairing-link
- * field, the single primary connect/disconnect action, and the two panel toggles (design spec
- * § 08; replaces the POC-era `Toolbar`/`ConnectionStatus` pair, POC_TO_APP_PLAN_UI.md §4.1).
+ * ConnectionBar — the app's top row: brand + version, the connection status pill, the single
+ * primary connect/disconnect action, and the two panel toggles (design spec § 08; replaces the
+ * POC-era `Toolbar`/`ConnectionStatus` pair, POC_TO_APP_PLAN_UI.md §4.1).
  *
  * All state shape lives in `connection-presentation.ts` — this component only binds it to the
- * stores and the DOM. What changes per state: a live connection collapses to one pill plus a
- * trailing action; disconnected/connecting/error show the editable fields, with the pill and action
- * communicating which of those three sub-states is active.
+ * stores and the DOM. The pill and the action communicate the connection's state.
  *
- * Without a registry (the browser, "Pi Studio Lite") the one field takes a pairing link
- * (`pi-studio daemon pair`'s link, architecture/relay-e2ee.md § Pairing) pasted verbatim —
- * `connect()` routes it through the relay transport; the browser host refuses any other address.
- * There is no password field: the pairing link's key is itself the credential.
+ * Without a registry (a plain browser) the action dials the address the host's launch intent put in
+ * the UI store.
  *
  * When the host has a daemon registry (`host.daemons`, the desktop app) the pill becomes the daemon
- * switcher (`DaemonSwitcher.tsx`) and the pairing-link field and the Connect button are not drawn;
- * Disconnect and Retry stay. State shape: `daemon-switcher-presentation.ts`.
+ * switcher (`DaemonSwitcher.tsx`) and the Connect button is not drawn; Disconnect and Retry stay.
+ * State shape: `daemon-switcher-presentation.ts`.
  */
 
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import {
   PanelLeftClose,
   PanelLeftOpen,
@@ -27,7 +23,7 @@ import {
   Settings,
 } from "lucide-react";
 import { clsx } from "clsx";
-import { Button, Icon, Spinner, StatusDot, TextInput } from "@av-pi-studio/ui-library";
+import { Button, Icon, Spinner, StatusDot } from "@av-pi-studio/ui-library";
 import { getHost } from "../../host/install.js";
 import { useConnectionStore } from "../../lib/connection/connection-store.js";
 import {
@@ -42,7 +38,7 @@ import { AppUpdateIndicator } from "./AppUpdateIndicator.js";
 import { DaemonSwitcher } from "./DaemonSwitcher.js";
 import { DaemonUpdateIndicator } from "./DaemonUpdateIndicator.js";
 import { daemonSwitcherView } from "./daemon-switcher-presentation.js";
-import { connectionBarView, connectionDot, isDialableTarget } from "./connection-presentation.js";
+import { connectionBarView, connectionDot } from "./connection-presentation.js";
 import { appUpdateView } from "./app-update-presentation.js";
 import { useAppUpdate } from "./use-app-update.js";
 import styles from "./ConnectionBar.module.css";
@@ -61,7 +57,7 @@ const SettingsDialog = lazy(() =>
 const CONTROL_HEIGHT = 26;
 
 /**
- * § 08 puts the action on the same `2xs` rung as the pill and the fields. `Button` inlines its
+ * § 08 puts the action on the same `2xs` rung as the pill. `Button` inlines its
  * size's font (`ui/button.ts` `BUTTON_FONT_SIZE.xs` = `xs`, one rung larger), which made the
  * action's label read visibly bigger than everything beside it — so it is overridden too.
  */
@@ -69,8 +65,6 @@ const CONTROL_FONT_SIZE = "var(--pi-font-size-2xs)";
 
 /** § 08: the connecting spinner is 9px, a touch smaller than the 8px dot's optical weight. */
 const SPINNER_SIZE = 9;
-
-const URL_HINT = "A pairing link from `pi-studio daemon pair`";
 
 export function ConnectionBar() {
   const status = useConnectionStore((s) => s.status);
@@ -80,7 +74,6 @@ export function ConnectionBar() {
   const serverInfo = useConnectionStore((s) => s.serverInfo);
 
   const host = useUiStore((s) => s.host);
-  const setHost = useUiStore((s) => s.setHost);
   const appTitle = useUiStore((s) => s.appTitle);
   const leftSidebarCollapsed = useUiStore((s) => s.leftSidebarCollapsed);
   const toggleLeftSidebar = useUiStore((s) => s.toggleLeftSidebar);
@@ -111,27 +104,10 @@ export function ConnectionBar() {
 
   const view = connectionBarView({ status, error, url: host });
   const dot = connectionDot(view.kind);
-  // A host with a registry replaces the pairing-link field and the Connect button by the
-  // daemon switcher; without one the bar is exactly the fields-and-pill bar.
+  // A host with a registry replaces the pill and the Connect button by the daemon switcher.
   const daemons = useDaemons();
-  const invalidLinks = useDaemonsStore((s) => s.invalidLinks);
-  const switcher = daemons
-    ? daemonSwitcherView({ snapshot: daemons, status, error, invalidLinks })
-    : null;
+  const switcher = daemons ? daemonSwitcherView({ snapshot: daemons, status, error }) : null;
   const action = switcher ? switcher.action : view.action;
-
-  // Esc reverts a field to its last committed value — the pair last handed to `connect()`, seeded
-  // with what was restored into the store so Esc before any attempt still has something to go to.
-  const committed = useRef({ host });
-  // Invalid-scheme feedback is blur-gated (§ 08) so it can't fire on every keystroke mid-typing.
-  const [urlBlurred, setUrlBlurred] = useState(false);
-  const urlInvalid = urlBlurred && host.trim() !== "" && !isDialableTarget(host);
-
-  function submit() {
-    if (view.action.disabled) return;
-    committed.current = { host };
-    void connect({ url: host });
-  }
 
   function onAction() {
     if (switcher) {
@@ -143,21 +119,7 @@ export function ConnectionBar() {
       disconnect();
       return;
     }
-    submit();
-  }
-
-  function onFieldKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
-    if (event.key === "Enter") {
-      event.preventDefault();
-      submit();
-      return;
-    }
-    if (event.key === "Escape") {
-      event.preventDefault();
-      setHost(committed.current.host);
-      setUrlBlurred(false);
-      event.currentTarget.blur();
-    }
+    void connect({ url: host });
   }
 
   const app = getHost().app;
@@ -199,26 +161,6 @@ export function ConnectionBar() {
             </span>
           </span>
         </span>
-      )}
-
-      {!switcher && view.showFields && (
-        <>
-          <TextInput
-            className={clsx(styles.field, styles.fieldUrl, urlInvalid && styles.fieldInvalid)}
-            value={host}
-            onChange={(e) => setHost(e.target.value)}
-            onFocus={() => setUrlBlurred(false)}
-            onBlur={() => setUrlBlurred(true)}
-            onKeyDown={(e) => onFieldKeyDown(e)}
-            readOnly={view.fieldsFrozen}
-            placeholder="Paste a pairing link"
-            title={urlInvalid ? `Not a dialable daemon address — ${URL_HINT}` : URL_HINT}
-            aria-label="Pairing link"
-            aria-invalid={urlInvalid || undefined}
-            spellCheck={false}
-            autoComplete="off"
-          />
-        </>
       )}
 
       {action && (

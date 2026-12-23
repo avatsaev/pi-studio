@@ -136,7 +136,7 @@ describe("daemon step, new stage", () => {
   });
 
   it("goes back from the form to the cards and from the cards to the persona", () => {
-    const form = run(atPersona("new"), CONTINUE, { type: "chooseKind", kind: "relay" });
+    const form = run(atPersona("new"), CONTINUE, { type: "chooseKind", kind: "direct" });
     const cards = run(form, { type: "back" });
     expect(cards.daemon).toEqual({ phase: "cards" });
     expect(run(cards, { type: "back" }).step).toBe("persona");
@@ -223,7 +223,7 @@ describe("Retry and Choose another (D21, D27)", () => {
   });
 
   it("offers Choose another on a failure, naming the entry to remove, and returns to the cards", () => {
-    const state = run(connecting("relay", "entry-9"), { type: "stateChanged", outcome: FAILED });
+    const state = run(connecting("direct", "entry-9"), { type: "stateChanged", outcome: FAILED });
     expect(canChooseAnother(state)).toBe(true);
     expect(attemptToRemove(state)).toBe("entry-9");
     const next = run(state, { type: "chooseAnother" });
@@ -518,7 +518,7 @@ const remote = (state: RemoteDaemonState): Partial<DaemonOutcomeInput> => ({
 });
 
 describe("daemonOutcome: connected", () => {
-  it.each(["local", "ssh", "direct", "relay"] as const)(
+  it.each(["local", "ssh", "direct"] as const)(
     "is connected for %s on open with server_info",
     (kind) => {
       expect(
@@ -768,34 +768,23 @@ describe("daemonOutcome: SSH host", () => {
   });
 });
 
-describe("daemonOutcome: address and pairing link (O11)", () => {
-  it.each(["direct", "relay"] as const)(
-    "waits for %s before the first dial and within 15 s",
-    (kind) => {
-      expect(daemonOutcome(input({ kind, dialElapsedMs: null }))).toEqual(
-        waitingOutcome("Connecting"),
-      );
-      expect(daemonOutcome(input({ kind, connection: "connecting", dialElapsedMs: 0 }))).toEqual(
-        waitingOutcome("Connecting"),
-      );
-      expect(daemonOutcome(input({ kind, dialElapsedMs: DIAL_LIMIT_MS - 1 }))).toEqual(
-        waitingOutcome("Connecting"),
-      );
-    },
-  );
+describe("daemonOutcome: address (O11)", () => {
+  it.each(["direct"] as const)("waits for %s before the first dial and within 15 s", (kind) => {
+    expect(daemonOutcome(input({ kind, dialElapsedMs: null }))).toEqual(
+      waitingOutcome("Connecting"),
+    );
+    expect(daemonOutcome(input({ kind, connection: "connecting", dialElapsedMs: 0 }))).toEqual(
+      waitingOutcome("Connecting"),
+    );
+    expect(daemonOutcome(input({ kind, dialElapsedMs: DIAL_LIMIT_MS - 1 }))).toEqual(
+      waitingOutcome("Connecting"),
+    );
+  });
 
   it("fails an address at the 15 s limit, Retry connecting again", () => {
     expect(daemonOutcome(input({ kind: "direct", dialElapsedMs: DIAL_LIMIT_MS }))).toEqual({
       status: "failed",
       reason: "The daemon did not answer in time. Check the address and that it is running.",
-      retry: { target: "connect" },
-    });
-  });
-
-  it("fails a pairing link at the 15 s limit with the relay's words", () => {
-    expect(daemonOutcome(input({ kind: "relay", dialElapsedMs: 40_000 }))).toEqual({
-      status: "failed",
-      reason: "The daemon did not answer through the relay in time.",
       retry: { target: "connect" },
     });
   });
@@ -817,21 +806,6 @@ describe("daemonOutcome: address and pairing link (O11)", () => {
       reason: "The daemon refused the password (401).",
       retry: { target: "connect" },
     });
-  });
-
-  it("fails a refused pairing link at once", () => {
-    expect(
-      daemonOutcome(
-        input({
-          kind: "relay",
-          dialElapsedMs: 300,
-          transportError: {
-            code: "wrong_key",
-            message: "The pairing link does not match this daemon.",
-          },
-        }),
-      ),
-    ).toMatchObject({ status: "failed", reason: "The pairing link does not match this daemon." });
   });
 
   it("ignores the local and remote states", () => {
@@ -874,9 +848,9 @@ describe("daemonOutcome: an existing entry (D26)", () => {
 
 describe("rejectedOutcome", () => {
   it("shows a rejected call's message and detail", () => {
-    expect(rejectedOutcome("invalid_link", { target: "connect" })).toEqual({
+    expect(rejectedOutcome("not_found", { target: "connect" })).toEqual({
       status: "failed",
-      reason: "This is not a valid pairing link.",
+      reason: "This daemon no longer exists.",
       retry: { target: "connect" },
     });
     expect(rejectedOutcome("secret_missing", null)).toMatchObject({
@@ -970,9 +944,9 @@ describe("daemonAutoAction (P4)", () => {
     });
   });
 
-  it("does nothing for an address or a pairing link", () => {
+  it("does nothing for an address", () => {
     expect(act({ kind: "direct", remote: { state: "not_installed" } })).toBeNull();
-    expect(act({ kind: "relay", local: { state: "running", host: "h", port: 1 } })).toBeNull();
+    expect(act({ kind: "direct", local: { state: "running", host: "h", port: 1 } })).toBeNull();
   });
 });
 

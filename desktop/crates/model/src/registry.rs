@@ -3,10 +3,11 @@
 //! are supplied by the caller.
 //!
 //! A secret (a direct, local or SSH entry's daemon password, an SSH entry's account password and key
-//! passphrase, a relay entry's pairing link) is never in the document: an entry says `hasPassword`
-//! (and `hasSshPassword`, `hasPassphrase`), and the secret is in the secret store. A version 1
-//! file, which held the secrets, is only read, to hand them to the store ([`decode_registry_any`]);
-//! a version 2 file is read and written back as version 3.
+//! passphrase) is never in the document: an entry says `hasPassword` (and `hasSshPassword`,
+//! `hasPassphrase`), and the secret is in the secret store. A version 1 file, which held the secrets,
+//! is only read, to hand them to the store ([`decode_registry_any`]); a version 2 file is read and
+//! written back as version 3. A file of any version may still have entries of the retired kind
+//! `relay`: they are left out, and their ids are answered so that what they own can be deleted.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -24,8 +25,6 @@ pub const MAX_NAME_CHARS: usize = 64;
 pub const MAX_ADDRESS_CHARS: usize = 2048;
 /// Longest password, in characters.
 pub const MAX_PASSWORD_CHARS: usize = 1024;
-/// Longest pairing link, in characters.
-pub const MAX_LINK_CHARS: usize = 4096;
 /// Most entries in one registry.
 pub const MAX_ENTRIES: usize = 64;
 /// Longest SSH host, in characters.
@@ -67,7 +66,6 @@ impl fmt::Debug for Secret {
 pub enum Kind {
     Local,
     Direct,
-    Relay,
     Ssh,
 }
 
@@ -113,8 +111,6 @@ pub enum RegistryError {
     NameTaken,
     #[error("the address must be 1 to 2048 characters")]
     InvalidAddress,
-    #[error("the pairing link must be 1 to 4096 characters")]
-    InvalidLink,
     #[error("the password must be 1 to 1024 characters")]
     InvalidPassword,
     #[error("the id is not a new entry id")]
@@ -145,7 +141,6 @@ impl RegistryError {
             RegistryError::InvalidName => "invalid_name",
             RegistryError::NameTaken => "name_taken",
             RegistryError::InvalidAddress => "invalid_address",
-            RegistryError::InvalidLink => "invalid_link",
             RegistryError::InvalidPassword => "invalid_password",
             RegistryError::InvalidId => "invalid_id",
             RegistryError::TooMany => "too_many",
@@ -177,42 +172,26 @@ pub struct SshFields {
 /// store, and the `has_*` flags say that they will be there.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NewEntry {
-    Direct {
-        name: String,
-        address: String,
-        has_password: bool,
-    },
-    /// The pairing link is the entry's one secret and is always in the store.
-    Relay {
-        name: String,
-    },
-    Ssh {
-        name: String,
-        ssh: SshFields,
-        has_password: bool,
-        has_ssh_password: bool,
-        has_passphrase: bool,
-    },
+    Direct { name: String, address: String, has_password: bool },
+    Ssh { name: String, ssh: SshFields, has_password: bool, has_ssh_password: bool, has_passphrase: bool },
 }
 
 impl NewEntry {
     fn name(&self) -> &str {
         match self {
-            NewEntry::Direct { name, .. } | NewEntry::Relay { name } | NewEntry::Ssh { name, .. } => name,
+            NewEntry::Direct { name, .. } | NewEntry::Ssh { name, .. } => name,
         }
     }
 }
 
 /// A change to an entry. `None` leaves a field unchanged; for the optional SSH fields `Some(None)`
 /// clears the field. The secrets are not here (see [`NewEntry`]): the `has_*` fields say whether the
-/// entry has that secret afterwards, and `new_link` says a relay entry's pairing link is being
-/// replaced.
+/// entry has that secret afterwards.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Update {
     pub name: Option<String>,
     pub address: Option<String>,
     pub has_password: Option<bool>,
-    pub new_link: bool,
     pub host: Option<String>,
     pub user: Option<Option<String>>,
     pub port: Option<Option<u16>>,
@@ -245,12 +224,6 @@ fn chars_in(s: &str, max: usize) -> bool {
 /// Whether `password` is a password the registry accepts (1 to 1,024 characters).
 pub fn check_password(password: &str) -> Result<(), RegistryError> {
     if chars_in(password, MAX_PASSWORD_CHARS) { Ok(()) } else { Err(RegistryError::InvalidPassword) }
-}
-
-/// Whether `link` is a pairing link the registry accepts: 1 to 4,096 characters that
-/// [`crate::pairing::parse`] reads.
-pub fn check_link(link: &str) -> Result<(), RegistryError> {
-    if chars_in(link, MAX_LINK_CHARS) { crate::pairing::parse(link).map(drop) } else { Err(RegistryError::InvalidLink) }
 }
 
 fn check_address(a: &str) -> Result<(), RegistryError> {
@@ -331,9 +304,8 @@ pub const REGISTRY_V3: u32 = 3;
 const REGISTRY_V2: u32 = 2;
 
 /// One entry of the version 3 file. Which fields are present depends on `kind`: `local` has
-/// `hasPassword`, `direct` has `address` and `hasPassword`, `relay` has neither (`hasPassword` is
-/// always false there: its secret is a pairing link, always in the store), `ssh` has `host`,
-/// `daemonPort` and the other SSH fields, no `address`. Unknown fields are kept and written back.
+/// `hasPassword`, `direct` has `address` and `hasPassword`, `ssh` has `host`, `daemonPort` and the
+/// other SSH fields, no `address`. Unknown fields are kept and written back.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EntryV3 {
@@ -459,7 +431,6 @@ impl EntryV3 {
         let fields_ok = match self.kind {
             Kind::Local => self.address.is_none() && !self.has_ssh_data(),
             Kind::Direct => self.address.is_some() && !self.has_ssh_data(),
-            Kind::Relay => self.address.is_none() && !self.has_password && !self.has_ssh_data(),
             Kind::Ssh => self.address.is_none() && self.ssh_fields().is_some_and(|s| check_ssh(&s).is_ok()),
         };
         id_ok && fields_ok
@@ -539,7 +510,6 @@ impl RegistryV3 {
                 check_address(&address)?;
                 EntryV3::plain(id, Kind::Direct, name, Some(address), has_password, Map::new())
             }
-            NewEntry::Relay { .. } => EntryV3::plain(id, Kind::Relay, name, None, false, Map::new()),
             NewEntry::Ssh { ssh, has_password, has_ssh_password, has_passphrase, .. } => {
                 check_ssh(&ssh)?;
                 EntryV3 {
@@ -567,14 +537,8 @@ impl RegistryV3 {
     pub fn update(&self, id: &str, update: Update) -> Result<RegistryV3, RegistryError> {
         let entry = self.get(id).ok_or(RegistryError::NotFound)?;
         let has_address = entry.kind == Kind::Direct;
-        let has_password = entry.kind != Kind::Relay;
-        let has_link = entry.kind == Kind::Relay;
         let has_ssh = entry.kind == Kind::Ssh;
-        if (update.address.is_some() && !has_address)
-            || (update.has_password.is_some() && !has_password)
-            || (update.new_link && !has_link)
-            || (update.has_ssh_field() && !has_ssh)
-        {
+        if (update.address.is_some() && !has_address) || (update.has_ssh_field() && !has_ssh) {
             return Err(RegistryError::WrongKind);
         }
         let name = update.name.as_deref().map(|n| self.check_name(n, Some(id))).transpose()?;
@@ -650,19 +614,31 @@ impl RegistryV3 {
     }
 }
 
-/// A secret found in a version 1 file: the entry it belongs to, that entry's kind (a `relay`
-/// secret is its pairing link, the others a password) and the value.
+/// A password found in a version 1 file, and the entry it belongs to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MigratedSecret {
     pub id: EntryId,
-    pub kind: Kind,
     pub secret: Secret,
 }
 
+/// What [`decode_registry_any`] read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AnyRegistry {
+    pub registry: RegistryV3,
+    /// The passwords a version 1 file held; none for the later versions.
+    pub secrets: Vec<MigratedSecret>,
+    /// The entries of the retired kind `relay` that were left out: a pairing link in the secret
+    /// store and a stored-state file may remain under these ids. No id here names an entry of `registry`.
+    pub retired: Vec<EntryId>,
+}
+
+/// The kind of an entry that connected through the relay, which Pi Studio no longer has.
+const RETIRED_KIND: &str = "relay";
+
 /// Decodes a version 3 `daemons.json`. A missing `local` entry is created and a `lastUsedId` that
 /// names no entry becomes null; two `local` entries, a repeated id or an entry whose fields do not
-/// match its kind make the document `WrongShape`. A `password` or `pairingLink` field is just an
-/// unknown field here, never a secret.
+/// match its kind make the document `WrongShape`. A `password` field is just an unknown field here,
+/// never a secret.
 pub fn decode_registry_v3(bytes: &[u8]) -> Result<RegistryV3, DecodeError> {
     decode_at(bytes, REGISTRY_V3, RegistryV3::valid).map(RegistryV3::normalise)
 }
@@ -677,16 +653,35 @@ fn decode_registry_v2(bytes: &[u8]) -> Result<RegistryV3, DecodeError> {
 }
 
 /// Reads any file version: version 1 gives the version 3 document and its secrets, versions 2 and 3
-/// the document and no secrets; any other version is `UnknownVersion`.
-pub fn decode_registry_any(bytes: &[u8]) -> Result<(RegistryV3, Vec<MigratedSecret>), DecodeError> {
+/// the document and no secrets; any other version is `UnknownVersion`. Entries of the retired kind
+/// `relay` are taken out first, whatever else they hold: as an unknown kind they would make the
+/// whole document `WrongShape`, and every other entry would be lost with them.
+pub fn decode_registry_any(bytes: &[u8]) -> Result<AnyRegistry, DecodeError> {
+    let mut json: Value = serde_json::from_slice(bytes).map_err(|_| DecodeError::NotJson)?;
+    let mut retired = Vec::new();
+    let mut dropped = false;
+    if let Some(entries) = json.get_mut("entries").and_then(Value::as_array_mut) {
+        entries.retain(|entry| {
+            let keep = entry["kind"] != RETIRED_KIND;
+            if !keep {
+                dropped = true;
+                retired.extend(entry["id"].as_str().and_then(|id| EntryId::parse(id).ok()));
+            }
+            keep
+        });
+    }
+    let without = dropped.then(|| json.to_string());
+    let bytes = without.as_deref().map_or(bytes, str::as_bytes);
     let secret_free = |doc| (doc, Vec::new());
-    match decode_registry_v3(bytes) {
+    let (registry, secrets) = match decode_registry_v3(bytes) {
         Err(DecodeError::UnknownVersion) => match decode_registry_v2(bytes) {
-            Err(DecodeError::UnknownVersion) => decode(bytes, RegistryV1::valid).map(RegistryV1::normalise).map(|v1| v1.into_v3()),
+            Err(DecodeError::UnknownVersion) => decode(bytes, RegistryV1::valid).map(RegistryV1::normalise).map(RegistryV1::into_v3),
             other => other.map(secret_free),
         },
         other => other.map(secret_free),
-    }
+    }?;
+    retired.retain(|id| registry.get(id.as_str()).is_none());
+    Ok(AnyRegistry { registry, secrets, retired })
 }
 
 /// An entry of the version 1 file, which held its secrets. Only read, to move the secrets out.
@@ -700,24 +695,21 @@ struct EntryV1 {
     address: Option<String>,
     #[serde(default)]
     password: Option<Secret>,
-    #[serde(default)]
-    pairing_link: Option<Secret>,
     #[serde(flatten)]
     unknown: Map<String, Value>,
 }
 
 impl EntryV1 {
     fn local() -> EntryV1 {
-        EntryV1 { id: EntryId::local(), kind: Kind::Local, name: LOCAL_NAME.to_owned(), address: None, password: None, pairing_link: None, unknown: Map::new() }
+        EntryV1 { id: EntryId::local(), kind: Kind::Local, name: LOCAL_NAME.to_owned(), address: None, password: None, unknown: Map::new() }
     }
 
     /// Whether the fields present match the kind and the id matches the kind.
     fn consistent(&self) -> bool {
         let id_ok = (self.kind == Kind::Local) == (self.id.as_str() == LOCAL_ENTRY);
         let fields_ok = match self.kind {
-            Kind::Local => self.address.is_none() && self.pairing_link.is_none(),
-            Kind::Direct => self.address.is_some() && self.pairing_link.is_none(),
-            Kind::Relay => self.address.is_none() && self.pairing_link.is_some() && self.password.is_none(),
+            Kind::Local => self.address.is_none(),
+            Kind::Direct => self.address.is_some(),
             // A version 1 file predates SSH entries.
             Kind::Ssh => false,
         };
@@ -761,13 +753,9 @@ impl RegistryV1 {
             .entries
             .into_iter()
             .map(|e| {
-                let secret = match e.kind {
-                    Kind::Relay => e.pairing_link,
-                    Kind::Local | Kind::Direct | Kind::Ssh => e.password,
-                };
-                let has_password = e.kind != Kind::Relay && secret.is_some();
-                if let Some(secret) = secret {
-                    secrets.push(MigratedSecret { id: e.id.clone(), kind: e.kind, secret });
+                let has_password = e.password.is_some();
+                if let Some(secret) = e.password {
+                    secrets.push(MigratedSecret { id: e.id.clone(), secret });
                 }
                 let mut unknown = e.unknown;
                 unknown.remove("hasPassword");
@@ -1050,14 +1038,6 @@ mod tests {
         assert_eq!(check_password(""), Err(RegistryError::InvalidPassword));
         assert_eq!(check_password(&"p".repeat(1025)), Err(RegistryError::InvalidPassword));
         assert!(check_password(&"p".repeat(1024)).is_ok());
-        let link = |len: usize| {
-            let head = "#offer=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&host=";
-            format!("{head}{}", "h".repeat(len - head.len()))
-        };
-        assert_eq!(check_link(&link(4097)), Err(RegistryError::InvalidLink));
-        assert_eq!(check_link(""), Err(RegistryError::InvalidLink));
-        assert_eq!(check_link(&"l".repeat(4096)), Err(RegistryError::InvalidLink));
-        assert!(check_link(&link(4096)).is_ok());
         let mut full = r;
         for i in 1..MAX_ENTRIES {
             full = full.add(id(&format!("123e4567-e89b-12d3-a456-{i:012x}")), direct(&format!("e{i}"))).unwrap();
@@ -1070,11 +1050,7 @@ mod tests {
 
     #[test]
     fn update_rules() {
-        let relay = RegistryV3::default().add(id(B), NewEntry::Relay { name: "r".into() }).unwrap();
         let r = with_work();
-        assert_eq!(relay.update(B, Update { address: Some("x".into()), ..Update::default() }).unwrap_err(), RegistryError::WrongKind);
-        assert_eq!(relay.update(B, Update { has_password: Some(false), ..Update::default() }).unwrap_err(), RegistryError::WrongKind);
-        assert_eq!(r.update(A, Update { new_link: true, ..Update::default() }).unwrap_err(), RegistryError::WrongKind);
         assert_eq!(r.update("local", Update { address: Some("x".into()), ..Update::default() }).unwrap_err(), RegistryError::WrongKind);
         assert_eq!(r.update(B, Update::default()).unwrap_err(), RegistryError::NotFound);
         let set = r.update(A, Update { has_password: Some(true), address: Some("h:2".into()), ..Update::default() }).unwrap();
@@ -1085,8 +1061,6 @@ mod tests {
         assert_eq!(set.update(A, Update::default()).unwrap(), set);
         // a refused update changes nothing, even when an earlier field was fine
         assert!(r.update(A, Update { name: Some("ok".into()), address: Some(String::new()), ..Update::default() }).is_err());
-        // a replaced link changes no field of the document, but only a relay entry may have one
-        assert_eq!(relay.update(B, Update { new_link: true, ..Update::default() }).unwrap(), relay);
         let local = r.update("local", Update { has_password: Some(true), name: Some("Me".into()), ..Update::default() }).unwrap();
         assert_eq!(local.get("local").unwrap().name, "Me");
         assert!(local.get("local").unwrap().has_password);
@@ -1112,13 +1086,12 @@ mod tests {
         let r = RegistryV3::default()
             .add(id(A), NewEntry::Direct { name: "d".into(), address: "h:1".into(), has_password: true })
             .unwrap()
-            .add(id(B), NewEntry::Relay { name: "r".into() })
+            .add(id(B), direct("r"))
             .unwrap();
         let view = r.get(A).unwrap().view();
         assert!(view.has_password);
         assert_eq!(serde_json::to_value(&view).unwrap(), json!({"id":A,"kind":"direct","name":"d","address":"h:1","hasPassword":true}));
-        let relay_view = serde_json::to_value(r.get(B).unwrap().view()).unwrap();
-        assert_eq!(relay_view, json!({"id":B,"kind":"relay","name":"r","hasPassword":false}));
+        assert!(!r.get(B).unwrap().view().has_password);
         assert_eq!(r.views().len(), 3);
         assert_eq!(format!("{:?}", Secret::new("x")), "<secret>");
     }
@@ -1397,12 +1370,11 @@ mod tests {
         // an SSH entry has a daemon password, not an address or a link
         assert!(set.update(A, Update { has_password: Some(true), ..Update::default() }).is_ok());
         assert_eq!(refuse(Update { address: Some("x".into()), ..Update::default() }), RegistryError::WrongKind);
-        assert_eq!(refuse(Update { new_link: true, ..Update::default() }), RegistryError::WrongKind);
     }
 
     #[test]
     fn ssh_fields_on_other_kinds_are_wrong_kind() {
-        let r = with_work().add(id(B), NewEntry::Relay { name: "r".into() }).unwrap();
+        let r = with_work().add(id(B), direct("r")).unwrap();
         let updates = [
             Update { host: Some("h".into()), ..Update::default() },
             Update { user: Some(None), ..Update::default() },
@@ -1472,7 +1444,7 @@ mod tests {
         assert_eq!(shape(json!({"id":A,"kind":"ssh","name":"b","host":"h","daemonPort":1,"jump":"a,"})), wrong);
         assert_eq!(shape(json!({"id":A,"kind":"direct","name":"b","address":"x","host":"h"})), wrong);
         assert_eq!(shape(json!({"id":A,"kind":"direct","name":"b","address":"x","hasSshPassword":true})), wrong);
-        assert_eq!(shape(json!({"id":A,"kind":"relay","name":"b","daemonPort":1})), wrong);
+        assert_eq!(shape(json!({"id":A,"kind":"relay","name":"b"})), wrong, "only `decode_registry_any` knows the retired kind");
         assert_eq!(shape(json!({"id":"local","kind":"local","name":"b","hasPassphrase":true})), wrong);
     }
 
@@ -1483,13 +1455,14 @@ mod tests {
 
     #[test]
     fn v1_splits_into_document_and_secrets() {
-        let (doc, secrets) = decode_registry_any(V1.as_bytes()).unwrap();
+        let AnyRegistry { registry: doc, secrets, retired } = decode_registry_any(V1.as_bytes()).unwrap();
         assert_eq!(doc.version, 3);
-        assert_eq!(doc.entries.iter().map(|e| e.has_password).collect::<Vec<_>>(), [true, true, false]);
-        assert_eq!(secrets.len(), 3);
-        assert_eq!((secrets[0].id.as_str(), secrets[0].kind, secrets[0].secret.expose()), ("local", Kind::Local, "SECRET-L"));
-        assert_eq!(secrets[1].kind, Kind::Direct);
-        assert_eq!((secrets[2].kind, secrets[2].secret.expose()), (Kind::Relay, "SECRET-R"));
+        assert_eq!(doc.entries.iter().map(|e| (e.kind, e.has_password)).collect::<Vec<_>>(), [(Kind::Local, true), (Kind::Direct, true)]);
+        assert_eq!(
+            secrets.iter().map(|m| (m.id.as_str(), m.secret.expose())).collect::<Vec<_>>(),
+            [("local", "SECRET-L"), ("3f2b8a40-1111-4222-8333-444455556666", "SECRET-D")]
+        );
+        assert_eq!(retired.iter().map(EntryId::as_str).collect::<Vec<_>>(), ["3f2b8a40-1111-4222-8333-444455557777"]);
         let text = String::from_utf8(encode_registry_v3(&doc)).unwrap_or_default();
         assert!(!text.contains("SECRET") && !text.contains("pairingLink"));
         assert!(text.contains("\"extra\"") && text.contains("\"note\""));
@@ -1499,7 +1472,8 @@ mod tests {
 
     #[test]
     fn v1_keeps_its_repairs_and_refusals() {
-        let (doc, secrets) = decode_registry_any(br#"{"version":1,"lastUsedId":"3f2b8a40-1111-4222-8333-444455556666","entries":[]}"#).unwrap();
+        let AnyRegistry { registry: doc, secrets, .. } =
+            decode_registry_any(br#"{"version":1,"lastUsedId":"3f2b8a40-1111-4222-8333-444455556666","entries":[]}"#).unwrap();
         assert_eq!((doc.entries.len(), doc.last_used_id, secrets.len()), (1, None, 0));
         let two = json!({"version":1,"entries":[{"id":"local","kind":"local","name":"a"},{"id":"local","kind":"local","name":"b"}]});
         assert_eq!(decode_registry_any(two.to_string().as_bytes()).err(), Some(DecodeError::WrongShape));
@@ -1512,9 +1486,9 @@ mod tests {
         let text = r#"{"version":2,"lastUsedId":"3f2b8a40-1111-4222-8333-444455557777","entries":[
             {"id":"local","kind":"local","name":"This machine","hasPassword":true,"x":1},
             {"id":"3f2b8a40-1111-4222-8333-444455556666","kind":"direct","name":"d","address":"h:1","hasPassword":true},
-            {"id":"3f2b8a40-1111-4222-8333-444455557777","kind":"relay","name":"r"}],"top":"t"}"#;
-        let (doc, secrets) = decode_registry_any(text.as_bytes()).unwrap();
-        assert!(secrets.is_empty());
+            {"id":"3f2b8a40-1111-4222-8333-444455557777","kind":"direct","name":"r","address":"h:2"}],"top":"t"}"#;
+        let AnyRegistry { registry: doc, secrets, retired } = decode_registry_any(text.as_bytes()).unwrap();
+        assert!(secrets.is_empty() && retired.is_empty());
         assert_eq!(doc.version, 3);
         assert_eq!(doc.entries.len(), 3);
         assert_eq!(doc.last_used_id.as_ref().map(EntryId::as_str), Some("3f2b8a40-1111-4222-8333-444455557777"));
@@ -1523,18 +1497,51 @@ mod tests {
         let back: Value = serde_json::from_slice(&written).unwrap();
         assert_eq!(back["version"], json!(3));
         assert_eq!(decode_registry_v3(&written), Ok(doc.clone()));
-        assert_eq!(decode_registry_any(&written), Ok((doc.clone(), Vec::new())));
+        assert_eq!(decode_registry_any(&written), Ok(AnyRegistry { registry: doc.clone(), secrets: Vec::new(), retired: Vec::new() }));
         assert_eq!(doc.unknown.get("top"), Some(&Value::from("t")));
         assert_eq!(doc.entries[0].unknown.get("x"), Some(&Value::from(1)));
-        assert!(!String::from_utf8(written).unwrap_or_default().contains("pairingLink"));
+    }
+
+    #[test]
+    fn relay_entries_are_left_out_of_every_version_and_the_others_stay_as_they_are() {
+        const R: &str = "123e4567-e89b-12d3-a456-4266141740aa";
+        for version in [1, 2, 3] {
+            let mut entries = vec![
+                json!({"id":"local","kind":"local","name":"This machine"}),
+                json!({"id":R,"kind":"relay","name":"r","pairingLink":"SECRET-R"}),
+                json!({"id":A,"kind":"direct","name":"d","address":"h:1","note":1}),
+                // Whatever a relay entry looks like, it costs no other entry.
+                json!({"id":"../x","kind":"relay"}),
+                json!({"kind":"relay","address":5}),
+            ];
+            if version == 3 {
+                entries.push(json!({"id":B,"kind":"ssh","name":"s","host":"h","daemonPort":6767}));
+            }
+            let src = json!({"version":version,"lastUsedId":R,"top":"t","entries":entries});
+            let read = decode_registry_any(src.to_string().as_bytes()).unwrap();
+            let doc = &read.registry;
+            let want: &[&str] = if version == 3 { &["local", A, B] } else { &["local", A] };
+            assert_eq!(doc.entries.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), want, "version {version}");
+            assert_eq!((doc.last_used_id.as_ref(), read.retired.as_slice()), (None, [id(R)].as_slice()), "version {version}");
+            assert_eq!((doc.unknown.get("top"), doc.get(A).unwrap().unknown.get("note")), (Some(&Value::from("t")), Some(&Value::from(1))));
+            let written = encode_registry_v3(doc);
+            assert!(!String::from_utf8(written.clone()).unwrap().contains("SECRET-R"));
+            assert_eq!(decode_registry_any(&written).unwrap().retired, []);
+        }
+    }
+
+    #[test]
+    fn a_retired_id_that_names_a_live_entry_is_not_answered() {
+        let src = json!({"version":3,"entries":[
+            {"id":"local","kind":"relay","name":"x"},{"id":A,"kind":"relay","name":"y"},{"id":A,"kind":"direct","name":"d","address":"h:1"}]});
+        let read = decode_registry_any(src.to_string().as_bytes()).unwrap();
+        assert_eq!((read.registry.entries.len(), read.retired.len()), (2, 0), "what `local` and the direct entry own must not be deleted");
     }
 
     #[test]
     fn v2_keeps_its_rules_and_has_no_ssh() {
         let ssh = json!({"version":2,"entries":[{"id":A,"kind":"ssh","name":"s","host":"h","daemonPort":6767}]});
         assert_eq!(decode_registry_any(ssh.to_string().as_bytes()).err(), Some(DecodeError::WrongShape));
-        let relay_pw = json!({"version":2,"entries":[{"id":A,"kind":"relay","name":"r","hasPassword":true}]});
-        assert_eq!(decode_registry_any(relay_pw.to_string().as_bytes()).err(), Some(DecodeError::WrongShape));
         let direct_no_address = json!({"version":2,"entries":[{"id":A,"kind":"direct","name":"r"}]});
         assert_eq!(decode_registry_any(direct_no_address.to_string().as_bytes()).err(), Some(DecodeError::WrongShape));
         assert_eq!(decode_registry_any(b"[]").err(), Some(DecodeError::WrongShape));
@@ -1547,7 +1554,7 @@ mod tests {
         assert_eq!(decode_registry_any(br#"{"version":0,"entries":[]}"#).err(), Some(DecodeError::UnknownVersion));
         for version in [2, 3] {
             let text = format!(r#"{{"version":{version},"entries":[{{"id":"local","kind":"local","name":"This machine","password":"P"}}]}}"#);
-            let (doc, secrets) = decode_registry_any(text.as_bytes()).unwrap();
+            let AnyRegistry { registry: doc, secrets, .. } = decode_registry_any(text.as_bytes()).unwrap();
             assert!(secrets.is_empty() && !doc.entries[0].has_password);
             assert_eq!(doc.entries[0].unknown.get("password"), Some(&Value::from("P")));
         }

@@ -6,7 +6,7 @@
 // project compile without a pre-step) and rewritten by this package's build and by
 // scripts/set-version.mjs, which moves the version — so it always equals package.json; a test
 // guards the drift.
-// Identical in packages/{server,cli,relay}/scripts/ (Docker builds copy one package at a time).
+// Identical in packages/{server,cli}/scripts/ (Docker builds copy one package at a time).
 import { readFileSync, writeFileSync } from "node:fs";
 
 const pkgPath = new URL("../package.json", import.meta.url);

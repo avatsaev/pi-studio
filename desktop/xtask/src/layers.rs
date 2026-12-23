@@ -44,7 +44,7 @@ impl Class {
 /// L6  shell, automation  the shell (what the webview draws), the MCP server
 /// L7  net                 sockets: the dial and the loopback proxy. Only `transfer` and an app binary may use it, and it uses no UI crate
 /// L8  transfer            the transfer engine: the daemon's file-transfer protocol over its own connection. Only an app binary may use it, and it uses no UI crate
-/// L8  relay, ssh          the relay client (protocol 2) and the SSH client: each opens a daemon socket through `net`. Only an app binary may use them, and they use no UI crate
+/// L8  ssh                 the SSH client: opens a daemon socket through `net`. Only an app binary may use it, and it uses no UI crate
 /// L8  install             the daemon installer: download, verify, unpack, version layout. Uses no socket of `net` (it has its own HTTP client). Only an app binary may use it, and it uses no UI crate
 /// ```
 pub const TABLE: &[(&str, Class)] = &[
@@ -57,8 +57,7 @@ pub const TABLE: &[(&str, Class)] = &[
     ("net", Class::Layer(7)),
     // Above `net`, which it dials through, and above the shell, so that neither the shell nor the engine can depend on it: only apps may.
     ("transfer", Class::Layer(8)),
-    // Beside `transfer`: above `net`, which they dial through, and above the shell and the engine, so only apps may use them.
-    ("relay", Class::Layer(8)),
+    // Beside `transfer`: above `net`, which it dials through, and above the shell and the engine, so only apps may use it.
     ("ssh", Class::Layer(8)),
     // Beside `transfer`: above the shell and the engine, so only apps may use it. It downloads with `reqwest`, not through `net`.
     ("install", Class::Layer(8)),
@@ -312,25 +311,20 @@ mod tests {
     }
 
     #[test]
-    fn relay_and_ssh_are_usable_by_apps_only() {
-        for name in ["relay", "ssh"] {
-            let full = format!("pistudiodesktop-{name}");
-            let crates = [
-                krate("pistudiodesktop-engine", &[(full.as_str(), DepKind::Normal, true)]),
-                krate("pistudiodesktop-shell", &[(full.as_str(), DepKind::Normal, true)]),
-                krate("pistudiodesktop-transfer", &[(full.as_str(), DepKind::Normal, true)]),
-                krate("pistudiodesktop-net", &[(full.as_str(), DepKind::Normal, true)]),
-                krate("pistudiodesktop", &[(full.as_str(), DepKind::Normal, true)]),
-                krate(full.as_str(), &[("pistudiodesktop-net", DepKind::Normal, true)]),
-            ];
-            let found: Vec<String> = check(&crates).iter().map(ToString::to_string).collect();
-            assert_eq!(found.len(), 4, "{name}: {found:#?}");
-            for lower in ["engine (L5)", "shell (L6)", "net (L7)", "transfer (L8)"] {
-                assert!(
-                    found.iter().any(|f| f.starts_with(&format!("pistudiodesktop-{lower} depends on {full} (L8)"))),
-                    "{name}: missing {lower} in {found:#?}"
-                );
-            }
+    fn ssh_is_usable_by_apps_only() {
+        let full = "pistudiodesktop-ssh";
+        let crates = [
+            krate("pistudiodesktop-engine", &[(full, DepKind::Normal, true)]),
+            krate("pistudiodesktop-shell", &[(full, DepKind::Normal, true)]),
+            krate("pistudiodesktop-transfer", &[(full, DepKind::Normal, true)]),
+            krate("pistudiodesktop-net", &[(full, DepKind::Normal, true)]),
+            krate("pistudiodesktop", &[(full, DepKind::Normal, true)]),
+            krate(full, &[("pistudiodesktop-net", DepKind::Normal, true)]),
+        ];
+        let found: Vec<String> = check(&crates).iter().map(ToString::to_string).collect();
+        assert_eq!(found.len(), 4, "{found:#?}");
+        for lower in ["engine (L5)", "shell (L6)", "net (L7)", "transfer (L8)"] {
+            assert!(found.iter().any(|f| f.starts_with(&format!("pistudiodesktop-{lower} depends on {full} (L8)"))), "missing {lower} in {found:#?}");
         }
     }
 
@@ -342,13 +336,13 @@ mod tests {
             krate("pistudiodesktop-shell", &[(full, DepKind::Normal, true)]),
             krate("pistudiodesktop-net", &[(full, DepKind::Normal, true)]),
             krate("pistudiodesktop-transfer", &[(full, DepKind::Normal, true)]),
-            krate("pistudiodesktop-relay", &[(full, DepKind::Normal, true)]),
+            krate("pistudiodesktop-ssh", &[(full, DepKind::Normal, true)]),
             krate("pistudiodesktop", &[(full, DepKind::Normal, true)]),
             krate(full, &[]),
         ];
         let found: Vec<String> = check(&crates).iter().map(ToString::to_string).collect();
         assert_eq!(found.len(), 5, "{found:#?}");
-        for lower in ["engine (L5)", "shell (L6)", "net (L7)", "transfer (L8)", "relay (L8)"] {
+        for lower in ["engine (L5)", "shell (L6)", "net (L7)", "transfer (L8)", "ssh (L8)"] {
             assert!(found.iter().any(|f| f.starts_with(&format!("pistudiodesktop-{lower} depends on {full} (L8)"))), "missing {lower} in {found:#?}");
         }
     }

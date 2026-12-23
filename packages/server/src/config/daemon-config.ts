@@ -65,15 +65,8 @@ export const persistedConfigSchema = z
         hostnames: hostnamesSchema.default(["localhost", "*.localhost"]),
         /** Developer switch: browser `Origin`s the direct WS port accepts (exact match). Default: none. */
         devAllowedOrigins: z.array(z.string()).default([]),
-        relay: z
-          .object({
-            enabled: z.boolean().default(false),
-            endpoint: z.string().optional(),
-            publicEndpoint: z.string().optional(),
-            useTls: z.boolean().default(false),
-            publicUseTls: z.boolean().default(false),
-          })
-          .default({}),
+        /** Removed feature: kept only so the daemon can warn that an old block is ignored. */
+        relay: z.unknown().optional(),
         /** Overrides the bundled Pi CLI's own config dir (PI_CODING_AGENT_DIR/…SESSION_DIR). */
         piHome: z.string().optional(),
         auth: z.object({ password: z.string().optional() }).default({}),
@@ -91,7 +84,6 @@ export const persistedConfigSchema = z
         python: z.object({ managed: z.boolean().default(true) }).default({}),
       })
       .default({}),
-    app: z.object({ baseUrl: z.string().optional() }).default({}),
     agents: z
       .object({
         providers: providersRecordSchema.default({}),
@@ -113,11 +105,6 @@ export type PersistedConfig = z.infer<typeof persistedConfigSchema>;
 // ---------------------------------------------------------------------------
 
 type Env = Record<string, string | undefined>;
-
-function envBool(value: string): boolean {
-  const v = value.trim().toLowerCase();
-  return v === "1" || v === "true" || v === "yes" || v === "on";
-}
 
 /**
  * Overlay environment variables onto a parsed config (env wins) for the keys enumerated in
@@ -146,22 +133,6 @@ export function overlayEnv(config: PersistedConfig, env: Env): PersistedConfig {
       .map((o) => o.trim())
       .filter((o) => o.length > 0);
   }
-
-  if (env.PI_STUDIO_RELAY_ENABLED !== undefined) {
-    next.daemon.relay.enabled = envBool(env.PI_STUDIO_RELAY_ENABLED);
-  }
-  if (env.PI_STUDIO_RELAY_ENDPOINT) next.daemon.relay.endpoint = env.PI_STUDIO_RELAY_ENDPOINT;
-  if (env.PI_STUDIO_RELAY_PUBLIC_ENDPOINT) {
-    next.daemon.relay.publicEndpoint = env.PI_STUDIO_RELAY_PUBLIC_ENDPOINT;
-  }
-  if (env.PI_STUDIO_RELAY_USE_TLS !== undefined) {
-    next.daemon.relay.useTls = envBool(env.PI_STUDIO_RELAY_USE_TLS);
-  }
-  if (env.PI_STUDIO_RELAY_PUBLIC_USE_TLS !== undefined) {
-    next.daemon.relay.publicUseTls = envBool(env.PI_STUDIO_RELAY_PUBLIC_USE_TLS);
-  }
-
-  if (env.PI_STUDIO_APP_BASE_URL) next.app.baseUrl = env.PI_STUDIO_APP_BASE_URL;
 
   if (env.PI_STUDIO_EXTENSIONS_AUTOSYNC !== undefined) {
     const v = env.PI_STUDIO_EXTENSIONS_AUTOSYNC.trim().toLowerCase();

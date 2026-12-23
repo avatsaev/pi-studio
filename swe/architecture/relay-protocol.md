@@ -1,5 +1,8 @@
 # Architecture — Relay Protocol 2
 
+> **Retired:** the relay was removed
+> ([../features/sunset-relay-web-client.md](../features/sunset-relay-web-client.md)). Kept as a record.
+
 > **Status: built (2026-11-15) in sprints 099–101, not yet released.** This file replaces the wire
 > format described in [relay-e2ee.md](relay-e2ee.md) (which keeps pairing and identity) when
 > [../features/relay-multi-client.md](../features/relay-multi-client.md) ships.

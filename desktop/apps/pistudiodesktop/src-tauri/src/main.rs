@@ -76,7 +76,7 @@ struct Args {
     /// configuration directory for the app (`com.avatsaev.pi-studio`).
     #[arg(long, env = "PISTUDIODESKTOP_CONFIG_DIR", value_name = "DIR")]
     config_dir: Option<PathBuf>,
-    /// Where the daemon passwords and pairing links are kept: `keychain` (the operating system's) or
+    /// Where the daemon passwords are kept: `keychain` (the operating system's) or
     /// `file` (`secrets.json` in the configuration directory, readable by this user only). Default:
     /// the keychain when it answers within 2 s and takes a test item, else the file. Automated and
     /// live runs pass `file`, so that they never write to a person's keychain.

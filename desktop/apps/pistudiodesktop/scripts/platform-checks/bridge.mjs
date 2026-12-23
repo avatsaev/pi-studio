@@ -55,7 +55,7 @@ export function keychainScope(configDir) {
   return hash.toString(16).padStart(16, "0");
 }
 
-/** The keychain account of an entry's secret: `<scope>/<entry id>/<kind>` (`password` or `pairingLink`). */
+/** The keychain account of an entry's secret: `<scope>/<entry id>/<kind>` (`password`, `sshPassword` or `sshPassphrase`). */
 export function keychainAccount(scope, entryId, kind = "password") {
   return `${scope}/${entryId}/${kind}`;
 }

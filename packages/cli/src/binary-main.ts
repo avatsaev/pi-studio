@@ -1,11 +1,10 @@
 /**
  * Entry of the compiled single binary (`bun build --compile`, `scripts/build-binary.mjs`; A2 of
  * `swe/architecture/single-binary-daemon.md`). One executable is every program: the first argument
- * is a hidden sub-command the runtime seam emits (`__daemon`, `__relay`, `__pi`, `__skills`,
+ * is a hidden sub-command the runtime seam emits (`__daemon`, `__pi`, `__skills`,
  * `__update-helper`) or the start of a normal `pi-studio` command line. What each argument means is
  * `binary-dispatch.ts`; this file only runs it.
  */
-import { createRelayLogger, startRelayServer } from "@av-pi-studio/relay/server";
 import {
   isBinary,
   prepareBinaryDaemon,
@@ -14,24 +13,11 @@ import {
   runBundledPiCli,
   runBundledSkillsCli,
   runDaemon,
-  type RelayOpts,
 } from "@av-pi-studio/server";
 
 import { parseBinaryCommand } from "./binary-dispatch.js";
 import { defaultContext } from "./cli-core.js";
 import { run } from "./program.js";
-
-/** `__relay`: what `packages/relay/src/relay-main.ts` does, with the listen address given. */
-async function runRelay(opts: RelayOpts): Promise<void> {
-  const logger = createRelayLogger({ logDir: opts.logDir });
-  const handle = await startRelayServer({ host: opts.host, port: opts.port, logger });
-  const shutdown = (): void => {
-    logger.info("shutting down");
-    void handle.close().then(() => process.exit(0));
-  };
-  process.on("SIGINT", shutdown);
-  process.on("SIGTERM", shutdown);
-}
 
 /** Drop the sub-command so the program that takes over sees only its own arguments. */
 function stripSubcommand(): void {
@@ -44,9 +30,6 @@ async function main(args: readonly string[]): Promise<void> {
     case "daemon":
       await prepareBinaryDaemon();
       runDaemon(command.opts);
-      return;
-    case "relay":
-      await runRelay(command.opts);
       return;
     case "pi":
       stripSubcommand();

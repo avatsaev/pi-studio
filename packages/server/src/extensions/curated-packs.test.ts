@@ -10,9 +10,8 @@ import {
 } from "./curated-packs.js";
 import { parseSource } from "./pi-source.js";
 
-// Guard test for the manifest invariants (swe/features/preinstalled-extensions.md § The manifest),
-// same idiom as packages/web-client/src/theme/token-integrity.test.ts: assert the real manifest is
-// clean, then prove each invariant actually rejects a deliberately broken fixture — never by
+// Guard test for the manifest invariants (swe/features/preinstalled-extensions.md § The manifest):
+// assert the real manifest is clean, then prove each invariant actually rejects a deliberately broken fixture — never by
 // editing the real manifest.
 
 describe("CURATED_PACKS (the real manifest)", () => {

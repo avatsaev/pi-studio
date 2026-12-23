@@ -11,26 +11,21 @@ import {
   PiStudioClient,
   ReconnectionManager,
   type ConnectionState,
-  type RelayConnectReason,
   type Transport,
 } from "@av-pi-studio/client";
 import type { ServerInfoPayload } from "@av-pi-studio/protocol";
 import { CLIENT_CAPS } from "@av-pi-studio/protocol";
 import { getHost } from "../../host/install.js";
-import { connectFailure } from "./connect-failure.js";
-import { resolveConnectTarget } from "./resolve-connect-target.js";
+import { normalizeDaemonUrl } from "./normalize-url.js";
 import { clearInlineImageCache, forgetInlineImageFailures } from "../inline-image-cache.js";
 
 export interface ConnectOptions {
   /**
-   * Daemon address, OR a full pairing link (`https://app.pi-studio.sh/#offer=...`) copied from
-   * `pi-studio daemon pair`. A pairing link is detected via {@link parsePairingUrl} and switches
-   * this connection to the relay transport automatically — see {@link connectViaPairingOffer}.
-   * Otherwise accepts `ws://`/`wss://`, `http://`/`https://` (mapped to `ws`/`wss`), or a bare
+   * Daemon address: `ws://`/`wss://`, `http://`/`https://` (mapped to `ws`/`wss`), or a bare
    * `host[:port]` (assumed `ws://`), normalized via {@link normalizeDaemonUrl}.
    */
   url: string;
-  /** Bearer password, sent via the `pi-studio.bearer.<pw>` WS subprotocol. Ignored for a pairing-link (relay) connection — the pairing link's public key is itself the credential. */
+  /** Bearer password, sent via the `pi-studio.bearer.<pw>` WS subprotocol. */
   password?: string;
   /** Stable per-tab client id; generated once if omitted. */
   clientId?: string;
@@ -40,12 +35,6 @@ interface ConnectionStoreState {
   status: ConnectionState;
   serverInfo: ServerInfoPayload | null;
   error: string | null;
-  /**
-   * The SDK's reason code beside `error`, when the failure is a `RelayConnectError` (e.g.
-   * `wrong_key`: the pairing link does not match the daemon). `null` for every other failure and
-   * whenever `error` is `null`.
-   */
-  errorReason: RelayConnectReason | null;
   /** Non-null once `connect()` has ever succeeded — the live SDK handles. */
   daemon: DaemonClient | null;
   client: PiStudioClient | null;
@@ -63,6 +52,10 @@ interface ConnectionStoreState {
  */
 let detachDaemonState: (() => void) | null = null;
 
+function failureMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 function generateClientId(): string {
   return "web-" + Math.random().toString(36).slice(2, 10);
 }
@@ -71,7 +64,6 @@ export const useConnectionStore = create<ConnectionStoreState>()((set, get) => (
   status: "idle",
   serverInfo: null,
   error: null,
-  errorReason: null,
   daemon: null,
   client: null,
   reconnection: null,
@@ -80,19 +72,14 @@ export const useConnectionStore = create<ConnectionStoreState>()((set, get) => (
     // Tear down any previous connection before opening a new one.
     get().disconnect();
 
-    // A pasted pairing link (`pi-studio daemon pair`'s QR/link) takes over connection setup
-    // entirely: it carries the daemon's public key plus either a relay endpoint (the host builds
-    // the E2EE relay transport, ignoring `opts.password` — the pairing key IS the credential) or a
-    // direct host hint (connect there exactly like a typed `url`, no password support in that
-    // form since a pairing link is generated once and doesn't carry one).
-    const target = resolveConnectTarget(opts.url);
+    const target = { url: normalizeDaemonUrl(opts.url) };
     const { app, connection } = getHost();
 
     let transport: Transport | undefined;
     try {
       transport = connection.createTransport(target, { password: opts.password });
     } catch (error) {
-      set(connectFailure(error));
+      set({ error: failureMessage(error) });
       throw error;
     }
 
@@ -128,18 +115,18 @@ export const useConnectionStore = create<ConnectionStoreState>()((set, get) => (
     reconnection.onReconnected(() => {
       // A failed image download is asked for again after a reconnect, not before.
       forgetInlineImageFailures();
-      set({ error: null, errorReason: null });
+      set({ error: null });
     });
-    reconnection.onReconnectFailed((error) => set(connectFailure(error)));
+    reconnection.onReconnectFailed((error) => set({ error: failureMessage(error) }));
 
-    set({ daemon, client, reconnection, error: null, errorReason: null, status: "connecting" });
+    set({ daemon, client, reconnection, error: null, status: "connecting" });
 
     try {
       const info = await daemon.connect();
       set({ serverInfo: info });
       reconnection.start();
     } catch (error) {
-      set(connectFailure(error));
+      set({ error: failureMessage(error) });
       throw error;
     }
   },
