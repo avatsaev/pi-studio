@@ -14,7 +14,6 @@ on:
       - "packages/workbench/**"
       - "packages/ui-library/**"
       - "packages/client/**"
-      - "packages/relay/**"
       - "packages/protocol/**"
       - "package.json"
       - "package-lock.json"

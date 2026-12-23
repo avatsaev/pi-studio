@@ -28,7 +28,7 @@ treating MCP servers as a reason to keep a Pi process alive, and MCP tool calls 
 
 | # | Decision |
 |---|----------|
-| D1 | Desktop app on its local daemon **and** remote daemons (direct, relay, SSH). |
+| D1 | Desktop app on its local daemon **and** remote daemons (direct, SSH). |
 | D2 | The configuration is Pi's own `<agentDir>/mcp.json`, shared with a hand-run `pi`. No Pi Studio registry, no `pi.registerMcpServer()` injection. |
 | D3 | Global (user) servers only. Project `.pi/mcp.json` keeps Pi's behaviour (loaded only for trusted folders). |
 | D5 | No telemetry. |

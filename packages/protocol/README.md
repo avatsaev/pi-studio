@@ -28,7 +28,7 @@ npm install @av-pi-studio/protocol
   advertise in `hello.capabilities`) and `SERVER_FEATURES` (what the daemon advertises in
   `server_info.features`), plus a `supports()` helper.
 - **Endpoint parsing** (`endpoint.ts`) — turns a daemon target string (`host:port`, `ws://…`,
-  `relay://…`) into a structured `EndpointDescriptor`.
+  …) into a structured `EndpointDescriptor`.
 - **Provider manifest types** (`provider-manifest.ts`) — UI-facing scaffolding for describing
   providers (labels, capability flags).
 

@@ -1,5 +1,8 @@
 # Feature — Relay Multi-Client
 
+> **Retired:** the relay was removed
+> ([sunset-relay-web-client.md](sunset-relay-web-client.md)). Kept as a record.
+
 > **Status: built (2026-11-15) in sprints 099–101** (`swe/sprints/PLAN.md`), on branch `feat/relay-multi-pair`; ships with the next release after 0.0.120 (merge to `main` is the release, D21).
 
 > Part of: [../MAIN-SCOPE.md](../MAIN-SCOPE.md)

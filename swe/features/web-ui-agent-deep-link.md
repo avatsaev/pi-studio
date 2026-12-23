@@ -1,5 +1,8 @@
 # Feature — Web UI Agent Deep Link (`#agent=<agentId>`)
 
+> **Retired:** the web client was removed
+> ([sunset-relay-web-client.md](sunset-relay-web-client.md)). Kept as a record.
+
 > **Status: shipped (sprint-082)**
 
 > Part of: [../MAIN-SCOPE.md](../MAIN-SCOPE.md)

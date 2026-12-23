@@ -1,5 +1,5 @@
 /**
- * Pluggable transport abstraction — direct WebSocket and (future) relay E2EE share this API.
+ * Pluggable transport abstraction: `DaemonClient` only ever talks to this.
  * See architecture/client-app-runtime.md § Layered client library.
  */
 

@@ -6,17 +6,17 @@
 
 Pi Studio's job is to drive [Pi](https://pi.dev) — the terminal coding agent by Earendil — locally
 or remotely, through a long-lived daemon that manages agent processes, terminals, and git
-worktrees. Three clients talk to that daemon: the desktop app
+worktrees. Two clients talk to that daemon: the desktop app
 ([download](https://github.com/avatsaev/pi-studio/releases/latest); it installs its own daemon and needs
-no CLI), this CLI, and a browser client. `pi-studio` is the command line for servers, scripts and the
+no CLI) and this CLI. `pi-studio` is the command line for servers, scripts and the
 terminal: it starts the daemon and drives agents:
 
 ```bash
-pi-studio daemon start   # start (or find) a local daemon, print a pairing QR
+pi-studio daemon start   # start (or find) a local daemon
 ```
 
 <p align="center">
-  <img src="assets/screenshots/chat-workspace.webp" alt="Pi Studio web UI — an agent reading, editing, and running shell commands, each as its own tool-call card" width="850">
+  <img src="assets/screenshots/chat-workspace.webp" alt="Pi Studio Desktop — an agent reading, editing, and running shell commands, each as its own tool-call card" width="850">
 </p>
 
 ---
@@ -45,7 +45,7 @@ app downloads this binary by itself, so it does not need the CLI installed.
 # log in to a model provider (the `pi` provider needs one before it can run a turn)
 pi-studio auth login
 
-# start a local daemon (if one isn't already running) and print a pairing QR code
+# start a local daemon (if one isn't already running)
 pi-studio daemon start
 # ...or stay in the terminal: run an agent, list it, attach to stream live output
 pi-studio agent run --provider pi "implement user authentication"
@@ -58,9 +58,9 @@ pi-studio --host workstation.local:6767 agent ls
 
 Run `pi-studio --help` (or `<command> --help`) for the full command tree.
 
-## The web UI
+## The desktop app
 
-The browser UI is not served by the CLI; use the desktop app or the hosted web client.
+The CLI serves no user interface; use the desktop app.
 
 The hero shot above is real: every tool call an agent makes (read/edit/write/shell) renders as its
 own card, with live diff stats, right in the chat.
@@ -68,20 +68,20 @@ own card, with live diff stats, right in the chat.
 Review what it changed without leaving the tab — a full diff view, line by line:
 
 <p align="center">
-  <img src="assets/screenshots/git-diff.webp" alt="Pi Studio web UI — git changes diff view" width="850">
+  <img src="assets/screenshots/git-diff.webp" alt="Pi Studio Desktop — git changes diff view" width="850">
 </p>
 
 Split the workspace into multiple panes — chat next to a live terminal (backed by `node-pty`), a
 file, or another session — and the layout persists across reloads:
 
 <p align="center">
-  <img src="assets/screenshots/split-panes.webp" alt="Pi Studio web UI — split panes with chat and a live terminal side by side" width="850">
+  <img src="assets/screenshots/split-panes.webp" alt="Pi Studio Desktop — split panes with chat and a live terminal side by side" width="850">
 </p>
 
 Every file opens with full syntax highlighting:
 
 <p align="center">
-  <img src="assets/screenshots/code-viewer.webp" alt="Pi Studio web UI — syntax-highlighted code viewer" width="850">
+  <img src="assets/screenshots/code-viewer.webp" alt="Pi Studio Desktop — syntax-highlighted code viewer" width="850">
 </p>
 
 ## Global options
@@ -103,7 +103,7 @@ no `--host`, the CLI targets `ws://127.0.0.1:6767`.
 **Default action** (no subcommand):
 
 - `pi-studio <path>` — open that path as a project on the daemon.
-- `pi-studio` (bare) — ensure a local daemon is running, then print a pairing QR code.
+- `pi-studio` (bare) — ensure a local daemon is running.
 
 ## Command tree
 
@@ -176,38 +176,19 @@ explicit provider for non-interactive setups. Secrets are never echoed, and the 
 
 | Command                    | Description                                                                     |
 | -------------------------- | -------------------------------------------------------------------------------- |
-| `daemon start`             | Spawn a local daemon if one isn't already running, then print a pairing QR      |
+| `daemon start`             | Spawn a local daemon if one isn't already running and print where it listens    |
 | `daemon stop`              | Send SIGTERM to the local daemon and wait up to 10 s for it to exit             |
 | `daemon restart`           | Stop (waiting for the old process to exit), then start the local daemon        |
 | `daemon status`            | Print health + PID                                                              |
 | `daemon set-password <pw>` | Bcrypt-hash a password into `$PI_STUDIO_HOME/config.json`                       |
-| `daemon pair`              | Print the pairing URL/QR for an already-running daemon                          |
-| `daemon rotate-key`        | Mint a fresh pairing keypair — revokes every previously issued pairing link/QR |
 
 `pi-studio onboard` (top-level) is an alias for `daemon start`'s behavior, and bare `pi-studio`
 does the same thing.
 
-With the global `--json` flag, `daemon start`, `restart`, `pair` and `stop` each print exactly one
-line of JSON and nothing else (no QR): `start`/`restart` →
-`{"up":true,"started":true|false,"host","port","pairingUrl","relay"}` (failure:
-`{"up":false,"host","port","error":"not_healthy"}`, `"error":"unprotected_bind"` (a non-loopback `-H` host and no password: nothing is spawned), `"error":"config_unreadable"` (`config.json` is damaged or fails its schema: nothing is spawned or stopped, and the file is left as it is; `daemon pair` and `extensions list --local` refuse the same way, and `daemon set-password` refuses a file that is not valid JSON), or `"error":"no_keypair"` with `up:true` when
-the daemon is healthy but has no key file yet), `pair` → `{"pairingUrl","relay"}` (failure
-`{"error":"no_keypair"}`), `stop` → `{"stopped":true|false}`. Failures exit non-zero. `relay` is the
-relay endpoint the link routes through, or `null`. `pairingUrl` is a credential on relay links.
-
-### `relay`
-
-| Command                               | Description                                                          |
-| ------------------------------------- | -------------------------------------------------------------------- |
-| `relay start [--listen <host:port>]`  | Spawn a local relay server (default `0.0.0.0:7000`), wait for health |
-| `relay stop`                          | Send SIGTERM to the local relay                                      |
-| `relay status [--listen <host:port>]` | Print up/down for the relay at that address                          |
-
-A self-hosted, zero-knowledge relay (`@av-pi-studio/relay`) that lets a client reach a daemon
-behind a firewall/NAT — the daemon dials out to it; see that package's README for the full
-picture. Runs as its own managed process, entirely decoupled from daemon lifecycle: point a
-daemon at it via `daemon.relay.endpoint` in `config.json` (`PI_STUDIO_RELAY_ENDPOINT` env), not
-through this command.
+With the global `--json` flag, `daemon start`, `restart` and `stop` each print exactly one
+line of JSON and nothing else: `start`/`restart` →
+`{"up":true,"started":true|false,"host","port"}` (failure:
+`{"up":false,"host","port","error":"not_healthy"}`, `"error":"unprotected_bind"` (a non-loopback `-H` host and no password: nothing is spawned) or `"error":"config_unreadable"` (`config.json` is damaged or fails its schema: nothing is spawned or stopped, and the file is left as it is; `extensions list --local` refuses the same way, and `daemon set-password` refuses a file that is not valid JSON)), `stop` → `{"stopped":true|false}`. Failures exit non-zero.
 
 ### `pi`
 
@@ -272,7 +253,7 @@ is not `$PI_STUDIO_HOME/bin/versions/<version>/pi-studio`, or whose `bin` folder
 update itself and prints the releases page instead. `PI_STUDIO_DAEMON_UPDATE_URL` replaces the manifest
 address; it is for tests and self-hosted mirrors and is never set by a release.
 
-A daemon installed this way can also be updated from a connected client: the web UI's "Daemon X" pill
+A daemon installed this way can also be updated from a connected client: the desktop app's "Daemon X" pill
 installs inside the daemon and restarts it itself, without this command, while the desktop app's Daemons
 screen runs this command (over SSH as `pi-studio -H 127.0.0.1:<port> update`, so the restart targets that
 host's daemon) and then starts the daemon. `daemon stop` and `daemon restart` wait up to 15 s for the old
@@ -308,11 +289,11 @@ exit codes along the way.
 
 ## How it talks to the daemon
 
-The CLI process never runs daemon/relay code in-process — it only speaks the WebSocket API to
-drive an existing daemon. It resolves `@av-pi-studio/server`'s/`@av-pi-studio/relay/server`'s
+The CLI process never runs daemon code in-process — it only speaks the WebSocket API to
+drive an existing daemon. It resolves `@av-pi-studio/server`'s
 absolute module URL via `import.meta.resolve` (never `await import()`) purely to bake that URL
-into a detached `node -e` subprocess it spawns for `daemon start`/`relay start` — see
-`daemon-control.ts`'s `subprocessStarter` and `relay-control.ts`'s `subprocessRelayStarter`. A
+into a detached `node -e` subprocess it spawns for `daemon start` — see
+`daemon-control.ts`'s `subprocessStarter`. A
 stable per-machine `clientId` is generated on first use and stored at
 `$PI_STUDIO_HOME/client-id`; `clientType` is always `"cli"`.
 
@@ -323,7 +304,7 @@ npx vitest run packages/cli
 ```
 
 Tests cover command parsing, provider-spec parsing, stream-event formatting, the daemon-control
-state machine, output rendering, pairing-URL construction, and the `auth` group (path resolution,
+state machine, output rendering, and the `auth` group (path resolution,
 prompt/notify rendering, login/status/logout orchestration) — all against an injected `CliContext`
 (stub output sink + mock `DaemonRuntime`, fake `AuthRuntime` and terminal I/O), never a real
 spawned daemon and never a real credential store.
@@ -331,7 +312,7 @@ spawned daemon and never a real credential store.
 ### Single binary
 
 `npm run build && npm run build:binary -- --target linux-x64` (also `linux-arm64`, `darwin-arm64`,
-`darwin-x64`) compiles the whole CLI, the daemon, the relay, Pi and `skills` into one `pi-studio`
+`darwin-x64`) compiles the whole CLI, the daemon, Pi and `skills` into one `pi-studio`
 executable with Bun, and writes `dist-binary/pi-studio-<version>-<target>/` plus its `.tar.gz`. The
 folder also holds a `bun` script and Pi's runtime assets, so
 it can be moved anywhere and needs no Node. macOS targets are ad-hoc signed only when built on

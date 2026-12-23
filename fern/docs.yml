@@ -35,18 +35,12 @@ navigation:
       - page: Feature Groups
         path: pages/cli/feature-groups.mdx
         slug: feature-groups
-  - page: Web UI
-    path: pages/web-ui.mdx
-    slug: web-ui
   - section: Configuration & Deployment
     slug: configuration
     contents:
       - page: Daemon Configuration
         path: pages/configuration/daemon.mdx
         slug: daemon
-      - page: E2EE Relay
-        path: pages/configuration/relay.mdx
-        slug: relay
       - page: Docker
         path: pages/configuration/docker.mdx
         slug: docker

@@ -1,7 +1,7 @@
 # `@av-pi-studio/ui-library` — Design System
 
 > Source of truth for the visual language and styling infrastructure of `@av-pi-studio/ui-library`
-> (consumed by `@av-pi-studio/web-client` and `@av-pi-studio/ui-gallery`). All paths below are
+> (consumed by `@av-pi-studio/workbench`, the desktop app and `@av-pi-studio/ui-gallery`). All paths below are
 > relative to `packages/ui-library/`. Every number and color below is read directly from the current
 > implementation — if this doc and the code ever disagree, the code wins and this doc is stale (file
 > an issue against it).
@@ -287,8 +287,6 @@ unbranded theme — it never throws.
 - There is **no global brand singleton and no `DEFAULT_BRAND`**: the former `DEFAULT_BRAND`,
   `resolveBrandConfig`, `getActiveBrand` family and `buildBrandedThemes` are gone. Branding is per
   `ThemeBoundary`; with no `brandConfig` the six variants use their own accents.
-- The web-client's build-time title/favicon branding (`brand/build-brand.ts`) is app code, not part of
-  this library.
 
 ## Breakpoints & layout constants
 
@@ -428,7 +426,7 @@ Each package runs the checker over its own sources, so a regression fails the te
 direction (new dangling reference, or newly-illegal emitted key):
 
 - `packages/ui-library/src/theme/token-guard.test.ts`
-- `packages/web-client/src/design-tokens.test.ts`
+- `packages/workbench/src/design-tokens.test.ts`
 - `packages/ui-gallery/src/design-tokens.test.ts`
 
 ## Dev-only warnings

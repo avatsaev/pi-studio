@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use pistudiodesktop_secrets::SecretStore;
 
-use pistudiodesktop_engine::{BridgePlan, Dial, RemoteRequest, SshPlan, SshSecrets};
+use pistudiodesktop_engine::{BridgePlan, Dial, DialPlan, RemoteRequest, SshPlan, SshSecrets};
 use pistudiodesktop_model::{EntryId, LocalState, RemoteState, Secret};
 use serde_json::{Value, json};
 
@@ -21,7 +21,7 @@ use crate::{Envelope, Request};
 const REPLY_DEADLINE: Duration = Duration::from_secs(60);
 
 /// [`LocalAccess`] through the channel of the thread that owns the session. It also holds the
-/// session's secret store: a dial's secret is read here, on the caller's thread, never on the
+/// session's secret store: a password is read here, on the caller's thread, never on the
 /// owner thread (a store read may block until the user answers a system prompt).
 #[derive(Clone)]
 pub struct OwnerAccess {
@@ -122,12 +122,10 @@ impl LocalAccess for OwnerAccess {
     }
 
     fn resolve(&self) -> Result<Dial, &'static str> {
-        let plan = match self.ask(LocalOp::Resolve) {
-            Ok(value) => daemons::plan_from_json(&value)?,
-            Err(code) => return Err(daemons::static_code(&code)),
-        };
-        // The owner thread has answered: the store read below may block as long as it likes.
-        plan.finish(&*self.store)
+        match self.ask(LocalOp::Resolve) {
+            Ok(value) => daemons::plan_from_json(&value).map(DialPlan::into_dial),
+            Err(code) => Err(daemons::static_code(&code)),
+        }
     }
 
     fn request(&self, id: &str) -> Result<(), String> {
@@ -151,9 +149,6 @@ mod tests {
     use crate::owner;
     use crate::supervisor::{Limits, Supervisor};
     use crate::{AppShell, Services, process};
-
-    /// A pairing link `model::pairing` reads.
-    const LINK: &str = "#offer=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&host=l";
 
     fn running_owner(mut app: AppShell) -> (OwnerAccess, std::thread::JoinHandle<()>) {
         let (tx, rx) = channel();
@@ -200,10 +195,6 @@ mod tests {
         let plan = access.bridge_plan().unwrap();
         assert_eq!((plan.entry.as_str(), plan.url.as_str(), &plan.password), (added["id"].as_str().unwrap(), "10.0.0.2:8080", &BridgePassword::Stored));
         assert_eq!(access.bridge_password(&plan).unwrap().map(|p| p.expose().to_owned()), Some("pw".to_owned()));
-        let relay = access.execute("daemon.add", json!({"kind": "relay", "name": "R", "pairingLink": LINK})).unwrap();
-        access.execute("daemon.switch", json!({"id": relay["id"]})).unwrap();
-        let plan = access.bridge_plan().unwrap();
-        assert_eq!((plan.kind, plan.url.as_str(), &plan.password), (pistudiodesktop_model::Kind::Relay, "", &BridgePassword::Stored));
     }
 
     #[test]
@@ -333,29 +324,28 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(SlowStore::default());
         let (mut session, _) = Session::with_config_dir(dir.path(), store.clone());
-        // A relay entry: its pairing link is the one item a dial still reads from the store.
-        let added = session.execute("daemon.add", json!({"kind": "relay", "name": "R", "pairingLink": LINK})).unwrap();
+        let added = session.execute("daemon.add", json!({"kind": "direct", "name": "D", "address": "h:1", "password": "pw"})).unwrap();
         session.execute("daemon.switch", json!({"id": added["id"]})).unwrap();
         // From here on every store call takes 3 s.
         store.wait_ms.store(3000, std::sync::atomic::Ordering::SeqCst);
         let (access, _worker) = running_owner(AppShell::new(session, Services::default()));
-        let resolver = std::thread::spawn({
+        let reader = std::thread::spawn({
             let access = access.clone();
             move || {
                 let started = Instant::now();
-                (access.resolve(), started.elapsed())
+                (access.bridge_password(&access.bridge_plan().unwrap()), started.elapsed())
             }
         });
-        // The plan is answered at once; the resolver is now inside the store's read.
+        // The plan is answered at once; the reader is now inside the store's read.
         std::thread::sleep(Duration::from_millis(300));
         let begun = Instant::now();
         access.call(Request::StorageSet { key: "pi-studio-appearance".into(), value: "dark".into() }).unwrap();
         let listed = access.execute("daemon.list", Value::Null).unwrap();
         assert!(begun.elapsed() < Duration::from_millis(100), "answered in {:?}", begun.elapsed());
         assert_eq!(listed["entries"].as_array().map(Vec::len), Some(2));
-        let (dial, took) = resolver.join().unwrap();
+        let (password, took) = reader.join().unwrap();
         assert!(took >= Duration::from_millis(2900), "the read really blocked: {took:?}");
-        assert_eq!(daemons::dial_for_page(dial.unwrap()).unwrap(), json!({"url": "ws://l", "connect": true}));
+        assert_eq!(password.unwrap().map(|p| p.expose().to_owned()), Some("pw".to_owned()));
     }
 
     #[test]

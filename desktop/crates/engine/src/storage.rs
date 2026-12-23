@@ -48,6 +48,9 @@ pub enum Notice {
         /// The removed entry's id.
         entry: String,
     },
+    /// `daemons.json` had entries that connected through the relay, which Pi Studio no longer has:
+    /// they were removed with their pairing links and their stored state.
+    RelayEntriesRemoved,
     /// The keychain could not be used at launch and no `--secret-store` was given, so the secrets
     /// are kept in `secrets.json` (mode 0600). `reason` is the store's error code: `unavailable`
     /// (no keychain, or no answer in time), `denied` (locked, or refused) or `failed`.
@@ -56,13 +59,14 @@ pub enum Notice {
 
 impl Notice {
     /// `{ kind: "file_reset", file, keptAs }` (`keptAs` is `null` when the file could not be
-    /// renamed), `{ kind: "secrets_not_moved" }`, `{ kind: "secret_not_removed", entry }` or
-    /// `{ kind: "secret_store_fallback", reason }`.
+    /// renamed), `{ kind: "secrets_not_moved" }`, `{ kind: "secret_not_removed", entry }`,
+    /// `{ kind: "relay_entries_removed" }` or `{ kind: "secret_store_fallback", reason }`.
     pub fn to_json(&self) -> Value {
         match self {
             Notice::FileReset { file, kept_as } => serde_json::json!({"kind": "file_reset", "file": file, "keptAs": kept_as}),
             Notice::SecretsNotMoved => serde_json::json!({"kind": "secrets_not_moved"}),
             Notice::SecretNotRemoved { entry } => serde_json::json!({"kind": "secret_not_removed", "entry": entry}),
+            Notice::RelayEntriesRemoved => serde_json::json!({"kind": "relay_entries_removed"}),
             Notice::SecretStoreFallback { reason } => serde_json::json!({"kind": "secret_store_fallback", "reason": reason}),
         }
     }
@@ -133,9 +137,13 @@ impl Storage {
     /// Read the files in `dir`. Nothing is created: a missing file or directory means defaults.
     ///
     /// A version 1 `daemons.json` held its secrets: each is stored in `vault`, and when all were
-    /// stored the file is rewritten as version 2 without them. When one could not be stored the
+    /// stored the file is rewritten as version 3 without them. When one could not be stored the
     /// file is left as it is (it still has every secret), the secrets read are held in memory
     /// for this run, and one [`Notice::SecretsNotMoved`] is returned; the next launch tries again.
+    ///
+    /// Entries of the retired kind `relay` are never loaded. Their pairing links and stored state
+    /// are deleted before the file is rewritten without them, so that a start that is cut short
+    /// between the two is repaired by the next one.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn open(dir: PathBuf, vault: &Vault) -> (Storage, Vec<Notice>) {
         use pistudiodesktop_store::Loaded;
@@ -146,28 +154,33 @@ impl Storage {
         // it (normalising, or version 1 to 2), so the file on disk always has a `local` entry.
         let mut rewrite = true;
         let mut secrets = Vec::new();
+        let mut retired = Vec::new();
         let decode = |bytes: &[u8]| {
-            let (registry, found) = decode_registry_any(bytes).ok()?;
-            rewrite = encode_registry_v3(&registry) != bytes;
-            secrets = found;
-            Some(registry)
+            let read = decode_registry_any(bytes).ok()?;
+            rewrite = encode_registry_v3(&read.registry) != bytes;
+            secrets = read.secrets;
+            retired = read.retired;
+            Some(read.registry)
         };
         match pistudiodesktop_store::read(&dir.join(REGISTRY_FILE), decode) {
             Loaded::Missing => {}
             Loaded::Value(registry) => storage.registry = registry,
             Loaded::Reset { kept_as } => notices.push(Notice::FileReset { file: REGISTRY_FILE.to_owned(), kept_as }),
         }
+        storage.dir = Some(dir.clone());
         if !secrets.is_empty() && !vault.migrate(&secrets) {
             log::warn!("some secrets of {REGISTRY_FILE} could not be moved to the secret store: the file is left as it is");
             notices.push(Notice::SecretsNotMoved);
             rewrite = false;
             storage.held = secrets;
+            // The file keeps its relay entries too: the start that rewrites it removes them.
+            retired.clear();
         }
+        storage.forget_retired(&retired, vault, &mut notices);
         if rewrite && let Err(e) = write_private_file(&dir, REGISTRY_FILE, &encode_registry_v3(&storage.registry)) {
             log::warn!("cannot write {REGISTRY_FILE}: {e}");
         }
-        storage.dir = Some(dir.clone());
-        storage.settle_onboarding(vault, &mut notices);
+        storage.settle_onboarding(!retired.is_empty(), vault, &mut notices);
         let entry = current_of(&storage.registry);
         if let Some(state) = load(&dir, &entry_file(&entry), |bytes| pistudiodesktop_model::decode_entry_state(bytes).ok(), &mut notices) {
             storage.entry_state = state;
@@ -176,16 +189,34 @@ impl Storage {
         (storage, notices)
     }
 
+    /// Delete what the retired relay entries own: the pairing link in the store and the stored
+    /// state. A link the store will not delete stays behind and is reported.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn forget_retired(&mut self, retired: &[EntryId], vault: &Vault, notices: &mut Vec<Notice>) {
+        for id in retired {
+            if vault.delete_pairing_link(id).is_err() {
+                notices.push(Notice::SecretNotRemoved { entry: id.as_str().to_owned() });
+            }
+            self.forget_entry(id.as_str());
+        }
+        if !retired.is_empty() {
+            log::info!("{} relay entries were removed from {REGISTRY_FILE}", retired.len());
+            notices.push(Notice::RelayEntriesRemoved);
+        }
+    }
+
     /// The onboarding's two steps at open, before the current entry is chosen (O2, O5): classify
-    /// the folder when no stage is stored, then, while the stage is not `Done`, remove the entry
+    /// the folder when no stage is stored (one that had relay entries was used before, though
+    /// nothing else may say so any more), then, while the stage is not `Done`, remove the entry
     /// of an attempt that never connected (as `daemon.remove` does) and clear the attempt. A
     /// failed write keeps the value in memory and is logged; a removal that fails keeps the
     /// attempt for the next start.
     #[cfg(not(target_arch = "wasm32"))]
-    fn settle_onboarding(&mut self, vault: &Vault, notices: &mut Vec<Notice>) {
+    fn settle_onboarding(&mut self, had_relay_entries: bool, vault: &Vault, notices: &mut Vec<Notice>) {
         let classified = self.settings.onboarding.is_none();
         let mut next = match self.settings.onboarding.clone() {
             Some(stored) => stored,
+            None if had_relay_entries => Onboarding::at(Stage::Existing),
             None => Onboarding::at(Stage::classify(&self.registry, self.settings.workbench.len(), self.has_state_files())),
         };
         if !next.is_done()

@@ -17,10 +17,10 @@ export interface AppIdentity {
   minDaemonVersion?: string;
 }
 
-/** A registry entry without its secrets (`password`, `pairingLink`, `sshPassword`, `passphrase`). */
+/** A registry entry without its secrets (`password`, `sshPassword`, `passphrase`). */
 export interface DaemonEntryView {
   id: string;
-  kind: "local" | "direct" | "relay" | "ssh";
+  kind: "local" | "direct" | "ssh";
   name: string;
   /** `direct` entries only, as typed. */
   address?: string;
@@ -138,7 +138,6 @@ export type RemoteDaemonState =
 
 export type NewDaemon =
   | { kind: "direct"; name: string; address: string; password?: string }
-  | { kind: "relay"; name: string; pairingLink: string }
   | {
       kind: "ssh";
       name: string;
@@ -162,7 +161,6 @@ export interface DaemonPatch {
   name?: string;
   address?: string;
   password?: string | null;
-  pairingLink?: string;
   host?: string;
   user?: string | null;
   port?: number | null;
@@ -177,7 +175,6 @@ export type DaemonErrorCode =
   | "invalid_name"
   | "name_taken"
   | "invalid_address"
-  | "invalid_link"
   | "too_many"
   | "not_found"
   | "wrong_kind"
@@ -246,7 +243,7 @@ export type CliToolState =
  * keeps its address and password fields.
  */
 export interface HostDaemons {
-  /** Synchronous: the host keeps it in memory. Never contains a password or a pairing link. */
+  /** Synchronous: the host keeps it in memory. Never contains a password. */
   snapshot(): {
     currentId: string | null;
     entries: DaemonEntryView[];
@@ -255,7 +252,7 @@ export interface HostDaemons {
     remote: RemoteDaemonState | null;
     settings: DaemonSettings;
     /**
-     * Optional. Where the host keeps passwords and pairing links: `file` is a file only this user
+     * Optional. Where the host keeps passwords: `file` is a file only this user
      * can read (no keychain is available), and the Daemons screen says so. `keychain` or absent:
      * nothing is said.
      */
@@ -351,9 +348,8 @@ export interface HostLinks {
 }
 
 /**
- * What the shell was launched to connect to. `url` is a daemon address or a pairing link; every
- * field is a pre-fill for the connection bar. `connect: true` connects immediately (a pairing link
- * always does).
+ * What the shell was launched to connect to. `url` is a daemon address; every field is a pre-fill
+ * for the connection. `connect: true` connects immediately.
  */
 export interface ConnectIntent {
   url?: string;
@@ -373,18 +369,15 @@ export interface AgentDeepLinkSource {
 }
 
 export interface HostLaunch {
-  /** Read once at boot. `null` means no intent: show the connection fields, do not connect. */
+  /** Read once at boot. `null` means no intent: do not connect. */
   initialConnect(): ConnectIntent | null;
   agentDeepLink: AgentDeepLinkSource;
 }
 
-/**
- * Where `connect()` dials, decided from what the user typed or pasted: a direct daemon address, or
- * a relay-routed pairing link with the daemon's public key.
- */
-export type ConnectTarget =
-  | { mode: "direct"; url: string }
-  | { mode: "relay"; url: string; daemonPublicKey: Uint8Array };
+/** Where `connect()` dials: a daemon address. */
+export interface ConnectTarget {
+  url: string;
+}
 
 /** `setTimeout`/`clearTimeout` equivalents for the SDK's `ReconnectionManager`. */
 export interface HostTimers {
@@ -650,8 +643,8 @@ export interface HostOnboarding {
 
 /**
  * The one object an embedding shell supplies to the workbench for everything browser-bound
- * (`swe/architecture/workbench-host-adapter.md`). `web-client` passes `createBrowserHost(...)`; a
- * desktop shell passes its own implementation. Members are added as the call sites move behind it.
+ * (`swe/architecture/workbench-host-adapter.md`). A browser page passes `createBrowserHost(...)`
+ * (UI development); the desktop shell passes its own implementation. Members are added as the call sites move behind it.
  */
 export interface WorkbenchHost {
   app: AppIdentity;

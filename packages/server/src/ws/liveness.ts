@@ -11,7 +11,7 @@ import type { Logger } from "../logging/logger.js";
  * life since the previous ping (a pong, a ping of its own or any message) is terminated, which
  * runs the normal close path of `createWebSocketServer`. A silent peer is therefore gone within two
  * intervals. Browsers, `ws` and tungstenite answer a ping by themselves; the JSON `ping`/`pong`
- * messages are separate and untouched. Relay sockets have their own silence timer.
+ * messages are separate and untouched.
  *
  * A socket the server has stopped reading (`pause()`, the back-pressure of an upload) cannot show
  * life, so it is neither pinged nor judged until it reads again.

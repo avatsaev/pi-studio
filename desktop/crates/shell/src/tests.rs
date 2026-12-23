@@ -105,7 +105,7 @@ fn the_hooks_connections_and_last_error_are_in_the_view_and_nothing_else_of_them
     let snapshot = Snapshot {
         transports: vec![TransportView {
             entry_id: "e1".into(),
-            via: Via::Relay,
+            via: Via::Ssh,
             state: TransportState::Open,
             frames_in: 3,
             frames_out: 2,
@@ -122,7 +122,7 @@ fn the_hooks_connections_and_last_error_are_in_the_view_and_nothing_else_of_them
     let seen = call(&mut app, "ui.inspect", Value::Null);
     assert_eq!(
         seen["result"]["connection"]["transports"],
-        json!([{"entryId": "e1", "via": "relay", "state": "open", "framesIn": 3, "framesOut": 2, "bytesIn": 30, "bytesOut": 20, "peakHeldIn": 7, "peakHeldOut": 5}])
+        json!([{"entryId": "e1", "via": "ssh", "state": "open", "framesIn": 3, "framesOut": 2, "bytesIn": 30, "bytesOut": 20, "peakHeldIn": 7, "peakHeldOut": 5}])
     );
     assert_eq!(seen["result"]["connection"]["ssh"], json!({"state": "open", "hops": 1, "channels": 2}));
     assert_eq!(seen["result"]["connection"]["lastError"], json!({"code": "page_refused", "atMs": 42}));

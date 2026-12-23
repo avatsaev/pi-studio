@@ -1,7 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-// Font faces before the reset, then this page's own rules: the order the browser shell uses
-// (`packages/web-client/src/main.tsx`).
+// Font faces before the reset, then this page's own rules.
 import "@av-pi-studio/workbench/fonts.css";
 import "@av-pi-studio/ui-library/reset.css";
 import "./global.css";
@@ -42,13 +41,14 @@ function mount(host: WorkbenchHost, notices: BootNotice[]): void {
 }
 
 // Chosen once: the Tauri webview boots the desktop host; the snapshot tool and a plain browser
-// keep the browser host.
+// keep the browser host, which reaches a daemon only in a dev build (through the dev server's proxy).
 async function start(): Promise<void> {
   if (selectHostKind(tauriPresent()) === "browser") {
     mount(
       createBrowserHost({
         app: { title: "Pi Studio", version: __APP_VERSION__, platform: "desktop" },
         pdf,
+        devDirect: import.meta.env.DEV,
       }),
       [],
     );

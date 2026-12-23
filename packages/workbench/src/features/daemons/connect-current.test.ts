@@ -23,14 +23,6 @@ describe("connectCurrent", () => {
     expect(deps.connect).toHaveBeenCalledWith({ url: "box:6767", password: undefined });
   });
 
-  it("sends no password with a pairing link", async () => {
-    const offer = encodeURIComponent(btoa(String.fromCharCode(...new Uint8Array(32).fill(1))));
-    const url = `https://app.local/#offer=${offer}&host=box:6767`;
-    const { deps, run } = setup(async () => ({ url, password: "pw", connect: true }));
-    await run();
-    expect(deps.connect).toHaveBeenCalledWith({ url, password: undefined });
-  });
-
   it("reports the code of a refusal and dials nothing", async () => {
     const { deps, run } = setup(() =>
       Promise.reject(Object.assign(new Error("outdated"), { code: "outdated" })),

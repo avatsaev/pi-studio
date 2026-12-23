@@ -3,8 +3,7 @@
  * what Save does against the host is `daemon-form-actions.ts`. This only holds the typed values.
  *
  * Values live in this component's state only: it unmounts when the form closes, which drops what
- * was typed. A stored password or pairing link is never put in a field; the password field shows a
- * "saved" marker instead, and the link field is a replacement that starts empty.
+ * was typed. A stored password is never put in a field; the field shows a "saved" marker instead.
  */
 
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
@@ -21,9 +20,7 @@ import {
   chooseSshHost,
   formView,
   initialAddFields,
-  initialPrefillName,
   initialEditFields,
-  linkReplaced,
   sshPlaceholders,
   withAddress,
   withoutError,
@@ -34,7 +31,6 @@ import {
   type FormMode,
   type PasswordFieldView,
 } from "./daemon-form.js";
-import { useDaemonsStore } from "./daemons-store.js";
 import styles from "./DaemonsScreen.module.css";
 
 const ID = "daemon-form";
@@ -55,7 +51,7 @@ export function DaemonForm({
   onSaved: (reconnect: boolean, added?: DaemonEntryView) => void;
   /** Add only: fixes the kind and hides the kind selector (an embedding screen). */
   kind?: FormKind;
-  /** Add only: the name the form starts with; an embedded relay form defaults to "Paired daemon". */
+  /** Add only: the name the form starts with. */
   initialName?: string;
   /**
    * The embedding screen submits the form itself, by this id (`form.requestSubmit()`): the form then
@@ -66,10 +62,7 @@ export function DaemonForm({
   const embedded = mode.type === "add" && kind !== undefined;
   const [fields, setFields] = useState<FormFields>(() => {
     if (mode.type === "edit") return initialEditFields(mode.entry);
-    const initial = initialAddFields(kind);
-    return embedded
-      ? { ...initial, name: initialPrefillName(initial.kind, initialName) }
-      : { ...initial, name: initialName ?? "" };
+    return { ...initialAddFields(kind), name: initialName ?? "" };
   });
   // Typing in the name stops the address from filling it in.
   const [nameTouched, setNameTouched] = useState(initialName !== undefined);
@@ -111,9 +104,6 @@ export function DaemonForm({
         ? await submitEdit(daemons, mode.entry, fields)
         : await submitAdd(daemons, fields);
     if (outcome.status === "saved") {
-      if (mode.type === "edit" && linkReplaced(mode.entry, fields)) {
-        useDaemonsStore.getState().clearLinkInvalid(mode.entry.id);
-      }
       onSaved(outcome.reconnect, outcome.added);
       return;
     }
@@ -282,32 +272,15 @@ export function DaemonForm({
           />
         </FormRow>
       )}
-      {view.showPassword && (
-        <SecretRow
-          id="password"
-          label={view.showSsh ? "Daemon password" : "Password"}
-          view={view.password}
-          value={fields.password}
-          error={errors.password}
-          onType={(value) => change("password", { password: value })}
-          onClear={(clear) => change("password", { clearPassword: clear, password: "" })}
-        />
-      )}
-      {view.showLink && (
-        <FormRow id={`${ID}-link`} label={view.linkLabel} error={errors.link}>
-          <TextInput
-            id={`${ID}-link`}
-            type="password"
-            value={fields.pairingLink}
-            placeholder={view.linkPlaceholder}
-            spellCheck={false}
-            autoComplete="off"
-            aria-invalid={errors.link !== undefined || undefined}
-            aria-describedby={errors.link === undefined ? undefined : `${ID}-link-error`}
-            onChange={(event) => change("link", { pairingLink: event.target.value })}
-          />
-        </FormRow>
-      )}
+      <SecretRow
+        id="password"
+        label={view.showSsh ? "Daemon password" : "Password"}
+        view={view.password}
+        value={fields.password}
+        error={errors.password}
+        onType={(value) => change("password", { password: value })}
+        onClear={(clear) => change("password", { clearPassword: clear, password: "" })}
+      />
       {formId === undefined ? (
         <div className={styles.formActions}>
           <Button size="sm" variant="ghost" type="button" onClick={onClose} disabled={saving}>

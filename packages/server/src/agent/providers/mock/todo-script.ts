@@ -2,7 +2,7 @@ import type { AgentTodo } from "@av-pi-studio/protocol";
 
 /**
  * Scripted todo-list trigger for the mock provider (sprint-079/task-005). Lets a browser-connected
- * client drive every todo-panel state the web-client must render by typing a `#todo ...` prompt, so
+ * client drive every todo-panel state the workbench must render by typing a `#todo ...` prompt, so
  * the UI work in sprint-080 has reachable triggers for every state — grouped completed tasks,
  * blocked tasks, truncation, literal markdown, clearing — with no Pi and no model
  * (features/agent-todos.md § Provider contract, § Acceptance A11). Mirrors s068/t001's `#ui`

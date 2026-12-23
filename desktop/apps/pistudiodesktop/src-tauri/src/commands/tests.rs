@@ -37,7 +37,6 @@ use crate::ssh_session::{SshEnv, SshSessions};
 use crate::transfers::TransferEngine;
 use crate::transport::{self, Transport};
 
-mod relay_tests;
 mod ssh_tests;
 mod transfer_tests;
 mod transport_tests;
@@ -1076,7 +1075,7 @@ fn ui_inspect_and_boot_hold_the_same_view_and_neither_holds_a_secret() {
     let dir = tempfile::tempdir().unwrap();
     let (app, window) = app_on(dir.path());
     invoke(&window, "engine_command", json!({"id": "daemon.add", "params": {"kind": "direct", "name": "B", "address": "h:1", "password": "hunter2"}})).unwrap();
-    invoke(&window, "engine_command", json!({"id": "daemon.add", "params": {"kind": "relay", "name": "R", "pairingLink": "#offer=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&host=secret-link"}})).unwrap();
+    invoke(&window, "engine_command", json!({"id": "daemon.add", "params": {"kind": "ssh", "name": "R", "host": "box", "sshPassword": "secret-ssh"}})).unwrap();
     let booted = invoke(&window, "boot", json!({})).unwrap();
     let inspect =
         tauri::async_runtime::block_on(app.state::<Bridge>().ask(pistudiodesktop_shell::Request::Control { method: "ui.inspect".into(), params: Value::Null }))
@@ -1088,7 +1087,7 @@ fn ui_inspect_and_boot_hold_the_same_view_and_neither_holds_a_secret() {
         "the test harness gives the session a memory store"
     );
     for text in [booted.to_string(), inspect.to_string()] {
-        assert!(!text.contains("hunter2") && !text.contains("secret-link"), "{text}");
+        assert!(!text.contains("hunter2") && !text.contains("secret-ssh"), "{text}");
     }
 }
 
@@ -1110,20 +1109,6 @@ fn resolving_the_current_entry_answers_the_address_and_no_password_to_the_page()
     assert!(!answer.to_string().contains("hunter2"), "{answer}");
     // It takes no id: a page cannot ask for another entry's secret.
     assert_eq!(invoke(&window, "daemon_resolve_current", json!({"id": "local"})).unwrap()["url"], "10.0.0.2:8080");
-}
-
-#[test]
-fn resolving_a_relay_entry_answers_the_relays_address_and_never_the_link() {
-    const LINK: &str = "#offer=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&relay=https://relay.example:8443/&relayTls=1&note=hunter2-link";
-    let dir = tempfile::tempdir().unwrap();
-    let (app, window) = app_on(dir.path());
-    let added = invoke(&window, "engine_command", json!({"id": "daemon.add", "params": {"kind": "relay", "name": "R", "pairingLink": LINK}})).unwrap();
-    let switch =
-        pistudiodesktop_shell::Request::Control { method: "engine.execute".into(), params: json!({"command": "daemon.switch", "params": {"id": added["id"]}}) };
-    assert_eq!(tauri::async_runtime::block_on(app.state::<Bridge>().ask(switch)).unwrap()["ok"], true);
-    let answer = invoke(&window, "daemon_resolve_current", json!({})).unwrap();
-    assert_eq!(answer, json!({"url": "wss://relay.example:8443", "connect": true}));
-    assert!(!answer.to_string().contains("hunter2-link") && !answer.to_string().contains("AAECAwQ"), "{answer}");
 }
 
 #[test]

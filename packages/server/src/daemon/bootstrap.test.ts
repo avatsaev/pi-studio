@@ -2,45 +2,24 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { createServer, type Server } from "node:http";
 import { type AddressInfo } from "node:net";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { Writable } from "node:stream";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { WebSocket } from "ws";
 
 import {
-  createClientChannel,
-  decodeBase64,
-  deriveRelaySessionId,
-  type Channel,
-} from "@av-pi-studio/relay";
-import { startRelayServer, type RelayServerHandle } from "@av-pi-studio/relay/server";
-import {
-  daemonUpdateStatusPushSchema,
-  decodeFileTransferFrame,
-  decodeTerminalFrame,
-  encodeTerminalFrame,
   extensionPacksListResponseSchema,
   extensionPacksSetResponseSchema,
-  type DaemonUpdateStatus,
   type ExtensionPacksListResponse,
   type PrerequisiteState,
 } from "@av-pi-studio/protocol";
 import { CLIENT_CAPS } from "@av-pi-studio/protocol";
 
-import { Session } from "../ws/session.js";
-import { SessionSubscriptions } from "../ws/session-subscriptions.js";
-import { startDaemon, type DaemonHandle, type DaemonOptions } from "./bootstrap.js";
+import { startDaemon, type DaemonHandle } from "./bootstrap.js";
 import { startDevDaemon } from "./dev-bootstrap.js";
 import { createLogger, silentLogger } from "../logging/logger.js";
+import { recordingLogger } from "../test-support/recording-logger.js";
 import { loadAllAgents } from "../persistence/entity-stores.js";
 import { WorkspaceGitService } from "../projects/workspace-git-service.js";
 import { FileWatchService } from "../files/file-watch-service.js";
@@ -57,8 +36,6 @@ import {
   type FakePythonProcess,
   type FakePythonSeams,
 } from "../test-support/fake-python-seams.js";
-import { updateCheckRig } from "../test-support/update-check-rig.js";
-import { UPDATE_CONNECT_CHECK_MIN_AGE_MS } from "../update/update-service.js";
 
 /**
  * Integration test for the production daemon bootstrap. Boots a real daemon (temp PI_STUDIO_HOME),
@@ -792,6 +769,33 @@ describe("production daemon bootstrap", () => {
 
     client.close();
   }, 15000);
+});
+
+describe("leftovers of the removed relay", () => {
+  it("starts with an old daemon.relay block, warns once and deletes daemon-keypair.json", async () => {
+    const home = mkdtempSync(join(tmpdir(), "pi-studio-oldrelay-"));
+    writeFileSync(
+      join(home, "config.json"),
+      JSON.stringify({
+        daemon: {
+          piHome: join(home, "pihome"),
+          extensions: { autoSync: false },
+          relay: { enabled: true, endpoint: "127.0.0.1:1" },
+        },
+      }),
+    );
+    const keypairPath = join(home, "daemon-keypair.json");
+    writeFileSync(keypairPath, JSON.stringify({ publicKeyB64: "P", secretKeyB64: "S" }));
+    const { logger, lines } = recordingLogger();
+
+    handle = startDaemon({ host: "127.0.0.1", port: 0, home, logger });
+    await listeningPort(handle.httpServer);
+
+    expect(existsSync(keypairPath)).toBe(false);
+    expect(lines.filter((l) => l.level === "warn" && l.msg.includes("daemon.relay"))).toHaveLength(
+      1,
+    );
+  });
 });
 
 describe("fatal http-server error handling", () => {
@@ -1648,535 +1652,6 @@ describe("dev daemon auto-titling", () => {
       client.close();
     } finally {
       await dev.close();
-    }
-  }, 15000);
-});
-
-/**
- * Relay end-to-end: the production `startDaemon` against the real relay server
- * (`@av-pi-studio/relay/server`), driven by raw clients that speak relay protocol 2 with
- * `createClientChannel`. Each client connection gets its own daemon session.
- */
-interface RelayRig {
-  relay: RelayServerHandle;
-  home: string;
-  sessionId: string;
-  daemonPublicKey: Uint8Array;
-}
-
-interface RelayClient {
-  ws: WebSocket;
-  channel: Channel;
-  closed: Promise<{ code: number; reason: string }>;
-  /** Binary records received from the daemon, in order. */
-  binaries: Uint8Array[];
-  /** Every session message received, answers and pushes alike, in order. */
-  messages: Record<string, unknown>[];
-  /** Resolves with the `server_info` payload once `hello` is answered. */
-  hello(fields?: Record<string, unknown>): Promise<Record<string, unknown>>;
-  /** Send a `session` request and resolve with the daemon's reply for its `requestId`. */
-  rpc(requestId: string, message: Record<string, unknown>): Promise<Record<string, unknown>>;
-}
-
-/** The `daemon_update_status` pushes a relay client has received, in order. */
-function pushedUpdateStatuses(client: RelayClient): DaemonUpdateStatus[] {
-  return client.messages.flatMap((message) =>
-    message.type === "daemon_update_status"
-      ? [daemonUpdateStatusPushSchema.parse(message).status]
-      : [],
-  );
-}
-
-let relayServer: RelayServerHandle | undefined;
-const relaySockets: WebSocket[] = [];
-
-describe("relay transport end-to-end (real relay server, protocol 2, real E2EE + RPC)", () => {
-  afterEach(async () => {
-    // The daemon first: its sockets must drop before the relay's `close()` has to wait for them.
-    await handle?.close();
-    handle = undefined;
-    for (const ws of relaySockets.splice(0)) ws.terminate();
-    await relayServer?.close();
-    relayServer = undefined;
-  });
-
-  async function bootRelayDaemon(
-    prefix: string,
-    options: Partial<DaemonOptions> = {},
-  ): Promise<RelayRig> {
-    const relay = await startRelayServer({ host: "127.0.0.1", port: 0 });
-    relayServer = relay;
-    const home = mkdtempSync(join(tmpdir(), `pi-studio-${prefix}-`));
-    writeFileSync(
-      join(home, "config.json"),
-      JSON.stringify({
-        daemon: {
-          relay: { enabled: true, endpoint: `127.0.0.1:${relay.port}`, useTls: false },
-          extensions: { autoSync: false },
-        },
-      }),
-    );
-    handle = startDaemon({ host: "127.0.0.1", port: 0, home, logger: silentLogger(), ...options });
-    // Barrier only: these tests drive the daemon over the relay, not its own WS port, but must
-    // still let it finish binding before proceeding.
-    await listeningPort(handle.httpServer);
-
-    // The daemon writes its persistent keypair to disk on first boot, before it dials the relay —
-    // owner-only, since the file carries the Curve25519 secret key.
-    const keypairPath = join(home, "daemon-keypair.json");
-    expect(statSync(keypairPath).mode & 0o777).toBe(0o600);
-    const daemonPublicKey = decodeBase64(
-      JSON.parse(readFileSync(keypairPath, "utf8")).publicKeyB64 as string,
-    );
-    // The control socket is registered: the relay can now dial the daemon for a client.
-    await vi.waitFor(() => expect(relay.counts().controls).toBe(1), { timeout: 3000 });
-    return { relay, home, sessionId: deriveRelaySessionId(daemonPublicKey), daemonPublicKey };
-  }
-
-  /** Connect a client through the relay and complete the channel key exchange. */
-  async function openRelayClient(rig: RelayRig): Promise<RelayClient> {
-    const ws = new WebSocket(`ws://127.0.0.1:${rig.relay.port}`);
-    relaySockets.push(ws);
-    const closed = Promise.withResolvers<{ code: number; reason: string }>();
-    ws.on("close", (code, reason: Buffer) =>
-      closed.resolve({ code, reason: reason.toString("utf8") }),
-    );
-    const paired = Promise.withResolvers<void>();
-    ws.on("message", (data: Buffer, isBinary: boolean) => {
-      // Before the channel starts, the only text frame is the relay's `relay_paired`.
-      if (!isBinary && data.toString("utf8").includes("relay_paired")) paired.resolve();
-    });
-    const opened = Promise.withResolvers<void>();
-    ws.once("open", () => opened.resolve());
-    ws.once("error", (err) => opened.reject(err));
-    await opened.promise;
-    ws.send(JSON.stringify({ type: "relay_client_connect", v: 2, sessionId: rig.sessionId }));
-    await paired.promise;
-
-    const ready = Promise.withResolvers<void>();
-    const info = Promise.withResolvers<Record<string, unknown>>();
-    const binaries: Uint8Array[] = [];
-    const messages: Record<string, unknown>[] = [];
-    // Correlated session-message responses arrive interleaved with uncorrelated broadcasts (e.g.
-    // `create_terminal_request` also fires a `terminals_update`), so wait on the `requestId`.
-    const pendingByRequestId = new Map<string, (msg: Record<string, unknown>) => void>();
-    const channel = createClientChannel({
-      daemonPublicKey: rig.daemonPublicKey,
-      transport: {
-        send: (bytes) => ws.send(bytes),
-        onFrame: (h) =>
-          ws.on("message", (data: Buffer, isBinary: boolean) =>
-            h(isBinary ? new Uint8Array(data) : data.toString("utf8")),
-          ),
-        onClose: (h) => ws.on("close", (code, reason: Buffer) => h(code, reason.toString("utf8"))),
-        close: (code, reason) => ws.close(code, reason),
-      },
-      events: {
-        onReady: () => ready.resolve(),
-        onText: (text) => {
-          const envelope = JSON.parse(text) as Record<string, unknown>;
-          if (envelope.type === "status") {
-            info.resolve(envelope.payload as Record<string, unknown>);
-            return;
-          }
-          if (envelope.type !== "session") return;
-          const msg = envelope.message as Record<string, unknown>;
-          messages.push(msg);
-          const requestId = typeof msg.requestId === "string" ? msg.requestId : undefined;
-          const resolve = requestId ? pendingByRequestId.get(requestId) : undefined;
-          if (requestId && resolve) {
-            pendingByRequestId.delete(requestId);
-            resolve(msg);
-          }
-        },
-        onBinary: (bytes) => binaries.push(bytes),
-        onError: (err) => ready.reject(err),
-      },
-    });
-    // The key exchange completing PROVES real E2EE (Curve25519 + XSalsa20-Poly1305) worked
-    // end-to-end through an actual relay — not a mock of the crypto.
-    await ready.promise;
-
-    return {
-      ws,
-      channel,
-      closed: closed.promise,
-      binaries,
-      messages,
-      hello: (fields = {}) => {
-        channel.send(
-          JSON.stringify({
-            type: "hello",
-            clientId: "relay-e2e-test",
-            clientType: "cli",
-            protocolVersion: 1,
-            ...fields,
-          }),
-        );
-        return info.promise;
-      },
-      rpc: (requestId, message) => {
-        const reply = new Promise<Record<string, unknown>>((resolve) =>
-          pendingByRequestId.set(requestId, resolve),
-        );
-        channel.send(JSON.stringify({ type: "session", message: { ...message, requestId } }));
-        return reply;
-      },
-    };
-  }
-
-  it("a real relay client completes hello/server_info and an RPC round-trip through the daemon's relay dispatch", async () => {
-    const rig = await bootRelayDaemon("relay-e2e");
-    const client = await openRelayClient(rig);
-
-    const info = await client.hello();
-    // Over the relay, `hello` must reach the SAME handshake path the direct WS listener runs
-    // (validate → session → `status`/`server_info`).
-    expect(info.status).toBe("server_info");
-    expect(info.serverId).toBe(handle!.serverId);
-    expect((info.features as Record<string, boolean>).daemonObservability).toBe(true);
-
-    // A real RPC round-trips through the daemon's full `HandlerRegistry` surface over the same
-    // channel, proving the relay session persists across messages.
-    const rpc = await client.rpc("relay-rpc-1", { type: "list_agents_request" });
-    expect(rpc.requestId).toBe("relay-rpc-1");
-    expect(rpc.type).not.toBe("rpc_error");
-
-    client.channel.close();
-  }, 15000);
-
-  it("two clients complete hello at once, each gets its own RPC answers, and daemon_status lists two relay sessions", async () => {
-    const rig = await bootRelayDaemon("relay-two");
-    const [a, b] = await Promise.all([openRelayClient(rig), openRelayClient(rig)]);
-
-    const [infoA, infoB] = await Promise.all([
-      a.hello({ clientId: "relay-two-a" }),
-      b.hello({ clientId: "relay-two-b" }),
-    ]);
-    expect(infoA.status).toBe("server_info");
-    expect(infoB.status).toBe("server_info");
-
-    // Both RPCs are in flight together; each answer carries its own requestId and lands on its own
-    // connection (the other client's pending map would never match it).
-    const [rpcA, rpcB] = await Promise.all([
-      a.rpc("two-a", { type: "list_agents_request" }),
-      b.rpc("two-b", { type: "list_agents_request" }),
-    ]);
-    expect(rpcA.requestId).toBe("two-a");
-    expect(rpcB.requestId).toBe("two-b");
-    expect(rpcA.type).not.toBe("rpc_error");
-    expect(rpcB.type).not.toBe("rpc_error");
-
-    const status = await a.rpc("two-status", { type: "daemon_status_request" });
-    const clients = (status.payload as { clients: Array<{ clientId: string; transport: string }> })
-      .clients;
-    expect(
-      clients
-        .filter((c) => c.transport === "relay")
-        .map((c) => c.clientId)
-        .toSorted(),
-    ).toEqual(["relay-two-a", "relay-two-b"]);
-    expect(rig.relay.counts().pairs).toBe(2);
-
-    a.channel.close();
-    b.channel.close();
-  }, 15000);
-
-  it("a relay client's hello starts an update check when the last one is old, as a direct one does", async () => {
-    const checks = updateCheckRig();
-    const rig = await bootRelayDaemon("relay-update-check", { updateTestSeams: checks.seams });
-    const first = await openRelayClient(rig);
-    await first.hello({ clientId: "relay-update-a" });
-    // The start-up check ends with a status that carries its time. The first connect landed while
-    // it ran, or after it: either way it asked nothing of its own.
-    await vi.waitFor(
-      () => expect(pushedUpdateStatuses(first).some((s) => s.checkedAt === 1_000)).toBe(true),
-      { timeout: 3000 },
-    );
-    expect(checks.asked.count).toBe(1);
-
-    checks.clock.now += UPDATE_CONNECT_CHECK_MIN_AGE_MS;
-    checks.registry.latest = "99.0.0";
-    const second = await openRelayClient(rig);
-    await second.hello({ clientId: "relay-update-b" });
-    // The stored status first, then what the check found (silent: no `checking` between).
-    await vi.waitFor(
-      () =>
-        expect(pushedUpdateStatuses(second).map((s) => s.state.kind)).toEqual([
-          "idle",
-          "available",
-        ]),
-      { timeout: 3000 },
-    );
-    await vi.waitFor(
-      () => expect(pushedUpdateStatuses(first).map((s) => s.state.kind)).toContain("available"),
-      { timeout: 3000 },
-    );
-    expect(checks.asked.count).toBe(2);
-
-    first.channel.close();
-    second.channel.close();
-  }, 15000);
-
-  it("closing one client disposes only its session; the other keeps working", async () => {
-    const rig = await bootRelayDaemon("relay-close-one");
-    const a = await openRelayClient(rig);
-    const b = await openRelayClient(rig);
-    await Promise.all([
-      a.hello({ clientId: "relay-close-a" }),
-      b.hello({ clientId: "relay-close-b" }),
-    ]);
-    const relayClientIds = async (): Promise<string[]> => {
-      const status = await b.rpc(`status-${Math.random()}`, { type: "daemon_status_request" });
-      return (status.payload as { clients: Array<{ clientId: string; transport: string }> }).clients
-        .filter((c) => c.transport === "relay")
-        .map((c) => c.clientId)
-        .toSorted();
-    };
-    expect(await relayClientIds()).toEqual(["relay-close-a", "relay-close-b"]);
-
-    a.channel.close();
-    await a.closed;
-    await vi.waitFor(async () => expect(await relayClientIds()).toEqual(["relay-close-b"]), {
-      timeout: 3000,
-    });
-    // The surviving client's connection, session and RPC surface are untouched.
-    const rpc = await b.rpc("close-one-rpc", { type: "list_agents_request" });
-    expect(rpc.type).not.toBe("rpc_error");
-    await vi.waitFor(() => expect(rig.relay.counts().pairs).toBe(1), { timeout: 3000 });
-
-    b.channel.close();
-  }, 15000);
-
-  it("an invalid first application message closes that client with 1008", async () => {
-    const rig = await bootRelayDaemon("relay-bad-hello");
-    const bad = await openRelayClient(rig);
-    const good = await openRelayClient(rig);
-
-    // Not a `hello`: same rule as a direct connection (`ws-server.ts`), and the relay forwards the
-    // daemon's 1008 to the client unchanged.
-    bad.channel.send(JSON.stringify({ type: "session", message: { type: "list_agents_request" } }));
-    expect((await bad.closed).code).toBe(1008);
-
-    // The other client is unaffected.
-    await good.hello({ clientId: "relay-bad-hello-good" });
-    const rpc = await good.rpc("bad-hello-rpc", { type: "list_agents_request" });
-    expect(rpc.type).not.toBe("rpc_error");
-
-    good.channel.close();
-  }, 15000);
-
-  it("relay Session carries relay metadata, and closing a relay client disposes its own session's subscriptions (sprint-084/task-003)", async () => {
-    const disposed: Array<{
-      transport: string;
-      appVersion: string | undefined;
-      remoteAddress: string | undefined;
-    }> = [];
-    const spy = vi
-      .spyOn(SessionSubscriptions.prototype, "disposeSession")
-      .mockImplementation((session) => {
-        disposed.push({
-          transport: session.transport,
-          appVersion: session.appVersion,
-          remoteAddress: session.remoteAddress,
-        });
-      });
-    try {
-      const rig = await bootRelayDaemon("relay-meta-e2e");
-      const first = await openRelayClient(rig);
-      await first.hello({
-        clientId: "relay-meta-first/1",
-        appVersion: "first/1",
-      });
-      expect(disposed).toHaveLength(0);
-      // A second client on the same session id gets its OWN session; nothing is replaced.
-      const second = await openRelayClient(rig);
-      await second.hello({
-        clientId: "relay-meta-second/2",
-        appVersion: "second/2",
-      });
-      expect(disposed).toHaveLength(0);
-
-      // Closing the first client runs the same per-session disposal a direct close runs, for that
-      // session only.
-      first.channel.close();
-      await vi.waitFor(() => expect(disposed.length).toBeGreaterThanOrEqual(1), { timeout: 3000 });
-      expect(disposed).toEqual([
-        {
-          transport: "relay",
-          appVersion: "first/1",
-          remoteAddress: undefined,
-        },
-      ]);
-
-      second.channel.close();
-      await vi.waitFor(() => expect(disposed).toHaveLength(2), { timeout: 3000 });
-      expect(disposed[1]).toMatchObject({ transport: "relay", appVersion: "second/2" });
-    } finally {
-      spy.mockRestore();
-    }
-  }, 20000);
-
-  it("sends an agent's stream over the relay to the subscribed client only (features/daemon-performance.md § B2)", async () => {
-    const rig = await bootRelayDaemon("relay-agent-stream");
-    const [watcher, bystander] = await Promise.all([openRelayClient(rig), openRelayClient(rig)]);
-    await Promise.all([
-      watcher.hello({ clientId: "relay-stream-watcher" }),
-      bystander.hello({ clientId: "relay-stream-bystander" }),
-    ]);
-    const created = await watcher.rpc("stream-create", {
-      type: "create_agent_request",
-      config: { provider: "mock", cwd: rig.home },
-    });
-    const agentId = (created.payload as { agentId: string }).agentId;
-
-    const subscribed = await watcher.rpc("stream-subscribe", {
-      type: "agent_stream_subscribe_request",
-      agentId,
-      limit: 20,
-    });
-    expect(subscribed).toMatchObject({
-      type: "agent_stream_subscribe_response",
-      ok: true,
-      agentId,
-    });
-    await watcher.rpc("stream-send", { type: "send_agent_prompt", agentId, prompt: "hello" });
-
-    await vi.waitFor(
-      () =>
-        expect(
-          watcher.messages.some(
-            (m) =>
-              m.type === "agent_stream" && (m.event as { kind?: string }).kind === "turn_completed",
-          ),
-        ).toBe(true),
-      { timeout: 4000 },
-    );
-    // A reply on the bystander's own channel proves it has received everything sent before it.
-    await bystander.rpc("stream-after", { type: "list_agents_request" });
-    expect(bystander.messages.some((m) => m.type === "agent_stream")).toBe(false);
-    expect(bystander.messages.some((m) => m.type === "agent_update" && m.agentId === agentId)).toBe(
-      true,
-    );
-
-    // `turn_completed` precedes the agent's `idle` status: a prompt sent in that gap is refused
-    // `busy`. Wait for the turn's end signal, the last status-bearing `agent_update` being `idle`.
-    await vi.waitFor(
-      () => {
-        const statuses = bystander.messages.filter(
-          (m) => m.type === "agent_update" && m.agentId === agentId && m.status !== undefined,
-        );
-        expect(statuses.at(-1)?.status).toBe("idle");
-      },
-      { timeout: 4000 },
-    );
-    // Closing the watcher's channel runs the session cleanup: a later turn sends it nothing.
-    watcher.channel.close();
-    await watcher.closed;
-    await bystander.rpc("stream-subscribe-b", {
-      type: "agent_stream_subscribe_request",
-      agentId,
-    });
-    const again = await bystander.rpc("stream-send-b", {
-      type: "send_agent_prompt",
-      agentId,
-      prompt: "again",
-    });
-    expect(again.type).not.toBe("rpc_error");
-    await vi.waitFor(
-      () => expect(bystander.messages.some((m) => m.type === "agent_stream")).toBe(true),
-      { timeout: 4000 },
-    );
-    bystander.channel.close();
-  }, 20000);
-
-  it("terminal create/subscribe/input/output round-trips as encrypted BINARY frames over the same relay channel", async () => {
-    // Regression for the binary-over-relay gap: terminal I/O is binary-framed, so it must travel as
-    // binary channel records. Creates a REAL terminal (real PTY, real shell), subscribes, sends a
-    // binary `Input` frame, and receives the shell's binary `Output` back through the real relay.
-    const rig = await bootRelayDaemon("relay-bin-e2e");
-    const client = await openRelayClient(rig);
-    await client.hello({ clientId: "relay-bin-e2e-test" });
-
-    const created = await client.rpc("relay-bin-create", {
-      type: "create_terminal_request",
-      workspaceId: "",
-    });
-    expect(created.type).not.toBe("rpc_error");
-    const slot = (created.terminal as { slot: number }).slot;
-    await client.rpc("relay-bin-sub", { type: "subscribe_terminal_request", slot });
-
-    client.channel.sendBinary(
-      encodeTerminalFrame({
-        opcode: "Input",
-        slot,
-        data: new TextEncoder().encode("echo relay-binary-ok\n"),
-      }),
-    );
-
-    // The shell echoes the command and its output back — proves the daemon decrypted the binary
-    // `Input` record, wrote it to the REAL PTY, and sent the REAL PTY `Output` back as binary.
-    await vi.waitFor(
-      () =>
-        expect(client.binaries.some((b) => decodeTerminalFrame(b).opcode === "Output")).toBe(true),
-      { timeout: 5000 },
-    );
-
-    client.channel.close();
-  }, 15000);
-
-  it("file download round-trips Begin/Chunk/End BINARY frames over relay and paces on a numeric bufferedAmount", async () => {
-    // The client only ever sends TEXT (`file_download_request`) and expects BINARY
-    // `Begin`/`Chunk`/`End` frames back, unprompted — and the session reports the data socket's
-    // queued bytes, so download pacing is no longer skipped on the relay.
-    const reported: unknown[] = [];
-    const original = Object.getOwnPropertyDescriptor(Session.prototype, "bufferedAmount")!.get!;
-    const spy = vi
-      .spyOn(Session.prototype, "bufferedAmount", "get")
-      .mockImplementation(function (this: Session) {
-        const queued = original.call(this) as unknown;
-        if (this.transport === "relay") reported.push(queued);
-        return queued as number | undefined;
-      });
-    try {
-      const rig = await bootRelayDaemon("relay-download-e2e");
-      const downloadPath = join(rig.home, "download-me.txt");
-      writeFileSync(downloadPath, "relay download regression fixture");
-
-      const client = await openRelayClient(rig);
-      await client.hello({ clientId: "relay-download-e2e-test" });
-
-      const download = await client.rpc("relay-dl-download", {
-        type: "file_download_request",
-        path: downloadPath,
-        stream: 1,
-      });
-      expect(download).toMatchObject({
-        ok: true,
-        totalBytes: "relay download regression fixture".length,
-      });
-
-      await vi.waitFor(
-        () =>
-          expect(client.binaries.map((f) => decodeFileTransferFrame(f).opcode)).toContain("End"),
-        { timeout: 5000 },
-      );
-      const decodedFrames = client.binaries.map((f) => decodeFileTransferFrame(f));
-      expect(decodedFrames[0]).toMatchObject({ opcode: "Begin" });
-      const chunk = decodedFrames.find((f) => f.opcode === "Chunk");
-      expect(chunk && "data" in chunk ? Buffer.from(chunk.data).toString("utf8") : null).toBe(
-        "relay download regression fixture",
-      );
-      expect(decodedFrames.at(-1)).toMatchObject({ opcode: "End", ok: true });
-
-      // `bufferedAmount` was read for the relay session and was a number every time (never the
-      // `undefined` that means "do not pace").
-      expect(reported.length).toBeGreaterThan(0);
-      expect(reported.every((queued) => typeof queued === "number")).toBe(true);
-
-      client.channel.close();
-    } finally {
-      spy.mockRestore();
     }
   }, 15000);
 });

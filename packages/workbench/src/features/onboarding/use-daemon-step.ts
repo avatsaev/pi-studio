@@ -73,7 +73,6 @@ export function useDaemonFollower(
   const status = useConnectionStore((s) => s.status);
   const handshake = useConnectionStore((s) => s.serverInfo !== null);
   const error = useConnectionStore((s) => s.error);
-  const errorReason = useConnectionStore((s) => s.errorReason);
   const rejection = useDaemonsStore((s) => s.error);
 
   const daemon =
@@ -85,7 +84,7 @@ export function useDaemonFollower(
     waitingFor === null || snapshot === null ? null : (waitingFor.kind ?? currentKind(snapshot));
   const followable = waitingFor !== null && snapshot !== null;
 
-  // The 15 s clock: runs from the first dial (an address, a link) or from `running` (this machine,
+  // The 15 s clock: runs from the first dial (an address) or from `running` (this machine,
   // SSH), restarts with each run, and stops when the connection opens.
   const base = {
     mode: flow?.stage === "new" ? ("chosen" as const) : ("existing" as const),
@@ -94,7 +93,7 @@ export function useDaemonFollower(
     autoStartLocal: snapshot?.settings.autoStartLocalDaemon ?? true,
     connection: status,
     handshake,
-    transportError: transportFailureOf({ status, error, errorReason }),
+    transportError: transportFailureOf({ status, error }),
   };
   const clockRunning = followable && kind !== null && dialClockRunning({ ...base, kind });
   const [expiredRun, setExpiredRun] = useState<string | null>(null);
@@ -261,9 +260,9 @@ async function beginLocal(): Promise<void> {
 }
 
 /**
- * The form added an entry: record it as the attempt, make it current, then wait for it. An address or
- * a link is dialed here; an SSH host is looked at, installed and started by the follower, which
- * connects once the daemon runs.
+ * The form added an entry: record it as the attempt, make it current, then wait for it. An address
+ * is dialed here; an SSH host is looked at, installed and started by the follower, which connects
+ * once the daemon runs.
  */
 export async function submitAttempt(
   kind: Exclude<DaemonKind, "local">,

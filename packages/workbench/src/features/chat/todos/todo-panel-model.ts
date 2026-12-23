@@ -2,7 +2,7 @@ import type { AgentTodo } from "@av-pi-studio/protocol";
 
 /**
  * Pure decisions for the agent todo panel (swe/features/agent-todos-ui.md). No React, no I/O:
- * web-client has no jsdom, so every branch lives here and is tested under Node.
+ * the workbench tests have no jsdom, so every branch lives here and is tested under Node.
  */
 
 export type TodoPanelRow =

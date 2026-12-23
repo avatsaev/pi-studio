@@ -6,7 +6,7 @@
 //
 // Contract with the page (`packages/workbench/src/features/onboarding`): each step's root carries
 // `data-onboarding-step`; the daemon step's cards carry `data-onboarding-choice="local" | "ssh" |
-// "direct" | "relay"`, and a card that cannot be chosen is `disabled` or `aria-disabled="true"`.
+// "direct"`, and a card that cannot be chosen is `disabled` or `aria-disabled="true"`.
 
 import { waitFor } from "./wait.mjs";
 

@@ -6,7 +6,6 @@
  * The intent carries a secret: it goes to `connect` and nowhere else, and is never logged.
  */
 
-import { parsePairingUrl } from "@av-pi-studio/client";
 import { type HostDaemons } from "../../host/types.js";
 import { type ConnectOptions } from "../../lib/connection/connection-store.js";
 import { type DaemonFailure, daemonFailureOf } from "./daemon-presentation.js";
@@ -32,7 +31,5 @@ export async function connectCurrent(
   }
   deps.resolved();
   if (!intent.connect || !intent.url) return;
-  // A pairing link is its own credential: no password goes with it.
-  const pairing = parsePairingUrl(intent.url) !== null;
-  deps.connect({ url: intent.url, password: pairing ? undefined : intent.password || undefined });
+  deps.connect({ url: intent.url, password: intent.password || undefined });
 }

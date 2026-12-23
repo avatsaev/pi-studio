@@ -8,7 +8,7 @@
 
 A **self-hosted, local-first system** for running and controlling the **Pi** AI coding agent. A long-lived
 **daemon** on a developer's machine manages agent processes, PTY terminals, git worktrees and projects, and exposes a
-**WebSocket JSON+binary API**. Clients (CLI, web UI, the Tauri desktop app) connect to observe and drive agents.
+**WebSocket JSON+binary API**. Clients (CLI and the Tauri desktop app) connect to observe and drive agents.
 Code never leaves the machine.
 
 ## Monorepo layout
@@ -21,20 +21,18 @@ packages/
   cli/         pi-studio terminal client + daemon lifecycle (commander). Also released as one compiled binary
                (CLI + daemon + Pi + `skills` CLI, no Node needed; `npm run build:binary`, `npm run test:binary`;
                swe/architecture/single-binary-daemon.md).
-  relay/       Relay protocol 2: standalone relay server + E2EE channel (Curve25519 + NaCl box) shared by daemon and client.
-  web-client/  Thin Vite SPA rendering `@av-pi-studio/workbench` with a browser host; ships only the prebuilt `dist/web`.
   ui-library/  `@av-pi-studio/ui-library`: React design system (primitives, theme/tokens, `ThemeBoundary`); `piui-` class prefix.
   workbench/   `@av-pi-studio/workbench`: the client application as a library (chat, files, git, terminals, settings,
-               split panes), consumed by web-client and the desktop app through one `WorkbenchHost`.
+               split panes), consumed by the desktop app through one `WorkbenchHost`.
   ui-gallery/  Private Vite app consuming the BUILT ui-library `dist`; never published.
 desktop/       Pi Studio Desktop: Cargo workspace (Tauri app, crates, xtask) with its own rules (desktop/AGENTS.md) and
                its own gate (`cargo xtask ci`, run inside desktop/). Its frontend `desktop/apps/pistudiodesktop` is a
                private npm workspace of this repo. Root lint/fmt/test/typecheck/build skip desktop/. A push touching only
                desktop/ does not publish npm (`paths-ignore` in release.yml) and runs desktop-ci.yml instead; that
-               workflow also runs when workbench, ui-library, client, relay or protocol change.
+               workflow also runs when workbench, ui-library, client or protocol change.
 swe/           Specs (MAIN-SCOPE.md is the entry point; architecture/, features/, sprints/).
 docs/          Monorepo-wide docs (build layering, validation conventions, agent stream events).
-docker/        Dockerfiles + compose for daemon, relay, web UI (docker/README.md).
+docker/        Dockerfile + compose for the daemon (docker/README.md).
 fern/          User-facing docs site (Fern). Mirrors README.md / packages/cli/README.md / docker/README.md: update both.
 changes/       Changelog fragments, one per user-visible change (format: changes/README.md).
 ```
@@ -42,19 +40,18 @@ changes/       Changelog fragments, one per user-visible change (format: changes
 ### Dependency graph (from each package's `package.json`)
 
 ```
-protocol, relay, ui-library  → (no workspace deps)
-client      → protocol, relay
-server      → protocol, relay
-cli         → protocol, client, relay, server
+protocol, ui-library  → (no workspace deps)
+client      → protocol
+server      → protocol
+cli         → protocol, client, server
 workbench   → protocol, client, ui-library
-web-client  → protocol, client, ui-library, workbench   (devDependencies, bundled into the SPA)
 ui-gallery  → ui-library
 ```
 
-`protocol` is the single shared contract; nothing below it imports from above. `ui-library`, `workbench`, `web-client`
-are private (never published). Published: protocol, relay, client, server, cli.
+`protocol` is the single shared contract; nothing below it imports from above. `ui-library` and `workbench`
+are private (never published). Published: protocol, client, server, cli.
 
-`cli` depends on `server` only to resolve module URLs (`import.meta.resolve`) for spawning the detached daemon/relay.
+`cli` depends on `server` only to resolve module URLs (`import.meta.resolve`) for spawning the detached daemon.
 Two narrow in-process exceptions: `extensions list --local` (server's pure extension-planning modules + `loadConfig`) and
 the auth engine. Boundary details: `packages/cli/AGENTS.md` Invariants.
 
@@ -70,7 +67,7 @@ the auth engine. Boundary details: `packages/cli/AGENTS.md` Invariants.
 | Agent Skills CLI | `skills` (vercel-labs), **exact-pinned** in `packages/server`; spawned, never imported. `remove` runs **without `-a`**; `add` needs the source **before** `-s` |
 | PTY / terminal emulation | `node-pty`, `@xterm/headless` |
 | Logging / CLI | `pino` (+ pretty, rotating-file-stream); `commander`; `@inquirer/prompts` (cli `auth login` only, lazy) |
-| Auth / QR | `bcryptjs`, `tweetnacl`; `qrcode` |
+| Auth / QR | `bcryptjs`; `qrcode` |
 | Viewers (workbench) | `@molviewer/core` (lazy chunk), `pdfjs-dist` (worker from the host, data from the `./vite` plugin) |
 
 ## Pi dependency posture
@@ -113,21 +110,22 @@ npm run test:binary          # smoke-test a built binary
 node --test 'scripts/release/*-test.mjs'   # release scripts (CI: changelog.yml)
 npm run docs:changelog       # regenerate fern/changelog/*.mdx from GitHub release notes (needs `gh`)
 npm start                    # production daemon (real Pi, disk persistence); start:server skips the build
+npm run dev:ui               # workbench UI on the desktop frontend in a browser, :5173 (proxies /daemon-ws to 127.0.0.1:6767)
 npm run dev:daemon           # dev daemon: in-memory, mock provider, handler subset, 127.0.0.1:6767 (PI_STUDIO_LISTEN overrides;
                              # PI_STUDIO_DEV_UPDATE=available|cannot|fail|rollback scripts the self-update family)
-cd docker && docker compose up --build   # daemon :6767, relay :7000, web UI :8080
+cd docker && docker compose up --build   # daemon :6767
 ```
 
 Self-update and shutdown are proven by `scripts/daemon-update-check/` (real `npm i -g` in containers against a local
 verdaccio, never the real registry) and `scripts/binary-update-check/`; run from a clean worktree after changing
 `packages/server/src/update/`, `daemon/shutdown.ts` or the CLI's start/stop. Results: `packages/server/docs/*-live-results.md`.
 
-## Release & production deployment
+## Release
 
-`npm run release` (`scripts/release.sh`) chains: publish npm → build+push Docker images → pin+deploy production. Each step is
-independently runnable. **CI (`release.yml`) runs step 1 only** (`--skip-docker --skip-deploy`); Docker and Dokploy are manual.
+`npm run release` (`scripts/release.sh`) chains: publish npm → build+push the daemon's Docker image. Each step is
+independently runnable. **CI (`release.yml`) runs step 1 only** (`--skip-docker`); Docker is manual.
 
-**npm/daemon version.** `packages/*/package.json` (8 lockstep packages, also the daemon's `PACKAGE_VERSION`) holds only a
+**npm/daemon version.** `packages/*/package.json` (6 lockstep packages, also the daemon's `PACKAGE_VERSION`) holds only a
 **floor**. Every push to `main` outside `desktop/` runs `release.yml`, whose `scripts/set-version.mjs next` picks the patch after
 the highest npm version of any published package or `daemon-v*` release tag on origin (or the floor if higher; `scripts/release/version.mjs`). It is written into the
 runner's copy only: no version-bump commit, no git tags for npm versions. It **fails when npm or origin cannot answer**; a version some
@@ -153,20 +151,17 @@ the binaries job only adds missing files and fails on one whose bytes differ (`s
 
 **Publishing rules** (`scripts/publish.sh`, `npm run publish [-- --dry-run]`):
 - Refuses mismatched lockstep versions or internal `@av-pi-studio/*` ranges (`^<version>`); private packages use `"*"`. Aborts on a dirty tree.
-- Publish order protocol → relay → client → server → cli. Published packages must never depend on a private one.
+- Publish order protocol → client → server → cli. Published packages must never depend on a private one.
 - CI uses npm trusted publishing (OIDC, no `NPM_TOKEN`); each published package must list this repo + `release.yml` as Trusted Publisher. A brand-new package needs a placeholder publish + registration BEFORE the PR that first publishes it. Rehearse package-set changes with `--dry-run` in a throwaway worktree.
 - The root `package.json` intentionally has NO `version`. Each published package carries a copy of the root `LICENSE` (MIT; keep identical). `files` excludes `dist/**/*.map` and `dist/.tsbuildinfo`.
 - README `assets/` image paths are rewritten to version-pinned jsDelivr URLs in the tarball only; `assets` must be in that package's `files`.
 - Rollback: revert the merge, then `npm deprecate` bad versions.
 
-**Docker + deploy** (manual):
+**Docker** (manual):
 ```bash
-npm run docker:publish -- --tag <version>   # builds relay/daemon/web-client, boot-smoke-tests web-client, pushes avatsaev/pi-studio-*; ALWAYS pass --tag
-npm run docker:deploy [-- relay|web-client] [--tag <v>] [--no-wait]   # pins Dokploy stacks (project `molagent`, composes `relay`, `app`) to a CONCRETE tag
+npm run docker:publish -- --tag <version>   # builds the daemon image, pushes avatsaev/pi-studio-daemon; ALWAYS pass --tag
 ```
-Pin a concrete tag, never `:latest`: Dokploy's deploy never runs `docker compose pull`, so a cached `:latest` keeps serving the old container.
-Stacks are resolved by name, not id. Needs `DOKPLOY_TOKEN` (or a prior `dokploy auth`). The daemon is not deployed there.
-Production: `https://relay.molagent.ai` (health `/health`), `https://app.molagent.ai`. Detail: `docker/README.md`.
+Detail: `docker/README.md`.
 
 ## Daemon configuration (environment variables)
 
@@ -183,9 +178,6 @@ Production: `https://relay.molagent.ai` (health `/health`), `https://app.molagen
 | `PI_STUDIO_INSTALL_KIND` | detected | `npm-global`, `docker`, `source`, `binary`, `unknown` (`update/install-kind.ts`) |
 | `PI_STUDIO_DAEMON_UPDATE_URL` | GitHub `daemon-updates/latest.json` | Binary daemon's update manifest; tests/private channels only |
 | `PI_STUDIO_UPDATE_AUTOCHECK` | `true` | Self-update checks (`daemon.update.autoCheck`); env wins over file |
-| `PI_STUDIO_RELAY_ENABLED` | `false` | Dial the outbound relay (`daemon.relay.enabled`) |
-| `PI_STUDIO_RELAY_ENDPOINT` / `_PUBLIC_ENDPOINT` / `_USE_TLS` / `_PUBLIC_USE_TLS` | unset | Override `daemon.relay.*` |
-| `PI_STUDIO_APP_BASE_URL` | `https://app.molagent.ai` | Pairing-link origin |
 | `PI_STUDIO_EXTENSIONS_AUTOSYNC` | `true` | Preinstalled-extensions sync on boot/selection change (`daemon.extensions.autoSync`); manual sync still works |
 | `PI_STUDIO_EXTENSION_PACKS` | unset (`core` only) | CSV of extra pack slugs (`daemon.extensions.packs`) |
 | `PI_STUDIO_MANAGED_PYTHON` | `true` | Managed Python of the Science pack (`daemon.python.managed`); `false` = never install/remove one |
@@ -232,7 +224,6 @@ Limits and envelopes: `swe/architecture/websocket-protocol.md`.
 | `agent_shake_*`, `context_settings_*` | Manual shake replaces heavy old tool output with placeholders and spill files without a model call (`contextShake`); the daemon closes the idle Pi process, edits the session file, and the next prompt resumes; one completed `compaction` row (`method: "shake"`) is the divider; refused `busy`/`not_found`, answers `shaken` or `nothing_to_shake`. `context_settings_*` (`contextSettings`) holds Auto-Compact, method order, threshold percent and token limit in `context-settings.json`, broadcast to every session; the built-in `maintenance.ts` extension shakes (then summarizes if still above 0.8 × trigger) at the turn that crosses the trigger and holds back Pi's own threshold compaction | `swe/features/context-shake.md` |
 | `steer_retract_*`, `steer_force_*` | Edit / Send now on queued steers (`steeringControls`); the daemon keeps each agent's queue copy (`messageId`s ride `queue_update`), one change at a time per agent; extension-queued strings are never a target; a force cancels the turn (30 s → `cancel_timeout`); refusals are `{ok:false, reason}` answers | `swe/features/steering-queue-controls.md` |
 | `agent_fork_request` | Creates a NEW idle agent on a branched session file (title `<title> (Fork N)`, copied config and labels, no process spawned) and answers `{agent, text, images?}`; the source is untouched; errors are `rpc_error` `not_found`/`busy`/`not_forkable`/`invalid_entry`; the UI is gated by `forkNewSession` | `swe/features/conversation-fork.md` |
-| Relay protocol 2 | Daemon holds one control socket and one data socket per client (`relay_dial` → `relay_daemon_attach` → `relay_paired`), then binary NaCl-box frames; close codes 4100–4109, channel 4200; ≤ 32 clients per daemon; `RelayConnectError` after 15 s | `swe/architecture/relay-protocol.md`, `swe/features/relay-multi-client.md`, `packages/relay/AGENTS.md` |
 
 External clients (the Rust desktop) consume the fixtures in `packages/protocol/fixtures/external-clients/` (JSON + `binary/`, shipped
 in the protocol package's `files`). Layer A `packages/protocol/src/external-fixtures.test.ts` validates files; Layer B
@@ -265,7 +256,6 @@ update-skip.json       The one version a rollback/failed update names; not offer
 bin/                   Single binary only: versions/<x.y.z>/pi-studio, `current` symlink, tmp/
 logs/                  Rotating NDJSON (pino); update-restart.log is the helper's own log
 server-id              Stable UUID (unless PI_STUDIO_SERVER_ID)
-daemon-keypair.json    Curve25519 keypair for pairing/relay E2EE (0600); `pi-studio daemon rotate-key` revokes all pairings
 extensions-state.json  Preinstalled-extensions sync bookkeeping
 viewer-settings.json   Per-viewer kill switch + opaque config
 context-settings.json  Automatic-compaction policy (0600); the Pi extension reads it via `PI_STUDIO_CONTEXT_SETTINGS`
@@ -279,7 +269,7 @@ projects/projects.json, workspaces.json Registries
 ```
 
 Entity files use `.passthrough()` schemas and optional fields (no migration framework). A damaged entity, identity or settings file
-(registries, agent records, `server-id`, keypair, viewer/package settings) is set aside as `<name>.corrupt-<timestamp>` and replaced by
+(registries, agent records, `server-id`, viewer/package settings) is set aside as `<name>.corrupt-<timestamp>` and replaced by
 defaults (a registry record failing its schema is dropped, the rest kept); `config.json` instead stops the start.
 
 ## Key invariants / coding conventions
@@ -297,8 +287,8 @@ defaults (a registry record failing its schema is dropped, the rest kept); `conf
 
 ## Where to find specifications
 
-`swe/MAIN-SCOPE.md` (system overview), `swe/architecture/` (websocket-protocol, persistence, agent-lifecycle, daemon-bootstrap, relay-e2ee,
-relay-protocol, config, …), `swe/features/` (per-feature specs), `docs/` (build layering, validation conventions, agent stream events).
+`swe/MAIN-SCOPE.md` (system overview), `swe/architecture/` (websocket-protocol, persistence, agent-lifecycle, daemon-bootstrap,
+config, …), `swe/features/` (per-feature specs), `docs/` (build layering, validation conventions, agent stream events).
 
 ## Package AGENTS.md index
 
@@ -308,8 +298,6 @@ relay-protocol, config, …), `swe/features/` (per-feature specs), `docs/` (buil
 | client | `packages/client/AGENTS.md` |
 | server | `packages/server/AGENTS.md` |
 | cli | `packages/cli/AGENTS.md` |
-| relay | `packages/relay/AGENTS.md` |
-| web-client | `packages/web-client/AGENTS.md` |
 | ui-library | `packages/ui-library/AGENTS.md` |
 | workbench | `packages/workbench/AGENTS.md` |
 | ui-gallery | `packages/ui-gallery/AGENTS.md` |

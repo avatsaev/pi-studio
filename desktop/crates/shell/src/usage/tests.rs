@@ -277,7 +277,7 @@ mod event {
             id: "123e4567-e89b-42d3-a456-426614174000",
             session: "223e4567-e89b-42d3-a456-426614174000",
             facts,
-            counts: Counts { local: 1, direct: 2, relay: 3, ssh: 4 },
+            counts: Counts { local: 1, direct: 2, ssh: 4 },
             duration_s,
             now_ms: 1_764_066_030_123,
             event_uuid: "323e4567-e89b-42d3-a456-426614174000",
@@ -302,7 +302,7 @@ mod event {
                     "options": { "process_person_profile": false },
                     "properties": {
                         "os": "linux", "arch": "x86_64", "app_version": "1.2.3", "install_kind": "appimage", "locale": "en-US",
-                        "daemons_local": 1, "daemons_direct": 2, "daemons_relay": 3, "daemons_ssh": 4,
+                        "daemons_local": 1, "daemons_direct": 2, "daemons_ssh": 4,
                     },
                 }],
             })
@@ -368,10 +368,7 @@ mod event {
         added(&mut app, json!({"kind": "ssh", "name": "MARKER-SSH", "host": "marker-host.example", "user": "marker-user"}));
         let request = on_launch(&mut app, &launch_at(T0)).unwrap();
         let props = &body(&request)["batch"][0]["properties"];
-        assert_eq!(
-            (props["daemons_local"].clone(), props["daemons_direct"].clone(), props["daemons_relay"].clone(), props["daemons_ssh"].clone()),
-            (json!(1), json!(2), json!(0), json!(1))
-        );
+        assert_eq!((props["daemons_local"].clone(), props["daemons_direct"].clone(), props["daemons_ssh"].clone()), (json!(1), json!(2), json!(1)));
         let everything = format!("{} {:?}", request.body, request.headers);
         for marker in ["MARKER", "marker", "example"] {
             assert!(!everything.contains(marker), "{marker}");

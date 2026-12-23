@@ -23,9 +23,8 @@ export class Session {
   readonly connectedAt: number;
   /** The hello's `appVersion`, verbatim; a connection fact (never persisted as a capability). */
   readonly appVersion: string | undefined;
-  /** Socket peer address; direct sessions only (the relay has no peer address). */
+  /** Socket peer address. */
   readonly remoteAddress: string | undefined;
-  readonly transport: "direct" | "relay";
   private readonly socket: WebSocket;
   private readonly logger: Logger | undefined;
   /** True once the send queue passed its cap and the socket was cut off. */
@@ -41,7 +40,6 @@ export class Session {
     connectedAt?: number;
     appVersion?: string;
     remoteAddress?: string;
-    transport?: "direct" | "relay";
     /** Where a cut-off client is logged (warn). */
     logger?: Logger;
   }) {
@@ -53,7 +51,6 @@ export class Session {
     this.connectedAt = opts.connectedAt ?? Date.now();
     this.appVersion = opts.appVersion;
     this.remoteAddress = opts.remoteAddress;
-    this.transport = opts.transport ?? "direct";
     this.socket = opts.socket;
     this.logger = opts.logger;
   }
@@ -100,7 +97,6 @@ export class Session {
         clientId: this.clientId,
         clientType: this.clientType,
         sessionId: this.id,
-        via: this.transport,
         queuedBytes: queued,
       },
       "ws client is not reading: send queue full, closing the connection",
@@ -112,8 +108,8 @@ export class Session {
 
   /**
    * Bytes queued on the socket and not yet flushed, or `undefined` when the socket cannot say (a
-   * stand-in socket with no queue). Direct sockets and relay connections both report it, so bulk
-   * senders pace themselves on it; `undefined` means "do not pace".
+   * stand-in socket with no queue). Bulk senders pace themselves on it; `undefined` means
+   * "do not pace".
    */
   get bufferedAmount(): number | undefined {
     const queued = (this.socket as { bufferedAmount?: unknown }).bufferedAmount;

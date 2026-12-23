@@ -29,4 +29,4 @@ npm run dev -w packages/ui-gallery
 npm run build -w packages/ui-gallery    # tsc --noEmit && vite build
 ```
 
-Root `npm run build` builds it after `web-client`, before `cli`. It is not in `scripts/publish.sh`.
+Root `npm run build` builds it after `server`, before `cli`. It is not in `scripts/publish.sh`.

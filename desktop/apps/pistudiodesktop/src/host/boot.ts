@@ -17,6 +17,17 @@ export interface SecretsNotMovedNotice {
   kind: "secrets_not_moved";
 }
 
+/** An entry was removed at start and the secret store would not delete one of its items. */
+export interface SecretNotRemovedNotice {
+  kind: "secret_not_removed";
+  entry: string;
+}
+
+/** The registry had daemons that connected through the relay, which is gone: they were removed. */
+export interface RelayEntriesRemovedNotice {
+  kind: "relay_entries_removed";
+}
+
 /** The keychain could not be used and no `--secret-store` was given: secrets are in `secrets.json`. `reason` is the store's code. */
 export interface SecretStoreFallbackNotice {
   kind: "secret_store_fallback";
@@ -24,7 +35,12 @@ export interface SecretStoreFallbackNotice {
 }
 
 /** Something the user is told once, at start. */
-export type BootNotice = FileResetNotice | SecretsNotMovedNotice | SecretStoreFallbackNotice;
+export type BootNotice =
+  | FileResetNotice
+  | SecretsNotMovedNotice
+  | SecretNotRemovedNotice
+  | RelayEntriesRemovedNotice
+  | SecretStoreFallbackNotice;
 
 /** The answer of the `boot` command. */
 export interface BootSnapshot {
@@ -48,7 +64,8 @@ export interface BootSnapshot {
 
 function isNotice(value: unknown): value is BootNotice {
   if (!isRecord(value)) return false;
-  if (value.kind === "secrets_not_moved") return true;
+  if (value.kind === "secrets_not_moved" || value.kind === "relay_entries_removed") return true;
+  if (value.kind === "secret_not_removed") return typeof value.entry === "string";
   if (value.kind === "secret_store_fallback") return typeof value.reason === "string";
   return (
     value.kind === "file_reset" &&
@@ -115,6 +132,10 @@ export function noticeText(notice: BootNotice): string {
   switch (notice.kind) {
     case "secrets_not_moved":
       return "Saved passwords could not be moved to the secret store. They still work for now and stay in the registry file; Pi Studio tries again at the next start.";
+    case "secret_not_removed":
+      return "A daemon was removed, but its saved password or pairing link could not be deleted from the secret store. It is still stored there.";
+    case "relay_entries_removed":
+      return "Daemons added with a pairing link were removed: Pi Studio no longer has a relay. Add them again by address or SSH.";
     case "secret_store_fallback": {
       // An own key only: `reason` comes off the wire, and "constructor" must not find a function.
       const cause = Object.hasOwn(FALLBACK_CAUSES, notice.reason) ? FALLBACK_CAUSES[notice.reason] : "The keychain could not be used";

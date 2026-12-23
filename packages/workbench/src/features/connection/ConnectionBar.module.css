@@ -149,51 +149,8 @@ button.switcher[data-state="open"] {
   color: var(--pi-color-foregroundMuted);
 }
 
-.switcherItemInvalid {
-  flex: none;
-  font-size: var(--pi-font-size-2xs);
-  color: var(--pi-color-statusDanger);
-}
-
-/* ---- Pairing-link field ----
-   Element+class selectors (`input.field`) so these win over `TextInput`'s own `.input` rules
-   regardless of CSS-module bundle order — the bar restyles the primitive substantially (26px tall,
-   2xs text, surface1, mono url) rather than just resizing it. */
-
-input.field {
-  flex: 0 1 auto;
-  min-width: 40px;
-  width: auto;
-  height: var(--pi-spacing-26);
-  padding: 0 var(--pi-spacing-11);
-  background: var(--pi-color-surface1);
-  border: var(--pi-border-width-1) solid var(--pi-color-border);
-  border-radius: var(--pi-radius-md);
-  font-size: var(--pi-font-size-2xs);
-  color: var(--pi-color-foreground);
-  text-overflow: ellipsis;
-}
-input.fieldUrl {
-  flex-basis: 220px;
-  font-family: var(--pi-font-mono);
-}
-input.field:focus {
-  border-color: var(--pi-color-accentBright);
-  outline: none;
-}
-input.fieldInvalid,
-input.fieldInvalid:focus {
-  border-color: var(--pi-color-destructive);
-}
-/* Frozen mid-handshake — readOnly, dimmed, and unfocusable so a click can't edit values in flight
-   or fire a second connect. */
-input.field:read-only {
-  opacity: var(--pi-opacity-50);
-  pointer-events: none;
-}
-
 /* ---- Primary action ----
-   Sits directly after the pill/fields (NOT pushed to the far edge) so it reads as part of the
+   Sits directly after the pill (NOT pushed to the far edge) so it reads as part of the
    connection control rather than a global toolbar action. `Button`'s smallest size floors at 28px
    (ui/button.ts BUTTON_MIN_HEIGHT.xs), so the bar's 26px control height is applied inline at the
    call site — Button spreads `style` last, which makes that override supported. */

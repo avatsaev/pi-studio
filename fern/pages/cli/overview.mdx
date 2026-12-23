@@ -3,8 +3,8 @@ title: Overview
 subtitle: Global options, connection resolution, and the default action.
 ---
 
-The CLI never runs daemon or relay code in-process — it only speaks the WebSocket API to drive an
-existing daemon. `daemon start`/`relay start` spawn a detached subprocess; every other command
+The CLI never runs daemon code in-process — it only speaks the WebSocket API to drive an
+existing daemon. `daemon start` spawns a detached subprocess; every other command
 connects as a client. See [Quickstart](/quickstart) if you haven't installed it yet.
 
 ## Global options
@@ -29,16 +29,15 @@ connects as a client. See [Quickstart](/quickstart) if you haven't installed it 
 ## Default action (no subcommand)
 
 - `pi-studio <path>` — open that path as a project on the daemon.
-- `pi-studio` (bare) — ensure a local daemon is running, then print a pairing QR code.
+- `pi-studio` (bare) — ensure a local daemon is running.
 
 ## Command groups
 
 | Group | Covers |
 |---|---|
 | [Agent & Sessions](/cli-reference/agent-sessions) | `agent run`/`ls`/`attach`/`send`/`steer`/… and session management (`/session`, `compact`, `fork`, `clone`, …) |
-| [Daemon & Auth](/cli-reference/daemon-and-auth) | `daemon start`/`stop`/`pair`/`rotate-key`, `auth login`/`status`/`logout`, `relay start`/`stop` |
+| [Daemon & Auth](/cli-reference/daemon-and-auth) | `daemon start`/`stop`/`restart`/`status`/`set-password`, `auth login`/`status`/`logout` |
 | [Feature groups](/cli-reference/feature-groups) | `terminal`, `provider`, `worktree` |
-| [Web UI](/web-ui) | The browser client |
 
 Run `pi-studio --help` (or `<command> --help`) at any time for the full, live command tree.
 

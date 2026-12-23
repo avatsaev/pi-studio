@@ -1,30 +1,26 @@
 /**
- * The browser host's `connection`: today's socket wiring, worker-backed reconnect timers, and the
- * page-level resume signals.
+ * The browser host's `connection`: the developer-only direct socket, worker-backed reconnect
+ * timers, and the page-level resume signals.
  */
 
-import { createRelayTransport, type Transport } from "@av-pi-studio/client";
+import { type Transport } from "@av-pi-studio/client";
 import { createWorkerTimers } from "./browser-worker-timers.js";
 import { type ConnectTarget, type HostConnection } from "./types.js";
 
 /** What the browser host says to a target it will not dial. */
-export const LITE_REFUSAL =
-  "Pi Studio Lite connects with a pairing link. Use the desktop app to connect to a daemon directly.";
+export const DIRECT_REFUSAL = "A browser cannot connect to a daemon directly. Use the desktop app.";
 
 /**
- * Relay transport for a relay-routed pairing link. Anything else is refused, except the developer
- * switch: `devDirectUrl` (the page's same-origin `/daemon-ws` proxy) is dialed with the SDK's
- * default socket. The bearer subprotocol is never offered.
+ * A browser has no connection of its own, except under the developer switch: `devDirectUrl` (the
+ * page's same-origin `/daemon-ws` proxy) is dialed with the SDK's default socket. The bearer
+ * subprotocol is never offered.
  */
 export function createBrowserTransport(
   target: ConnectTarget,
   devDirectUrl?: string,
 ): Transport | undefined {
-  if (target.mode === "relay") {
-    return createRelayTransport({ daemonPublicKey: target.daemonPublicKey });
-  }
   if (devDirectUrl !== undefined && target.url === devDirectUrl) return undefined;
-  throw new Error(LITE_REFUSAL);
+  throw new Error(DIRECT_REFUSAL);
 }
 
 /** The page's same-origin `/daemon-ws` URL (`ws://` or `wss://`). */

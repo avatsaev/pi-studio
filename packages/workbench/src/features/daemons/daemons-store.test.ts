@@ -29,30 +29,12 @@ beforeEach(() => {
   resetHostForTests();
   resetDaemonsStoreForTests();
   useConnectionStore.getState().disconnect();
-  useConnectionStore.setState({ error: null, errorReason: null });
+  useConnectionStore.setState({ error: null });
   useUiStore.setState({ host: "ws://127.0.0.1:6767", password: "" });
 });
 
 afterEach(() => {
   useConnectionStore.getState().disconnect();
-});
-
-describe("marking a relay link invalid", () => {
-  it("adds and removes ids, replacing the set so subscribers see the change", () => {
-    const { markLinkInvalid, clearLinkInvalid } = useDaemonsStore.getState();
-    const before = useDaemonsStore.getState().invalidLinks;
-
-    markLinkInvalid("r1");
-    const marked = useDaemonsStore.getState().invalidLinks;
-    expect(marked.has("r1")).toBe(true);
-    expect(marked).not.toBe(before);
-
-    markLinkInvalid("r1");
-    expect(useDaemonsStore.getState().invalidLinks).toBe(marked);
-
-    clearLinkInvalid("r1");
-    expect(useDaemonsStore.getState().invalidLinks.has("r1")).toBe(false);
-  });
 });
 
 describe("connecting to the current entry", () => {
@@ -69,7 +51,7 @@ describe("connecting to the current entry", () => {
     await Promise.resolve();
 
     expect(host.calls.find((c) => c.member === "connection.createTransport")?.args).toEqual([
-      { mode: "direct", url: "ws://box:6767" },
+      { url: "ws://box:6767" },
       { password: "pw" },
     ]);
     expect(useUiStore.getState().password).toBe("");

@@ -1,7 +1,7 @@
 /**
- * Turns the connection store's `{ status, error }` plus whatever is typed in the url field into the
- * connection bar's presentation: state kind, status-pill text, whether the url/password fields are
- * shown/frozen, and the primary action's label/variant/disabled state (design spec § 08).
+ * Turns the connection store's `{ status, error }` plus the address to dial into the connection
+ * bar's presentation: state kind, status-pill text, and the primary action's
+ * label/variant/disabled state (design spec § 08).
  *
  * Pure — no React, no store access — so it is unit-testable in the node env, per project
  * convention (the same split as `features/sessions/session-presentation.ts`).
@@ -9,7 +9,7 @@
 
 import type { ConnectionState } from "@av-pi-studio/client";
 import type { StatusDotInput } from "@av-pi-studio/ui-library";
-import { resolveConnectTarget } from "../../lib/connection/resolve-connect-target.js";
+import { normalizeDaemonUrl } from "../../lib/connection/normalize-url.js";
 
 /**
  * The four states § 08 draws, plus `closing` — a real `ConnectionState` the spec doesn't cover,
@@ -57,10 +57,6 @@ export interface ConnectionBarView {
   statusLabel: string;
   /** Host inside the connected pill; null whenever there is no live connection to name. */
   hostLabel: string | null;
-  /** The url/password inputs exist only while there is no live connection. */
-  showFields: boolean;
-  /** Fields freeze (`readOnly`) mid-handshake so a click can't edit values in flight. */
-  fieldsFrozen: boolean;
   action: ConnectionBarAction;
   /** Full, never-truncated pill text for the native `title` tooltip. */
   title: string;
@@ -104,16 +100,16 @@ export function shortConnectionReason(error: string): string {
  * Whether what the user typed resolves to something `connect()` can actually dial.
  *
  * Deliberately lenient about the scheme: § 08 says "invalid scheme (not `ws://`/`wss://`)", but
- * this client accepts a bare `host[:port]`, `http(s)://`, AND a pasted pairing link, all of which
- * `resolveConnectTarget` maps onto a real ws(s) URL. Validating the literal typed scheme would
- * reject working input, so validity is "resolves to a dialable ws(s) URL with a hostname".
+ * this client accepts a bare `host[:port]` and `http(s)://`, which `normalizeDaemonUrl` maps onto
+ * a real ws(s) URL. Validating the literal typed scheme would reject working input, so validity is
+ * "resolves to a dialable ws(s) URL with a hostname".
  */
 export function isDialableTarget(url: string): boolean {
   if (url.trim() === "") return false;
   try {
-    const target = resolveConnectTarget(url);
-    if (!/^wss?:\/\//i.test(target.url)) return false;
-    return new URL(target.url).hostname !== "";
+    const target = normalizeDaemonUrl(url);
+    if (!/^wss?:\/\//i.test(target)) return false;
+    return new URL(target).hostname !== "";
   } catch {
     return false;
   }
@@ -121,18 +117,13 @@ export function isDialableTarget(url: string): boolean {
 
 /** The ws(s) URL a connection is actually open against, for the connected pill's host label. */
 function dialedHost(url: string): string | null {
-  try {
-    const { url: dialed } = resolveConnectTarget(url);
-    return dialed === "" ? null : dialed;
-  } catch {
-    return null;
-  }
+  return normalizeDaemonUrl(url) || null;
 }
 
 export function connectionBarView(input: {
   status: ConnectionState;
   error: string | null;
-  /** Current contents of the url field (`ui-store`'s `host`). */
+  /** The address to dial (`ui-store`'s `host`). */
   url: string;
 }): ConnectionBarView {
   const { status, error, url } = input;
@@ -143,8 +134,6 @@ export function connectionBarView(input: {
       kind: "connected",
       statusLabel: "connected",
       hostLabel: host,
-      showFields: false,
-      fieldsFrozen: false,
       action: { label: "Disconnect", variant: "outline", disabled: false },
       title: host ? `${host} · connected` : "connected",
     };
@@ -156,8 +145,6 @@ export function connectionBarView(input: {
       kind: "closing",
       statusLabel: "disconnecting…",
       hostLabel: host,
-      showFields: false,
-      fieldsFrozen: false,
       action: { label: "Disconnect", variant: "outline", disabled: true },
       title: host ? `${host} · disconnecting…` : "disconnecting…",
     };
@@ -168,8 +155,6 @@ export function connectionBarView(input: {
       kind: "connecting",
       statusLabel: "connecting…",
       hostLabel: null,
-      showFields: true,
-      fieldsFrozen: true,
       action: { label: "Connecting…", variant: "default", disabled: true },
       title: "connecting…",
     };
@@ -184,8 +169,6 @@ export function connectionBarView(input: {
       kind: "error",
       statusLabel: reason,
       hostLabel: null,
-      showFields: true,
-      fieldsFrozen: false,
       action: { label: "Retry", variant: "default", disabled: !dialable },
       // The raw message is the more useful tooltip, except when it is the opaque `[object Event]`
       // a browser WebSocket failure produces — then repeating the clean reason beats internals.
@@ -197,8 +180,6 @@ export function connectionBarView(input: {
     kind: "disconnected",
     statusLabel: "disconnected",
     hostLabel: null,
-    showFields: true,
-    fieldsFrozen: false,
     action: { label: "Connect", variant: "default", disabled: !dialable },
     title: "disconnected",
   };

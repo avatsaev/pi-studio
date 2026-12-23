@@ -18,7 +18,6 @@ import {
   localStateView,
   remoteStateView,
 } from "../daemons/daemon-presentation.js";
-import { LINK_INVALID_LABEL } from "../daemons/daemons-screen-view.js";
 import type { DaemonsSnapshot } from "../daemons/use-daemons.js";
 import {
   type ConnectionBarAction,
@@ -29,12 +28,9 @@ import {
 export const NO_DAEMON_LABEL = "No daemon selected";
 export const MANAGE_DAEMONS_LABEL = "Manage daemons…";
 
-const NO_LINKS: ReadonlySet<string> = new Set();
-
 const KIND_LABELS: Record<DaemonEntryView["kind"], string> = {
   local: "Local",
   direct: "Direct",
-  relay: "Relay",
   ssh: "SSH",
 };
 
@@ -49,11 +45,9 @@ const TONE_KINDS: Record<LocalTone, ConnectionBarKind> = {
 export interface DaemonSwitcherItem {
   id: string;
   name: string;
-  /** "Local", "Direct" or "Relay". */
+  /** "Local", "Direct" or "SSH". */
   kindLabel: string;
   current: boolean;
-  /** A relay entry whose pairing link stopped working: the list says so beside its name. */
-  linkInvalid: boolean;
 }
 
 /** What the bar's action button does; `null` action: no button. */
@@ -98,17 +92,14 @@ export function daemonSwitcherView(input: {
   snapshot: DaemonsSnapshot;
   status: ConnectionState;
   error: string | null;
-  /** Relay entries marked "pairing link no longer valid"; none when omitted. */
-  invalidLinks?: ReadonlySet<string>;
 }): DaemonSwitcherView {
-  const { snapshot, status, error, invalidLinks = NO_LINKS } = input;
+  const { snapshot, status, error } = input;
   const current = snapshot.entries.find((entry) => entry.id === snapshot.currentId);
   const items = snapshot.entries.map((entry) => ({
     id: entry.id,
     name: entry.name,
     kindLabel: KIND_LABELS[entry.kind],
     current: entry.id === current?.id,
-    linkInvalid: entry.kind === "relay" && invalidLinks.has(entry.id),
   }));
 
   // No address is typed in this mode, so the connection view is asked without one.
@@ -151,19 +142,11 @@ export function daemonSwitcherView(input: {
     };
   }
 
-  // A marked link is why the connection failed; say that instead of the generic status.
-  const linkInvalid = items.some((item) => item.current && item.linkInvalid);
-  const linkLabel = linkInvalid && status !== "open" && status !== "connecting";
-  const statusLabel = linkLabel
-    ? LINK_INVALID_LABEL
-    : localView
-      ? localView.label
-      : connection.statusLabel;
   return {
-    kind: localView ? TONE_KINDS[localView.tone] : linkLabel ? "error" : connection.kind,
+    kind: localView ? TONE_KINDS[localView.tone] : connection.kind,
     name: current.name,
-    statusLabel,
-    title: `${current.name} · ${linkLabel ? LINK_INVALID_LABEL : localView ? localView.label : connection.title}`,
+    statusLabel: localView ? localView.label : connection.statusLabel,
+    title: `${current.name} · ${localView ? localView.label : connection.title}`,
     items,
     action,
   };

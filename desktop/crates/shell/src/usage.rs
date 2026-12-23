@@ -140,7 +140,6 @@ pub struct Facts {
 pub struct Counts {
     pub local: usize,
     pub direct: usize,
-    pub relay: usize,
     pub ssh: usize,
 }
 
@@ -151,7 +150,6 @@ impl Counts {
             match kind {
                 Kind::Local => counts.local += 1,
                 Kind::Direct => counts.direct += 1,
-                Kind::Relay => counts.relay += 1,
                 Kind::Ssh => counts.ssh += 1,
             }
         }
@@ -228,7 +226,6 @@ pub fn build_request(e: &EventInputs<'_>) -> UsageRequest {
     }
     properties.insert("daemons_local".into(), json!(e.counts.local));
     properties.insert("daemons_direct".into(), json!(e.counts.direct));
-    properties.insert("daemons_relay".into(), json!(e.counts.relay));
     properties.insert("daemons_ssh".into(), json!(e.counts.ssh));
     if let Some(duration) = e.duration_s {
         properties.insert("duration_s".into(), json!(duration));

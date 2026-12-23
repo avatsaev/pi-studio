@@ -1,8 +1,0 @@
-/* Rules for this page's own mount element. The generic reset is `@av-pi-studio/ui-library/reset.css`
-   and the application-wide rules ship with `@av-pi-studio/workbench`. */
-
-#root {
-  display: flex;
-  flex-direction: column;
-  min-height: 100vh;
-}

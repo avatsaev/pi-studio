@@ -2,10 +2,9 @@
 //! snapshot and `ui.inspect` hold, the commands the page may run, who is told about a change, and
 //! the local-daemon operations that cross to the thread that owns the session.
 //!
-//! The view never holds a password or a pairing link. The only answers that do, "what to dial"
-//! and "what to bridge", are [`Request::Local`] with [`LocalOp::Resolve`] or [`LocalOp::Bridge`]
-//! and nothing else, and those answers carry the
-//! name of the secret to read, not the secret: the caller reads the store off the owner thread
+//! The view never holds a password. "What to dial" and "what to bridge"
+//! ([`Request::Local`] with [`LocalOp::Resolve`] or [`LocalOp::Bridge`]) answer where the password
+//! is, not the password: the caller reads the store off the owner thread
 //! (see `docs/architecture.md` § Decisions).
 
 use pistudiodesktop_engine::{BridgePassword, BridgePlan, Dial, DialPlan, LocalRequest, RemoteAction, RemoteRequest, Session, SshPlan};
@@ -118,7 +117,7 @@ pub enum LocalOp {
     Progress(LocalState),
     /// Store the state a request reached.
     Apply(LocalState),
-    /// What to dial for the current entry: a [`DialPlan`], which names the secret to read and
+    /// What to dial for the current entry: a [`DialPlan`], which names where the password is and
     /// never reads it (a store read may block, and the owner thread never waits on one).
     Resolve,
     /// What the transport bridge dials for the current entry: a [`BridgePlan`] (the entry, the
@@ -220,28 +219,24 @@ pub fn batch_from_json(value: &Value) -> Batch {
     }
 }
 
-/// What the owner thread answers [`LocalOp::Resolve`] with. For a local or direct entry it is the
+/// What the owner thread answers [`LocalOp::Resolve`] with. For an entry that can be opened it is the
 /// bridge plan (see [`bridge_to_json`]): it holds a password only when a version 1 file's secrets
 /// could not be moved to the store (see the engine's `Storage::open`); otherwise it names where the
-/// password is, and the page's answer never needs it. For a relay entry it names the item to read.
+/// password is, and the page's answer never needs it.
 fn plan_to_json(plan: DialPlan) -> Value {
     match plan {
-        DialPlan::Ready(Dial::Connect { url }) => json!({"dial": "connect", "url": url}),
-        DialPlan::Ready(Dial::StartNeeded) => json!({"dial": "start_needed"}),
-        DialPlan::Ready(Dial::Wait) => json!({"dial": "wait"}),
+        DialPlan::StartNeeded => json!({"dial": "start_needed"}),
+        DialPlan::Wait => json!({"dial": "wait"}),
         DialPlan::Open(plan) => json!({"dial": "open", "plan": bridge_to_json(plan)}),
-        DialPlan::PairingLink { entry } => json!({"dial": "pairing_link", "entry": entry.as_str()}),
     }
 }
 
 /// The inverse of [`LocalOp::Resolve`]'s answer.
 pub fn plan_from_json(value: &Value) -> Result<DialPlan, &'static str> {
     match value["dial"].as_str() {
-        Some("connect") => Ok(DialPlan::Ready(Dial::Connect { url: value["url"].as_str().ok_or("internal")?.to_owned() })),
-        Some("start_needed") => Ok(DialPlan::Ready(Dial::StartNeeded)),
-        Some("wait") => Ok(DialPlan::Ready(Dial::Wait)),
+        Some("start_needed") => Ok(DialPlan::StartNeeded),
+        Some("wait") => Ok(DialPlan::Wait),
         Some("open") => Ok(DialPlan::Open(bridge_from_json(&value["plan"])?)),
-        Some("pairing_link") => Ok(DialPlan::PairingLink { entry: value["entry"].as_str().and_then(|id| EntryId::parse(id).ok()).ok_or("internal")? }),
         _ => Err("internal"),
     }
 }
@@ -336,9 +331,8 @@ pub fn remote_requests_from_json(value: &Value) -> Vec<RemoteRequest> {
     value.as_array().map(|items| items.iter().filter_map(read).collect()).unwrap_or_default()
 }
 
-/// The page's answer for a dial: `{ url, connect: true }`. Never a password or a pairing link: the
-/// socket to any entry's daemon is Rust's, which reads the secret itself; for a relay entry `url`
-/// is the relay's address, derived from the link. Anything but a connection
+/// The page's answer for a dial: `{ url, connect: true }`. Never a password: the socket to any
+/// entry's daemon is Rust's, which reads the password itself. Anything but a connection
 /// is not an answer here (the supervisor settles those first).
 pub fn dial_for_page(dial: Dial) -> Result<Value, String> {
     match dial {
@@ -356,7 +350,6 @@ pub fn static_code(code: &str) -> &'static str {
         "outdated",
         "local_stopped",
         "local_not_ready",
-        "invalid_link",
         "busy",
         "wrong_kind",
         "secret_missing",
@@ -404,15 +397,10 @@ mod tests {
     fn the_view_holds_entries_local_state_and_settings_and_no_secret() {
         let mut app = app();
         page_command(&mut app, "daemon.add", json!({"kind": "direct", "name": "B", "address": "h:1", "password": "hunter2"})).unwrap();
-        page_command(
-            &mut app,
-            "daemon.add",
-            json!({"kind": "relay", "name": "R", "pairingLink": "#offer=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&host=secret-link"}),
-        )
-        .unwrap();
+        page_command(&mut app, "daemon.add", json!({"kind": "ssh", "name": "R", "host": "box", "sshPassword": "secret-ssh"})).unwrap();
         let view = view(&mut app);
         let text = view.to_string();
-        assert!(!text.contains("hunter2") && !text.contains("secret-link"), "{text}");
+        assert!(!text.contains("hunter2") && !text.contains("secret-ssh"), "{text}");
         assert_eq!(view["entries"].as_array().map(Vec::len), Some(3));
         assert_eq!(view["settings"]["autoStartLocalDaemon"], true);
         assert!(view.get("currentId").is_some() && view.get("local").is_some());
@@ -439,19 +427,16 @@ mod tests {
         assert_eq!(batch_from_json(&Value::Null), Batch::default());
         let entry = EntryId::parse("3f2b8a40-1111-4222-8333-444455556666").unwrap();
         let plans = [
-            DialPlan::Ready(Dial::Connect { url: "ws://h:1".into() }),
-            DialPlan::Ready(Dial::Wait),
-            DialPlan::Ready(Dial::StartNeeded),
+            DialPlan::Wait,
+            DialPlan::StartNeeded,
             DialPlan::Open(BridgePlan { entry: entry.clone(), kind: Kind::Direct, url: "ws://h:1".into(), password: BridgePassword::Stored }),
             DialPlan::Open(BridgePlan { entry: entry.clone(), kind: Kind::Direct, url: "ws://h:1".into(), password: BridgePassword::None }),
-            DialPlan::Open(BridgePlan { entry: entry.clone(), kind: Kind::Relay, url: "ws://h:1".into(), password: BridgePassword::Held(Secret::new("pw")) }),
-            DialPlan::PairingLink { entry },
+            DialPlan::Open(BridgePlan { entry, kind: Kind::Ssh, url: "ws://h:1".into(), password: BridgePassword::Held(Secret::new("pw")) }),
         ];
         for plan in plans {
             assert_eq!(plan_from_json(&plan_to_json(plan.clone())), Ok(plan));
         }
         assert_eq!(plan_from_json(&Value::Null), Err("internal"));
-        assert_eq!(plan_from_json(&json!({"dial": "pairing_link", "entry": "../x"})), Err("internal"));
         assert_eq!(plan_from_json(&json!({"dial": "open", "plan": {"entry": "../x", "url": "u", "source": "none"}})), Err("internal"));
         for code in ["no_current", "timeout", "spawn_failed", "local_stopped", "secret_missing", "secret_unavailable", "unprotected_bind", "config_unreadable"]
         {

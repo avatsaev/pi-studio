@@ -12,7 +12,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     write_with(path, bytes, false)
 }
 
-/// Like [`write_atomic`], for a file only the user may read (passwords, pairing links).
+/// Like [`write_atomic`], for a file only the user may read (passwords).
 ///
 /// On Unix the temporary file is created with mode 0600, so the content is never readable by
 /// others, also not briefly, and the file keeps that mode after replacing a looser one. On Windows

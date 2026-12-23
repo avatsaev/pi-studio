@@ -16,10 +16,10 @@ import {
 import { DIAL_LIMIT_MS } from "./onboarding-flow.js";
 
 describe("daemonCards (§ 4, P8)", () => {
-  it("offers the four kinds in order, this machine naming its download size", () => {
+  it("offers the three kinds in order, this machine naming its download size", () => {
     const cards = daemonCards(53_000_000);
-    expect(cards.map((card) => card.kind)).toEqual(["local", "ssh", "direct", "relay"]);
-    expect(cards.map((card) => card.disabled)).toEqual([false, false, false, false]);
+    expect(cards.map((card) => card.kind)).toEqual(["local", "ssh", "direct"]);
+    expect(cards.map((card) => card.disabled)).toEqual([false, false, false]);
     expect(cards[0]?.text).toBe("Runs the daemon here; the app downloads it (about 53 MB)");
   });
 
@@ -42,12 +42,11 @@ describe("daemonCards (§ 4, P8)", () => {
     expect(daemonPrimaryLabel("local")).toBe("Continue");
     expect(daemonPrimaryLabel("ssh")).toBe("Connect");
     expect(daemonPrimaryLabel("direct")).toBe("Connect");
-    expect(daemonPrimaryLabel("relay")).toBe("Connect");
   });
 });
 
 const failure = (error: string | null, status: ConnectionState = "closed") =>
-  transportFailureOf({ status, error, errorReason: null });
+  transportFailureOf({ status, error });
 
 describe("transportFailureOf", () => {
   it("is none without an error, while idle (a stale error) and while open", () => {
@@ -55,16 +54,6 @@ describe("transportFailureOf", () => {
     expect(failure("   ")).toBeNull();
     expect(failure("connection refused", "idle")).toBeNull();
     expect(failure("connection refused", "open")).toBeNull();
-  });
-
-  it("codes a relay failure by the SDK's reason and keeps its message", () => {
-    expect(
-      transportFailureOf({
-        status: "connecting",
-        error: "The pairing link does not match this daemon.",
-        errorReason: "wrong_key",
-      }),
-    ).toEqual({ code: "wrong_key", message: "The pairing link does not match this daemon." });
   });
 
   it("maps a direct failure's message to the cause the person can act on", () => {
@@ -107,12 +96,11 @@ describe("dialClockRunning (O11)", () => {
     handshake: false,
   };
 
-  it("runs from the first dial for an address and a link", () => {
-    for (const kind of ["direct", "relay"] as const) {
-      expect(dialClockRunning({ ...facts, kind })).toBe(false);
-      expect(dialClockRunning({ ...facts, kind, connection: "connecting" })).toBe(true);
-      expect(dialClockRunning({ ...facts, kind, connection: "closed" })).toBe(true);
-    }
+  it("runs from the first dial for an address", () => {
+    const kind = "direct";
+    expect(dialClockRunning({ ...facts, kind })).toBe(false);
+    expect(dialClockRunning({ ...facts, kind, connection: "connecting" })).toBe(true);
+    expect(dialClockRunning({ ...facts, kind, connection: "closed" })).toBe(true);
   });
 
   it("runs from `running` for this machine and an SSH host, not before", () => {
@@ -157,9 +145,9 @@ describe("followedOutcome", () => {
   });
 
   it("fails on what connectCurrent rejected with while the states still wait, Retry connecting", () => {
-    expect(followedOutcome({ ...base, rejection: "invalid_link" })).toEqual({
+    expect(followedOutcome({ ...base, rejection: "not_found" })).toEqual({
       status: "failed",
-      reason: "This is not a valid pairing link.",
+      reason: "This daemon no longer exists.",
       retry: { target: "connect" },
     });
   });
@@ -238,11 +226,11 @@ describe("daemonStateKey and autoActionKey", () => {
 describe("currentKind", () => {
   const entries: DaemonEntryView[] = [
     { id: "local", kind: "local", name: "This machine", hasPassword: false },
-    { id: "a", kind: "relay", name: "Paired daemon", hasPassword: false },
+    { id: "a", kind: "direct", name: "Box", hasPassword: false },
   ];
 
   it("is the kind of the current entry, or null", () => {
-    expect(currentKind({ currentId: "a", entries })).toBe("relay");
+    expect(currentKind({ currentId: "a", entries })).toBe("direct");
     expect(currentKind({ currentId: "local", entries })).toBe("local");
     expect(currentKind({ currentId: null, entries })).toBeNull();
     expect(currentKind({ currentId: "gone", entries })).toBeNull();

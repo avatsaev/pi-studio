@@ -4,7 +4,7 @@
 //! A store call may block (the keychain can wait for the user to answer a system prompt), so
 //! nothing the thread that owns a session runs in answer to a page or control request may wait on
 //! one. The rule that keeps it so is in `docs/architecture.md` § Decisions: the session only
-//! *plans* a read (`DialPlan` in `local.rs`) and hands out its store ([`Session::secret_store`]),
+//! *plans* a read (`BridgePlan` in `local.rs`) and hands out its store ([`Session::secret_store`]),
 //! and the caller does the blocking step on a thread of its own. `daemon.add`, `.update` and
 //! `.remove` are split the same way (`SecretJob` in `secret_job.rs`). The one call that still runs
 //! where the session lives is at launch: migration, before any window or owner thread exists.
@@ -17,28 +17,19 @@ use pistudiodesktop_model::Kind;
 /// The code a command answers with when a secret could not be stored.
 pub(crate) const STORE_FAILED: &str = "secret_store_failed";
 
-/// Which item of an entry a secret is: a relay entry's is its pairing link, the others' a password;
-/// an SSH entry also has the account's password and the identity file's passphrase.
+/// Which item of an entry a secret is: every entry can have the daemon's password; an SSH entry also
+/// has the account's password and the identity file's passphrase.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Slot {
     Password,
-    PairingLink,
     SshPassword,
     SshPassphrase,
 }
 
 impl Slot {
-    /// The slot of the secret an entry of `kind` is dialled with: the daemon's password, or a
-    /// relay entry's pairing link.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn of(kind: Kind) -> Slot {
-        if kind == Kind::Relay { Slot::PairingLink } else { Slot::Password }
-    }
-
     /// Every slot an entry of `kind` can have an item in.
     pub(crate) fn all_of(kind: Kind) -> &'static [Slot] {
         match kind {
-            Kind::Relay => &[Slot::PairingLink],
             Kind::Ssh => &[Slot::Password, Slot::SshPassword, Slot::SshPassphrase],
             Kind::Local | Kind::Direct => &[Slot::Password],
         }
@@ -59,7 +50,6 @@ mod native {
             id.clone(),
             match slot {
                 Slot::Password => SecretKind::Password,
-                Slot::PairingLink => SecretKind::PairingLink,
                 Slot::SshPassword => SecretKind::SshPassword,
                 Slot::SshPassphrase => SecretKind::SshPassphrase,
             },
@@ -105,15 +95,24 @@ mod native {
 
         /// Remove the item. Removing one that is absent succeeds.
         pub(crate) fn delete(&self, id: &EntryId, slot: Slot) -> Result<(), &'static str> {
-            self.store.delete(&key(id, slot)).map_err(|e| {
-                log::warn!("the secret store could not remove a secret of entry {}: {}", id.as_str(), e.code());
+            self.delete_key(&key(id, slot))
+        }
+
+        /// Remove the pairing link of the retired relay entry `id`.
+        pub(crate) fn delete_pairing_link(&self, id: &EntryId) -> Result<(), &'static str> {
+            self.delete_key(&SecretKey::new(id.clone(), SecretKind::PairingLink))
+        }
+
+        fn delete_key(&self, key: &SecretKey) -> Result<(), &'static str> {
+            self.store.delete(key).map_err(|e| {
+                log::warn!("the secret store could not remove a secret of entry {}: {}", key.entry.as_str(), e.code());
                 STORE_FAILED
             })
         }
 
-        /// Store every secret a version 1 file held. `true` when all are stored.
+        /// Store every password a version 1 file held. `true` when all are stored.
         pub(crate) fn migrate(&self, secrets: &[MigratedSecret]) -> bool {
-            secrets.iter().all(|m| self.set(&m.id, Slot::of(m.kind), &m.secret).is_ok())
+            secrets.iter().all(|m| self.set(&m.id, Slot::Password, &m.secret).is_ok())
         }
     }
 }

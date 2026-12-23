@@ -5,36 +5,29 @@ import { daemonErrorView } from "./daemon-presentation.js";
 import { submitAdd, submitEdit } from "./daemon-form-actions.js";
 import {
   ADDRESS_BLANK,
-  ADDRESS_IS_LINK,
   HOST_BLANK,
-  LINK_BLANK,
   NAME_BLANK,
   SAVE_FAILED,
   buildNewDaemon,
   buildPatch,
   chooseSshHost,
   addressHost,
-  initialPrefillName,
   withAddress,
   sshPlaceholders,
   formView,
   initialAddFields,
   initialEditFields,
-  linkReplaced,
   needsReconnect,
   refusalErrors,
   withoutError,
   type FormFields,
 } from "./daemon-form.js";
 
-const LINK = "https://app.pi-studio.sh/#offer=AAAA&relay=relay.example.com&relayTls=1";
-const SECRET_LINK = "https://app.pi-studio.sh/#offer=BBBB&relay=relay.example.com&relayTls=1";
-
 function registry(): TestDaemons {
   return createTestDaemons({
     entries: [
       { id: "b", kind: "direct", name: "Build box", address: "ws://10.0.0.2:6767", password: "pw" },
-      { id: "c", kind: "relay", name: "Office", pairingLink: SECRET_LINK },
+      { id: "c", kind: "direct", name: "Office", address: "ws://10.0.0.4:6767" },
       { id: "d", kind: "direct", name: "Plain", address: "ws://10.0.0.3:6767" },
     ],
     currentId: "b",
@@ -58,9 +51,8 @@ describe("initial fields", () => {
     for (const id of ["local", "b", "c", "d"]) {
       const initial = initialEditFields(entryOf(daemons, id));
       expect(initial.password).toBe("");
-      expect(initial.pairingLink).toBe("");
       expect(initial.clearPassword).toBe(false);
-      expect(JSON.stringify(initial)).not.toMatch(/pw|local-secret|BBBB/);
+      expect(JSON.stringify(initial)).not.toMatch(/pw|local-secret/);
     }
   });
 
@@ -70,45 +62,25 @@ describe("initial fields", () => {
       name: "Build box",
       address: "ws://10.0.0.2:6767",
     });
-    expect(initialEditFields(entryOf(registry(), "c")).kind).toBe("relay");
   });
 });
 
 describe("formView", () => {
   const daemons = registry();
 
-  it("adds with a kind choice; direct has an address and a password, relay a link", () => {
+  it("adds with a kind choice; direct has an address, SSH has not", () => {
     const direct = formView({ type: "add" }, initialAddFields("direct"));
-    expect(direct).toMatchObject({
-      showKind: true,
-      showAddress: true,
-      showPassword: true,
-      showLink: false,
-      submitLabel: "Add",
-    });
-    const relay = formView({ type: "add" }, initialAddFields("relay"));
-    expect(relay).toMatchObject({ showAddress: false, showPassword: false, showLink: true });
-    expect(relay.linkLabel).toBe("Pairing link");
+    expect(direct).toMatchObject({ showKind: true, showAddress: true, submitLabel: "Add" });
+    const viaSsh = formView({ type: "add" }, initialAddFields("ssh"));
+    expect(viaSsh).toMatchObject({ showAddress: false, showSsh: true });
   });
 
-  it("edits local with name and password, no address and no link", () => {
+  it("edits local with name and password, no address", () => {
     const local = entryOf(daemons, "local");
     expect(formView({ type: "edit", entry: local }, initialEditFields(local))).toMatchObject({
       showKind: false,
       showAddress: false,
-      showPassword: true,
-      showLink: false,
       title: "Edit This machine",
-    });
-  });
-
-  it("edits relay with a 'Replace link' field and no password", () => {
-    const relay = entryOf(daemons, "c");
-    expect(formView({ type: "edit", entry: relay }, initialEditFields(relay))).toMatchObject({
-      showAddress: false,
-      showPassword: false,
-      showLink: true,
-      linkLabel: "Replace link",
     });
   });
 
@@ -147,11 +119,6 @@ describe("buildNewDaemon", () => {
     expect(built).toEqual({ ok: false, errors: { address: ADDRESS_BLANK } });
   });
 
-  it("stops an address that is a pairing link", () => {
-    const built = buildNewDaemon(fields({ name: "X", address: LINK }));
-    expect(built).toEqual({ ok: false, errors: { address: ADDRESS_IS_LINK } });
-  });
-
   it("stops an undialable address", () => {
     const built = buildNewDaemon(fields({ name: "X", address: "http://" }));
     expect(built).toEqual({
@@ -177,31 +144,6 @@ describe("buildNewDaemon", () => {
       value: { kind: "direct", name: "Box", address: "ws://10.0.0.9:6767", password: "s" },
     });
   });
-
-  it("stops relay text that is not a pairing link, and a blank one", () => {
-    expect(buildNewDaemon(fields({ kind: "relay", name: "R", pairingLink: "hello" }))).toEqual({
-      ok: false,
-      errors: { link: daemonErrorView("invalid_link").message },
-    });
-    expect(buildNewDaemon(fields({ kind: "relay", name: "R", pairingLink: " " }))).toEqual({
-      ok: false,
-      errors: { link: LINK_BLANK },
-    });
-  });
-
-  it("builds a relay entry, ignoring address and password typed before switching kind", () => {
-    expect(
-      buildNewDaemon(
-        fields({
-          kind: "relay",
-          name: "R",
-          pairingLink: ` ${LINK}\n`,
-          address: "junk",
-          password: "junk",
-        }),
-      ),
-    ).toEqual({ ok: true, value: { kind: "relay", name: "R", pairingLink: LINK } });
-  });
 });
 
 function patchOf(entry: DaemonEntryView, over: Partial<FormFields>) {
@@ -211,7 +153,6 @@ function patchOf(entry: DaemonEntryView, over: Partial<FormFields>) {
 describe("buildPatch", () => {
   const daemons = registry();
   const direct = entryOf(daemons, "b");
-  const relay = entryOf(daemons, "c");
   const local = entryOf(daemons, "local");
 
   it("sends nothing for an untouched form", () => {
@@ -230,9 +171,9 @@ describe("buildPatch", () => {
   });
 
   it("checks a changed address like an added one", () => {
-    expect(patchOf(direct, { address: LINK })).toEqual({
+    expect(patchOf(direct, { address: "http://" })).toEqual({
       ok: false,
-      errors: { address: ADDRESS_IS_LINK },
+      errors: { address: daemonErrorView("invalid_address").message },
     });
     expect(patchOf(direct, { address: "" })).toEqual({
       ok: false,
@@ -271,25 +212,6 @@ describe("buildPatch", () => {
       value: { name: "Mine", password: "p" },
     });
   });
-
-  it("sends a new link and keeps the name; an empty field sends none", () => {
-    expect(patchOf(relay, { pairingLink: LINK })).toEqual({
-      ok: true,
-      value: { pairingLink: LINK },
-    });
-    expect(patchOf(relay, { pairingLink: "  " })).toEqual({ ok: true, value: {} });
-  });
-
-  it("stops a replacement that is not a pairing link, and never sends a password for a relay", () => {
-    expect(patchOf(relay, { pairingLink: "nope" })).toEqual({
-      ok: false,
-      errors: { link: daemonErrorView("invalid_link").message },
-    });
-    expect(patchOf(relay, { password: "x", clearPassword: true })).toEqual({
-      ok: true,
-      value: {},
-    });
-  });
 });
 
 describe("refusalErrors", () => {
@@ -297,7 +219,6 @@ describe("refusalErrors", () => {
     expect(Object.keys(refusalErrors("name_taken"))).toEqual(["name"]);
     expect(Object.keys(refusalErrors("invalid_name"))).toEqual(["name"]);
     expect(Object.keys(refusalErrors("invalid_address"))).toEqual(["address"]);
-    expect(Object.keys(refusalErrors("invalid_link"))).toEqual(["link"]);
     expect(refusalErrors("too_many")).toEqual({ form: daemonErrorView("too_many").message });
     expect(refusalErrors("not_found")).toEqual({ form: daemonErrorView("not_found").message });
   });
@@ -319,10 +240,9 @@ describe("withoutError", () => {
 });
 
 describe("needsReconnect", () => {
-  it("is for the current entry's address, password or link, not a rename", () => {
+  it("is for the current entry's address or password, not a rename", () => {
     expect(needsReconnect({ id: "b" }, "b", { address: "x" })).toBe(true);
     expect(needsReconnect({ id: "b" }, "b", { password: null })).toBe(true);
-    expect(needsReconnect({ id: "b" }, "b", { pairingLink: "x" })).toBe(true);
     expect(needsReconnect({ id: "b" }, "b", { name: "x" })).toBe(false);
     expect(needsReconnect({ id: "b" }, "c", { address: "x" })).toBe(false);
     expect(needsReconnect({ id: "b" }, null, { address: "x" })).toBe(false);
@@ -331,7 +251,7 @@ describe("needsReconnect", () => {
 
 describe("embedded form", () => {
   it("a fixed kind hides the kind selector", () => {
-    const f = initialAddFields("relay");
+    const f = initialAddFields("direct");
     expect(formView({ type: "add" }, f, true).showKind).toBe(false);
     expect(formView({ type: "add" }, f).showKind).toBe(true);
   });
@@ -342,12 +262,6 @@ describe("embedded form", () => {
     expect(withAddress(first, "box.local:6767", false).name).toBe("box.local");
     expect(withAddress({ ...first, name: "Mine" }, "other:1", true).name).toBe("Mine");
     expect(addressHost("")).toBe("");
-  });
-
-  it("a link starts as Paired daemon unless a name is given", () => {
-    expect(initialPrefillName("relay", undefined)).toBe("Paired daemon");
-    expect(initialPrefillName("relay", "X")).toBe("X");
-    expect(initialPrefillName("direct", undefined)).toBe("");
   });
 });
 
@@ -370,7 +284,7 @@ describe("submitAdd", () => {
     };
     const outcome = await submitAdd(spied, fields({ name: "", address: "ws://10.0.0.9:6767" }));
     expect(outcome).toEqual({ status: "refused", errors: { name: NAME_BLANK } });
-    expect(await submitAdd(spied, fields({ name: "X", address: LINK }))).toMatchObject({
+    expect(await submitAdd(spied, fields({ name: "X", address: "http://" }))).toMatchObject({
       status: "refused",
     });
     expect(calls).toBe(0);
@@ -388,12 +302,6 @@ describe("submitAdd", () => {
     expect(snapshot.entries.map((e) => e.name)).toContain("New");
     expect(snapshot.currentId).toBe("b");
     expect(daemons.switches).toEqual([]);
-  });
-
-  it("adds a relay entry", async () => {
-    const daemons = registry();
-    await submitAdd(daemons, fields({ kind: "relay", name: "Remote", pairingLink: LINK }));
-    expect(daemons.snapshot().entries.at(-1)).toMatchObject({ kind: "relay", name: "Remote" });
   });
 
   it("shows the host's name_taken at the name field", async () => {
@@ -473,17 +381,6 @@ describe("submitEdit", () => {
     expect(entryOf(daemons, "b").hasPassword).toBe(false);
   });
 
-  it("replaces a relay link, keeping the name", async () => {
-    const daemons = registry();
-    const entry = entryOf(daemons, "c");
-    const outcome = await submitEdit(daemons, entry, {
-      ...initialEditFields(entry),
-      pairingLink: LINK,
-    });
-    expect(outcome).toEqual({ status: "saved", reconnect: false });
-    expect(entryOf(daemons, "c").name).toBe("Office");
-  });
-
   it("offers a reconnect after changing the current entry's address, not another's", async () => {
     const daemons = registry();
     const current = entryOf(daemons, "b");
@@ -535,22 +432,6 @@ describe("submitEdit", () => {
       status: "refused",
       errors: { form: daemonErrorView("not_found").message },
     });
-  });
-});
-
-describe("linkReplaced", () => {
-  const relay: DaemonEntryView = { id: "r", kind: "relay", name: "R", hasPassword: false };
-  const direct: DaemonEntryView = { id: "d", kind: "direct", name: "D", hasPassword: false };
-
-  it("is true when a link was typed for a relay entry", () => {
-    expect(
-      linkReplaced(relay, { ...initialEditFields(relay), pairingLink: " https://x/#offer=a " }),
-    ).toBe(true);
-  });
-
-  it("is false for an empty link or an entry that has none", () => {
-    expect(linkReplaced(relay, initialEditFields(relay))).toBe(false);
-    expect(linkReplaced(direct, { ...initialEditFields(direct), pairingLink: "x" })).toBe(false);
   });
 });
 
@@ -641,7 +522,7 @@ describe("ssh form", () => {
     });
     expect(JSON.stringify(initial)).not.toMatch(/"dp"|"sp"|"pp"/);
     const view = formView({ type: "edit", entry: ssh() }, initial);
-    expect(view).toMatchObject({ showSsh: true, showAddress: false, showPassword: true });
+    expect(view).toMatchObject({ showSsh: true, showAddress: false });
     expect(view.sshPassword.marker).toBe("Saved");
     expect(view.passphrase.canClear).toBe(true);
   });

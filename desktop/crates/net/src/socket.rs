@@ -1,5 +1,5 @@
 //! The daemon's socket as the rest of the app sees it: a stream and a sink of WebSocket messages,
-//! whatever carries them (TCP, TLS, an SSH channel, a relay channel).
+//! whatever carries them (TCP, TLS, an SSH channel).
 
 use std::pin::Pin;
 use std::task::{Context, Poll};
@@ -59,7 +59,7 @@ impl DaemonSocket {
         Self { inner: Box::new(socket), max_message_bytes }
     }
 
-    /// Wraps any [`Wire`] (a relay channel, say) that refuses a message above `max_message_bytes` as it reads.
+    /// Wraps any [`Wire`] that refuses a message above `max_message_bytes` as it reads.
     #[must_use]
     pub fn from_wire(wire: impl Wire + 'static, max_message_bytes: usize) -> Self {
         Self { inner: Box::new(wire), max_message_bytes }

@@ -1,6 +1,6 @@
 /* Application-wide rules, imported by WorkbenchProvider so every layout gets them. The generic reset
    lives in `@av-pi-studio/ui-library/reset.css`; the host page's own mount-element rules belong to
-   the host (web-client keeps `#root` in its own stylesheet).
+   the host (the desktop app keeps `#root` in its own stylesheet).
 
    While any drag gesture is in flight, no iframe may hit-test. A cross-document child otherwise
    consumes the `pointermove`/`dragover`/`drop` events that the pane drop targets beneath it need,

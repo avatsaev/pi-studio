@@ -66,7 +66,7 @@ describe("transfer count", () => {
   });
 });
 
-const snapshotWith = (transfers: "engine" | "page", kind: "local" | "direct" | "relay" | "ssh" | null): BootSnapshot =>
+const snapshotWith = (transfers: "engine" | "page", kind: "local" | "direct" | "ssh" | null): BootSnapshot =>
   ({
     transfers,
     daemons: {
@@ -79,7 +79,6 @@ describe("engineServes", () => {
   it.each([
     ["engine", "local", true],
     ["engine", "direct", true],
-    ["engine", "relay", true],
     ["engine", "ssh", true],
     ["engine", null, false],
     ["page", "local", false],

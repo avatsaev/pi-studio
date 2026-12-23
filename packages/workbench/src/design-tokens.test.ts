@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { countTokenUsage, findTokenProblems, type TokenSourceFile } from "@av-pi-studio/ui-library";
 
 // Design-token wiring (`--pi-*`/`--syntax-*`, font-size scale) is checked by the library's pure
-// `findTokenProblems`; this runs it over the web-client sources.
+// `findTokenProblems`; this runs it over the workbench sources.
 function sourceFiles(dir: string): TokenSourceFile[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const full = join(dir, entry.name);

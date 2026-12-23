@@ -6,14 +6,14 @@ import type { HelperParams } from "../update/helper.js";
 
 /**
  * The runtime seam (`swe/architecture/single-binary-daemon.md` § The runtime seam, A3). Every place
- * that starts Pi, the `skills` CLI, the daemon, the relay or the update helper asks this module for
+ * that starts Pi, the `skills` CLI, the daemon or the update helper asks this module for
  * the argv, so one module decides for both runtimes:
  *
  * - **Node** (`isBinary` false): `[process.execPath, <script>, …]`, exactly what each site built
  *   before this module existed.
  * - **Binary** (`isBinary` true): `process.execPath` is the compiled `pi-studio`, so the same
  *   program starts again with an internal sub-command first (`__pi`, `__skills`, `__daemon`,
- *   `__relay`, `__update-helper`). The sub-command handlers are the binary's entry, not here.
+ *   `__update-helper`). The sub-command handlers are the binary's entry, not here.
  *
  * Every function takes the runtime as a trailing parameter (default: the real one) so tests can
  * pin both branches without a build-time define.
@@ -42,7 +42,6 @@ export function currentRuntime(): SelfRuntime {
 /** The sub-command names the binary dispatches on (its first argument). */
 export const SUBCOMMAND = {
   daemon: "__daemon",
-  relay: "__relay",
   pi: "__pi",
   skills: "__skills",
   updateHelper: "__update-helper",
@@ -53,14 +52,6 @@ export interface DaemonOpts {
   host: string | undefined;
   port: number;
   home: string;
-}
-
-/** `__relay`'s JSON argument: what `startRelayServer` is started with. */
-export interface RelayOpts {
-  host: string;
-  port: number;
-  /** The rotating log folder (`$PI_STUDIO_HOME/logs`): the detached child has no stdio. */
-  logDir: string;
 }
 
 /**
@@ -98,15 +89,6 @@ export function daemonStartScript(serverUrl: string, opts: DaemonOpts): string {
   )},port:${JSON.stringify(opts.port)},home:${JSON.stringify(opts.home)}}))`;
 }
 
-/** The `-e` text that boots the relay on Node (`relayUrl` is `@av-pi-studio/relay/server`'s URL). */
-export function relayStartScript(relayUrl: string, opts: RelayOpts): string {
-  return `import(${JSON.stringify(
-    relayUrl,
-  )}).then(m=>m.startRelayServer({host:${JSON.stringify(opts.host)},port:${JSON.stringify(
-    opts.port,
-  )},logger:m.createRelayLogger({logDir:${JSON.stringify(opts.logDir)}})}))`;
-}
-
 /**
  * The command that boots the daemon detached. On Node `resolveServerUrl` yields the server
  * module's absolute URL, resolved by the caller inside its own module graph (npm may nest the
@@ -124,16 +106,6 @@ export function daemonCommand(
     "-e",
     daemonStartScript(resolveServerUrl(), opts),
   ];
-}
-
-/** Likewise for the relay; `resolveRelayUrl` yields `@av-pi-studio/relay/server`'s URL. */
-export function relayCommand(
-  opts: RelayOpts,
-  resolveRelayUrl: () => string,
-  runtime: SelfRuntime = currentRuntime(),
-): string[] {
-  if (runtime.isBinary) return [runtime.execPath, SUBCOMMAND.relay, JSON.stringify(opts)];
-  return [runtime.execPath, "--input-type=module", "-e", relayStartScript(resolveRelayUrl(), opts)];
 }
 
 /**

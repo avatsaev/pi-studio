@@ -42,7 +42,7 @@ export interface AgentModelDefinition {
   provider?: string;
   /**
    * Whether the model supports reasoning (Pi's `Model.reasoning`, sprint-070/task-001). Absent
-   * ⇒ non-reasoning. Feeds the web-client's draft thinking-level list without a live session.
+   * ⇒ non-reasoning. Feeds the workbench's draft thinking-level list without a live session.
    */
   reasoning?: boolean;
   /**
@@ -437,7 +437,7 @@ export interface AgentClient {
   /**
    * Resolve the model a brand-new session with no explicit override would run on — settings'
    * configured default, else the provider's built-in default — WITHOUT spawning a persistent
-   * session. Backs the web-client's "preselect the default model on a new chat": the value is a
+   * session. Backs the workbench's "preselect the default model on a new chat": the value is a
    * display seed only, pinned into `config.model`/`config.modelProvider` only once the draft
    * materializes (`slash-command-operations.ts` `persistModel`, `agent-service.ts`
    * `spawnOrResumeSession`). Providers without a cheap session-less lookup omit this — the RPC

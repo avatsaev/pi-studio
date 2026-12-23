@@ -8,7 +8,6 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-form_urlencoded = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

@@ -16,7 +16,7 @@ const BOOT: DaemonsView = {
   settings: { autoStartLocalDaemon: true },
 };
 const NEXT: DaemonsView = { ...BOOT, currentId: "d1", local: { state: "running", host: "127.0.0.1", port: 6767 } };
-const ENTRY = { id: "d2", kind: "relay", name: "Office", hasPassword: false };
+const ENTRY = { id: "d2", kind: "direct", name: "Office", hasPassword: false };
 
 type Handler = (command: string, args?: Record<string, unknown>) => unknown;
 
@@ -175,10 +175,10 @@ describe("snapshot and subscribe", () => {
 describe("registry commands", () => {
   it("add sends the entry through engine_command and returns the view", async () => {
     const h = harness(() => ENTRY);
-    const entry = await h.daemons.add({ kind: "relay", name: "Office", pairingLink: "pi://x" });
+    const entry = await h.daemons.add({ kind: "direct", name: "Office", address: "a:1" });
     expect(entry).toEqual(ENTRY);
     expect(h.engineCalls()).toEqual([
-      { command: "engine_command", args: { id: "daemon.add", params: { kind: "relay", name: "Office", pairingLink: "pi://x" } } },
+      { command: "engine_command", args: { id: "daemon.add", params: { kind: "direct", name: "Office", address: "a:1" } } },
     ]);
   });
 
@@ -236,7 +236,7 @@ describe("registry commands", () => {
   });
 
   it("an answer that is not an entry rejects", async () => {
-    await expect(harness(() => ({ id: 1 })).daemons.add({ kind: "relay", name: "x", pairingLink: "y" })).rejects.toThrow(/unexpected entry/);
+    await expect(harness(() => ({ id: 1 })).daemons.add({ kind: "direct", name: "x", address: "y" })).rejects.toThrow(/unexpected entry/);
   });
 
   it("setSettings writes the given key", async () => {

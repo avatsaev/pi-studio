@@ -19,7 +19,7 @@ import { createWebSocketTransport } from "./transport.js";
  * See architecture/client-app-runtime.md § Connection and architecture/websocket-protocol.md
  * § Connection & handshake, § Top-level envelopes.
  *
- * Out of scope here: the `Pi-StudioClient` facade (task-002), relay transport (sprint-013), and the
+ * Out of scope here: the `Pi-StudioClient` facade (task-002), and the
  * terminal-stream router (task-003) — though this driver exposes the hooks the router rides on.
  */
 
@@ -53,7 +53,7 @@ export interface DaemonClientOptions {
   protocolVersion?: number;
   appVersion?: string;
   capabilities?: Record<string, boolean>;
-  /** Inject a transport (tests/relay). Defaults to a direct WebSocket transport. */
+  /** Inject a transport (tests, hosts). Defaults to a direct WebSocket transport. */
   transport?: Transport;
   /** Default RPC timeout (ms), `DEFAULT_RPC_TIMEOUT_MS` when omitted. RPC timeouts are operation errors, NOT socket deaths. */
   rpcTimeoutMs?: number;

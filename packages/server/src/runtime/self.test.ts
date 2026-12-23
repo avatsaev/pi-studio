@@ -13,8 +13,6 @@ import {
   helperCommand,
   isBinary,
   piCommand,
-  relayCommand,
-  relayStartScript,
   skillsCommand,
   type SelfRuntime,
 } from "./self.js";
@@ -23,7 +21,6 @@ const NODE: SelfRuntime = { isBinary: false, execPath: "/usr/bin/node" };
 const BINARY: SelfRuntime = { isBinary: true, execPath: "/opt/pi-studio/pi-studio" };
 
 const DAEMON = { host: "0.0.0.0", port: 6767, home: "/h" };
-const RELAY = { host: "127.0.0.1", port: 6768, logDir: "/h/logs" };
 const HELPER: HelperParams = {
   oldPid: 42,
   target: "2.0.0",
@@ -91,15 +88,6 @@ describe("on Node (isBinary false) every command is the one built before the sea
     ).toThrow("cannot resolve");
   });
 
-  it("relayCommand: [execPath, --input-type=module, -e, <script with the resolved URL>]", () => {
-    expect(relayCommand(RELAY, () => "file:///srv/relay/dist/server.js", NODE)).toEqual([
-      NODE.execPath,
-      "--input-type=module",
-      "-e",
-      relayStartScript("file:///srv/relay/dist/server.js", RELAY),
-    ]);
-  });
-
   it("helperCommand: [execPath, -e, HELPER_SCRIPT, json]", () => {
     expect(helperCommand(HELPER, HELPER_SCRIPT, NODE)).toEqual([
       NODE.execPath,
@@ -146,13 +134,6 @@ describe("in the binary (isBinary true) every command is [execPath, __<name>, �
     expect(JSON.parse(command[2] as string)).toEqual(DAEMON);
   });
 
-  it("relayCommand → __relay <json>", () => {
-    const command = relayCommand(RELAY, unused, BINARY);
-    expect(command.slice(0, 2)).toEqual([BINARY.execPath, "__relay"]);
-    expect(command).toHaveLength(3);
-    expect(JSON.parse(command[2] as string)).toEqual(RELAY);
-  });
-
   it("helperCommand → __update-helper <json>, without the Node script", () => {
     expect(helperCommand(HELPER, HELPER_SCRIPT, BINARY)).toEqual([
       BINARY.execPath,
@@ -183,19 +164,5 @@ describe("daemonStartScript", () => {
       encoding: "utf8",
     });
     expect(JSON.parse(out)).toEqual({ host: "127.0.0.1", port: 7001, home: "/tmp/h" });
-  });
-});
-
-describe("relayStartScript", () => {
-  it("run as `node -e` against a stub relay module, hands startRelayServer the host, port and a logger", () => {
-    const stub = `data:text/javascript,${encodeURIComponent(
-      "export const createRelayLogger = (o) => ({ dir: o.logDir });" +
-        "export const startRelayServer = (o) => console.log(JSON.stringify(o));",
-    )}`;
-    const script = relayStartScript(stub, RELAY);
-    const out = execFileSync(process.execPath, ["--input-type=module", "-e", script], {
-      encoding: "utf8",
-    });
-    expect(JSON.parse(out)).toEqual({ host: "127.0.0.1", port: 6768, logger: { dir: "/h/logs" } });
   });
 });

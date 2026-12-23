@@ -10,7 +10,7 @@
  * outcome's `retry` on Retry, and calls the host's `finish` when the state says the onboarding is done.
  */
 
-import { type ConnectionState, type RelayConnectReason } from "@av-pi-studio/client";
+import { type ConnectionState } from "@av-pi-studio/client";
 import { type ProviderAuthInfo } from "@av-pi-studio/protocol";
 import {
   type LocalDaemonState,
@@ -71,8 +71,8 @@ export type Persona = "coding" | "scientist";
 /** D7: "Coding" is preselected. */
 export const DEFAULT_PERSONA: Persona = "coding";
 
-/** The daemon cards: this machine, an SSH host, an address, a pairing link. */
-export type DaemonKind = "local" | "ssh" | "direct" | "relay";
+/** The daemon cards: this machine, an SSH host, an address. */
+export type DaemonKind = "local" | "ssh" | "direct";
 
 /** The stages the onboarding runs in; `"done"` shows no onboarding. */
 export type OnboardingRunStage = Exclude<OnboardingStage, "done">;
@@ -329,17 +329,12 @@ export function canGoBack(state: OnboardingState): boolean {
 // The daemon step's outcome and actions
 // ---------------------------------------------------------------------------------------------
 
-/** O11: a direct address or a pairing link must open within 15 s of the first dial. */
+/** O11: a direct address must open within 15 s of the first dial. */
 export const DIAL_LIMIT_MS = 15_000;
 
-/** A failure the transport reported with a code, which fails the step at once (a wrong password, a refused link). */
+/** A failure the transport reported with a code, which fails the step at once (a wrong password). */
 export interface TransportFailure {
-  code:
-    | DaemonFailure
-    | "auth_failed"
-    | "certificate_rejected"
-    | "host_not_allowed"
-    | RelayConnectReason;
+  code: DaemonFailure | "auth_failed" | "certificate_rejected" | "host_not_allowed";
   /** The words for the person. */
   message: string;
 }
@@ -360,7 +355,7 @@ export interface DaemonOutcomeInput {
   transportError: TransportFailure | null;
   /**
    * Milliseconds on the run's clock; `null` while it does not run. The clock starts at the first
-   * dial (an address, a link) or when the daemon is `running` without `open` (this machine, SSH), and
+   * dial (an address) or when the daemon is `running` without `open` (this machine, SSH), and
    * restarts with each run.
    */
   dialElapsedMs: number | null;
@@ -471,9 +466,7 @@ function dialOutcome(input: DaemonOutcomeInput): DaemonOutcome {
   if (input.transportError) return transportOutcome(input.transportError);
   if (input.dialElapsedMs !== null && input.dialElapsedMs >= DIAL_LIMIT_MS) {
     return failed(
-      input.kind === "relay"
-        ? "The daemon did not answer through the relay in time."
-        : "The daemon did not answer in time. Check the address and that it is running.",
+      "The daemon did not answer in time. Check the address and that it is running.",
       CONNECT,
     );
   }
@@ -483,7 +476,7 @@ function dialOutcome(input: DaemonOutcomeInput): DaemonOutcome {
 /**
  * Where the daemon step is. Local and SSH fail by their own states (the host's limits: local start
  * 90 s, SSH check 60 s, unpack 120 s, start 90 s, a download without data 60 s), and, once the
- * daemon is `running`, by `DIAL_LIMIT_MS` without `open`; an address and a pairing link fail by a
+ * daemon is `running`, by `DIAL_LIMIT_MS` without `open`; an address fails by a
  * coded transport error at once, or when `DIAL_LIMIT_MS` passed from the first dial without `open`
  * (O11).
  */
@@ -495,7 +488,6 @@ export function daemonOutcome(input: DaemonOutcomeInput): DaemonOutcome {
     case "ssh":
       return remoteOutcome(input);
     case "direct":
-    case "relay":
       return dialOutcome(input);
   }
 }
@@ -539,7 +531,6 @@ export function daemonAutoAction(
           return null;
       }
     case "direct":
-    case "relay":
       return null;
   }
 }

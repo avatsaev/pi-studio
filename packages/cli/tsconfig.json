@@ -5,12 +5,7 @@
     "outDir": "dist",
     "tsBuildInfoFile": "dist/.tsbuildinfo"
   },
-  "references": [
-    { "path": "../protocol" },
-    { "path": "../client" },
-    { "path": "../relay" },
-    { "path": "../server" }
-  ],
+  "references": [{ "path": "../protocol" }, { "path": "../client" }, { "path": "../server" }],
   "include": ["src/**/*.ts"],
   "exclude": ["src/**/*.test.ts", "dist"]
 }

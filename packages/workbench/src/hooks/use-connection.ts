@@ -2,13 +2,8 @@
  * Boot hook: connects once on mount. With a host registry (`host.daemons`) the registry says what
  * to dial (`resolveCurrent`, via `features/daemons/daemons-store.ts#connectCurrent`) and a refusal
  * opens the Daemons screen. Without one it applies the host's launch intent — pre-fills the
- * connection bar (host/password/cwd) and connects when the intent says so. In the browser the
- * intent comes from the page URL (`host/browser-launch.ts`: `?host=&password=&cwd=&connect=1`,
- * `?pair=`, a fragment carrying `offer=`); a native shell supplies its own.
- *
- * The URL is handed to `connect()` verbatim — it detects a pairing link itself via
- * `parsePairingUrl` and branches to the relay transport when the link carries one. A pairing link
- * is its own credential, so no password is sent with it.
+ * connection (host/cwd) and connects when the intent says so. In the browser there is an intent
+ * only under the developer switch (`host/browser-launch.ts`); a native shell supplies its own.
  */
 
 import { useEffect, useRef } from "react";

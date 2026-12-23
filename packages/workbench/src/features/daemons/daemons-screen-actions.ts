@@ -125,7 +125,7 @@ export async function runRemoteActionAsking(
 }
 
 export function removeConfirmMessage(name: string): string {
-  return `Remove "${name}"? Its saved password or pairing link and its stored layout are deleted.`;
+  return `Remove "${name}"? Its saved password and its stored layout are deleted.`;
 }
 
 /** Ask, then remove. Answering no removes nothing and reports nothing. */

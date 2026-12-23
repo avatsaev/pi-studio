@@ -45,7 +45,7 @@ describe("connection through the host", () => {
     ).rejects.toThrow();
 
     expect(host.calls.find((c) => c.member === "connection.createTransport")?.args).toEqual([
-      { mode: "direct", url: "ws://127.0.0.1:6767" },
+      { url: "ws://127.0.0.1:6767" },
       { password: "pw" },
     ]);
     expect(transport.dialed).toEqual(["ws://127.0.0.1:6767"]);

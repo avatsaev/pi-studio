@@ -16,7 +16,6 @@ describe("connectionBarView", () => {
     expect(view.kind).toBe("connected");
     expect(view.statusLabel).toBe("connected");
     expect(view.hostLabel).toBe(LOCAL);
-    expect(view.showFields).toBe(false);
     expect(view.action).toEqual({ label: "Disconnect", variant: "outline", disabled: false });
   });
 
@@ -27,25 +26,22 @@ describe("connectionBarView", () => {
     expect(view.title).toBe(`${LOCAL} · connected`);
   });
 
-  it("freezes the fields and disables the action while connecting", () => {
+  it("disables the action while connecting", () => {
     const view = connectionBarView({ status: "connecting", error: null, url: LOCAL });
 
     expect(view.kind).toBe("connecting");
-    expect(view.showFields).toBe(true);
-    expect(view.fieldsFrozen).toBe(true);
     expect(view.action).toEqual({ label: "Connecting…", variant: "default", disabled: true });
   });
 
-  it("shows editable fields and an enabled Connect when idle with a dialable url", () => {
+  it("shows an enabled Connect when idle with a dialable url", () => {
     const view = connectionBarView({ status: "idle", error: null, url: LOCAL });
 
     expect(view.kind).toBe("disconnected");
     expect(view.hostLabel).toBeNull();
-    expect(view.fieldsFrozen).toBe(false);
     expect(view.action).toEqual({ label: "Connect", variant: "default", disabled: false });
   });
 
-  it("disables Connect when the url field is empty or undialable", () => {
+  it("disables Connect when the url is empty or undialable", () => {
     expect(connectionBarView({ status: "idle", error: null, url: "" }).action.disabled).toBe(true);
     expect(
       connectionBarView({ status: "closed", error: null, url: "ftp://nope" }).action.disabled,
@@ -61,7 +57,6 @@ describe("connectionBarView", () => {
 
     expect(view.kind).toBe("error");
     expect(view.statusLabel).toBe("connection refused");
-    expect(view.showFields).toBe(true);
     expect(view.action).toEqual({ label: "Retry", variant: "default", disabled: false });
   });
 
@@ -94,7 +89,6 @@ describe("connectionBarView", () => {
     expect(view.kind).toBe("closing");
     expect(view.statusLabel).toBe("disconnecting…");
     expect(view.hostLabel).toBe(LOCAL);
-    expect(view.showFields).toBe(false);
     expect(view.action.disabled).toBe(true);
   });
 
@@ -179,7 +173,7 @@ describe("shortConnectionReason", () => {
 describe("isDialableTarget", () => {
   it("accepts every input form connect() actually supports", () => {
     expect(isDialableTarget(LOCAL)).toBe(true);
-    expect(isDialableTarget("wss://relay.molagent.ai:6767")).toBe(true);
+    expect(isDialableTarget("wss://daemon.example.com:6767")).toBe(true);
     expect(isDialableTarget("127.0.0.1:6767")).toBe(true);
     expect(isDialableTarget("http://localhost:6767")).toBe(true);
     expect(isDialableTarget("https://localhost:6767")).toBe(true);

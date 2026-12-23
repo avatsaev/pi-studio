@@ -61,7 +61,7 @@ fixtures/external-clients/                Published external-client wire fixture
 
 | Export | Kind | Purpose |
 |--------|------|---------|
-| `clientTypeSchema` / `ClientType` | schema + type | `"mobile" \| "browser" \| "cli" \| "mcp"`. **Closed on purpose**: a 0.0.117 daemon rejects an unknown value (silently over the relay), so a new kind of client connects as one of these and says what it is through `hello.platform` |
+| `clientTypeSchema` / `ClientType` | schema + type | `"mobile" \| "browser" \| "cli" \| "mcp"`. **Closed on purpose**: a 0.0.117 daemon rejects an unknown value, so a new kind of client connects as one of these and says what it is through `hello.platform` |
 | `helloSchema` / `Hello`, `PLATFORM_MAX_LENGTH` (32) | Zod schema + type + const | Client→Server first frame (clientId, clientType, protocolVersion, capabilities, optional `platform`). `platform` is a free-form lowercase label (the desktop app sends `"desktop"` with `clientType: "browser"`); a non-string or over-long value is DROPPED via `.catch(undefined)` so the handshake still succeeds, and any daemon that predates it ignores it. `daemonClientInfoSchema` entries gain the optional `platform` too. The `agentStreams` field (sprint-098) is gone (sprint-166): the schema ignores an unknown `hello` field, and a connection receives `agent_stream` frames only for the agents it subscribed to (`agent_stream_subscribe_request`); `daemonClientInfoSchema` has no `agentStreams` either |
 | `statusSchema` / `Status` | schema + type | Server→Client `server_info` wrapper after handshake |
 | `serverInfoPayloadSchema` / `ServerInfoPayload` | schema + type | Payload inside `status` (serverId, hostname, version, `homeDir`, capabilities, features). `homeDir` is the **daemon host's** `os.homedir()` — the authoritative value a client expands a `~`-prefixed `cwd`/path against; optional only for daemons predating it, in which case a client leaves tilde paths unexpanded instead of guessing (a browser MUST NOT derive it: macOS `/Users/<me>` vs Linux `/home/<me>`) |
@@ -188,7 +188,7 @@ Pi's `text_end`/`thinking_end` in `packages/server/src/agent/providers/pi/event-
 is the only in-band signal that the text will not grow. Live markers carry no `text` of their own;
 restored history (`session-hydration.ts`) sets `final` alongside the block's full text, since a
 persisted block is complete by definition. Renderers use it to leave their cheap streaming tier
-(the web client swaps plain text for markdown here) instead of waiting for `turn_completed`, which
+(the workbench swaps plain text for markdown here) instead of waiting for `turn_completed`, which
 is one `agent_end` — an entire tool loop — away. Append-only-safe: a client that ignores `final`
 sees a textless `assistant_message` and no-ops on it.
 
@@ -274,8 +274,7 @@ subscription is not immediately re-pointed at a new transfer.
 ### `endpoint.ts`
 
 Parses a daemon target string into an `EndpointDescriptor`:
-- `host:port`, `host`, `tcp://…`, `ws://…`, `wss://…` → `kind: "direct"`
-- `relay://relayHost/<relayId>` → `kind: "relay"`
+- `host:port`, `host`, `tcp://…`, `ws://…`, `wss://…` → `{ host, port, ssl, password?, raw }`
 - Default port: `6767` (`DEFAULT_DAEMON_PORT`)
 
 ### `provider-manifest.ts`
@@ -291,7 +290,7 @@ UI-only scaffolding types:
 ### `source-detect.ts`
 
 Pure, zero-dependency classifier for a skill install source string
-(`swe/architecture/pi-resource-management.md` § Source kinds), shared verbatim by the web client
+(`swe/architecture/pi-resource-management.md` § Source kinds), shared verbatim by the workbench
 (live label while the user types a source in `InstallSkillDialog`) and the daemon's own
 `resources/source-detect.ts` wrapper — the **daemon's** classification is always authoritative;
 `skills_preview_request`/`skills_install_request` carry only `source` on the wire, never a

@@ -1,9 +1,8 @@
 name: Release
 
-# Publishes the npm packages (step 1 of `npm run release`). Docker images and the Dokploy deploy
-# (steps 2 and 3) are switched off for now: users run the desktop app (local or SSH daemons), not
-# the hosted relay/web-client. Run them by hand when needed: `npm run docker:publish -- --tag <v>`,
-# then `npm run docker:deploy -- --tag <v>`. See scripts/release.sh.
+# Publishes the npm packages (step 1 of `npm run release`). The daemon's Docker image (step 2) is
+# switched off for now: users run the desktop app (local or SSH daemons). Run it by hand when
+# needed: `npm run docker:publish -- --tag <v>`. See scripts/release.sh.
 #
 # Triggers ONLY on a push (including a merged PR, which GitHub delivers as a push) to `main`. Every
 # such push is a new release, like the desktop app's (desktop-release.yml): the version is computed
@@ -75,8 +74,8 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: node scripts/release/changelog.mjs notes --product daemon --version "$VERSION" --to HEAD
 
-      - name: Release (npm publish only; Docker and deploy are off)
-        run: npm run release -- --skip-docker --skip-deploy
+      - name: Release (npm publish only; Docker is off)
+        run: npm run release -- --skip-docker
 
   # The single-binary daemon (swe/features/single-binary-daemon.md). A separate job so that the npm
   # release never waits for it or fails because of it; it builds the commit the release job pushed.
