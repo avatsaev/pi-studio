@@ -1,4 +1,4 @@
-# task-002-desktop-host-ts-summary — summary
+# task-002-desktop-host-ts — summary
 
 ## What was implemented
 Removed relay handling from the desktop TypeScript host.

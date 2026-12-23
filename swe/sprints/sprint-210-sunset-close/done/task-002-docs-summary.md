@@ -1,4 +1,4 @@
-# task-002-docs-summary — summary
+# task-002-docs — summary
 
 ## What was implemented
 Root, package, fern and swe docs updated; relay specs marked retired; changelog fragments added.

@@ -1,4 +1,4 @@
-# task-002-cli-pairing-summary — summary
+# task-002-cli-pairing — summary
 
 ## What was implemented
 Removed `relay` commands, `daemon pair`, `daemon rotate-key` and pairing from the CLI.
