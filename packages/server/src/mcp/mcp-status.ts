@@ -1,4 +1,5 @@
 import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
 
 import { z } from "zod";
 
@@ -16,7 +17,8 @@ import type { InstallSpawn, InstallSpawnResult } from "../extensions/sync-execut
 import type { Logger } from "../logging/logger.js";
 import { processEnvSnapshot } from "../resources/spawn-runner.js";
 import { piCommand as resolvePiCommand } from "../runtime/self.js";
-import { redactJsonSyntaxError } from "./mcp-config.js";
+import { readMcpConfig, redactJsonSyntaxError } from "./mcp-config.js";
+import { isJsonObject, type McpConfigDocument } from "./mcp-operations.js";
 
 /**
  * Single-flight status runs of `pi mcp list --json` (features/mcp-servers.md § Status runs, D8,
@@ -74,7 +76,10 @@ export interface ParsedPiMcpList {
   configErrors: string[];
 }
 
-function mapServer(row: z.infer<typeof piServerRowSchema>): McpStatusServer {
+function mapServer(
+  row: z.infer<typeof piServerRowSchema>,
+  secrets: readonly string[],
+): McpStatusServer {
   const exposure = row.exposure ?? "codemode";
   const overrides = row.toolExposure ?? {};
   const tools: McpStatusTool[] = row.tools.map((name) => {
@@ -85,9 +90,41 @@ function mapServer(row: z.infer<typeof piServerRowSchema>): McpStatusServer {
   });
   const server: McpStatusServer = { name: row.name, state: row.state, tools };
   if (row.resources !== undefined) server.resources = row.resources;
-  if (row.error !== undefined) server.error = row.error.slice(0, MCP_STATUS_ERROR_MAX_CHARS);
+  if (row.error !== undefined) {
+    // Redact before cutting: a secret straddling the cap would otherwise keep its first bytes.
+    server.error = redactStoredSecrets(row.error, secrets).slice(0, MCP_STATUS_ERROR_MAX_CHARS);
+  }
   if (row.authProvider !== undefined) server.authProvider = row.authProvider;
   return server;
+}
+
+/** Every non-empty literal string stored in env/headers/oauth.clientSecret of `doc`. */
+export function collectStoredSecretValues(doc: McpConfigDocument): string[] {
+  const servers = isJsonObject(doc.mcpServers) ? doc.mcpServers : {};
+  const values = new Set<string>();
+  const add = (value: unknown): void => {
+    if (typeof value === "string" && value.length > 0) values.add(value);
+  };
+  for (const raw of Object.values(servers)) {
+    if (!isJsonObject(raw)) continue;
+    for (const field of ["env", "headers"] as const) {
+      const record = raw[field];
+      if (isJsonObject(record)) for (const value of Object.values(record)) add(value);
+    }
+    if (isJsonObject(raw.oauth)) add(raw.oauth.clientSecret);
+  }
+  return [...values].toSorted((a, b) => b.length - a.length);
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Replaces every stored secret value in `text` with `[redacted]` (longest match first). */
+export function redactStoredSecrets(text: string, secrets: readonly string[]): string {
+  if (secrets.length === 0) return text;
+  const pattern = secrets.map(escapeRegExp).join("|");
+  return text.replace(new RegExp(pattern, "g"), "[redacted]");
 }
 
 /**
@@ -96,7 +133,10 @@ function mapServer(row: z.infer<typeof piServerRowSchema>): McpStatusServer {
  * Returns `undefined` on non-JSON or a shape that is not Pi's report, which the runner reports as
  * `unavailable/unparsable`. Pure.
  */
-export function parsePiMcpListOutput(stdout: string): ParsedPiMcpList | undefined {
+export function parsePiMcpListOutput(
+  stdout: string,
+  secrets: readonly string[] = [],
+): ParsedPiMcpList | undefined {
   let raw: unknown;
   try {
     raw = JSON.parse(stdout);
@@ -106,9 +146,9 @@ export function parsePiMcpListOutput(stdout: string): ParsedPiMcpList | undefine
   const parsed = piListOutputSchema.safeParse(raw);
   if (!parsed.success) return undefined;
   return {
-    servers: parsed.data.servers.map(mapServer),
-    // Pi prefixes a config parse failure with the file path and forwards V8's message, which quotes
-    // the file's text; clients receive these strings (D7).
+    servers: parsed.data.servers.map((row) => mapServer(row, secrets)),
+    // Pi prefixes a config parse failure with the file path and forwards the engine's message,
+    // which can quote the file's text; clients receive these strings (D7).
     configErrors: parsed.data.errors.map(redactJsonSyntaxError),
   };
 }
@@ -148,6 +188,8 @@ export class McpStatusRunner {
   private flight: Promise<McpStatusSnapshot> | undefined;
   /** Bumped by {@link invalidate}: a run started under an older generation saw an older file. */
   private generation = 0;
+  /** Abort controller of the run in flight; invalidate()/the deadline abort it (SIGKILLs child). */
+  private currentAbort: AbortController | undefined;
 
   constructor(deps: McpStatusRunnerDeps) {
     this.config = deps.config;
@@ -186,12 +228,14 @@ export class McpStatusRunner {
   }
 
   /**
-   * Drops the cached snapshot and marks a run in flight as stale; the next `status()` starts a fresh
-   * run (a write during a run is never answered with the configuration from before it).
+   * Drops the cached snapshot and marks a run in flight as stale, killing its child so the repeat
+   * starts at once; the next `status()` starts a fresh run (a write during a run is never answered
+   * with the configuration from before it).
    */
   invalidate(): void {
     this.cache = undefined;
     this.generation++;
+    this.currentAbort?.abort();
   }
 
   /**
@@ -221,20 +265,80 @@ export class McpStatusRunner {
   }
 
   /**
-   * Finishes one flight. A run that saw an `invalidate()` while it was in flight (a write landed:
-   * its `pi mcp list` may have read the file before it) is dropped — neither cached nor pushed — and
-   * repeated once under the new generation; every caller of the flight gets the fresh snapshot.
+   * Finishes one flight under one overall `timeoutMs` deadline. A run that saw an `invalidate()`
+   * while it was in flight (a write landed: its `pi mcp list` may have read the file before it) is
+   * killed and dropped — neither cached nor pushed — and repeated at once under the new generation
+   * within the same deadline; every caller of the flight gets the fresh snapshot (or the timeout).
    */
   private async settleFlight(
     flight: PromiseWithResolvers<McpStatusSnapshot>,
     promise: Promise<McpStatusSnapshot>,
   ): Promise<void> {
+    const startedAt = this.now();
+    const flightStartedAt = Date.now();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      this.currentAbort?.abort();
+    }, this.timeoutMs);
     try {
-      let generation = this.generation;
-      let snapshot = await this.run();
-      while (this.generation !== generation) {
-        generation = this.generation;
-        snapshot = await this.run();
+      let snapshot: McpStatusSnapshot | undefined;
+      let firstAttempt = true;
+      while (snapshot === undefined) {
+        const now = Date.now();
+        if (timedOut || now - flightStartedAt >= this.timeoutMs) {
+          snapshot = this.unavailable("timeout", startedAt);
+          break;
+        }
+        const generation = this.generation;
+        const abort = new AbortController();
+        this.currentAbort = abort;
+        // The first spawn keeps the full cap (the runner's timer enforces the exact deadline); a
+        // repeat after a write gets only what is left of the one overall deadline.
+        const runTimeout = firstAttempt
+          ? this.timeoutMs
+          : Math.max(1, this.timeoutMs - (now - flightStartedAt));
+        firstAttempt = false;
+        const runPromise = this.run(runTimeout, abort.signal);
+        const outcome = await new Promise<
+          { kind: "run"; snapshot: McpStatusSnapshot } | { kind: "aborted" }
+        >((resolve, reject) => {
+          const onAbort = (): void => resolve({ kind: "aborted" });
+          if (!abort.signal.aborted) {
+            abort.signal.addEventListener("abort", onAbort, { once: true });
+          }
+          runPromise.then(
+            (result) => {
+              abort.signal.removeEventListener("abort", onAbort);
+              resolve({ kind: "run", snapshot: result });
+            },
+            (error: unknown) => {
+              abort.signal.removeEventListener("abort", onAbort);
+              reject(error);
+            },
+          );
+          if (abort.signal.aborted) onAbort();
+        });
+        if (this.currentAbort === abort) this.currentAbort = undefined;
+        if (outcome.kind === "run") {
+          if (timedOut) {
+            snapshot = this.unavailable("timeout", startedAt);
+            break;
+          }
+          if (this.generation === generation) {
+            snapshot = outcome.snapshot;
+            break;
+          }
+          if (Date.now() - flightStartedAt >= this.timeoutMs) {
+            snapshot = this.unavailable("timeout", startedAt);
+            break;
+          }
+          continue;
+        }
+        if (timedOut || Date.now() - flightStartedAt >= this.timeoutMs) {
+          snapshot = this.unavailable("timeout", startedAt);
+          break;
+        }
       }
       this.complete(snapshot);
       if (this.flight === promise) this.flight = undefined;
@@ -242,24 +346,34 @@ export class McpStatusRunner {
     } catch (error) {
       if (this.flight === promise) this.flight = undefined;
       flight.reject(error);
+    } finally {
+      clearTimeout(timer);
+      this.currentAbort = undefined;
     }
   }
 
-  private async run(): Promise<McpStatusSnapshot> {
+  private async run(timeoutMs: number, signal: AbortSignal): Promise<McpStatusSnapshot> {
     const startedAt = this.now();
+    if (signal.aborted) return this.unavailable("spawn_failed", startedAt);
     const command = this.commandFor(["mcp", "list", "--json"]);
     if (command === null) return this.unavailable("spawn_failed", startedAt);
 
     const agentDir = effectivePiAgentDir(this.config);
     let result: InstallSpawnResult;
+    let secrets: string[] = [];
     try {
       // A fresh host has no <agentDir> yet; spawning with a missing cwd fails with ENOENT.
       await mkdir(agentDir, { recursive: true });
+      if (signal.aborted) return this.unavailable("spawn_failed", startedAt);
+      const read = await readMcpConfig(join(agentDir, "mcp.json"));
+      if (read.ok) secrets = collectStoredSecretValues(read.doc);
+      if (signal.aborted) return this.unavailable("spawn_failed", startedAt);
       result = await this.spawn({
         command,
         env: this.spawnEnv(),
-        timeoutMs: this.timeoutMs,
+        timeoutMs,
         cwd: agentDir,
+        signal,
       });
     } catch {
       return this.unavailable("spawn_failed", startedAt);
@@ -267,7 +381,7 @@ export class McpStatusRunner {
 
     if (result.timedOut === true) return this.unavailable("timeout", startedAt);
 
-    const parsed = parsePiMcpListOutput(result.stdout ?? "");
+    const parsed = parsePiMcpListOutput(result.stdout ?? "", secrets);
     if (parsed === undefined) return this.unavailable("unparsable", startedAt);
 
     const finishedAt = this.now();
@@ -315,10 +429,14 @@ export class McpStatusRunner {
   }
 
   private spawnEnv(): Record<string, string> {
-    return {
+    const env: Record<string, string> = {
       ...processEnvSnapshot(),
       ...piHomeEnv(this.config),
       ...this.config.agents.providers.pi?.env,
     };
+    // Last, so a relative PI_CODING_AGENT_DIR in the provider env (or inherited from the daemon)
+    // cannot make Pi resolve its config against a different directory than the daemon's agentDir.
+    env.PI_CODING_AGENT_DIR = effectivePiAgentDir(this.config);
+    return env;
   }
 }

@@ -51,24 +51,46 @@ function errorMessage(error: unknown): string {
  * around the fault (`Unexpected token 'g', ..."H_TOKEN": ghp_…"... is not valid JSON`) and
  * `mcp.json` holds secrets (D7). Only the position V8 reports is kept; otherwise a fixed text.
  */
-function jsonSyntaxErrorText(message: string): string {
+function positionSuffix(message: string): string {
   const lineColumn = /\(line (\d+) column (\d+)\)/.exec(message);
-  if (lineColumn !== null) return `invalid JSON at line ${lineColumn[1]}, column ${lineColumn[2]}`;
+  if (lineColumn !== null) return ` at line ${lineColumn[1]}, column ${lineColumn[2]}`;
   const position = /\bat position (\d+)\b/.exec(message);
-  if (position !== null) return `invalid JSON at position ${position[1]}`;
-  return "invalid JSON";
+  if (position !== null) return ` at position ${position[1]}`;
+  return "";
+}
+
+function jsonSyntaxErrorText(message: string): string {
+  const suffix = positionSuffix(message);
+  return suffix.length > 0 ? `invalid JSON${suffix}` : "invalid JSON";
 }
 
 /**
- * The same sanitising for a message that carries more than V8's error: Pi prefixes its `configErrors`
- * with the file path (`<path>: Unexpected token 'g', "...<source>" is not valid JSON`) and the
- * status runner forwards them to every client (D7). The quoted snippet goes; Pi's own rule errors
- * (`server "x": …`) and a V8 message that only names a position pass through unchanged.
+ * Pi's own rule messages (not JSON-parser errors) after `<path>: `. Everything else is treated as a
+ * parse error whose wording differs by engine (Node/V8, Bun, …) and may quote the file's text, so
+ * only these allowlisted forms pass through; any other text becomes `invalid JSON`.
+ */
+function isPiMcpConfigRuleMessage(rest: string): boolean {
+  return (
+    rest === 'expected an object with an "mcpServers" object' ||
+    rest === "autoEnableCodemode must be a boolean" ||
+    /^server "[^"\r\n]*"(?:: | |$)/.test(rest)
+  );
+}
+
+/**
+ * Sanitises a message Pi forwards in `configErrors` (`<path>: <detail>`, D7). Only Pi's own rule
+ * messages (`expected an object …`, `autoEnableCodemode must be …`, `server "…" …`) are kept;
+ * every engine-specific parse error (V8's `Unexpected token …`, Bun's `JSON Parse error: …`) is
+ * reduced to `<path>: invalid JSON` (with a numeric position when the message carries one), so the
+ * file's source and its secrets never reach a client.
  */
 export function redactJsonSyntaxError(message: string): string {
-  return message.replace(/Unexpected token[\s\S]*is not valid JSON/g, (quoted) =>
-    jsonSyntaxErrorText(quoted),
-  );
+  const separator = message.indexOf(": ");
+  if (separator <= 0) return "invalid JSON";
+  const path = message.slice(0, separator);
+  const rest = message.slice(separator + 2);
+  if (isPiMcpConfigRuleMessage(rest)) return `${path}: ${rest}`;
+  return `${path}: invalid JSON${positionSuffix(rest)}`;
 }
 
 function isErrno(error: unknown, code: string): boolean {

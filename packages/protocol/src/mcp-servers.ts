@@ -187,6 +187,16 @@ const mcpOAuthSchema = z
 
 const stringRecordSchema = z.record(z.string(), z.string());
 
+/** HTTP header values cannot carry line breaks or NUL bytes (header splitting / invalid header). */
+function hasHeaderControlCharacter(value: string): boolean {
+  return value.includes("\r") || value.includes("\n") || value.includes("\0");
+}
+
+const mcpHeadersSchema = z.record(
+  z.string(),
+  z.string().refine((value) => !hasHeaderControlCharacter(value), "must not contain CR, LF or NUL"),
+);
+
 function parseHttpUrl(value: string): URL | undefined {
   let parsed: URL;
   try {
@@ -211,7 +221,7 @@ export const mcpServerEntrySchema = z
     cwd: z.string().optional(),
     // streamable HTTP transport
     url: z.string().optional(),
-    headers: stringRecordSchema.optional(),
+    headers: mcpHeadersSchema.optional(),
     oauth: mcpOAuthSchema.optional(),
     auth: mcpAuthSchema.optional(),
     // shared fields
@@ -324,9 +334,18 @@ export function mcpIssueReason(error: z.ZodError): string {
  * `name (reason)` — the same shape `importMcpServers` uses in the daemon — grouped per name;
  * any other issue (a malformed `replace`, a non-record `servers`) keeps its path.
  */
-export function mcpImportIssuesReason(error: z.ZodError): string {
+export function mcpImportIssuesReason(error: z.ZodError, rawServers?: unknown): string {
   const problems: Array<{ name?: string; reasons: string[] }> = [];
   const byName = new Map<string, { name: string; reasons: string[] }>();
+  const nameProblem = (name: string): { name: string; reasons: string[] } => {
+    let problem = byName.get(name);
+    if (problem === undefined) {
+      problem = { name, reasons: [] };
+      byName.set(name, problem);
+      problems.push(problem);
+    }
+    return problem;
+  };
   for (const issue of error.issues) {
     const parts = issue.path.map((part) => String(part));
     if (parts[0] === "servers" && parts.length > 1) {
@@ -337,17 +356,31 @@ export function mcpImportIssuesReason(error: z.ZodError): string {
         field.length === 0 || issue.code === z.ZodIssueCode.custom
           ? issue.message
           : `${field.join(".")}: ${issue.message}`;
-      let problem = byName.get(name);
-      if (problem === undefined) {
-        problem = { name, reasons: [] };
-        byName.set(name, problem);
-        problems.push(problem);
-      }
+      const problem = nameProblem(name);
       if (!problem.reasons.includes(reason)) problem.reasons.push(reason);
       continue;
     }
     const where = parts.join(".");
     problems.push({ reasons: [where === "" ? issue.message : `${where}: ${issue.message}`] });
+  }
+  // The record schema cannot report `-`/`_` collisions when another entry failed validation (the
+  // error issues name only the invalid entries), so report them from the raw message as well.
+  if (typeof rawServers === "object" && rawServers !== null && !Array.isArray(rawServers)) {
+    const groups = new Map<string, string[]>();
+    for (const name of Object.keys(rawServers)) {
+      if (!mcpServerNameSchema.safeParse(name).success) continue;
+      const key = mcpCollisionKey(name);
+      groups.set(key, [...(groups.get(key) ?? []), name]);
+    }
+    for (const group of groups.values()) {
+      if (group.length < 2) continue;
+      for (const name of group) {
+        const others = group.filter((other) => other !== name);
+        const reason = `collides with ${others.map((other) => `"${other}"`).join(", ")}`;
+        const problem = nameProblem(name);
+        if (!problem.reasons.includes(reason)) problem.reasons.push(reason);
+      }
+    }
   }
   const list = problems
     .map((problem) =>

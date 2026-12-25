@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -161,6 +161,37 @@ describe("InstallProcesses.stop", () => {
 
     expect(isAlive(shell)).toBe(false);
     expect(isAlive(grandchild)).toBe(false);
+  });
+
+  it("SIGKILLs a grandchild that ignores SIGTERM after the direct child has exited (real processes)", async () => {
+    const dir = await tempDir();
+    const childPid = join(dir, "child.pid");
+    const grandchildPid = join(dir, "grandchild.pid");
+    const script = join(dir, "spawn-stubborn.sh");
+    // The direct child exits on SIGTERM (like pi); the grandchild ignores it and would be
+    // reparented before any later tree-kill from the direct child's pid.
+    await writeFile(
+      script,
+      `#!/bin/sh
+trap 'exit 0' TERM
+sh -c 'trap "" TERM; echo $$ > "$1"; while :; do sleep 1; done' sh "${grandchildPid}" >/dev/null 2>&1 &
+echo $$ > "${childPid}"
+wait
+`,
+      { mode: 0o755 },
+    );
+    const processes = new InstallProcesses({ graceMs: 200 });
+    const running = processes.spawn({ command: [script], env: ENV, timeoutMs: 60_000 });
+    const child = await trackedPid(childPid);
+    const grandchild = await trackedPid(grandchildPid);
+    expect(isAlive(child)).toBe(true);
+    expect(isAlive(grandchild)).toBe(true);
+
+    await processes.stop();
+
+    expect(isAlive(child)).toBe(false);
+    expect(isAlive(grandchild)).toBe(false);
+    await expect(running).resolves.toMatchObject({ exitCode: 0, timedOut: false });
   });
 
   it("sends SIGKILL to a child that ignores SIGTERM, and logs it", async () => {

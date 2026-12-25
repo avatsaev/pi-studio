@@ -388,7 +388,7 @@ export function importMcpServers(
 
   const problems: string[] = [];
   const parsedEntries: Record<string, McpServerEntry> = {};
-  const seenCollisions = new Map<string, string>();
+  const collisionGroups = new Map<string, string[]>();
   for (const name of names) {
     const nameIssue = mcpServerNameIssue(name);
     if (nameIssue !== undefined) {
@@ -396,12 +396,7 @@ export function importMcpServers(
       continue;
     }
     const collisionKey = mcpCollisionKey(name);
-    const twin = seenCollisions.get(collisionKey);
-    if (twin !== undefined) {
-      problems.push(`${name} collides with ${twin}`);
-      continue;
-    }
-    seenCollisions.set(collisionKey, name);
+    collisionGroups.set(collisionKey, [...(collisionGroups.get(collisionKey) ?? []), name]);
 
     const parsed = mcpServerEntrySchema.safeParse(imported[name]);
     if (!parsed.success) {
@@ -410,6 +405,14 @@ export function importMcpServers(
     }
     parsedEntries[name] = parsed.data;
   }
+  // Collisions are reported for every name, even when one of the entries also fails the mirror.
+  for (const group of collisionGroups.values()) {
+    if (group.length < 2) continue;
+    for (const name of group) {
+      const others = group.filter((other) => other !== name);
+      problems.push(`${name} collides with ${others.join(", ")}`);
+    }
+  }
   if (problems.length > 0) {
     return { ok: false, error: invalid, message: `invalid entries: ${problems.join("; ")}` };
   }
@@ -417,8 +420,10 @@ export function importMcpServers(
   const servers = serversOf(doc);
   const replace = isJsonObject(input.replace) ? input.replace : {};
 
-  // Validate every name before touching anything (all-or-nothing).
+  // Validate every name before touching anything (all-or-nothing), naming every conflict.
   const replacements: Array<{ name: string; existingName: string }> = [];
+  const existsConflicts: string[] = [];
+  const staleConflicts: string[] = [];
   for (const name of names) {
     const existingName = findByCollisionKey(servers, name);
     if (existingName === undefined) continue;
@@ -429,20 +434,32 @@ export function importMcpServers(
           ? replace[name]
           : undefined;
     if (expected === undefined) {
-      return {
-        ok: false,
-        error: exists,
-        message: `a server named "${existingName}" already exists; include it in replace`,
-      };
+      if (!existsConflicts.includes(existingName)) existsConflicts.push(existingName);
+      continue;
     }
     if (entryHash(servers[existingName]) !== expected) {
-      return {
-        ok: false,
-        error: stale,
-        message: `"${existingName}" changed on disk since it was listed`,
-      };
+      if (!staleConflicts.includes(existingName)) staleConflicts.push(existingName);
+      continue;
     }
     replacements.push({ name, existingName });
+  }
+  if (existsConflicts.length > 0) {
+    const conflicts = [
+      ...existsConflicts.map(
+        (name) => `a server named "${name}" already exists; include it in replace`,
+      ),
+      ...staleConflicts.map((name) => `"${name}" changed on disk since it was listed`),
+    ];
+    return { ok: false, error: exists, message: conflicts.join("; ") };
+  }
+  if (staleConflicts.length > 0) {
+    return {
+      ok: false,
+      error: stale,
+      message: staleConflicts
+        .map((name) => `"${name}" changed on disk since it was listed`)
+        .join("; "),
+    };
   }
 
   const nextServers: McpServersRecord = { ...servers };

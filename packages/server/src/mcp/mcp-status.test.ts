@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -288,6 +288,34 @@ describe("parsePiMcpListOutput", () => {
     expect(JSON.stringify(parsed)).not.toContain(secret);
   });
 
+  it("reduces Bun's parse message to invalid JSON and keeps Pi's own rule messages (allowlist)", () => {
+    const secret = "ghp_secretTokenValue0123";
+    const parsed = parsePiMcpListOutput(
+      JSON.stringify({
+        servers: [],
+        errors: [
+          `/tmp/agent/mcp.json: JSON Parse error: Unexpected identifier "${secret}"`,
+          `/tmp/agent/mcp.json: JSON Parse error: Unexpected identifier "${secret}" at position 42`,
+          '/tmp/agent/mcp.json: expected an object with an "mcpServers" object',
+          "/tmp/agent/mcp.json: autoEnableCodemode must be a boolean",
+          '/tmp/agent/mcp.json: server "legacy": legacy SSE transport is not supported',
+          '/tmp/agent/mcp.json: server "legacy" conflicts with "Legacy"',
+          `/tmp/agent/mcp.json: invalid server name "${secret}" (use letters, digits, "_" and "-")`,
+        ],
+      }),
+    );
+    expect(parsed?.configErrors).toEqual([
+      "/tmp/agent/mcp.json: invalid JSON",
+      "/tmp/agent/mcp.json: invalid JSON at position 42",
+      '/tmp/agent/mcp.json: expected an object with an "mcpServers" object',
+      "/tmp/agent/mcp.json: autoEnableCodemode must be a boolean",
+      '/tmp/agent/mcp.json: server "legacy": legacy SSE transport is not supported',
+      '/tmp/agent/mcp.json: server "legacy" conflicts with "Legacy"',
+      "/tmp/agent/mcp.json: invalid JSON",
+    ]);
+    expect(JSON.stringify(parsed)).not.toContain(secret);
+  });
+
   it("resolves overrides with Object.hasOwn so tools named like Object.prototype members keep an exposure", () => {
     const parsed = parsePiMcpListOutput(
       JSON.stringify({
@@ -390,6 +418,7 @@ describe("McpStatusRunner", () => {
           servers: [{ name: "local", state: "failed", tools: [], error: "connect failed" }],
           errors: [
             `/tmp/agent/mcp.json: Unexpected token 'g', ..."GITHUB_TOKEN": ${secret}}"... is not valid JSON`,
+            `/tmp/agent/mcp.json: JSON Parse error: Unexpected identifier "${secret}"`,
           ],
         }),
       }),
@@ -400,7 +429,10 @@ describe("McpStatusRunner", () => {
 
     const snapshot = await runner.status({ refresh: true });
 
-    expect(snapshot.configErrors).toEqual(["/tmp/agent/mcp.json: invalid JSON"]);
+    expect(snapshot.configErrors).toEqual([
+      "/tmp/agent/mcp.json: invalid JSON",
+      "/tmp/agent/mcp.json: invalid JSON",
+    ]);
     expect(JSON.stringify({ snapshot, pushed, lines })).not.toContain(secret);
   });
 
@@ -442,26 +474,33 @@ describe("McpStatusRunner", () => {
   });
 
   it("kills a never-ending run at the injected timeout cap and reports unavailable/timeout", async () => {
+    const home = await mkdtemp(join(tmpdir(), "mcp-status-timeout-"));
+    dirs.push(home);
+    const config = persistedConfigSchema.parse({ daemon: { piHome: join(home, "pi-home") } });
+    await mkdir(effectivePiHomeKey(config), { recursive: true });
+    const pidFile = join(home, "pid");
+    const script = `require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`;
     const started = Date.now();
-    const { runner, calls } = runnerWith(
-      ({ timeoutMs }) =>
-        new Promise<InstallSpawnResult>((resolveResult) => {
-          setTimeout(
-            () => resolveResult({ exitCode: null, stderr: "", timedOut: true }),
-            timeoutMs,
-          );
-        }),
-      { timeoutMs: 10 },
-    );
-    const snapshot = await runner.status({ refresh: true });
-    expect(calls[0]?.timeoutMs).toBe(10);
+    const runner = new McpStatusRunner({
+      config,
+      timeoutMs: 150,
+      piCommand: () => [process.execPath, "-e", script],
+    });
+    const running = runner.status({ refresh: true });
+    const pid = await readPid(pidFile);
+    leftovers.push(pid);
+    expect(isAlive(pid)).toBe(true);
+
+    const snapshot = await running;
     expect(snapshot).toMatchObject({
       state: "unavailable",
       reason: "timeout",
       servers: [],
       configErrors: [],
     });
+    await vi.waitFor(() => expect(isAlive(pid)).toBe(false), { timeout: 5_000, interval: 20 });
     expect(Date.now() - started).toBeLessThan(2_000);
+    await runner.close();
   });
 
   it("reports unavailable/spawn_failed without spawning when pi cannot be resolved or the spawn throws", async () => {
@@ -583,7 +622,7 @@ describe("McpStatusRunner", () => {
     expect(logged).not.toContain("timed out");
   });
 
-  it("drops a run whose file changed under it, reruns once, and never caches or pushes the stale snapshot", async () => {
+  it("drops a run whose file changed under it, kills it, reruns at once, and never caches or pushes the stale snapshot", async () => {
     const home = await mkdtemp(join(tmpdir(), "mcp-status-generation-"));
     dirs.push(home);
     const config = persistedConfigSchema.parse({ daemon: { piHome: join(home, "pi-home") } });
@@ -607,17 +646,14 @@ describe("McpStatusRunner", () => {
     await waitForFile(`${ready}0`);
     expect(await runsOf(runs)).toBe(1);
 
-    // A write lands while the run is in flight: the daemon invalidates the cache and asks again.
+    // A write lands while the run is in flight: the stale child is killed and the repeat starts at
+    // once (without waiting for the stale governor's `go` file).
     await writeFile(list, listReport("second"), "utf8");
     runner.invalidate();
     const joined = runner.status({ refresh: true });
-    await new Promise<void>((done) => setTimeout(done, 50));
-    expect(await runsOf(runs)).toBe(1); // one flight: the second caller joined the run in flight
-
-    // The stale run finishes with the report it read before the write.
-    await writeFile(`${go}0`, "");
     await waitForFile(`${ready}1`);
     expect(await runsOf(runs)).toBe(2); // exactly one follow-up run
+    expect(existsSync(`${go}0`)).toBe(false);
     await writeFile(`${go}1`, "");
 
     const [firstSnapshot, joinedSnapshot] = await Promise.all([first, joined]);
@@ -633,6 +669,153 @@ describe("McpStatusRunner", () => {
 
     await runner.close();
   }, 20000);
+
+  it("invalidate() kills the running child and starts the repeat at once", async () => {
+    const home = await mkdtemp(join(tmpdir(), "mcp-status-invalidate-kill-"));
+    dirs.push(home);
+    const config = persistedConfigSchema.parse({ daemon: { piHome: join(home, "pi-home") } });
+    await mkdir(effectivePiHomeKey(config), { recursive: true });
+    const server = join(home, "server.mjs");
+    const counter = join(home, "counter");
+    const pidPrefix = join(home, "pid-");
+    await writeFile(
+      server,
+      `import { readFileSync, writeFileSync } from "node:fs";
+const [counter, pidPrefix] = process.argv.slice(2);
+let n = 0;
+try { n = Number(readFileSync(counter, "utf8")) || 0; } catch {}
+writeFileSync(counter, String(n + 1));
+writeFileSync(pidPrefix + n, String(process.pid));
+if (n === 0) {
+  setInterval(() => {}, 1000);
+} else {
+  process.stdout.write(${JSON.stringify(listReport("second"))});
+  process.exit(0);
+}
+`,
+      "utf8",
+    );
+    const runner = new McpStatusRunner({
+      config,
+      piCommand: () => [process.execPath, server, counter, pidPrefix],
+    });
+
+    const first = runner.status({ refresh: true });
+    const firstPid = await readPid(`${pidPrefix}0`);
+    leftovers.push(firstPid);
+    expect(isAlive(firstPid)).toBe(true);
+
+    runner.invalidate();
+    const joined = runner.status({ refresh: true });
+    const snapshot = await joined;
+    expect(snapshot.state).toBe("ready");
+    expect(serverNames(snapshot)).toEqual(["second"]);
+    await expect(first).resolves.toBe(snapshot);
+    await vi.waitFor(() => expect(isAlive(firstPid)).toBe(false), {
+      timeout: 5_000,
+      interval: 20,
+    });
+    await runner.close();
+  }, 15000);
+
+  it("gives the whole flight one overall deadline across invalidations even if a spawn never settles", async () => {
+    const hanging = Promise.withResolvers<InstallSpawnResult>();
+    let calls = 0;
+    const { runner } = runnerWith(
+      () => {
+        calls++;
+        return hanging.promise;
+      },
+      { timeoutMs: 120 },
+    );
+    const started = Date.now();
+    const running = runner.status({ refresh: true });
+    await vi.waitFor(() => expect(calls).toBe(1));
+    runner.invalidate();
+    const snapshot = await running;
+    expect(snapshot).toMatchObject({
+      state: "unavailable",
+      reason: "timeout",
+      servers: [],
+      configErrors: [],
+    });
+    expect(Date.now() - started).toBeLessThan(1_000);
+  });
+
+  it("replaces stored env, header and oauth.clientSecret literals in row.errors before truncating", async () => {
+    const home = await mkdtemp(join(tmpdir(), "mcp-status-redact-"));
+    dirs.push(home);
+    const config = persistedConfigSchema.parse({ daemon: { piHome: join(home, "pi-home") } });
+    const agentDir = effectivePiHomeKey(config);
+    await mkdir(agentDir, { recursive: true });
+    const envSecret = "env-secret-value-123";
+    const headerSecret = "header-secret-value-456";
+    const oauthSecret = "oauth-secret-value-789";
+    await writeFile(
+      join(agentDir, "mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          local: { command: "node", env: { API_KEY: envSecret } },
+          remote: {
+            url: "https://example.com/mcp",
+            headers: { "X-Api-Key": headerSecret },
+            oauth: { clientSecret: oauthSecret },
+          },
+        },
+      }),
+      "utf8",
+    );
+    const prefix = "x".repeat(MCP_STATUS_ERROR_MAX_CHARS - 5);
+    const { spawn } = fakeSpawn(() => ({
+      exitCode: 1,
+      stderr: "",
+      stdout: JSON.stringify({
+        servers: [
+          { name: "local", state: "failed", tools: [], error: `${prefix}${envSecret}` },
+          {
+            name: "remote",
+            state: "failed",
+            tools: [],
+            error: `Authorization: Bearer ${headerSecret}; clientSecret=${oauthSecret}`,
+          },
+        ],
+        errors: [],
+      }),
+    }));
+    const runner = new McpStatusRunner({ config, spawn, piCommand: () => TEST_COMMAND });
+
+    const snapshot = await runner.status({ refresh: true });
+    const local = snapshot.servers.find((server) => server.name === "local");
+    const remote = snapshot.servers.find((server) => server.name === "remote");
+    expect(local?.error?.startsWith(prefix)).toBe(true);
+    expect(local?.error).not.toContain(envSecret.slice(0, 5));
+    expect(remote?.error).toBe("Authorization: Bearer [redacted]; clientSecret=[redacted]");
+    const surface = JSON.stringify(snapshot);
+    expect(surface).not.toContain(envSecret);
+    expect(surface).not.toContain(headerSecret);
+    expect(surface).not.toContain(oauthSecret);
+  });
+
+  it("sets PI_CODING_AGENT_DIR to the resolved agent dir last, overriding a relative provider override", async () => {
+    const home = await mkdtemp(join(tmpdir(), "mcp-status-relative-env-"));
+    dirs.push(home);
+    const agentDir = join(home, "agent");
+    await mkdir(agentDir, { recursive: true });
+    const relativeOverride = relative(process.cwd(), agentDir);
+    const config = persistedConfigSchema.parse({
+      agents: { providers: { pi: { env: { PI_CODING_AGENT_DIR: relativeOverride } } } },
+    });
+    const { spawn, calls } = fakeSpawn(() => ({
+      exitCode: 0,
+      stderr: "",
+      stdout: READY_OUTPUT,
+    }));
+    const runner = new McpStatusRunner({ config, spawn, piCommand: () => TEST_COMMAND });
+
+    await runner.status({ refresh: true });
+    expect(calls[0]?.cwd).toBe(agentDir);
+    expect(calls[0]?.env.PI_CODING_AGENT_DIR).toBe(agentDir);
+  });
 
   it("close() ends an in-flight pi mcp list child (real child through the default InstallProcesses seam)", async () => {
     const home = await mkdtemp(join(tmpdir(), "mcp-status-close-"));

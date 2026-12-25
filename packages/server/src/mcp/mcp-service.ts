@@ -2,7 +2,9 @@ import { join } from "node:path";
 
 import {
   MCP_SERVERS_ERROR_CODES,
+  mcpCollisionKey,
   mcpServerEntrySchema,
+  mcpServerNameIssue,
   type McpServerView,
   type McpStatusSnapshot,
 } from "@av-pi-studio/protocol";
@@ -29,6 +31,7 @@ import {
   type ImportMcpServersInput,
   type McpConfigDocument,
   type McpOperationResult,
+  type McpServersRecord,
   type PatchMcpServerInput,
   type SaveMcpServerInput,
 } from "./mcp-operations.js";
@@ -106,14 +109,38 @@ export interface RemoveMcpServerRequestInput {
 }
 
 /**
+ * Whether Pi actually loads the entry stored as `name`: a valid name, a valid entry, and the first
+ * valid server with its collision key (`-`/`_` are the same namespace in Pi). Pi skips invalid
+ * names and entries before the collision check and loads only the first colliding name in file
+ * order, so the others are absent from its loaded servers.
+ */
+/**
  * P8: the only servers Pi signs in with OAuth are HTTP entries without an `Authorization` header
  * and without `auth.provider`. Used for the row menu's Sign out and Remove's "Also sign out". An
- * entry Pi would refuse to load (for example the legacy `type: "sse"`) is not OAuth-capable: it is
- * absent from Pi's loaded servers, so `pi mcp logout` would fail and block removing it.
+ * entry Pi would refuse to load (for example the legacy `type: "sse"`, an invalid name, or the
+ * second of two names differing only by `-`/`_`) is not OAuth-capable: it is absent from Pi's
+ * loaded servers, so `pi mcp logout` would fail and block removing it.
  */
-export function isOAuthCapableEntry(raw: unknown): boolean {
+export function isOAuthCapableEntry(
+  raw: unknown,
+  name?: string,
+  servers?: McpServersRecord,
+): boolean {
   if (!isJsonObject(raw)) return false;
   if (!mcpServerEntrySchema.safeParse(raw).success) return false;
+  if (name !== undefined) {
+    if (mcpServerNameIssue(name) !== undefined) return false;
+    if (servers !== undefined) {
+      const key = mcpCollisionKey(name);
+      for (const [candidate, candidateRaw] of Object.entries(servers)) {
+        if (mcpCollisionKey(candidate) !== key) continue;
+        if (mcpServerNameIssue(candidate) !== undefined) continue;
+        if (!mcpServerEntrySchema.safeParse(candidateRaw).success) continue;
+        if (candidate !== name) return false;
+        break;
+      }
+    }
+  }
   if (raw.command !== undefined) return false;
   if (typeof raw.url !== "string" || raw.url.length === 0) return false;
   const auth = raw.auth;
@@ -242,6 +269,7 @@ export class McpServersService {
    * not OAuth-capable is removed without running logout.
    */
   async remove(input: RemoveMcpServerRequestInput): Promise<McpMutationAnswer> {
+    let loggedOut = false;
     if (input.signOut) {
       const pre = await readMcpConfig(this.configPath);
       if (pre.ok) {
@@ -251,7 +279,7 @@ export class McpServersService {
         if (
           existingName !== undefined &&
           entryHash(existing) === input.expectedHash &&
-          isOAuthCapableEntry(existing)
+          isOAuthCapableEntry(existing, existingName, servers)
         ) {
           const startedAt = Date.now();
           const logout = await this.logout(existingName);
@@ -264,10 +292,15 @@ export class McpServersService {
               servers: view(pre.doc),
             };
           }
+          loggedOut = true;
         }
       }
     }
-    return this.mutate("remove", input.name, (doc) => removeMcpServer(doc, input));
+    const answer = await this.mutate("remove", input.name, (doc) => removeMcpServer(doc, input));
+    // Credentials were deleted even if the removal itself was then refused or failed to write: the
+    // cached status (and every panel) must not keep showing the old connected/needs-auth state.
+    if (loggedOut && !answer.ok) this.refreshStatus();
+    return answer;
   }
 
   /** Standalone Sign out (`mcp_servers_sign_out_request`): OAuth-capable servers only. */
@@ -289,7 +322,7 @@ export class McpServersService {
       };
     }
     const entry = servers[existingName];
-    if (!isOAuthCapableEntry(entry)) {
+    if (!isOAuthCapableEntry(entry, existingName, servers)) {
       this.log("sign_out", existingName, MCP_SERVERS_ERROR_CODES.notOAuth, startedAt, true);
       return {
         ok: false,
@@ -395,7 +428,17 @@ export class McpServersService {
   }
 
   private async logout(name: string): Promise<LogoutResult> {
-    const command = this.commandFor(["mcp", "logout", name]);
+    // Pi scans the raw args for `-h`/`--help` before parsing options, so these names would print
+    // help and exit 0 without signing anything out.
+    if (name === "-h" || name === "--help") {
+      return {
+        ok: false,
+        error: MCP_SERVERS_ERROR_CODES.signOutFailed,
+        message: `cannot sign out "${name}": pi mcp logout reads it as a help option`,
+      };
+    }
+    // `--` keeps a name starting with `-` from being parsed as an option.
+    const command = this.commandFor(["mcp", "logout", "--", name]);
     if (command === null) {
       return {
         ok: false,
@@ -440,11 +483,15 @@ export class McpServersService {
   }
 
   private spawnEnv(): Record<string, string> {
-    return {
+    const env: Record<string, string> = {
       ...processEnvSnapshot(),
       ...piHomeEnv(this.config),
       ...this.config.agents.providers.pi?.env,
     };
+    // Last, so a relative PI_CODING_AGENT_DIR in the provider env (or inherited from the daemon)
+    // cannot make Pi resolve its config against a different directory than the daemon's agentDir.
+    env.PI_CODING_AGENT_DIR = effectivePiAgentDir(this.config);
+    return env;
   }
 
   /** One structured line per operation: `{operation, name?, outcome, durationMs}` — never entries,

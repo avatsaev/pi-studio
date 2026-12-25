@@ -122,12 +122,27 @@ export function registerMcpServersHandlers(
   registry.register(
     "mcp_servers_import_request",
     async (ctx): Promise<Omit<McpServersImportResponse, "requestId">> => {
+      // Zod's record parsing drops an own `__proto__` entry silently (it becomes the prototype),
+      // so refuse it on the raw message before the schema can hide it.
+      const rawServers = ctx.message.servers;
+      if (
+        typeof rawServers === "object" &&
+        rawServers !== null &&
+        !Array.isArray(rawServers) &&
+        Object.hasOwn(rawServers, "__proto__")
+      ) {
+        return invalidAnswer(
+          "mcp_servers_import_response",
+          'invalid entries: __proto__ (the name "__proto__" is not allowed)',
+          logger,
+        );
+      }
       const parsed = mcpServersImportRequestSchema.safeParse(ctx.message);
       if (!parsed.success) {
         // Every bad entry is named, not just the first (features/mcp-servers.md § import).
         return invalidAnswer(
           "mcp_servers_import_response",
-          mcpImportIssuesReason(parsed.error),
+          mcpImportIssuesReason(parsed.error, rawServers),
           logger,
         );
       }

@@ -414,6 +414,78 @@ describe("importMcpServers", () => {
     expect(serversOf(doc)).toEqual({ srv: existing });
   });
 
+  it("reports a -/_ collision even when one of the entries fails the mirror", () => {
+    const result = importMcpServers(docWith({}), {
+      servers: {
+        "a-b": { command: "node" },
+        a_b: { command: "node", url: "https://example.com/mcp" },
+      },
+      replace: {},
+    });
+    expect(result).toMatchObject({ ok: false, error: "invalid" });
+    const message = result.ok === false ? (result.message ?? "") : "";
+    expect(message).toContain("a-b");
+    expect(message).toContain("a_b");
+    expect(message).toContain("collides");
+    expect(message).toContain('has both "command" and "url"');
+  });
+
+  it("refuses header values with CR, LF or NUL", () => {
+    for (const value of ["a\rb", "a\nb", "a\0b"]) {
+      expect(
+        saveMcpServer(docWith({}), {
+          name: "web",
+          mode: "add",
+          entry: { url: "https://example.com/mcp", headers: { "X-Test": value } },
+        }),
+      ).toMatchObject({ ok: false, error: "invalid" });
+      expect(
+        importMcpServers(docWith({}), {
+          servers: { web: { url: "https://example.com/mcp", headers: { "X-Test": value } } },
+          replace: {},
+        }),
+      ).toMatchObject({ ok: false, error: "invalid" });
+    }
+  });
+
+  it("names every exists and stale conflict, not only the first", () => {
+    const one = { command: "one" };
+    const two = { command: "two" };
+    const three = { command: "three" };
+    const doc = docWith({ one, two, three });
+
+    const exists = importMcpServers(doc, {
+      servers: {
+        one: { command: "new" },
+        two: { command: "new" },
+        three: { command: "new" },
+      },
+      replace: { three: entryHash({ command: "different" }) },
+    });
+    expect(exists).toMatchObject({ ok: false, error: "exists" });
+    const existsMessage = exists.ok === false ? (exists.message ?? "") : "";
+    expect(existsMessage).toContain('"one"');
+    expect(existsMessage).toContain('"two"');
+    expect(existsMessage).toContain('"three"');
+
+    const stale = importMcpServers(doc, {
+      servers: {
+        one: { command: "new" },
+        two: { command: "new" },
+        three: { command: "new" },
+      },
+      replace: {
+        one: entryHash({ command: "different" }),
+        two: entryHash({ command: "different" }),
+        three: entryHash(three),
+      },
+    });
+    expect(stale).toMatchObject({ ok: false, error: "stale" });
+    const staleMessage = stale.ok === false ? (stale.message ?? "") : "";
+    expect(staleMessage).toContain('"one"');
+    expect(staleMessage).toContain('"two"');
+  });
+
   it("replaces a colliding name under the import's name", () => {
     const existing = { command: "old" };
     const doc = docWith({ "a-b": existing });

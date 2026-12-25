@@ -250,6 +250,18 @@ describe("mcpServerEntrySchema — invalid entries", () => {
     ["non-string arg", { command: "npx", args: ["-y", 1] }],
     ["env value not a string", { command: "npx", env: { TOKEN: 1 } }],
     ["header value not a string", { url: "https://example.com/mcp", headers: { X: 1 } }],
+    [
+      "header value with CR",
+      { url: "https://example.com/mcp", headers: { "X-Test": "line1\rline2" } },
+    ],
+    [
+      "header value with LF",
+      { url: "https://example.com/mcp", headers: { "X-Test": "line1\nline2" } },
+    ],
+    [
+      "header value with NUL",
+      { url: "https://example.com/mcp", headers: { "X-Test": "line1\0line2" } },
+    ],
     ["oauth not an object", { url: "https://example.com/mcp", oauth: "id" }],
     ["oauth an array", { url: "https://example.com/mcp", oauth: [] }],
     [
@@ -472,6 +484,26 @@ describe("issue helpers", () => {
     const reason = mcpImportIssuesReason(error.error);
     expect(reason).toContain('bad name (must contain only letters, digits, "_" and "-")');
     expect(reason).toContain('both (has both "command" and "url"');
+  });
+
+  it("mcpImportIssuesReason names -/_ collisions beside an entry that fails the mirror", () => {
+    const rawServers = {
+      "a-b": { command: "npx" },
+      a_b: { command: "npx", url: "https://example.com/mcp" },
+    };
+    const error = mcpServersImportRequestSchema.safeParse({
+      type: "mcp_servers_import_request",
+      requestId: "r1",
+      servers: rawServers,
+      replace: {},
+    });
+    if (error.success) throw new Error("expected failure");
+    const reason = mcpImportIssuesReason(error.error, rawServers);
+    expect(reason).toContain("a-b");
+    expect(reason).toContain("a_b");
+    expect(reason).toContain('a_b (has both "command" and "url"');
+    expect(reason).toContain('collides with "a-b"');
+    expect(reason).toContain('a-b (collides with "a_b")');
   });
 
   it("mcpImportIssuesReason reports a malformed request outside the servers record", () => {

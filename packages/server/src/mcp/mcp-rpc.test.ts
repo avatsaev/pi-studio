@@ -466,6 +466,44 @@ describe("mcp_servers_patch_request / set_options / import", () => {
     // Nothing was written.
     expect(await readFile(fixture.configPath, "utf8").catch(() => undefined)).toBeUndefined();
   });
+
+  it("names a -/_ collision even when another imported entry fails the mirror", async () => {
+    const fixture = await makeFixture();
+    const rig = boot(fixture);
+
+    const { response } = await dispatch(rig.registry, {
+      type: "mcp_servers_import_request",
+      servers: {
+        "a-b": { command: "node" },
+        a_b: { command: "node", url: "https://example.com/mcp" },
+      },
+      replace: {},
+    });
+    const refused = mcpServersImportResponseSchema.parse(response);
+    expect(refused).toMatchObject({ ok: false, error: "invalid" });
+    const message = refused.message ?? "";
+    expect(message).toContain("a-b");
+    expect(message).toContain("a_b");
+    expect(message).toContain("collides");
+    expect(message).toContain('has both "command" and "url"');
+    expect(await readFile(fixture.configPath, "utf8").catch(() => undefined)).toBeUndefined();
+  });
+
+  it("refuses an import entry named __proto__ before Zod's record drops it", async () => {
+    const fixture = await makeFixture();
+    const rig = boot(fixture);
+    const session = fakeSession();
+    const message = JSON.parse(
+      '{"type":"mcp_servers_import_request","requestId":"r1","servers":{"__proto__":{"command":"node"},"good":{"command":"node"}},"replace":{}}',
+    ) as Record<string, unknown>;
+    await routeTextFrame(session, JSON.stringify({ type: "session", message }), rig.registry);
+    const envelope = session.sent.at(-1) as { message: Record<string, unknown> };
+    const refused = mcpServersImportResponseSchema.parse(envelope.message);
+    expect(refused).toMatchObject({ ok: false, error: "invalid" });
+    expect(refused.message).toContain("__proto__");
+    expect(await readFile(fixture.configPath, "utf8").catch(() => undefined)).toBeUndefined();
+    expect(rig.lines.some((line) => JSON.stringify(line).includes("__proto__"))).toBe(false);
+  });
 });
 
 describe("mcp_servers_remove_request / sign_out", () => {
@@ -494,7 +532,7 @@ describe("mcp_servers_remove_request / sign_out", () => {
     expect(parsed.ok).toBe(false);
     expect(parsed.error).toBe("sign_out_failed");
     expect(spawn.calls).toHaveLength(1);
-    expect(spawn.calls[0]?.command).toEqual(["pi", "mcp", "logout", "docs"]);
+    expect(spawn.calls[0]?.command).toEqual(["pi", "mcp", "logout", "--", "docs"]);
     expect(await readFile(fixture.configPath, "utf8")).toBe(before);
     expect(caller.sent.some((env) => messageType(env) === "mcp_servers_changed")).toBe(false);
     expect(rig.status.statusCalls).toEqual([]);

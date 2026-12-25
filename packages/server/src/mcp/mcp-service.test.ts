@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 
 import type { McpStatusSnapshot } from "@av-pi-studio/protocol";
 import { afterEach, describe, expect, it } from "vitest";
@@ -205,6 +205,14 @@ describe("isOAuthCapableEntry (P8)", () => {
       isOAuthCapableEntry({ url: "https://example.com/mcp", oauth: { clientRegistration: "x" } }),
     ).toBe(false);
     expect(isOAuthCapableEntry({ url: "https://example.com/mcp" })).toBe(true);
+  });
+
+  it("is false for an invalid name or the second of two -/_ colliding names", () => {
+    const http = { url: "https://example.com/mcp" };
+    expect(isOAuthCapableEntry(http, "bad name")).toBe(false);
+    const servers = { "a-b": http, a_b: http };
+    expect(isOAuthCapableEntry(http, "a-b", servers)).toBe(true);
+    expect(isOAuthCapableEntry(http, "a_b", servers)).toBe(false);
   });
 });
 
@@ -574,7 +582,7 @@ describe("McpServersService remove and sign out", () => {
     expect(result.servers).toEqual([]);
     expect(spawn.calls).toHaveLength(1);
     const call = spawn.calls[0];
-    expect(call?.command).toEqual(["pi", "mcp", "logout", "docs"]);
+    expect(call?.command).toEqual(["pi", "mcp", "logout", "--", "docs"]);
     expect(call?.cwd).toBe(fixture.agentDir);
     expect(call?.env.PI_CODING_AGENT_DIR).toBe(fixture.agentDir);
     expect(call?.env.MCP_TEST_FLAG).toBe("from-config");
@@ -722,7 +730,7 @@ describe("McpServersService remove and sign out", () => {
 
     await expect(rig.service.signOut("docs")).resolves.toEqual({ ok: true });
     expect(spawn.calls).toHaveLength(1);
-    expect(spawn.calls[0]?.command).toEqual(["pi", "mcp", "logout", "docs"]);
+    expect(spawn.calls[0]?.command).toEqual(["pi", "mcp", "logout", "--", "docs"]);
     expect(await readFile(fixture.configPath, "utf8")).toBe(before);
     expect(rig.broadcasts).toEqual([]);
     // A successful sign-out invalidates the cached snapshot and starts one status run.
@@ -755,6 +763,98 @@ describe("McpServersService remove and sign out", () => {
     rig.status.emit(READY_STATUS);
     expect(rig.broadcasts).toEqual([]);
   }, 15000);
+
+  it("remove with signOut does not run logout for an invalid name or the second -/_ collision", async () => {
+    const fixture = await makeFixture();
+    const http = { url: "https://example.com/mcp" };
+    await writeConfig(fixture.configPath, {
+      mcpServers: { "bad name": http, "a-b": http, a_b: http },
+    });
+    const spawn = fakeSpawn({ exitCode: 1, stderr: "should not run" });
+    const rig = buildRig(fixture, { spawn: spawn.spawn });
+
+    const invalidName = await rig.service.remove({
+      name: "bad name",
+      expectedHash: entryHash(http),
+      signOut: true,
+    });
+    expect(invalidName.ok).toBe(true);
+    expect(spawn.calls).toEqual([]);
+
+    const secondCollision = await rig.service.remove({
+      name: "a_b",
+      expectedHash: entryHash(http),
+      signOut: true,
+    });
+    expect(secondCollision.ok).toBe(true);
+    expect(spawn.calls).toEqual([]);
+    expect(Object.keys((await readConfig(fixture.configPath)).mcpServers as object)).toEqual([
+      "a-b",
+    ]);
+  });
+
+  it("standalone signOut answers not_oauth for a second -/_ collision without spawning", async () => {
+    const fixture = await makeFixture();
+    const http = { url: "https://example.com/mcp" };
+    await writeConfig(fixture.configPath, { mcpServers: { "a-b": http, a_b: http } });
+    const spawn = fakeSpawn({ exitCode: 0, stderr: "" });
+    const rig = buildRig(fixture, { spawn: spawn.spawn });
+
+    await expect(rig.service.signOut("a_b")).resolves.toMatchObject({
+      ok: false,
+      error: "not_oauth",
+    });
+    expect(spawn.calls).toEqual([]);
+  });
+
+  it("passes -- before names starting with - and refuses -h and --help without spawning", async () => {
+    const fixture = await makeFixture();
+    const http = { url: "https://example.com/mcp" };
+    await writeConfig(fixture.configPath, {
+      mcpServers: { "-l": http, "-h": http, "--help": http },
+    });
+    const spawn = fakeSpawn({ exitCode: 0, stderr: "" });
+    const rig = buildRig(fixture, { spawn: spawn.spawn });
+
+    await expect(rig.service.signOut("-l")).resolves.toEqual({ ok: true });
+    expect(spawn.calls).toHaveLength(1);
+    expect(spawn.calls[0]?.command).toEqual(["pi", "mcp", "logout", "--", "-l"]);
+
+    await expect(rig.service.signOut("-h")).resolves.toMatchObject({
+      ok: false,
+      error: "sign_out_failed",
+    });
+    await expect(rig.service.signOut("--help")).resolves.toMatchObject({
+      ok: false,
+      error: "sign_out_failed",
+    });
+    expect(spawn.calls).toHaveLength(1);
+  });
+
+  it("refreshes status after a successful logout even when the removal is then refused", async () => {
+    const fixture = await makeFixture();
+    await writeConfig(fixture.configPath, { mcpServers: { docs: oauthEntry } });
+    const spawn = fakeSpawn(async () => {
+      // An external edit lands while logout runs, so the removal's hash check is stale.
+      await writeConfig(fixture.configPath, {
+        mcpServers: { docs: { ...oauthEntry, description: "edited elsewhere" } },
+      });
+      return { exitCode: 0, stderr: "" };
+    });
+    const rig = buildRig(fixture, { spawn: spawn.spawn });
+
+    const result = await rig.service.remove({
+      name: "docs",
+      expectedHash: entryHash(oauthEntry),
+      signOut: true,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.error).toBe("stale");
+    expect(spawn.calls).toHaveLength(1);
+    expect(rig.status.invalidations()).toBe(1);
+    expect(rig.status.statusCalls).toHaveLength(1);
+    expect(rig.afterWriteCalls()).toBe(0);
+  });
 
   it("standalone signOut maps a non-zero exit to sign_out_failed and leaves the cached status alone", async () => {
     const fixture = await makeFixture();
@@ -802,6 +902,31 @@ describe("McpServersService agent dir", () => {
       if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
       else process.env.PI_CODING_AGENT_DIR = previous;
     }
+  });
+});
+
+describe("McpServersService spawn env", () => {
+  it("sets PI_CODING_AGENT_DIR to the resolved agent dir last, overriding a relative override", async () => {
+    const home = await mkdtemp(join(tmpdir(), "pi-studio-mcp-service-relative-"));
+    tempDirs.push(home);
+    const agentDir = join(home, "agent");
+    await mkdir(agentDir, { recursive: true });
+    const relativeOverride = relative(process.cwd(), agentDir);
+    const config = persistedConfigSchema.parse({
+      agents: { providers: { pi: { env: { PI_CODING_AGENT_DIR: relativeOverride } } } },
+    });
+    const doc = { mcpServers: { docs: { url: "https://example.com/mcp" } } };
+    await writeFile(join(agentDir, "mcp.json"), `${JSON.stringify(doc, null, 2)}\n`, "utf8");
+    const spawn = fakeSpawn({ exitCode: 0, stderr: "" });
+    const rig = buildRig(
+      { home, agentDir, configPath: join(agentDir, "mcp.json"), config },
+      { spawn: spawn.spawn },
+    );
+
+    expect(rig.service.agentDir).toBe(agentDir);
+    await expect(rig.service.signOut("docs")).resolves.toEqual({ ok: true });
+    expect(spawn.calls[0]?.cwd).toBe(agentDir);
+    expect(spawn.calls[0]?.env.PI_CODING_AGENT_DIR).toBe(agentDir);
   });
 });
 
