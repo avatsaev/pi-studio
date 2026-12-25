@@ -152,21 +152,22 @@ export function previewMcpImport(
   });
 }
 
-/** Parse and preview in one step (the dialog's "Paste JSON" flow). */
+/** Parse and preview in one step (the dialog's first parse of a paste). */
 export function parseMcpImport(
   text: string,
   existing: readonly McpExistingRef[] = [],
 ): McpImportResult {
-  const parsed = parseMcpImportText(text);
-  if (!parsed.ok) return parsed;
-  return {
-    ok: true,
-    format: parsed.format,
-    rows: previewMcpImport(parsed.servers, existing),
-  };
+  return reparseMcpImport(text, existing, []);
 }
 
+/**
+ * The fields of `mcp_servers_import_request` minus the envelope, as the SDK's
+ * `importMcpServers` takes them. The index signature matches the wire schema's
+ * `.passthrough()` (an `Omit` of a passthrough type collapses to its index signature and
+ * loses the named fields).
+ */
 export interface McpImportRequestPayload {
+  [key: string]: unknown;
   servers: Record<string, McpServerEntry>;
   replace: Record<string, string>;
 }
@@ -196,6 +197,41 @@ export function buildMcpImportRequest(rows: readonly McpImportRow[]): McpImportR
 /** True when at least one row would be sent (Import stays enabled). */
 export function hasMcpImportEntries(rows: readonly McpImportRow[]): boolean {
   return Object.keys(buildMcpImportRequest(rows).servers).length > 0;
+}
+
+/**
+ * The Paste-JSON textarea prefill for an invalid row's "Replace via Paste JSON": the server's
+ * name is already in place as written; its body is left empty for the paste, because a stored
+ * entry's secrets never crossed the wire and cannot be reconstructed into the text. An empty
+ * body previews as invalid ("needs command or url") until the user completes it.
+ */
+export function mcpImportReplacePrefill(name: string): string {
+  return JSON.stringify({ mcpServers: { [name]: {} } }, null, 2);
+}
+
+/**
+ * Re-parse edited textarea text while keeping the user's per-row Replace opt-ins: a row whose
+ * pasted name still parses as `replaces` keeps its tick, a row that became invalid or was
+ * removed does not carry a stale opt-in into a different row.
+ */
+export function reparseMcpImport(
+  text: string,
+  existing: readonly McpExistingRef[],
+  previous: readonly McpImportRow[],
+): McpImportResult {
+  const parsed = parseMcpImportText(text);
+  if (!parsed.ok) return parsed;
+  const rows = previewMcpImport(parsed.servers, existing);
+  const optedIn = new Set(
+    previous.filter((row) => row.replace).map((row) => `${row.status}:${row.name}`),
+  );
+  return {
+    ok: true,
+    format: parsed.format,
+    rows: rows.map((row) =>
+      optedIn.has(`${row.status}:${row.name}`) ? { ...row, replace: true } : row,
+    ),
+  };
 }
 
 /** Human label for a preview row's status. */

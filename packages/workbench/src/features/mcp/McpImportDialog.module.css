@@ -1,0 +1,90 @@
+/* McpImportDialog — `Dialog`'s own `.body` carries no padding (`Dialog.module.css`); every
+   dialog body supplies its own, matching the `--pi-spacing-14` edge convention of the other
+   dialog bodies (InstallSkillDialog.module.css). */
+
+.dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pi-spacing-10);
+  padding: var(--pi-spacing-14);
+}
+
+.textarea {
+  min-height: 10rem;
+  font-family: var(--pi-font-mono);
+  font-size: var(--pi-font-size-2xs);
+  resize: vertical;
+}
+
+.parseError,
+.hint {
+  margin: 0;
+  font-size: var(--pi-font-size-2xs);
+}
+
+.parseError {
+  color: var(--pi-color-statusDanger);
+  overflow-wrap: anywhere;
+}
+
+.hint {
+  color: var(--pi-color-foregroundMuted);
+}
+
+.preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pi-spacing-4);
+  max-height: 320px;
+  overflow-y: auto;
+  border: 1px solid var(--pi-color-border);
+  border-radius: var(--pi-radius-md);
+  padding: var(--pi-spacing-6);
+}
+
+.previewRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pi-spacing-10);
+  padding: var(--pi-spacing-4) var(--pi-spacing-6);
+  border-radius: var(--pi-radius-base);
+}
+
+.previewRow[data-invalid] {
+  background: var(--pi-color-surface1);
+}
+
+.previewMain {
+  display: flex;
+  align-items: center;
+  gap: var(--pi-spacing-8);
+  min-width: 0;
+}
+
+.previewName {
+  overflow: hidden;
+  font-family: var(--pi-font-mono);
+  font-size: var(--pi-font-size-2xs);
+  color: var(--pi-color-foreground);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.invalidReason {
+  font-size: var(--pi-font-size-2xs);
+  color: var(--pi-color-statusDanger);
+  overflow-wrap: anywhere;
+}
+
+.inlineError {
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--pi-color-statusDanger);
+  font-size: var(--pi-font-size-2xs);
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}

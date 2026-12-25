@@ -4,6 +4,7 @@
  */
 
 import { describe, expect, it } from "vitest";
+import { Plug } from "lucide-react";
 import { buildSettingsCategoryCapabilities, SETTINGS_CATEGORIES } from "./settings-categories.js";
 
 const NO_HOST = { usageData: false };
@@ -66,18 +67,33 @@ describe("SETTINGS_CATEGORIES", () => {
     expect(ids.indexOf("extensions")).toBe(ids.indexOf("skills") + 1);
   });
 
-  it("Context is capability-gated and sits right after Extensions", () => {
+  it("MCP Servers is capability-gated and sits right after Extensions", () => {
+    const mcp = SETTINGS_CATEGORIES.find((c) => c.id === "mcp-servers")!;
+    expect(mcp.label).toBe("MCP Servers");
+    expect(mcp.icon).toBe(Plug);
+    expect(mcp.available(buildSettingsCategoryCapabilities({}, NO_HOST))).toBe(false);
+    expect(mcp.available(buildSettingsCategoryCapabilities(undefined, NO_HOST))).toBe(false);
+    const caps = buildSettingsCategoryCapabilities(
+      { extensionPacks: true, mcpServers: true },
+      NO_HOST,
+    );
+    expect(mcp.available(caps)).toBe(true);
+    const ids = SETTINGS_CATEGORIES.filter((c) => c.available(caps)).map((c) => c.id);
+    expect(ids.indexOf("mcp-servers")).toBe(ids.indexOf("extensions") + 1);
+  });
+
+  it("Context follows MCP Servers when both capabilities are available", () => {
     const context = SETTINGS_CATEGORIES.find((c) => c.id === "context")!;
     expect(context.label).toBe("Context");
     expect(context.available(buildSettingsCategoryCapabilities({}, NO_HOST))).toBe(false);
     expect(context.available(buildSettingsCategoryCapabilities(undefined, NO_HOST))).toBe(false);
     const caps = buildSettingsCategoryCapabilities(
-      { contextSettings: true, extensionPacks: true },
+      { contextSettings: true, extensionPacks: true, mcpServers: true },
       NO_HOST,
     );
     expect(context.available(caps)).toBe(true);
     const ids = SETTINGS_CATEGORIES.filter((c) => c.available(caps)).map((c) => c.id);
-    expect(ids.indexOf("context")).toBe(ids.indexOf("extensions") + 1);
+    expect(ids.indexOf("context")).toBe(ids.indexOf("mcp-servers") + 1);
   });
 
   it("Daemon is capability-gated: absent without daemonUpdate, present with it", () => {
@@ -108,6 +124,11 @@ describe("buildSettingsCategoryCapabilities", () => {
     );
     expect(buildSettingsCategoryCapabilities({ skills: false }, NO_HOST).skills).toBe(false);
     expect(buildSettingsCategoryCapabilities({ skills: true }, NO_HOST).skills).toBe(true);
+    expect(buildSettingsCategoryCapabilities(undefined, NO_HOST).mcpServers).toBe(false);
+    expect(buildSettingsCategoryCapabilities({ mcpServers: false }, NO_HOST).mcpServers).toBe(
+      false,
+    );
+    expect(buildSettingsCategoryCapabilities({ mcpServers: true }, NO_HOST).mcpServers).toBe(true);
     expect(buildSettingsCategoryCapabilities(undefined, NO_HOST).daemonUpdate).toBe(false);
     expect(buildSettingsCategoryCapabilities({ daemonUpdate: false }, NO_HOST).daemonUpdate).toBe(
       false,

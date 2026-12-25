@@ -3,10 +3,12 @@ import { describe, expect, it } from "vitest";
 import {
   buildMcpImportRequest,
   hasMcpImportEntries,
+  mcpImportReplacePrefill,
   mcpImportStatusLabel,
   parseMcpImport,
   parseMcpImportText,
   previewMcpImport,
+  reparseMcpImport,
   type McpImportRow,
 } from "./mcp-import.js";
 
@@ -227,5 +229,74 @@ describe("parse errors and labels", () => {
     ]);
     expect(mcpImportStatusLabel(renamed[0]!)).toBe('Replaces existing "a_b"');
     expect(mcpImportStatusLabel({ name: "x", status: "invalid", replace: false })).toBe("Invalid");
+  });
+});
+
+describe("mcpImportReplacePrefill (an invalid row's Replace via Paste JSON)", () => {
+  it("puts the server's name in place inside an mcpServers block, body left for the paste", () => {
+    const prefill = mcpImportReplacePrefill("hand-written");
+    expect(JSON.parse(prefill)).toEqual({
+      mcpServers: { "hand-written": {} },
+    });
+    // The empty body is not a valid entry: the row previews as invalid with the mirror's
+    // reason until the user completes the paste.
+    const parsed = parseMcpImport(prefill, []);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.rows[0]).toMatchObject({ name: "hand-written", status: "invalid" });
+    expect(parsed.rows[0]?.invalidReason).toContain("command");
+  });
+});
+
+describe("reparseMcpImport (edited text keeps per-row opt-ins)", () => {
+  it("keeps a Replace tick for the same pasted name across an edit", () => {
+    const first = parseMcpImport(CLAUDE_DESKTOP, EXISTING);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const opted = first.rows.map((row, index) => (index === 2 ? { ...row, replace: true } : row));
+
+    const edited = reparseMcpImport(
+      JSON.stringify({
+        mcpServers: {
+          filesystem: { command: "npx" },
+          github: { command: "npx" },
+          existing: { command: "node", env: { TOKEN: "${T}" } },
+        },
+      }),
+      EXISTING,
+      opted,
+    );
+    expect(edited.ok).toBe(true);
+    if (!edited.ok) return;
+    expect(edited.rows[2]).toMatchObject({ name: "existing", status: "replaces", replace: true });
+    expect(edited.rows[0]?.replace).toBe(false);
+  });
+
+  it("does not carry a stale opt-in into a different name or an invalid row", () => {
+    const first = parseMcpImport(CLAUDE_DESKTOP, EXISTING);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const opted = first.rows.map((row) =>
+      row.name === "existing" ? { ...row, replace: true } : row,
+    );
+
+    const renamed = reparseMcpImport(
+      JSON.stringify({ mcpServers: { other: { command: "node" } } }),
+      EXISTING,
+      opted,
+    );
+    expect(renamed.ok).toBe(true);
+    if (!renamed.ok) return;
+    expect(renamed.rows).toEqual([
+      { name: "other", status: "new", entry: { command: "node" }, replace: false },
+    ]);
+
+    const broken = reparseMcpImport("{nope", EXISTING, opted);
+    expect(broken.ok).toBe(false);
+  });
+
+  it("behaves like parseMcpImport with no previous rows", () => {
+    const parsed = reparseMcpImport(CLAUDE_DESKTOP, EXISTING, []);
+    expect(parsed).toEqual(parseMcpImport(CLAUDE_DESKTOP, EXISTING));
   });
 });

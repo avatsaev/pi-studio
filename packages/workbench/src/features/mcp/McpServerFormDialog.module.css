@@ -1,0 +1,189 @@
+/* McpServerFormDialog — `Dialog`'s own `.body` carries no padding (`Dialog.module.css`); every
+   dialog body supplies its own, matching the `--pi-spacing-14` edge convention of the other
+   dialog bodies (InstallSkillDialog.module.css). */
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pi-spacing-10);
+  padding: var(--pi-spacing-14);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pi-spacing-4);
+  min-width: 0;
+}
+
+.label {
+  font-size: var(--pi-font-size-xs);
+  color: var(--pi-color-foreground);
+}
+
+.labelRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pi-spacing-8);
+}
+
+.addRow {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--pi-spacing-2);
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font-size: var(--pi-font-size-2xs);
+  color: var(--pi-color-foregroundMuted);
+  cursor: pointer;
+}
+
+.addRow:hover {
+  color: var(--pi-color-foreground);
+}
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pi-spacing-4);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--pi-spacing-4);
+}
+
+.rowInputs {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  gap: var(--pi-spacing-4);
+}
+
+.rowInputs > * {
+  min-width: 0;
+}
+
+.rowInputs > *:first-child {
+  flex: 2;
+}
+
+.rowInputs > *:not(:first-child) {
+  flex: 3;
+}
+
+.removeRow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: var(--pi-radius-base);
+  background: transparent;
+  color: var(--pi-color-foregroundMuted);
+  cursor: pointer;
+}
+
+.removeRow:hover {
+  background: var(--pi-color-surface2);
+  color: var(--pi-color-statusDanger);
+}
+
+.keptValue {
+  color: var(--pi-color-foregroundMuted);
+}
+
+.empty {
+  margin: 0;
+  font-size: var(--pi-font-size-2xs);
+  color: var(--pi-color-foregroundMuted);
+}
+
+.note {
+  margin: 0;
+  font-size: var(--pi-font-size-2xs);
+  color: var(--pi-color-foregroundMuted);
+}
+
+.fieldError {
+  font-size: var(--pi-font-size-2xs);
+  color: var(--pi-color-statusDanger);
+  overflow-wrap: anywhere;
+}
+
+.advancedToggle {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: var(--pi-spacing-2);
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font-size: var(--pi-font-size-xs);
+  color: var(--pi-color-foregroundMuted);
+  cursor: pointer;
+}
+
+.advancedToggle:hover {
+  color: var(--pi-color-foreground);
+}
+
+.chevron {
+  color: var(--pi-color-foregroundMuted);
+  transition: transform 120ms ease;
+}
+
+.chevronOpen {
+  transform: rotate(90deg);
+}
+
+.advanced {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pi-spacing-10);
+  margin-left: var(--pi-spacing-8);
+  padding-left: var(--pi-spacing-10);
+  border-left: 1px solid var(--pi-color-border);
+}
+
+.oauthNote {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pi-spacing-2);
+  margin: 0;
+  padding: var(--pi-spacing-8) var(--pi-spacing-10);
+  border: 1px solid var(--pi-color-border);
+  border-radius: var(--pi-radius-md);
+  background: var(--pi-color-surface1);
+  font-size: var(--pi-font-size-2xs);
+  color: var(--pi-color-foreground);
+}
+
+.oauthNoteDetail {
+  color: var(--pi-color-foregroundMuted);
+}
+
+.oauthNote code {
+  font-family: var(--pi-font-mono);
+}
+
+.inlineError {
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--pi-color-statusDanger);
+  font-size: var(--pi-font-size-2xs);
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}

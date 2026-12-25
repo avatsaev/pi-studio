@@ -1,7 +1,7 @@
 # Task 003 — Add/edit form and Paste JSON dialogs
 
 - **Sprint:** sprints/sprint-204-mcp-servers-workbench
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/workbench (`features/mcp/`)
 - **Priority:** P1

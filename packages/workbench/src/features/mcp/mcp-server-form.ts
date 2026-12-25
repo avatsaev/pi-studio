@@ -24,6 +24,7 @@ import {
   type McpKeepSecrets,
   type McpServerEntry,
   type McpServerView,
+  type ProviderAuthInfo,
   type SecretView,
 } from "@av-pi-studio/protocol";
 
@@ -76,6 +77,79 @@ export function mcpSecretRowDisplay(row: McpSecretRow): string {
 export interface McpToolExposureRow {
   pattern: string;
   exposure: McpEntryExposure;
+}
+
+/** Row-list edits of the form (args, env, headers, toolExposure). Pure so the dialog's row
+ *  handling is node-tested like the rest of the form module. */
+
+export function updateMcpArg(args: readonly string[], index: number, value: string): string[] {
+  return args.map((arg, i) => (i === index ? value : arg));
+}
+
+export function addMcpArg(args: readonly string[]): string[] {
+  return [...args, ""];
+}
+
+export function removeMcpArg(args: readonly string[], index: number): string[] {
+  return args.filter((_, i) => i !== index);
+}
+
+export function updateMcpSecretRow(
+  rows: readonly McpSecretRow[],
+  index: number,
+  patch: Partial<Pick<McpSecretRow, "key" | "value">>,
+): McpSecretRow[] {
+  return rows.map((row, i) => (i === index ? { ...row, ...patch } : row));
+}
+
+export function addMcpSecretRow(rows: readonly McpSecretRow[]): McpSecretRow[] {
+  return [...rows, { key: "", value: "", stored: false }];
+}
+
+export function removeMcpSecretRow(rows: readonly McpSecretRow[], index: number): McpSecretRow[] {
+  return rows.filter((_, i) => i !== index);
+}
+
+export function updateMcpToolExposureRow(
+  rows: readonly McpToolExposureRow[],
+  index: number,
+  patch: Partial<Pick<McpToolExposureRow, "pattern" | "exposure">>,
+): McpToolExposureRow[] {
+  return rows.map((row, i) => (i === index ? { ...row, ...patch } : row));
+}
+
+export function addMcpToolExposureRow(rows: readonly McpToolExposureRow[]): McpToolExposureRow[] {
+  return [...rows, { pattern: "", exposure: "codemode" }];
+}
+
+export function removeMcpToolExposureRow(
+  rows: readonly McpToolExposureRow[],
+  index: number,
+): McpToolExposureRow[] {
+  return rows.filter((_, i) => i !== index);
+}
+
+/**
+ * Choices of the Advanced `auth.provider` select (HTTP only): the daemon's configured providers
+ * by id, labelled by their display name; the entry's current provider is kept selectable when
+ * the list does not know it. "" omits the `auth` key (OAuth sign-in through Pi only).
+ */
+export function mcpAuthProviderOptions(
+  providers: readonly ProviderAuthInfo[] | undefined,
+  current = "",
+): { value: string; label: string }[] {
+  const options = [{ value: "", label: "None" }];
+  const seen = new Set<string>();
+  for (const provider of providers ?? []) {
+    if (provider.id === "" || seen.has(provider.id)) continue;
+    seen.add(provider.id);
+    options.push({
+      value: provider.id,
+      label: provider.name.trim() === "" ? provider.id : provider.name,
+    });
+  }
+  if (current !== "" && !seen.has(current)) options.push({ value: current, label: current });
+  return options;
 }
 
 /** The stored row an edit form was opened from; its name, transport and hash are fixed. */
@@ -306,7 +380,13 @@ function entryErrorField(
   return transport === "http" ? "url" : "command";
 }
 
+/**
+ * The fields of `mcp_servers_save_request` minus the envelope, as the SDK's `saveMcpServer`
+ * takes them. The index signature matches the wire schema's `.passthrough()` (an `Omit` of a
+ * passthrough type collapses to its index signature and loses the named fields).
+ */
 export interface McpSavePayload {
+  [key: string]: unknown;
   name: string;
   mode: "add" | "replace";
   entry: McpServerEntry;

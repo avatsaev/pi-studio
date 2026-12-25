@@ -1,19 +1,31 @@
 import { describe, expect, it } from "vitest";
-import type { McpServerView } from "@av-pi-studio/protocol";
+import type { McpServerView, ProviderAuthInfo } from "@av-pi-studio/protocol";
 
 import {
+  addMcpArg,
+  addMcpSecretRow,
+  addMcpToolExposureRow,
   buildMcpSaveRequest,
   findMcpNameCollision,
   initialAddFields,
   initialEditFields,
   isMcpEditForm,
+  mcpAuthProviderOptions,
   MCP_OAUTH_EDIT_NOTE,
   mcpSecretRowDisplay,
   mcpSecretRowKept,
+  removeMcpArg,
+  removeMcpSecretRow,
+  removeMcpToolExposureRow,
   setMcpFormName,
   setMcpFormTransport,
+  updateMcpArg,
+  updateMcpSecretRow,
+  updateMcpToolExposureRow,
   validateMcpForm,
+  type McpSecretRow,
   type McpServerFormState,
+  type McpToolExposureRow,
 } from "./mcp-server-form.js";
 
 function view(overrides: Partial<McpServerView> = {}): McpServerView {
@@ -147,6 +159,77 @@ describe("edit form round-trip and secrets", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.value.entry).not.toHaveProperty("enabled");
+  });
+});
+
+describe("form row edits", () => {
+  it("edits, adds and removes argument rows verbatim", () => {
+    let args = ["-y", "server.fs"];
+    args = updateMcpArg(args, 1, "server.fs");
+    expect(args).toEqual(["-y", "server.fs"]);
+    args = updateMcpArg(args, 0, "--verbose");
+    expect(args).toEqual(["--verbose", "server.fs"]);
+    args = addMcpArg(args);
+    expect(args).toEqual(["--verbose", "server.fs", ""]);
+    args = removeMcpArg(args, 1);
+    expect(args).toEqual(["--verbose", ""]);
+  });
+
+  it("edits, adds and removes secret rows, preserving the stored flag", () => {
+    const rows: McpSecretRow[] = [{ key: "TOKEN", value: "", stored: true }];
+    let next = updateMcpSecretRow(rows, 0, { key: "GITHUB_TOKEN" });
+    expect(next).toEqual([{ key: "GITHUB_TOKEN", value: "", stored: true }]);
+    next = addMcpSecretRow(next);
+    expect(next).toEqual([
+      { key: "GITHUB_TOKEN", value: "", stored: true },
+      { key: "", value: "", stored: false },
+    ]);
+    next = updateMcpSecretRow(next, 1, { value: "literal" });
+    expect(next[1]).toEqual({ key: "", value: "literal", stored: false });
+    expect(removeMcpSecretRow(next, 0)).toEqual([{ key: "", value: "literal", stored: false }]);
+  });
+
+  it("edits, adds and removes toolExposure rows with the codemode default", () => {
+    const rows: McpToolExposureRow[] = [];
+    let next = addMcpToolExposureRow(rows);
+    expect(next).toEqual([{ pattern: "", exposure: "codemode" }]);
+    next = updateMcpToolExposureRow(next, 0, { pattern: "read_*", exposure: "direct" });
+    expect(next).toEqual([{ pattern: "read_*", exposure: "direct" }]);
+    next = addMcpToolExposureRow(next);
+    expect(removeMcpToolExposureRow(next, 1)).toEqual([{ pattern: "read_*", exposure: "direct" }]);
+  });
+});
+
+describe("mcpAuthProviderOptions (Advanced auth.provider, HTTP only)", () => {
+  const providers: ProviderAuthInfo[] = [
+    { id: "anthropic", name: "Anthropic", authTypes: [], configured: "unknown" },
+    { id: "openai", name: "OpenAI", authTypes: [], configured: true },
+  ];
+
+  it("lists the daemon's providers by id after the empty default", () => {
+    expect(mcpAuthProviderOptions(providers)).toEqual([
+      { value: "", label: "None" },
+      { value: "anthropic", label: "Anthropic" },
+      { value: "openai", label: "OpenAI" },
+    ]);
+  });
+
+  it("keeps a stored provider selectable when the list does not know it", () => {
+    expect(mcpAuthProviderOptions(providers, "custom")).toEqual([
+      { value: "", label: "None" },
+      { value: "anthropic", label: "Anthropic" },
+      { value: "openai", label: "OpenAI" },
+      { value: "custom", label: "custom" },
+    ]);
+    expect(mcpAuthProviderOptions(providers, "openai")).toEqual([
+      { value: "", label: "None" },
+      { value: "anthropic", label: "Anthropic" },
+      { value: "openai", label: "OpenAI" },
+    ]);
+  });
+
+  it("degrades to the empty default without a provider list", () => {
+    expect(mcpAuthProviderOptions(undefined)).toEqual([{ value: "", label: "None" }]);
   });
 });
 

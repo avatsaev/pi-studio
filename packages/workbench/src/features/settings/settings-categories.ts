@@ -14,6 +14,7 @@ import {
   Gauge,
   KeyRound,
   Palette,
+  Plug,
   Puzzle,
   Server,
   ShieldCheck,
@@ -33,6 +34,8 @@ export interface SettingsCategoryCapabilities {
   daemonUpdate: boolean;
   /** sprint-160: `server_info.features.extensionPacks` — gates the Extensions category. */
   extensionPacks: boolean;
+  /** sprint-204: `server_info.features.mcpServers` — gates the MCP Servers category. */
+  mcpServers: boolean;
   /** sprint-192: `server_info.features.contextSettings` — gates the Context category. */
   contextSettings: boolean;
   /** sprint-157: the host has a `usageData` member (the desktop app) — gates Privacy. */
@@ -59,6 +62,10 @@ const SkillsPanel = lazy(() =>
 
 const ExtensionsPanel = lazy(() =>
   import("../extensions/ExtensionsPanel.js").then((m) => ({ default: m.ExtensionsPanel })),
+);
+
+const McpServersPanel = lazy(() =>
+  import("../mcp/McpServersPanel.js").then((m) => ({ default: m.McpServersPanel })),
 );
 
 const ContextSettingsPanel = lazy(() =>
@@ -130,6 +137,15 @@ export const SETTINGS_CATEGORIES: SettingsCategory[] = [
     available: (caps) => caps.extensionPacks,
   },
   {
+    // sprint-204/task-002 — global MCP management exists only on daemons with the mcpServers
+    // family. Keep this immediately after Extensions (P7).
+    id: "mcp-servers",
+    label: "MCP Servers",
+    icon: Plug,
+    component: McpServersPanel,
+    available: (caps) => caps.mcpServers,
+  },
+  {
     // sprint-192/task-006 — capability-gated: a daemon without the `contextSettings` flag has no
     // compaction settings to read or save, so the category is hidden.
     id: "context",
@@ -179,6 +195,7 @@ export function buildSettingsCategoryCapabilities(
     providerAuth: Boolean(features?.["providerAuth"]),
     skills: Boolean(features?.["skills"]),
     extensionPacks: Boolean(features?.["extensionPacks"]),
+    mcpServers: Boolean(features?.["mcpServers"]),
     contextSettings: Boolean(features?.["contextSettings"]),
     daemonUpdate: Boolean(features?.["daemonUpdate"]),
     usageData: host.usageData,

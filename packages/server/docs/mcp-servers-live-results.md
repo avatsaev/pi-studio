@@ -636,6 +636,94 @@ OAuth-capable and can be signed out with `pi mcp logout`; the pure `mcpSignOutOf
 it. The task's import/form/view modules do not depend on T2 or T6 (both need a model call and stayed
 unchecked here).
 
+## Re-check for sprint-204/task-002 (2026-12-25, Pi 1.11.0)
+
+The panel depends on T4's status states and T5/P8's sign-out behavior, not on T2 or T6. Re-ran those
+facts with the bundled `./node_modules/.bin/pi` (Node bundle, not the single binary) from
+`/workspace`. The throwaway root was `/tmp/mcp204p`; every Pi command had its own
+`PI_CODING_AGENT_DIR` and `PI_OFFLINE=1`. A minimal newline-delimited stdio fixture
+(`/tmp/mcp204p/server.mjs`) answered `initialize`/`tools/list` with one `echo` tool.
+`node /tmp/mcp204p/http.mjs` answered HTTP 401 with a Bearer challenge on `127.0.0.1:18743`.
+
+`agent/mcp.json` contained a connected stdio `local` and a disabled stdio `off`:
+
+```bash
+PI_CODING_AGENT_DIR=/tmp/mcp204p/agent PI_OFFLINE=1 ./node_modules/.bin/pi mcp list --json
+```
+
+- Exit 0, stderr empty; `errors: []`. `local`: `state:"connected"`, `tools:["echo"]`; `off`:
+  `state:"disabled"`, `tools:[]`. `mcp.json` unchanged.
+
+`agent2/mcp.json` held only a bare HTTP `remote` (`http://127.0.0.1:18743/mcp`), listed while the
+401 server ran:
+
+```bash
+PI_CODING_AGENT_DIR=/tmp/mcp204p/agent2 PI_OFFLINE=1 ./node_modules/.bin/pi mcp list --json
+```
+
+- Exit 1, stderr empty; `remote`: `state:"needs-auth"`, `tools:[]`, `errors: []` (no `error` field
+  on `needs-auth`), and `<agentDir>/mcp-auth.json` was created as `{}` with mode 0600. These are the
+  chips and expanded tool/error/login-hint states the panel renders (T4).
+
+Sign-out probes (each in its own throwaway agent directory, with no `mcp-auth.json` beforehand):
+
+```bash
+PI_CODING_AGENT_DIR=/tmp/mcp204p/logout PI_OFFLINE=1 ./node_modules/.bin/pi mcp logout remote
+PI_CODING_AGENT_DIR=/tmp/mcp204p/logout PI_OFFLINE=1 ./node_modules/.bin/pi mcp logout unknown
+PI_CODING_AGENT_DIR=/tmp/mcp204p/header PI_OFFLINE=1 ./node_modules/.bin/pi mcp logout remote
+PI_CODING_AGENT_DIR=/tmp/mcp204p/provider PI_OFFLINE=1 ./node_modules/.bin/pi mcp logout remote
+```
+
+- Bare HTTP `remote`: exit 0, stdout `No stored credentials for MCP server "remote".`, stderr
+  empty; `mcp-auth.json` created as `{}` with mode 0600.
+- Unknown name: exit 1, stdout empty, stderr `No MCP server named "unknown". Configured: remote.`
+- HTTP with an `Authorization` header: exit 1, stderr `MCP server "remote" does not use OAuth. Only
+  HTTP servers without an Authorization header do.`
+- HTTP with `auth.provider: "openai"`: exit 1, stderr `MCP server "remote" uses the credentials of
+  provider "openai". Run "pi auth logout openai".`
+
+These results confirm the panel's P8 menu / "Also sign out" eligibility and the
+remove-with-sign-out behavior (T5). For the header switch's absent-key state, Pi's
+`dist/extensions/mcp/config.js` comment `The top-level autoEnableCodemode (default true)` and
+`dist/extensions/mcp/index.js`'s `let autoEnableCodemode = true;` show an absent key is Pi's
+on default; the panel therefore displays an absent key as on and writes an explicit boolean when
+toggled.
+
+## Re-check for sprint-204/task-003 (2026-12-25, Pi 1.11.0)
+
+Task-003's form and Paste-JSON dialogs build entries in Pi's own `mcp.json` shape and rely on the
+Zod mirror matching what Pi accepts (a T4-adjacent fact: entries the mirror passes must not be
+refused by `pi mcp list`). Established with the bundled `./node_modules/.bin/pi` from `/workspace`
+in the throwaway home `/tmp/mcp204t3/agent` (own `PI_CODING_AGENT_DIR`, `PI_OFFLINE=1`; no real
+home touched). `agent/mcp.json` held three entries written exactly as the form/import build them:
+
+- `form_stdio` (the add form's every stdio field): `command:"node"`, `args` (two), `cwd`, `env`
+  with a `${GITHUB_TOKEN}` reference and a literal, `description`, `exposure:"codemode-deferred"`
+  (the alias), `timeout:30`, `protocol:"2026-07-28"`, `toolExposure:{"echo":"direct"}`,
+  `enabled:false` (an edit of a disabled entry keeps the key).
+- `form_http` (the HTTP form fields): `url` (https), `headers` with a `Bearer ${TOKEN}` reference,
+  `auth:{provider:"openai"}` and an `oauth` block (`clientId`, `clientRegistration:"dcr"`,
+  `callbackPort`) — the block a form edit must keep untouched.
+- `imported` (a Paste-JSON row): bare `url` + `timeout:45`, plus the doc's untouched
+  `$schema` top-level key.
+
+```bash
+PI_CODING_AGENT_DIR=/tmp/mcp204t3/agent PI_OFFLINE=1 ./node_modules/.bin/pi mcp list --json
+```
+
+- Exit 1 only because the two enabled HTTP servers could not connect (`fetch failed` / an unset
+  header reference), i.e. every entry was **accepted**: `errors: []`, no config errors, all three
+  servers listed with their real transport. `form_stdio` reported `state:"disabled"` without a
+  connect attempt; `form_http` reported `authProvider:"openai"`; `imported` tried its URL.
+- Pi resolved the alias `codemode-deferred` to its canonical `codemode` in the listing — the
+  panel stores what was written and Pi canonicalizes at load; no design change.
+- `mcp.json` was unchanged by the run (`pi mcp list` only reads the config; `mcp-auth.json` was
+  created as `{}`, 0600, because an enabled HTTP URL was listed).
+
+This confirms the mirror's shape for everything the dialogs send (transport fields, exposure alias,
+`toolExposure`, `protocol`, `timeout`, `auth.provider`, `oauth` client fields, `enabled:false`), so
+the dialogs do not contradict the design. T2 and T6 remain out of scope for these dialogs.
+
 ## T6 — live codemode `tool_execution_*` events and `nestedCalls` (established in sprint-203/task-004)
 
 ### Setup (no model credential needed)
