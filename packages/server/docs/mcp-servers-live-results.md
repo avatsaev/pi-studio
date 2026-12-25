@@ -488,6 +488,63 @@ PI_CODING_AGENT_DIR=/tmp/mcp201/agent-t5-unknown PI_OFFLINE=1 ./node_modules/.bi
 (`{}`, 0600) if missing. An unknown name exits 1 and prints `No MCP server named "<name>". Configured: <names>.`
 to stderr.
 
+## Re-check for sprint-204/task-001 (2026-12-25, Pi 1.11.0)
+
+The pure view/form/import modules rely on T4's status snapshot shape/states and on T5/P8's
+OAuth sign-out eligibility. Re-established with the bundled `./node_modules/.bin/pi` (Node bundle,
+not the single binary) in throwaway `PI_CODING_AGENT_DIR` directories under `/tmp/mcp204`, with the
+same minimal stdio MCP fixture and a local HTTP server answering 401 on `127.0.0.1:18741`.
+Commands were run from `/workspace` with `PI_OFFLINE=1` on each command line (never exported).
+
+`/tmp/mcp204/agent/mcp.json` held a connected stdio server `local`, a disabled `off`, and a bare
+HTTP `remote_bare` (`http://127.0.0.1:18741/mcp`):
+
+```bash
+PI_CODING_AGENT_DIR=/tmp/mcp204/agent PI_OFFLINE=1 ./node_modules/.bin/pi mcp list --json
+```
+
+- Exit 1; `servers` had `local` (`state:"connected"`, `tools:["echo","add"]`), `off`
+  (`state:"disabled"`, `tools:[]`) and `remote_bare` (`state:"needs-auth"`, `tools:[]`);
+  `errors: []`. `<agentDir>/mcp-auth.json` was created (`{}`, 2 bytes, mode 0600); `mcp.json`
+  stayed mode 0644 and unchanged. This matches T4 and the status snapshot mapping (`connected`,
+  `disabled`, `needs-auth`; no `error` on `needs-auth`).
+
+`/tmp/mcp204/invalid/mcp.json` held only `legacy: {type:"sse", url:"http://127.0.0.1:18741/mcp"}`:
+
+```bash
+PI_CODING_AGENT_DIR=/tmp/mcp204/invalid PI_OFFLINE=1 ./node_modules/.bin/pi mcp list --json
+```
+
+- Exit 1; `servers: []`, `errors: ["/tmp/mcp204/invalid/mcp.json: server \"legacy\": legacy SSE
+  transport is not supported; use the streamable HTTP URL"]`. Confirms invalid entries are omitted
+  from `servers` and listed in `configErrors`.
+
+Sign-out eligibility (P8), each in its own throwaway directory (no `mcp-auth.json`):
+
+```bash
+# bare HTTP server, no stored credentials
+PI_CODING_AGENT_DIR=/tmp/mcp204/logout PI_OFFLINE=1 ./node_modules/.bin/pi mcp logout remote_bare
+# unknown name
+PI_CODING_AGENT_DIR=/tmp/mcp204/logout PI_OFFLINE=1 ./node_modules/.bin/pi mcp logout unknown
+# HTTP with an Authorization header
+PI_CODING_AGENT_DIR=/tmp/mcp204/header PI_OFFLINE=1 ./node_modules/.bin/pi mcp logout remote_header
+# HTTP with auth.provider
+PI_CODING_AGENT_DIR=/tmp/mcp204/provider PI_OFFLINE=1 ./node_modules/.bin/pi mcp logout remote_provider
+```
+
+- `remote_bare`: exit 0, stdout `No stored credentials for MCP server "remote_bare".`, and
+  `mcp-auth.json` created (`{}`, 0600).
+- `unknown`: exit 1, stdout empty, stderr `No MCP server named "unknown". Configured: remote_bare.`
+- `remote_header`: exit 1, stderr `MCP server "remote_header" does not use OAuth. Only HTTP
+  servers without an Authorization header do.` (no `mcp-auth.json` created).
+- `remote_provider`: exit 1, stderr `MCP server "remote_provider" uses the credentials of provider
+  "openai". Run "pi auth logout openai".` (no `mcp-auth.json` created).
+
+This confirms P8: only a bare HTTP URL (no `Authorization` header, no `auth.provider`) is
+OAuth-capable and can be signed out with `pi mcp logout`; the pure `mcpSignOutOffered` rule follows
+it. The task's import/form/view modules do not depend on T2 or T6 (both need a model call and stayed
+unchecked here).
+
 ## Not checked here
 
 - **T2 remainder** (figures/todos/maintenance after reload) — not run after the raw-lifecycle-event blocker above;

@@ -36,6 +36,7 @@
   "scripts": {
     "build": "vite build && tsc -b tsconfig.json tsconfig.vite.json && node scripts/check-dist.mjs",
     "check-dist": "node scripts/check-dist.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
     "clean": "rm -rf dist *.tsbuildinfo"
   },
   "dependencies": {
