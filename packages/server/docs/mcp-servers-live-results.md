@@ -632,8 +632,6 @@ name/arguments/status/error but never results, with oversized arguments replaced
 
 ## Not checked here
 
-- **T2** (`/pi-studio-reload` in RPC mode: command ack, events, MCP reconnect, `session_start {reason:"reload"}`,
-  figures/todos/maintenance after reload, RPC behaviour during reload) — needs a real model turn to exercise
-  prompts; not run, left open in the spec.
+- **T2**, in part: figures, todos and maintenance after a reload (§ T2 has the rest).
 - The codemode turn above ran against a **scripted** model, so nothing here says anything about how a real
   model paces its calls — only about the wire records Pi emits for the calls it does make.
