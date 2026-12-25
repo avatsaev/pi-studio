@@ -15,6 +15,7 @@ import { recordingLogger } from "../test-support/recording-logger.js";
 import {
   McpStatusRunner,
   MCP_STATUS_ERROR_MAX_CHARS,
+  MCP_STATUS_SAFE_ERROR,
   MCP_STATUS_TIMEOUT_MS,
   parsePiMcpListOutput,
 } from "./mcp-status.js";
@@ -73,6 +74,13 @@ const T4_MIXED_JSON = `{
 }
 `;
 
+const T4_SERVERS = {
+  local: { command: "node" },
+  off: { command: "node" },
+  needs_auth: { url: "http://127.0.0.1:18641/mcp" },
+  hang: { url: "http://127.0.0.1:18642/mcp" },
+};
+
 const READY_OUTPUT = JSON.stringify({
   servers: [
     {
@@ -129,6 +137,10 @@ tick();
 
 function listReport(name: string): string {
   return JSON.stringify({ servers: [{ name, state: "connected", tools: [] }], errors: [] });
+}
+
+function failedRow(name: string, error: string): Record<string, unknown> {
+  return { name, state: "failed", tools: [], error };
 }
 
 function serverNames(snapshot: McpStatusSnapshot | undefined): string[] {
@@ -201,7 +213,7 @@ function runnerWith(
 
 describe("parsePiMcpListOutput", () => {
   it("maps the real T4 mixed-run JSON captured on Pi 1.11.0", () => {
-    const parsed = parsePiMcpListOutput(T4_MIXED_JSON);
+    const parsed = parsePiMcpListOutput(T4_MIXED_JSON, T4_SERVERS);
     expect(parsed).toBeDefined();
     expect(parsed?.servers).toEqual([
       {
@@ -249,6 +261,7 @@ describe("parsePiMcpListOutput", () => {
         ],
         errors: [],
       }),
+      { exposed: { command: "node" }, defaulted: { command: "node" } },
     );
     expect(parsed?.servers[0]).toEqual({
       name: "exposed",
@@ -439,11 +452,14 @@ describe("McpStatusRunner", () => {
   });
 
   it("maps exit code 1 with valid JSON to ready, keeping the failed rows and config errors", async () => {
-    const { runner } = runnerWith(() => ({
-      exitCode: 1,
-      stderr: "",
-      stdout: T4_MIXED_JSON,
-    }));
+    const home = await mkdtemp(join(tmpdir(), "mcp-status-t4-"));
+    dirs.push(home);
+    const config = persistedConfigSchema.parse({ daemon: { piHome: join(home, "pi-home") } });
+    const agentDir = effectivePiHomeKey(config);
+    await mkdir(agentDir, { recursive: true });
+    await writeFile(join(agentDir, "mcp.json"), JSON.stringify({ mcpServers: T4_SERVERS }), "utf8");
+    const { spawn } = fakeSpawn(() => ({ exitCode: 1, stderr: "", stdout: T4_MIXED_JSON }));
+    const runner = new McpStatusRunner({ config, spawn, piCommand: () => TEST_COMMAND });
     const snapshot = await runner.status({ refresh: true });
     expect(snapshot.state).toBe("ready");
     expect(snapshot.servers.map((server) => server.name)).toEqual([
@@ -744,113 +760,51 @@ if (n === 0) {
     expect(Date.now() - started).toBeLessThan(1_000);
   });
 
-  it("replaces stored env, header and oauth.clientSecret literals in row.errors before truncating", async () => {
-    const home = await mkdtemp(join(tmpdir(), "mcp-status-redact-"));
+  it("sends the fixed error for entries with env/headers/oauth and Pi's text otherwise", async () => {
+    const home = await mkdtemp(join(tmpdir(), "mcp-status-safe-error-"));
     dirs.push(home);
     const config = persistedConfigSchema.parse({ daemon: { piHome: join(home, "pi-home") } });
     const agentDir = effectivePiHomeKey(config);
     await mkdir(agentDir, { recursive: true });
-    const envSecret = "env-secret-value-123";
-    const headerSecret = "header-secret-value-456";
-    const oauthSecret = "oauth-secret-value-789";
     await writeFile(
       join(agentDir, "mcp.json"),
       JSON.stringify({
         mcpServers: {
-          local: { command: "node", env: { API_KEY: envSecret } },
-          remote: {
+          plain: { command: "node" },
+          envlit: { command: "node", env: { TOKEN: "secret-env" } },
+          envref: { command: "node", env: { TOKEN: "${TOKEN}" } },
+          emptyenv: { command: "node", env: {} },
+          headers: {
             url: "https://example.com/mcp",
-            headers: { "X-Api-Key": headerSecret },
-            oauth: { clientSecret: oauthSecret },
+            headers: { "X-Key": "secret-header" },
           },
+          headerscr: {
+            url: "https://example.com/mcp",
+            headers: { "X-Key": "secret\n" },
+          },
+          oauth: {
+            url: "https://example.com/mcp",
+            oauth: { clientId: "id", clientSecret: "secret-oauth" },
+          },
+          both: { url: "https://example.com/mcp", command: "node", env: { A: "secret" } },
         },
       }),
       "utf8",
     );
-    const prefix = "x".repeat(MCP_STATUS_ERROR_MAX_CHARS - 5);
+    const longError = `plain error ${"e".repeat(MCP_STATUS_ERROR_MAX_CHARS)}`;
     const { spawn } = fakeSpawn(() => ({
       exitCode: 1,
       stderr: "",
       stdout: JSON.stringify({
         servers: [
-          { name: "local", state: "failed", tools: [], error: `${prefix}${envSecret}` },
-          {
-            name: "remote",
-            state: "failed",
-            tools: [],
-            error: `Authorization: Bearer ${headerSecret}; clientSecret=${oauthSecret}`,
-          },
-        ],
-        errors: [],
-      }),
-    }));
-    const runner = new McpStatusRunner({ config, spawn, piCommand: () => TEST_COMMAND });
-
-    const snapshot = await runner.status({ refresh: true });
-    const local = snapshot.servers.find((server) => server.name === "local");
-    const remote = snapshot.servers.find((server) => server.name === "remote");
-    expect(local?.error?.startsWith(prefix)).toBe(true);
-    expect(local?.error).not.toContain(envSecret.slice(0, 5));
-    expect(remote?.error).toBe("Authorization: Bearer [redacted]; clientSecret=[redacted]");
-    const surface = JSON.stringify(snapshot);
-    expect(surface).not.toContain(envSecret);
-    expect(surface).not.toContain(headerSecret);
-    expect(surface).not.toContain(oauthSecret);
-  });
-
-  it("redacts trimmed, unescaped and stderr-tail-cut forms of stored secrets in row.errors", async () => {
-    const home = await mkdtemp(join(tmpdir(), "mcp-status-redact-forms-"));
-    dirs.push(home);
-    const config = persistedConfigSchema.parse({ daemon: { piHome: join(home, "pi-home") } });
-    const agentDir = effectivePiHomeKey(config);
-    await mkdir(agentDir, { recursive: true });
-    const headerSecret = "ghp_HEADERSECRET\nx";
-    const envSecret = "ghp_SECRETTOKEN123";
-    const dollarSecret = "hunter2$SECRET";
-    const bangSecret = "hunter2!SECRET";
-    const token = "ghp_S0123456789abcdefghijklmnopqrstuvwxy";
-    const cutAt = token.indexOf("1");
-    const cutTail = `${token.slice(cutAt)}${".".repeat(2000 - (token.length - cutAt))}`;
-    await writeFile(
-      join(agentDir, "mcp.json"),
-      JSON.stringify({
-        mcpServers: {
-          http: {
-            url: "https://example.com/mcp",
-            headers: { "X-Key": ` ${headerSecret}\n` },
-          },
-          stdio: {
-            command: "node",
-            env: {
-              TOKEN: `${envSecret}\n`,
-              PW: "hunter2$$SECRET",
-              PB: "hunter2$!SECRET",
-              MIXED: "Basic ghp_LITERALPART_${MYVAR}",
-            },
-          },
-          cut: { command: "node", env: { TOKEN: token, DEBUG: "1" } },
-        },
-      }),
-      "utf8",
-    );
-    const { spawn } = fakeSpawn(() => ({
-      exitCode: 1,
-      stderr: "",
-      stdout: JSON.stringify({
-        servers: [
-          {
-            name: "http",
-            state: "failed",
-            tools: [],
-            error: `Headers.append: "${headerSecret}" is an invalid header value.`,
-          },
-          {
-            name: "stdio",
-            state: "failed",
-            tools: [],
-            error: `output: TOKEN=${envSecret} PW=${dollarSecret} PB=${bangSecret} MIXED=Basic ghp_LITERALPART_resolved`,
-          },
-          { name: "cut", state: "failed", tools: [], error: `write EPIPE\n${cutTail}` },
+          failedRow("plain", longError),
+          failedRow("envlit", "secret-env"),
+          failedRow("envref", "resolved token value"),
+          failedRow("emptyenv", "empty env error"),
+          failedRow("headers", "secret-header"),
+          failedRow("headerscr", "secret\n"),
+          failedRow("oauth", "secret-oauth"),
+          failedRow("both", "secret"),
         ],
         errors: [],
       }),
@@ -860,24 +814,94 @@ if (n === 0) {
     const snapshot = await runner.status({ refresh: true });
     const errorOf = (name: string) =>
       snapshot.servers.find((server) => server.name === name)?.error ?? "";
-    expect(errorOf("http")).toBe('Headers.append: "[redacted]" is an invalid header value.');
-    expect(errorOf("stdio")).toBe(
-      "output: TOKEN=[redacted] PW=[redacted] PB=[redacted] MIXED=[redacted]resolved",
-    );
-    // DEBUG is a complete one-character value at the tail's start; the longer cut token still wins.
-    expect(errorOf("cut").startsWith("write EPIPE\n[redacted]")).toBe(true);
-    expect(errorOf("cut")).not.toContain(token.slice(cutAt, cutAt + 8));
-    const surface = JSON.stringify(snapshot);
-    for (const secret of [
-      headerSecret,
-      envSecret,
-      dollarSecret,
-      bangSecret,
-      "ghp_LITERALPART_",
-      token.slice(cutAt),
-    ]) {
-      expect(surface).not.toContain(secret);
+    expect(errorOf("plain")).toBe(longError.slice(0, MCP_STATUS_ERROR_MAX_CHARS));
+    for (const name of ["envlit", "envref", "emptyenv", "headers", "headerscr", "oauth", "both"]) {
+      expect(errorOf(name)).toBe(MCP_STATUS_SAFE_ERROR);
     }
+    const surface = JSON.stringify(snapshot);
+    for (const text of [
+      "secret-env",
+      "resolved token value",
+      "empty env error",
+      "secret-header",
+      "secret-oauth",
+      "secret\n",
+    ]) {
+      expect(surface).not.toContain(text);
+    }
+  });
+
+  it("sends the fixed error when the entry cannot be determined: missing name, unreadable config, changed file", async () => {
+    // Missing name (and known plain entry beside it).
+    const home = await mkdtemp(join(tmpdir(), "mcp-status-unknown-entry-"));
+    dirs.push(home);
+    const config = persistedConfigSchema.parse({ daemon: { piHome: join(home, "pi-home") } });
+    const agentDir = effectivePiHomeKey(config);
+    await mkdir(agentDir, { recursive: true });
+    const configPath = join(agentDir, "mcp.json");
+    await writeFile(
+      configPath,
+      JSON.stringify({ mcpServers: { known: { command: "node" } } }),
+      "utf8",
+    );
+    const rows = JSON.stringify({
+      servers: [
+        { name: "known", state: "failed", tools: [], error: "plain failure" },
+        { name: "unknown", state: "failed", tools: [], error: "raw failure" },
+      ],
+      errors: [],
+    });
+    const missing = new McpStatusRunner({
+      config,
+      spawn: fakeSpawn(() => ({ exitCode: 1, stderr: "", stdout: rows })).spawn,
+      piCommand: () => TEST_COMMAND,
+    });
+    const missingSnapshot = await missing.status({ refresh: true });
+    expect(missingSnapshot.servers.find((server) => server.name === "known")?.error).toBe(
+      "plain failure",
+    );
+    expect(missingSnapshot.servers.find((server) => server.name === "unknown")?.error).toBe(
+      MCP_STATUS_SAFE_ERROR,
+    );
+
+    // Unreadable config.
+    await writeFile(configPath, "{ broken", "utf8");
+    const unreadable = new McpStatusRunner({
+      config,
+      spawn: fakeSpawn(() => ({ exitCode: 1, stderr: "", stdout: rows })).spawn,
+      piCommand: () => TEST_COMMAND,
+    });
+    const unreadableSnapshot = await unreadable.status({ refresh: true });
+    expect(unreadableSnapshot.servers.map((server) => server.error)).toEqual([
+      MCP_STATUS_SAFE_ERROR,
+      MCP_STATUS_SAFE_ERROR,
+    ]);
+
+    // File changed while the run was in flight.
+    await writeFile(
+      configPath,
+      JSON.stringify({ mcpServers: { known: { command: "node" } } }),
+      "utf8",
+    );
+    const changed = new McpStatusRunner({
+      config,
+      spawn: fakeSpawn(async () => {
+        await writeFile(
+          configPath,
+          JSON.stringify({
+            mcpServers: { known: { command: "node", description: "edited during the run" } },
+          }),
+          "utf8",
+        );
+        return { exitCode: 1, stderr: "", stdout: rows };
+      }).spawn,
+      piCommand: () => TEST_COMMAND,
+    });
+    const changedSnapshot = await changed.status({ refresh: true });
+    expect(changedSnapshot.servers.map((server) => server.error)).toEqual([
+      MCP_STATUS_SAFE_ERROR,
+      MCP_STATUS_SAFE_ERROR,
+    ]);
   });
 
   it("sets PI_CODING_AGENT_DIR to the resolved agent dir last, overriding a relative provider override", async () => {

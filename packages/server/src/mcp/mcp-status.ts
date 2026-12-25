@@ -17,8 +17,8 @@ import type { InstallSpawn, InstallSpawnResult } from "../extensions/sync-execut
 import type { Logger } from "../logging/logger.js";
 import { processEnvSnapshot } from "../resources/spawn-runner.js";
 import { piCommand as resolvePiCommand } from "../runtime/self.js";
-import { readMcpConfig, redactJsonSyntaxError } from "./mcp-config.js";
-import { isJsonObject, type McpConfigDocument } from "./mcp-operations.js";
+import { fingerprint, readMcpConfig, redactJsonSyntaxError } from "./mcp-config.js";
+import { isJsonObject, serversOf } from "./mcp-operations.js";
 
 /**
  * Single-flight status runs of `pi mcp list --json` (features/mcp-servers.md § Status runs, D8,
@@ -76,9 +76,12 @@ export interface ParsedPiMcpList {
   configErrors: string[];
 }
 
+/** The only error text sent for a server whose entry has (or may have) stored secret settings. */
+export const MCP_STATUS_SAFE_ERROR = "connection failed, see the log";
+
 function mapServer(
   row: z.infer<typeof piServerRowSchema>,
-  secrets: readonly string[],
+  servers: Record<string, unknown> | undefined,
 ): McpStatusServer {
   const exposure = row.exposure ?? "codemode";
   const overrides = row.toolExposure ?? {};
@@ -91,185 +94,18 @@ function mapServer(
   const server: McpStatusServer = { name: row.name, state: row.state, tools };
   if (row.resources !== undefined) server.resources = row.resources;
   if (row.error !== undefined) {
-    // Redact before cutting: a secret straddling the cap would otherwise keep its first bytes.
-    server.error = redactStoredSecrets(row.error, secrets).slice(0, MCP_STATUS_ERROR_MAX_CHARS);
+    server.error =
+      servers !== undefined &&
+      Object.hasOwn(servers, row.name) &&
+      isJsonObject(servers[row.name]) &&
+      !["env", "headers", "oauth"].some((field) =>
+        Object.hasOwn(servers[row.name] as Record<string, unknown>, field),
+      )
+        ? row.error.slice(0, MCP_STATUS_ERROR_MAX_CHARS)
+        : MCP_STATUS_SAFE_ERROR;
   }
   if (row.authProvider !== undefined) server.authProvider = row.authProvider;
   return server;
-}
-
-/** Pi's stderr tail for a failed stdio server (`STDERR_TAIL_CHARS` in the bundled Pi). */
-export const PI_MCP_STDERR_TAIL_CHARS = 2000;
-/** Shortest suffix fragment of a stored secret treated as a cut secret at the tail's start. */
-const PARTIAL_SECRET_MIN_CHARS = 4;
-
-/** Pi's literal-value escapes: `$$` → `$` and `$!` → `!` (other `$` sequences are references). */
-function unescapePiLiteral(value: string): string {
-  let out = "";
-  for (let index = 0; index < value.length; index += 1) {
-    const next = value[index + 1];
-    if (value[index] === "$" && (next === "$" || next === "!")) {
-      out += next;
-      index += 1;
-    } else {
-      out += value[index];
-    }
-  }
-  return out;
-}
-
-/**
- * Pi's non-command template (`resolve-config-value.ts`): `$NAME`/`${NAME}` are environment
- * references; the literal text around them is kept (with `$$`/`$!` unescaped).
- */
-function piLiteralParts(value: string): string[] {
-  const parts: string[] = [];
-  let current = "";
-  const flush = (): void => {
-    if (current.length > 0) {
-      parts.push(current);
-      current = "";
-    }
-  };
-  let index = 0;
-  while (index < value.length) {
-    const dollar = value.indexOf("$", index);
-    if (dollar < 0) {
-      current += value.slice(index);
-      break;
-    }
-    current += value.slice(index, dollar);
-    const next = value[dollar + 1];
-    if (next === "$" || next === "!") {
-      current += next;
-      index = dollar + 2;
-      continue;
-    }
-    if (next === "{") {
-      const end = value.indexOf("}", dollar + 2);
-      if (end < 0) {
-        current += "$";
-        index = dollar + 1;
-        continue;
-      }
-      const name = value.slice(dollar + 2, end);
-      if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
-        flush();
-        index = end + 1;
-        continue;
-      }
-      current += value.slice(dollar, end + 1);
-      index = end + 1;
-      continue;
-    }
-    const match = /^[A-Za-z_][A-Za-z0-9_]*/.exec(value.slice(dollar + 1));
-    if (match !== null) {
-      flush();
-      index = dollar + 1 + match[0].length;
-      continue;
-    }
-    current += "$";
-    index = dollar + 1;
-  }
-  flush();
-  return parts;
-}
-
-/**
- * Every form a stored value can take in a Pi error: as stored, trimmed (Headers and Pi's stderr tail
- * trim), with Pi's `$$`/`$!` literal escapes resolved, and the literal parts of mixed
- * literal/reference templates. Empty strings are not secrets.
- */
-export function collectStoredSecretValues(doc: McpConfigDocument): string[] {
-  const servers = isJsonObject(doc.mcpServers) ? doc.mcpServers : {};
-  const values = new Set<string>();
-  const addVariant = (variant: string): void => {
-    if (variant.length > 0) values.add(variant);
-  };
-  const add = (value: unknown): void => {
-    if (typeof value !== "string" || value.length === 0) return;
-    const unescaped = unescapePiLiteral(value);
-    addVariant(value);
-    addVariant(value.trim());
-    addVariant(unescaped);
-    addVariant(unescaped.trim());
-    for (const part of piLiteralParts(value)) {
-      addVariant(part);
-      addVariant(part.trim());
-    }
-  };
-  for (const raw of Object.values(servers)) {
-    if (!isJsonObject(raw)) continue;
-    for (const field of ["env", "headers"] as const) {
-      const record = raw[field];
-      if (isJsonObject(record)) for (const value of Object.values(record)) add(value);
-    }
-    if (isJsonObject(raw.oauth)) add(raw.oauth.clientSecret);
-  }
-  return [...values].toSorted((a, b) => b.length - a.length);
-}
-
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-/**
- * Longest prefix of `tail` that is either a complete stored secret or a partial (cut) suffix of
- * one. A short complete value (for example env `DEBUG: "1"`) must not hide a longer cut secret
- * that starts with the same character: both are considered and the longest prefix wins.
- */
-function partialSecretLength(tail: string, secrets: readonly string[]): number {
-  let longest = 0;
-  for (const secret of secrets) {
-    if (secret.length === 0) continue;
-    if (tail.startsWith(secret) && secret.length > longest) longest = secret.length;
-    if (secret.length <= 1) continue;
-    const max = Math.min(secret.length - 1, tail.length);
-    const min = Math.min(PARTIAL_SECRET_MIN_CHARS, secret.length - 1);
-    for (let length = max; length >= min && length > longest; length -= 1) {
-      if (tail.startsWith(secret.slice(secret.length - length))) {
-        longest = length;
-        break;
-      }
-    }
-  }
-  return longest;
-}
-
-/**
- * Redacts a secret that Pi's 2,000-character stderr tail cut off at its start. Pi formats a failed
- * stdio row's error as `${message}\n${sliceTail(stderr.trim(), 2000)}`, so the cut can land inside
- * a secret printed at the beginning of stderr, leaving only its suffix.
- */
-function redactCutStderrSecret(text: string, secrets: readonly string[]): string {
-  const starts = new Set<number>();
-  const errorSeparator = text.indexOf("\n");
-  if (errorSeparator >= 0) starts.add(errorSeparator + 1);
-  for (const tailChars of [PI_MCP_STDERR_TAIL_CHARS, PI_MCP_STDERR_TAIL_CHARS - 1]) {
-    const boundary = text.length - tailChars;
-    if (boundary > 0 && text[boundary - 1] === "\n") starts.add(boundary);
-  }
-  let result = text;
-  // Descending, so an edit at a later start cannot move an earlier start.
-  for (const start of [...starts].toSorted((a, b) => b - a)) {
-    if (start < 0 || start >= result.length) continue;
-    const length = partialSecretLength(result.slice(start), secrets);
-    if (length > 0) {
-      result = `${result.slice(0, start)}[redacted]${result.slice(start + length)}`;
-    }
-  }
-  return result;
-}
-
-/** Replaces every stored secret (and its trimmed/unescaped/cut-tail forms) with `[redacted]`. */
-export function redactStoredSecrets(text: string, secrets: readonly string[]): string {
-  const ordered = [...new Set(secrets.filter((secret) => secret.length > 0))].toSorted(
-    (a, b) => b.length - a.length,
-  );
-  if (ordered.length === 0) return text;
-  const withCutRedacted = redactCutStderrSecret(text, ordered);
-  const pattern = ordered.map(escapeRegExp).join("|");
-  return withCutRedacted.replace(new RegExp(pattern, "g"), "[redacted]");
 }
 
 /**
@@ -280,7 +116,8 @@ export function redactStoredSecrets(text: string, secrets: readonly string[]): s
  */
 export function parsePiMcpListOutput(
   stdout: string,
-  secrets: readonly string[] = [],
+  /** The `mcpServers` snapshot of `mcp.json` for this run; undefined when it cannot be trusted. */
+  servers?: Record<string, unknown>,
 ): ParsedPiMcpList | undefined {
   let raw: unknown;
   try {
@@ -291,7 +128,7 @@ export function parsePiMcpListOutput(
   const parsed = piListOutputSchema.safeParse(raw);
   if (!parsed.success) return undefined;
   return {
-    servers: parsed.data.servers.map((row) => mapServer(row, secrets)),
+    servers: parsed.data.servers.map((row) => mapServer(row, servers)),
     // Pi prefixes a config parse failure with the file path and forwards the engine's message,
     // which can quote the file's text; clients receive these strings (D7).
     configErrors: parsed.data.errors.map(redactJsonSyntaxError),
@@ -504,14 +341,15 @@ export class McpStatusRunner {
     if (command === null) return this.unavailable("spawn_failed", startedAt);
 
     const agentDir = effectivePiAgentDir(this.config);
+    const configPath = join(agentDir, "mcp.json");
     let result: InstallSpawnResult;
-    let secrets: string[] = [];
+    let servers: Record<string, unknown> | undefined;
     try {
       // A fresh host has no <agentDir> yet; spawning with a missing cwd fails with ENOENT.
       await mkdir(agentDir, { recursive: true });
       if (signal.aborted) return this.unavailable("spawn_failed", startedAt);
-      const read = await readMcpConfig(join(agentDir, "mcp.json"));
-      if (read.ok) secrets = collectStoredSecretValues(read.doc);
+      const before = await fingerprint(configPath);
+      const read = await readMcpConfig(configPath);
       if (signal.aborted) return this.unavailable("spawn_failed", startedAt);
       result = await this.spawn({
         command,
@@ -520,13 +358,15 @@ export class McpStatusRunner {
         cwd: agentDir,
         signal,
       });
+      // The entry can only be trusted when the same unchanged file was used for the run.
+      if (read.ok && (await fingerprint(configPath)) === before) servers = serversOf(read.doc);
     } catch {
       return this.unavailable("spawn_failed", startedAt);
     }
 
     if (result.timedOut === true) return this.unavailable("timeout", startedAt);
 
-    const parsed = parsePiMcpListOutput(result.stdout ?? "", secrets);
+    const parsed = parsePiMcpListOutput(result.stdout ?? "", servers);
     if (parsed === undefined) return this.unavailable("unparsable", startedAt);
 
     const finishedAt = this.now();

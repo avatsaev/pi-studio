@@ -251,6 +251,8 @@ startStatusRun():                            # single flight
     cache = snapshot; broadcast mcp_servers_status_update; log {outcome, durationMs, servers}
 ```
 
+**Row `error`.** When the server's `mcp.json` entry has any `env`, `headers` or `oauth` setting (literal or reference, even an entry Pi only partly loads), or when the entry cannot be determined (no entry of that name, unreadable config, or the file changed under the run), send only `connection failed, see the log` and none of Pi's text; otherwise send Pi's text cut to 2 KiB. Pi quotes invalid header values and stdio stderr tails that can print the environment, so arbitrary Pi error text must not be shown for an entry that may hold secrets.
+
 The run takes no daemon lock: `pi mcp list` only reads config files, except that for an enabled OAuth-capable
 HTTP URL it creates `<agentDir>/mcp-auth.json` (`{}`, 0600) when missing (measured 2026-12-22, Pi 1.11.0).
 That run locks `mcp-auth.json` and may refresh OAuth tokens through Pi's own lock files: read from Pi's
