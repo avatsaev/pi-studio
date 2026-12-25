@@ -45,6 +45,7 @@ import {
   toolBadge,
   toolBody,
   toolFilePath,
+  toolLabel,
   toolPrimaryField,
   toolDiffStats,
   toolStripText,
@@ -65,6 +66,19 @@ export interface ToolCardProps {
   workspaceCwd?: string | null;
   /** Draw the rail connector below this row. `false` on the timeline's last row. */
   connector: boolean;
+  /** Nested calls whose parent is this row, in timeline order. */
+  children?: readonly ToolRow[];
+  /** All nested children by parent callId, for recursively rendering grandchildren. */
+  childrenByParent?: ReadonlyMap<string, readonly ToolRow[]>;
+}
+
+interface ToolCardContentProps {
+  row: ToolRow;
+  assetBase: string | null;
+  owningPaneId: string | null;
+  workspaceCwd: string | null;
+  children?: readonly ToolRow[];
+  childrenByParent?: ReadonlyMap<string, readonly ToolRow[]>;
 }
 
 /** First changed line of a diff plus how many more changed lines follow it — the collapsed
@@ -164,20 +178,23 @@ function LiveTail({ output }: { output: string }) {
   return <pre className={clsx(styles.toolCode, styles.toolLiveTail)}>{liveTail(output)}</pre>;
 }
 
-export function ToolCard({
+function ToolCardContent({
   row,
-  assetBase = null,
-  owningPaneId = null,
-  workspaceCwd = null,
-  connector,
-}: ToolCardProps) {
+  assetBase,
+  owningPaneId,
+  workspaceCwd,
+  children = [],
+  childrenByParent,
+}: ToolCardContentProps) {
   const fold = useRowFold(row.id);
   const expanded = fold.open;
   const bodyRef = useRef<HTMLDivElement>(null);
   const pinnedToEnd = useRef(true);
   const badge = toolBadge(row.tool);
   const body = toolBody(row.tool);
-  const hasBody = body.length > 0;
+  const hasBody = body.length > 0 || children.length > 0;
+  const title = row.tool.kind === "tool" ? toolLabel(row.tool) : toolPrimaryField(row.tool);
+  const [childrenOpen, setChildrenOpen] = useState(true);
   const strip = toolStripText(row.tool);
   const argumentPreview = toolArgumentPreview(row.tool);
   const [openedImage, setOpenedImage] = useState<string | null>(null);
@@ -219,11 +236,7 @@ export function ToolCard({
   }
 
   return (
-    <RowShell
-      disc={<Icon icon={toolIcon(row.tool)} size="xs" color="var(--pi-color-foregroundMuted)" />}
-      discClassName={styles.toolDisc}
-      connector={connector}
-    >
+    <>
       <div className={styles.toolCardBody}>
         <div
           role="button"
@@ -254,8 +267,8 @@ export function ToolCard({
           >
             {badge.label}
           </span>
-          <span className={styles.toolPath} title={toolPrimaryField(row.tool)}>
-            {toolPrimaryField(row.tool)}
+          <span className={styles.toolPath} title={title}>
+            {title}
             {argumentPreview && <span className={styles.toolArgPreview}>{argumentPreview}</span>}
           </span>
           <span className={styles.toolTrailing}>
@@ -306,6 +319,40 @@ export function ToolCard({
         </Collapse>
         <Collapse open={expanded && hasBody}>
           <div ref={bodyRef} className={styles.toolBody} onScroll={handleBodyScroll}>
+            {children.length > 0 && (
+              <section className={styles.nestedCalls}>
+                <button
+                  type="button"
+                  className={styles.nestedToggle}
+                  aria-expanded={childrenOpen}
+                  onClick={() => setChildrenOpen((open) => !open)}
+                >
+                  <ChevronRight
+                    size={12}
+                    className={clsx(styles.toolChevron, childrenOpen && styles.toolChevronOpen)}
+                  />
+                  <span>
+                    {children.length} {children.length === 1 ? "call" : "calls"}
+                  </span>
+                </button>
+                <Collapse open={childrenOpen}>
+                  <div className={styles.nestedList}>
+                    {children.map((child) => (
+                      <div key={child.id} className={styles.nestedCard}>
+                        <ToolCardContent
+                          row={child}
+                          assetBase={assetBase}
+                          owningPaneId={owningPaneId}
+                          workspaceCwd={workspaceCwd}
+                          children={childrenByParent?.get(child.callId)}
+                          childrenByParent={childrenByParent}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </Collapse>
+              </section>
+            )}
             <ToolBodySections sections={body} onOpenImage={setOpenedImage} />
           </div>
         </Collapse>
@@ -322,6 +369,33 @@ export function ToolCard({
       >
         {openedImage && <img className={styles.imageDialogPreview} src={openedImage} alt="" />}
       </Dialog>
+    </>
+  );
+}
+
+export function ToolCard({
+  row,
+  assetBase = null,
+  owningPaneId = null,
+  workspaceCwd = null,
+  connector,
+  children,
+  childrenByParent,
+}: ToolCardProps) {
+  return (
+    <RowShell
+      disc={<Icon icon={toolIcon(row.tool)} size="xs" color="var(--pi-color-foregroundMuted)" />}
+      discClassName={styles.toolDisc}
+      connector={connector}
+    >
+      <ToolCardContent
+        row={row}
+        assetBase={assetBase}
+        owningPaneId={owningPaneId}
+        workspaceCwd={workspaceCwd}
+        children={children}
+        childrenByParent={childrenByParent}
+      />
     </RowShell>
   );
 }

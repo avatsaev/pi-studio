@@ -444,6 +444,34 @@ describe("timeline window: what spans the boundary", () => {
     expect(window.toolIndexByCallId).toEqual({ c1: 1, c2: 2 });
   });
 
+  it("keeps a nested child's parentCallId when its start is in the page and its end in the window", () => {
+    const store = storeOf([
+      { kind: "user_message", messageId: "u1", text: "go" },
+      {
+        kind: "tool_call",
+        callId: "c1/1",
+        parentCallId: "c1",
+        tool: { kind: "tool", name: "mcp__srv__echo" },
+        status: "running",
+      },
+      {
+        kind: "tool_call",
+        callId: "c1/1",
+        tool: { kind: "tool", name: "mcp__srv__echo", output: "hi" },
+        status: "completed",
+      },
+      { kind: "turn_completed" },
+    ]);
+    let window = fromSnapshot(snapshotOf(store, 2));
+    const before = window.seqStart;
+    window = prependPage(window, olderPageOf(store, 10, before), before).window;
+    expect(window.rows.find((r) => r.kind === "tool")).toMatchObject({
+      callId: "c1/1",
+      parentCallId: "c1",
+      status: "completed",
+    });
+  });
+
   it("finalizes an assistant row left streaming at the end of the page", () => {
     const store = storeOf([
       { kind: "user_message", messageId: "u1", text: "q" },

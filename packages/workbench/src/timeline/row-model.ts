@@ -88,6 +88,11 @@ export interface ToolRow {
   tool: ToolCallDetail;
   status: ToolCallStatus;
   /**
+   * `callId` of the tool call that made this call (a `codemode` script's nested call); absent for
+   * model-issued calls and for hydrated rows whose parent call is not in the timeline.
+   */
+  parentCallId?: string;
+  /**
    * The wire's raw, free-form `tool_call.status` string (`messages.ts`'s `status: z.string()`),
    * alongside the normalized `status` above. `status` still drives border/wash treatment; this
    * carries provider-specific values (e.g. `"awaiting_approval"`) a card can render as plain text

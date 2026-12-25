@@ -719,6 +719,45 @@
   overflow: auto;
 }
 
+/* Nested tool calls a codemode script made, inside the parent card's body (D17). */
+.nestedCalls + .toolSection {
+  border-top: var(--pi-border-width-1) solid
+    color-mix(in srgb, var(--pi-color-border) 60%, transparent);
+}
+
+.nestedToggle {
+  display: flex;
+  align-items: center;
+  gap: var(--pi-spacing-6);
+  width: 100%;
+  padding: var(--pi-spacing-6) var(--pi-spacing-12);
+  border: none;
+  background: none;
+  color: var(--pi-color-foregroundMuted);
+  font: inherit;
+  font-size: var(--pi-font-size-3xs);
+  text-align: left;
+  cursor: pointer;
+}
+
+.nestedToggle:hover {
+  color: var(--pi-color-foreground);
+}
+
+.nestedList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pi-spacing-4);
+  padding: 0 var(--pi-spacing-8) var(--pi-spacing-8);
+}
+
+.nestedCard {
+  border: var(--pi-border-width-1) solid var(--pi-color-border);
+  border-radius: var(--pi-radius-base);
+  background: var(--pi-color-surface0);
+  overflow: hidden;
+}
+
 .toolCode {
   margin: 0;
   padding: var(--pi-spacing-8) var(--pi-spacing-12);

@@ -181,10 +181,12 @@ function onToolCall(
     const row = rows[existingIndex];
     if (row.kind !== "tool") return state;
     const statusText = event.status ?? row.statusText;
+    const parentCallId = event.parentCallId ?? row.parentCallId;
     rows[existingIndex] = {
       ...row,
       tool: mergeToolForStatus(row.tool, event.tool, status),
       status,
+      ...(parentCallId !== undefined ? { parentCallId } : {}),
       ...(statusText !== undefined ? { statusText } : {}),
     };
     return {
@@ -204,6 +206,7 @@ function onToolCall(
     callId: key,
     tool: event.tool,
     status,
+    ...(event.parentCallId !== undefined ? { parentCallId: event.parentCallId } : {}),
     ...(event.status !== undefined ? { statusText: event.status } : {}),
     timestamp,
   };

@@ -203,10 +203,12 @@ export function applyLive(
 
 function mergeToolRows(older: ToolRow, later: ToolRow): ToolRow {
   const statusText = later.statusText ?? older.statusText;
+  const parentCallId = later.parentCallId ?? older.parentCallId;
   return {
     ...older,
     tool: mergeTool(older.tool, later.tool),
     status: later.status,
+    ...(parentCallId !== undefined ? { parentCallId } : {}),
     ...(statusText !== undefined ? { statusText } : {}),
   };
 }
