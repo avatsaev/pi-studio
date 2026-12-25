@@ -25,6 +25,31 @@ import type { AgentTitleGenerator } from "./structured-generation-runtime.js";
  * (features/agent-sessions.md § Create / § Behavior, architecture/websocket-protocol.md).
  */
 
+/**
+ * MCP config reload for live sessions (sprint-203/t002; swe/features/mcp-servers.md
+ * § Applying changes to agents, D15/P3). Declared here so `agent/` never imports from `mcp/`:
+ * the daemon bootstrap injects `mcp/mcp-reload-tracker.ts`'s `McpReloadTracker`, which implements
+ * this structurally (it takes sessions through the provider contract only).
+ */
+export interface McpReloadControl {
+  /** `mcp.json`'s fingerprint (`ino:mtimeMs:size`, `"missing"` when absent), read NOW: a spawn
+   *  path calls this just before it starts the process and hands the value to `markApplied` with
+   *  the session it produced, so a write that lands while the process starts is still caught at
+   *  the next `reloadIfChanged`. Never rejects. */
+  beforeSpawn(): Promise<string>;
+  /** `session` was just spawned/resumed/attached: record the fingerprint its runtime read at
+   *  start (`mcp.json` is read once per process, at start). */
+  markApplied(session: AgentSession, fingerprint: string): void;
+  /** When `mcp.json`'s fingerprint differs from the one `session` last applied, reload it (Pi:
+   *  the hidden `/pi-studio-reload`); one reload per session at a time — a caller that arrives
+   *  while one is in flight waits for it. A failed or unsupported reload counts as applied and is
+   *  logged; never throws. */
+  reloadIfChanged(session: AgentSession): Promise<void>;
+  /** Resolves once an in-flight reload of `session` has settled; at once when none is.
+   *  Compaction, shake and fork await it before they touch a live session. */
+  awaitReload(session: AgentSession): Promise<void>;
+}
+
 export interface AgentServiceDeps {
   manager: AgentManager;
   resolveClient: (provider: string) => AgentClient;
@@ -34,6 +59,9 @@ export interface AgentServiceDeps {
   now?: () => string;
   /** Operational logger: agent created (info), turn started/finished (info), failures (error). */
   logger?: Logger;
+  /** Live-session MCP reloads (sprint-203/t002, see `McpReloadControl`). Absent (a minimal test
+   *  harness): sessions never reload, the next spawn reads the file. */
+  mcpReload?: McpReloadControl;
   /** Daemon-side agent title generation (`structured-generation-runtime.ts`'s
    *  `createAgentTitleGenerator`). Absent -> auto-titling is off entirely (no bootstrap wires it,
    *  e.g. a minimal test harness); every production/dev bootstrap wires one. */
@@ -284,6 +312,8 @@ export function ensureSession(
     manager: AgentManager;
     resolveClient: (provider: string) => AgentClient;
     logger?: Logger;
+    /** Live-session MCP reloads (`McpReloadControl`): marks the fingerprint a spawn/resume reads. */
+    mcpReload?: McpReloadControl;
   },
   agentId: string,
 ): Promise<AgentSession> {
@@ -316,6 +346,8 @@ export function spawnOrResumeSession(
     manager: AgentManager;
     resolveClient: (provider: string) => AgentClient;
     logger?: Logger;
+    /** Live-session MCP reloads (`McpReloadControl`): marks the fingerprint a spawn/resume reads. */
+    mcpReload?: McpReloadControl;
   },
   agentId: string,
 ): Promise<AgentSession> {
@@ -328,6 +360,8 @@ async function spawnSession(
     manager: AgentManager;
     resolveClient: (provider: string) => AgentClient;
     logger?: Logger;
+    /** Live-session MCP reloads (`McpReloadControl`): marks the fingerprint a spawn/resume reads. */
+    mcpReload?: McpReloadControl;
   },
   agentId: string,
 ): Promise<AgentSession> {
@@ -337,6 +371,10 @@ async function spawnSession(
   const client = deps.resolveClient(record.provider);
   const cwd = record.cwd;
   const handle = record.persistence;
+  // The fingerprint the new process is about to read (P3): `mcp.json` is read just before the
+  // spawn, so a write that lands while the process starts is still caught at the next
+  // `reloadIfChanged` (a fingerprint recorded after the start could swallow it).
+  const mcpFingerprint = await deps.mcpReload?.beforeSpawn();
   // Resume must re-apply the persisted system prompt: Pi takes it as a spawn flag
   // (`--append-system-prompt`), so a fresh process without it silently loses capability-gated
   // instructions (inline images, file links, mermaid) composed at create time.
@@ -379,6 +417,8 @@ async function spawnSession(
   }
 
   deps.manager.attachSession(agentId, session);
+  // The session read `mcp.json` at its start: the pre-spawn fingerprint is what it applied.
+  if (mcpFingerprint !== undefined) deps.mcpReload?.markApplied(session, mcpFingerprint);
   await deps.manager.persistSessionHandle(agentId);
   deps.logger?.info(
     { agentId, firstSpawn: !handle },
@@ -606,7 +646,12 @@ export class AgentService {
     afterReply(() =>
       this.runAccepted(turn, async () => {
         const created = await this.deps.manager.spawnOnce(agentId, async () => {
+          // The pre-spawn fingerprint (P3), recorded on the session below — see `spawnSession`.
+          const mcpFingerprint = await this.deps.mcpReload?.beforeSpawn();
           const spawned = await this.createEagerSession(agentId, provider, cwd, effectiveConfig);
+          if (mcpFingerprint !== undefined) {
+            this.deps.mcpReload?.markApplied(spawned, mcpFingerprint);
+          }
           this.deps.manager.attachSession(agentId, spawned);
           return spawned;
         });
@@ -742,7 +787,12 @@ export class AgentService {
     try {
       this.beginTurn(turn);
       const session = await this.startSession(turn, start);
-      if (session) await this.executeTurn(turn, session);
+      if (session) {
+        // P3: if `mcp.json` changed since this session applied it, reload before the prompt — a
+        // reload another caller started is awaited, so a prompt accepted mid-reload waits for it.
+        await this.deps.mcpReload?.reloadIfChanged(session);
+        await this.executeTurn(turn, session);
+      }
     } catch (error) {
       this.deps.logger?.error(
         { agentId: turn.agentId, err: failureText(error) },

@@ -5,7 +5,9 @@ import type { AgentManager, ManagedAgent } from "./agent-manager.js";
  * The idle sweep (features/daemon-performance.md § Behavior Part A): every minute, an agent whose Pi
  * process did nothing for the idle period loses it, unless it is busy, has a dialog open, holds a
  * message Pi Studio queued (`manager.queues`: after a Stop the queue survives, and a closed process
- * would lose it) or its process has child processes. Nothing is broadcast and the agent's status
+ * would lose it) or its process has child processes of its own — `hasBlockingChildProcesses`
+ * ignores the session's own enabled stdio MCP servers (features/mcp-servers.md § Reaper, D16/D26).
+ * Nothing is broadcast and the agent's status
  * does not change; the next prompt resumes it from the handle (`AgentManager.closeIdleSession`).
  */
 
@@ -84,9 +86,9 @@ export function startIdleSessionReaper(deps: IdleSessionReaperDeps): IdleSession
     const session = candidate.session;
     const id = candidate.record.id;
     // A session that cannot say is never closed.
-    if (!session?.hasChildProcesses) return;
-    if (await session.hasChildProcesses()) return;
-    // A prompt, a claim or a dialog may have come while pgrep ran, or the session may be another one.
+    if (!session?.hasBlockingChildProcesses) return;
+    if (await session.hasBlockingChildProcesses()) return;
+    // A prompt, a claim or a dialog may have come while the child check ran, or the session may be another one.
     const current = manager.get(id);
     if (current?.session !== session || !eligible(current)) return;
 

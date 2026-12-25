@@ -90,6 +90,98 @@ needed to decide this transport blocker and were not probed.
 **Decision (2026-12-25, owner):** the `handled` ack alone means the reload is done. The spec and sprint-203/task-001
 are changed; nothing waits for `session_start`.
 
+### T2 — completed: figures, todos and maintenance after a reload (established in sprint-203/task-001)
+
+The remaining T2 items were probed against the bundled Pi 1.11.0 with the command implemented
+(`maintenance.ts` `RELOAD_COMMAND`, handler `await ctx.reload(); return;`). Throwaway homes under
+`/tmp/mcp203t1*` again; every command set `HOME`, `PI_CODING_AGENT_DIR`, `PI_CODING_AGENT_SESSION_DIR`
+and `PI_OFFLINE=1` on its own command line; the model was the same scripted OpenAI-compatible endpoint
+as § T6 (prompts `CALL_FIGURE`/`CALL_TODO` make it call `show_figure`/`todo`). The process ran as the
+daemon starts it: `pi --mode rpc --offline -ns -nc --provider fake --model fake-model -e <maintenance.ts>
+-e <figures.ts>`, with `PI_STUDIO_FIGURES_DIR`/`PI_STUDIO_AGENT_ID` set; where the todo tool was needed,
+`pi install npm:@juicesharp/rpiv-todo` had run in the throwaway agent dir first (the daemon's sync
+executor's own command; ~1 s, registry.npmjs.org).
+
+Findings, each read off the raw RPC records:
+
+- **`get_commands` lists the hidden commands.** `pi-studio-reload`, `pi-studio-refresh-models`,
+  `todos` (rpiv-todo), `llama`, `mcp`.
+- **The ack means done, and nothing travels with it.** `prompt "/pi-studio-reload"` acked
+  `{success:true, data:{disposition:"handled"}}` 21–23 ms after an `mcp.json` change, and the records
+  between the request and the ack — and after the ack, before the next activity — were exactly none:
+  no `session_start`/`session_shutdown`, no MCP notice, no `entry_appended`, no lifecycle event. So the
+  reload cannot reach the timeline as rows and cannot flip the agent status; the figures/todos/
+  maintenance recorders see nothing to misread.
+- **The new server appears.** With `probe` (a local stdio server exposing one tool `after_reload`)
+  added to `mcp.json`, a `/mcp` prompt after the reload acked `handled` and emitted one
+  `extension_ui_request` notify: `probe: connected, 1 tools (codemode)`.
+- **Figures after a reload.** A `show_figure` call after the reload produced the same
+  `tool_execution_end` as before it — `result.details.figure` with `snapshot`/`sha256` — and the
+  snapshot file was written into `figures/<agentId>/`.
+- **Todos after a reload.** A `todo` call (rpiv-todo) after the reload produced the same
+  `tool_execution_end` (`result.details.tasks`) and a new `rpiv-todo-state` custom entry
+  (`entry_appended`); the extension's module state survived the reload (the next task id continued
+  the series).
+- **Maintenance after a reload.** With the trigger at 30 000 tokens, six ~6k-token turns after a
+  reload shook exactly once (`pi-studio-shake` marker, `context_edit` entries, no Pi compaction) —
+  the re-created extension runner behaves as at startup.
+- **Caveat: a reload refused while busy still acks `handled`.** Sent during an active run (the model
+  was executing a 6 s `bash`), the command acked `handled` but the reload did NOT happen; Pi emitted
+  `extension_error` `command:pi-studio-reload` with "Wait for the current response to finish before
+  reloading." (dist/core/agent-session.js `_tryExecuteExtensionCommand` catches the handler's error
+  and still reports the command handled). The ack alone therefore cannot distinguish applied from
+  refused-while-busy: a caller must not reload a claimed agent — which § Applying changes to agents
+  already requires (`reloadIfChanged` only runs on unclaimed sessions).
+- **A process without the command.** `/pi-studio-reload` on a process that does not list it acked
+  `started` — it became a real model turn. This is why `reloadResources` asks `get_commands` first,
+  exactly like `reloadModels`.
+
+All of the above is pinned by committed tests: `agent/providers/pi/reload-resources.pi.test.ts` (the
+reload's silence, the `/mcp` listing, figures and todos after the reload, through
+`PiAgentSession.reloadResources`) and `agent/providers/pi/builtin-extensions/maintenance.pi.test.ts`
+("keeps shaking after the hidden reload command rebuilt the extension runner"; the ack and the empty
+session).
+
+### T2 — re-established for sprint-203/task-002 (the ack means done, against the real `maintenance.ts`)
+
+The fact task-002's tracker rests on — the `handled` ack arrives after `ctx.reload()` finished, and
+the changed `mcp.json` is live at that moment — was re-run on 2026-12-26 against the bundled Pi
+1.11.0, this time loading the daemon's real built-in extensions exactly as a spawned session does.
+Throwaway home `/tmp/mcp203t2b/{home,agent,work,sessions,figures}`; every env var
+(`HOME`, `PI_CODING_AGENT_DIR`, `PI_CODING_AGENT_SESSION_DIR`, `PI_OFFLINE`, `PI_STUDIO_FIGURES_DIR`,
+`PI_STUDIO_AGENT_ID`) set on the process only. The command (from `/workspace`):
+
+```bash
+timeout 90 node /tmp/mcp203t2b/probe.mjs   # probe and fixtures are throwaway files under /tmp/mcp203t2b
+```
+
+The probe spawned:
+
+```bash
+/workspace/node_modules/.bin/pi --mode rpc --offline -ns -np -nc --no-themes \
+  -e packages/server/src/agent/providers/pi/builtin-extensions/maintenance.ts \
+  -e packages/server/src/agent/providers/pi/builtin-extensions/figures.ts
+```
+
+with `<agentDir>/mcp.json` holding one stdio server `before` (a minimal newline-delimited JSON-RPC
+MCP server exposing one tool); then it added a second stdio server `after` to `mcp.json` (the daemon
+write's effect), sent `prompt "/pi-studio-reload"`, and then `prompt "/mcp"`. Observed:
+
+```text
+reload command listed: true        # get_commands lists pi-studio-reload
+reload ack: "handled"
+/mcp ack: "handled"
+extension ui request (the /mcp answer):
+  "before: connected, 1 tools (codemode)
+   after: connected, 1 tools (codemode)"
+event kinds seen: ["extension_ui_request"]   # the reload itself emitted nothing
+```
+
+So the ack of `/pi-studio-reload` means the reload is done: the very next `/mcp` shows the added
+server `connected` with its tool. No model credential was involved (`/mcp` and `/pi-studio-reload`
+are extension-handled and never reach a model; the process had none configured). This matches the
+findings above; nothing was blocked.
+
 ## T4 — `pi mcp list --json` on Pi 1.11.0
 
 Every run used:
@@ -630,8 +722,29 @@ model-issued call carries none, nested ids are `<calling id>/<n>`, and the sessi
 name/arguments/status/error but never results, with oversized arguments replaced by `argumentsBytes` and
 `complete: false`. No fallback needed: the daemon maps `parentToolCallId` → `tool_call.parentCallId` directly.
 
+## Reaper matcher — source facts for sprint-203/task-003 (not a live proof)
+
+The reaper's `hasBlockingChildProcesses` (sprint-203/task-003) rests on the design's premise that Pi
+starts every enabled stdio server in every Pi process, as a **direct child** whose argv begins as
+`command` + `args` (the OS's shebang handling may wrap it). Established from the bundled Pi 1.11.0's
+dist sources, not probed live — the live check of the matcher itself is T3 (sprint-205/task-002):
+
+- `dist/extensions/mcp/runtime.js` `createDefaultTransport`: for a stdio entry it builds
+  `new StdioTransport({ command: expandHome(config.command), args: config.args?.map(expandHome), cwd, env, stderr: "pipe" })`
+  — one spawned process per enabled entry, a child of the `pi` process, with the entry's command and
+  args as the argv. HTTP entries spawn nothing.
+- `expandHome` (same file) expands `~` and a leading `~/` (and `~\\` on Windows) against `homedir()`
+  in **both** `command` and each arg — the daemon's `matchesMcpEntry` expands the same entries the
+  same way before matching, so raw `mcp.json` values and the child's argv agree.
+- `dist/extensions/mcp/runtime.js` `McpServerConnection`: one connection per entry, reconnected lazily
+  — a server that crashed leaves no child behind, a connected one holds one for the process's lifetime.
+
+Consequence for the matcher: the direct child's argv is `[command, …args]` as configured, except where
+the OS or the command itself replaces the head — `npx`/shebang scripts show up as
+`<interpreter> <resolved script> …args`, and `uvx <tool>` execs into `<python> <resolved tool> …args`
+(the shape the task's matcher criteria pin). The matcher's tail rule covers all three.
+
 ## Not checked here
 
-- **T2**, in part: figures, todos and maintenance after a reload (§ T2 has the rest).
 - The codemode turn above ran against a **scripted** model, so nothing here says anything about how a real
   model paces its calls — only about the wire records Pi emits for the calls it does make.

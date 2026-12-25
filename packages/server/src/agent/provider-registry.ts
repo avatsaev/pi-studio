@@ -40,6 +40,14 @@ export interface ProviderClientDeps {
   /** Value of `PI_STUDIO_PYTHON` for every Pi process (`managedPythonPath(home)`), set whether or not the environment
    *  exists yet (managed-python.md P5); unset when absent. */
   pythonPath?: string;
+  /**
+   * Reads the enabled stdio MCP entries of the daemon's `<agentDir>/mcp.json` for the idle reaper's
+   * child check (mcp-servers.md § Reaper, D16/D26); none by default. Passed through to the Pi
+   * client structurally — `agent/` never imports `mcp/`.
+   */
+  enabledStdioEntries?: () => Promise<
+    readonly { name: string; command: string; args: readonly string[] }[]
+  >;
 }
 
 export type ProviderClientFactory = (deps?: ProviderClientDeps) => AgentClient;
@@ -52,6 +60,7 @@ export const PROVIDER_CLIENT_FACTORIES: Record<string, ProviderClientFactory> = 
       binaryResolver: deps?.binaryResolver,
       logger: deps?.logger,
       sessionFiles: deps?.sessionFiles,
+      enabledStdioEntries: deps?.enabledStdioEntries,
     }),
   mock: () => new MockAgentClient(),
 };
@@ -83,6 +92,7 @@ export function resolveProviderClient(
     logger: deps?.logger,
     sessionFiles: deps?.sessionFiles,
     builtinExtensions: deps?.builtinExtensions,
+    enabledStdioEntries: deps?.enabledStdioEntries,
   });
 }
 

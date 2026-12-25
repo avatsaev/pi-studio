@@ -6,7 +6,7 @@ import type { HandlerRegistry } from "../ws/router.js";
 import type { AgentManager } from "./agent-manager.js";
 import type { AgentStreamSubscriptions } from "./agent-stream-subscriptions.js";
 import type { AgentClient } from "./provider-contract.js";
-import type { AgentService } from "./agent-service.js";
+import type { AgentService, McpReloadControl } from "./agent-service.js";
 import { appendStreamEvent, spawnOrResumeSession } from "./agent-service.js";
 import { FIGURES_AGENT_ID_ENV } from "./figure-store.js";
 import type { QueueKind } from "./steering-queue.js";
@@ -28,6 +28,9 @@ export interface SessionOpsDeps {
   broadcast: (sessions: Iterable<Session>, message: unknown) => void;
   /** Who receives each agent's `agent_stream` frames. */
   streams: AgentStreamSubscriptions;
+  /** Live-session MCP reloads (`McpReloadControl`, sprint-203/t002): marks the fingerprint a
+   *  forced resume spawns/resumes against. */
+  mcpReload?: McpReloadControl;
   now?: () => string;
 }
 

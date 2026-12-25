@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentRecord } from "../persistence/entity-schemas.js";
 import {
   AGENT_CLOSE_TIMEOUT_MS,
+  AGENT_SPAWN_CLOSE_GRACE_MS,
   AgentManager,
   type AgentManagerDeps,
   type AgentUpdateBroadcast,
@@ -287,6 +288,41 @@ function closableSession(close: () => Promise<void>): AgentSession {
 }
 
 describe("closeAll (daemon shutdown)", () => {
+  it("waits for a spawn still in flight, then closes the session it attached", async () => {
+    const { mgr } = makeManager();
+    const agent = await mgr.add(record());
+    const close = vi.fn(() => Promise.resolve());
+    const session = closableSession(close);
+    // A spawn the daemon started just before shutdown: it attaches only after the test releases
+    // it (the real spawn path reads `mcp.json`'s fingerprint before it starts the runtime).
+    const gate = Promise.withResolvers<AgentSession>();
+    const spawn = mgr.spawnOnce(agent.record.id, async () => {
+      const spawned = await gate.promise;
+      mgr.attachSession(agent.record.id, spawned);
+      return spawned;
+    });
+    const closing = mgr.closeAll();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(mgr.get(agent.record.id)?.session).toBeNull(); // nothing attached yet: nothing closed
+
+    gate.resolve(session);
+    await spawn;
+    await closing;
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(mgr.get(agent.record.id)?.session).toBeNull();
+  });
+
+  it("a spawn that never settles does not hold closeAll past the grace", async () => {
+    vi.useFakeTimers();
+    const { mgr } = makeManager();
+    const agent = await mgr.add(record());
+    mgr.spawnOnce(agent.record.id, () => Promise.withResolvers<AgentSession>().promise);
+    const closing = mgr.closeAll();
+    await vi.advanceTimersByTimeAsync(AGENT_SPAWN_CLOSE_GRACE_MS);
+    await closing;
+    expect(mgr.get(agent.record.id)?.session).toBeNull();
+  });
+
   it("closes every live session at once, clears them, and is a no-op the second time", async () => {
     const { mgr } = makeManager();
     const a = await mgr.add(record());

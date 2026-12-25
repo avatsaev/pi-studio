@@ -106,20 +106,22 @@ session. Requests that only read the live session (`agent_session_stats_request`
 
 ```ts
 interface AgentSession {
-  /** Whether the session's runtime has child processes now. Absent: the session is never closed for idleness. */
-  hasChildProcesses?(): Promise<boolean>;
+  /** Whether the session's runtime has child processes other than its own enabled stdio MCP
+   *  servers (mcp-servers.md § Reaper, D16/D26). Absent: the session is never closed for idleness. */
+  hasBlockingChildProcesses?(): Promise<boolean>;
 }
 ```
 
-**A4. Pi.** The transport exposes its process id. `hasChildProcesses` runs `pgrep -P <pid>`: exit 0 is
-`true`, exit 1 is `false`, anything else (`pgrep` missing, an error, Windows) is `true` and is logged once
-per daemon. The mock provider answers `false`.
-
-> **Planned change ([mcp-servers.md](mcp-servers.md) § Reaper, D16/D26, scoped 2026-12-19, not built):**
-> `hasChildProcesses` is replaced by `hasBlockingChildProcesses`, which ignores direct children that match
-> one of the agent's enabled stdio MCP servers (argv-tail rule). Pi starts every enabled stdio server in every
-> Pi process, so with the current rule one stdio server in the global `mcp.json` would keep every idle Pi
-> process alive. Any other child still keeps the process; an unreadable argv still answers `true`.
+**A4. Pi.** The transport exposes its process id. `hasBlockingChildProcesses`
+(`providers/pi/child-processes.ts`, built 2026-12-26 per [mcp-servers.md](mcp-servers.md) § Reaper,
+D16/D26 — this replaces the old `hasChildProcesses` `pgrep`-only rule) lists the direct children with
+their argv — Linux: `pgrep -P <pid>` for the pids and `/proc/<child>/cmdline` (NUL-split) for the argv;
+macOS: `ps -A -o pid=,ppid=,args=` filtered by ppid, argv split on spaces — and answers `true` when any
+child matches none of the enabled stdio MCP entries (the argv-tail matcher `matchesMcpEntry`; the
+entries reach the provider through an injected getter reading `<agentDir>/mcp.json`, cached by
+fingerprint). Anything the check cannot tell (no pid, Windows, no `pgrep`/`ps`, an exit status other
+than 0 or 1, an unreadable argv, an unreadable entries getter) is `true` and is logged once per daemon.
+The mock provider answers `false`.
 
 ### Part B — Stream subscriptions
 

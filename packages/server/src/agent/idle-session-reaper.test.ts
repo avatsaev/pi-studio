@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, type Mock } from "vitest";
 
+import { createBlockingChildProcessCheck } from "./providers/pi/child-processes.js";
 import type { Logger } from "../logging/logger.js";
 import type { AgentRecord } from "../persistence/entity-schemas.js";
 import { AgentManager } from "./agent-manager.js";
@@ -31,7 +32,7 @@ interface FakeSession extends AgentSession {
   exit(reason: string): void;
 }
 
-/** A session whose `hasChildProcesses` answers `children` (or is absent when `null`). */
+/** A session whose `hasBlockingChildProcesses` answers `children` (or is absent when `null`). */
 function fakeSession(
   children: boolean | Promise<boolean> | null = false,
   handle = "file-1",
@@ -49,7 +50,42 @@ function fakeSession(
     },
     close: closeSpy,
     describePersistence: () => ({ provider: "mock", sessionId: "s", nativeHandle: handle }),
-    ...(children === null ? {} : { hasChildProcesses: childCheck }),
+    ...(children === null ? {} : { hasBlockingChildProcesses: childCheck }),
+  } as unknown as FakeSession;
+}
+
+/**
+ * A mock-provider session whose `hasBlockingChildProcesses` is the Pi provider's real check
+ * (`providers/pi/child-processes.ts`) over an injected process tree, so the reaper tests the
+ * matcher end to end: only matching children → closed, one extra child → kept, an unreadable
+ * argv → kept.
+ */
+function sessionWithChildren(children: { pid: number; argv?: string[] }[]): FakeSession {
+  const closeSpy = vi.fn(() => Promise.resolve());
+  const exitListeners: ((reason: string) => void)[] = [];
+  const check = createBlockingChildProcessCheck({
+    run: () => Promise.resolve({ status: 0, stdout: children.map((c) => `${c.pid}\n`).join("") }),
+    readCmdline: (pid) => {
+      const child = children.find((c) => c.pid === pid);
+      return child?.argv === undefined
+        ? Promise.reject(new Error(`no /proc/${pid}`))
+        : Promise.resolve(child.argv);
+    },
+    enabledStdioEntries: () =>
+      Promise.resolve([{ name: "scope", command: "npx", args: ["-y", "@scope/server", "--flag"] }]),
+    warned: { done: false },
+  });
+  return {
+    closeSpy,
+    childCheck: vi.fn(() => check(4242)),
+    exit: (reason: string) => exitListeners.forEach((cb) => cb(reason)),
+    onExit: (cb: (reason: string) => void) => {
+      exitListeners.push(cb);
+      return () => {};
+    },
+    close: closeSpy,
+    describePersistence: () => ({ provider: "pi", sessionId: "s", nativeHandle: "file-1" }),
+    hasBlockingChildProcesses: () => check(4242),
   } as unknown as FakeSession;
 }
 
@@ -330,6 +366,59 @@ describe("idle session reaper — what is closed", () => {
       expect.objectContaining({ agentId: "failing", err: "pgrep exploded" }),
       expect.any(String),
     );
+  });
+
+  it("closes an idle agent whose only children are its enabled stdio MCP servers (D16)", async () => {
+    const { clock, manager, reaper } = setup();
+    const session = sessionWithChildren([
+      {
+        pid: 501,
+        argv: ["node", "/usr/lib/node_modules/npm/bin/npx-cli.js", "-y", "@scope/server", "--flag"],
+      },
+    ]);
+    await agentWith(manager, "a", session);
+
+    clock.now += 60 * MINUTE;
+    await reaper.sweep();
+
+    expect(session.closeSpy).toHaveBeenCalledOnce();
+    expect(manager.get("a")?.session).toBeNull();
+  });
+
+  it("keeps an idle agent with one child that matches no enabled stdio entry (D16)", async () => {
+    const { clock, manager, reaper } = setup();
+    const session = sessionWithChildren([
+      {
+        pid: 501,
+        argv: ["node", "/usr/lib/node_modules/npm/bin/npx-cli.js", "-y", "@scope/server", "--flag"],
+      },
+      { pid: 502, argv: ["bash", "-c", "sleep 100"] },
+    ]);
+    await agentWith(manager, "a", session);
+
+    clock.now += 60 * MINUTE;
+    await reaper.sweep();
+
+    expect(session.closeSpy).not.toHaveBeenCalled();
+    expect(manager.get("a")?.session).toBe(session);
+  });
+
+  it("keeps an idle agent when a child's argv cannot be read (fail closed)", async () => {
+    const { clock, manager, reaper } = setup();
+    const session = sessionWithChildren([
+      {
+        pid: 501,
+        argv: ["node", "/usr/lib/node_modules/npm/bin/npx-cli.js", "-y", "@scope/server", "--flag"],
+      },
+      { pid: 999 },
+    ]);
+    await agentWith(manager, "a", session);
+
+    clock.now += 60 * MINUTE;
+    await reaper.sweep();
+
+    expect(session.closeSpy).not.toHaveBeenCalled();
+    expect(manager.get("a")?.session).toBe(session);
   });
 
   it("releases the closed agent's extension UI, once, for that agent only", async () => {

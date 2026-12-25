@@ -10,6 +10,7 @@ import {
   stat,
   unlink,
 } from "node:fs/promises";
+import { statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 
 import {
@@ -278,6 +279,20 @@ export async function mutateMcpConfig(
 export async function fingerprint(configPath: string): Promise<string> {
   try {
     const info = await stat(configPath);
+    return `${info.ino}:${info.mtimeMs}:${info.size}`;
+  } catch {
+    return "missing";
+  }
+}
+
+/**
+ * Synchronous {@link fingerprint}, for the one caller that must not yield to the thread pool:
+ * the spawn path reads the fingerprint just before it starts the runtime (sprint-203/t002), and
+ * an extra I/O tick there would let a prompt's answer overtake the session's attach.
+ */
+export function fingerprintSync(configPath: string): string {
+  try {
+    const info = statSync(configPath);
     return `${info.ino}:${info.mtimeMs}:${info.size}`;
   } catch {
     return "missing";

@@ -1,7 +1,7 @@
 # Task 001 — Hidden `pi-studio-reload` and `reloadResources` on the provider contract
 
 - **Sprint:** sprints/sprint-203-mcp-servers-agents
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/server (agent providers)
 - **Priority:** P1

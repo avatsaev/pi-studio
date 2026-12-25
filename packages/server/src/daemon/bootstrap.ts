@@ -58,7 +58,7 @@ import { ProviderRegistry, resolveProviderClient } from "../agent/provider-regis
 import { builtinExtensionPaths } from "../agent/providers/pi/builtin-extensions/paths.js";
 import { SessionFileReader } from "../agent/providers/pi/session-file-reader.js";
 import type { AgentClient } from "../agent/provider-contract.js";
-import { resolvePiAuthPaths, piModelInputFiles } from "../agent/pi-home.js";
+import { resolvePiAuthPaths, piModelInputFiles, effectivePiAgentDir } from "../agent/pi-home.js";
 import { ModelCatalogue, registerModelHandlers } from "../agent/model-catalogue.js";
 import { createAgentTitleGenerator } from "../agent/structured-generation-runtime.js";
 import { CustomProviderService } from "../agent/provider-auth/custom-providers.js";
@@ -106,7 +106,9 @@ import { registerPiPackagesHandlers } from "../resources/pi-packages-rpc.js";
 import { getOrCreatePiDeviceId } from "../resources/pi-sdk.js";
 import { ResourceService } from "../resources/resource-service.js";
 import { registerSkillsHandlers } from "../resources/skills-rpc.js";
+import { enabledStdioEntries } from "../mcp/mcp-config.js";
 import { McpServersService } from "../mcp/mcp-service.js";
+import { McpReloadTracker } from "../mcp/mcp-reload-tracker.js";
 import { registerMcpServersHandlers } from "../mcp/mcp-rpc.js";
 import { McpStatusRunner } from "../mcp/mcp-status.js";
 import { createLimiter } from "../util/concurrency.js";
@@ -329,6 +331,9 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
   // ── Real provider resolution (pi spawns `pi --mode rpc`; mock is opt-in) ─────
   // One worker thread reads every Pi session file (features/daemon-performance.md § C1).
   const sessionFiles = new SessionFileReader();
+  // The MCP service's `<agentDir>/mcp.json` — the file the reload tracker and the idle reaper's
+  // child check both read (sprint-203/t002 and t003).
+  const mcpConfigPath = join(effectivePiAgentDir(config), "mcp.json");
   const resolveClient = (provider: string): AgentClient =>
     resolveProviderClient(provider, config, {
       logger,
@@ -338,6 +343,9 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
       shakeDir: shakeDir(home),
       contextSettingsPath: contextSettingsPath(home),
       pythonPath: managedPythonPath(home),
+      // The idle reaper's child check ignores direct children matching these (D16/D26);
+      // `enabledStdioEntries` caches by the file's fingerprint.
+      enabledStdioEntries: () => enabledStdioEntries(mcpConfigPath),
     });
   // Model list and default model, answered once per input-file state (agent/model-catalogue.ts).
   const modelCatalogue = new ModelCatalogue({
@@ -465,6 +473,28 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
   // minutes, leaves memory. Stopped with the idle sweep.
   const timelineSweep = startTimelineSweep({ manager, streams: streamSubscriptions, logger });
 
+  // ── Live-session MCP reloads (sprint-203/t002, swe/features/mcp-servers.md § Applying changes
+  // to agents, D15/P3): after a change to `mcp.json` — the MCP service's `afterWrite` below, or a
+  // hand edit — each live agent reloads once (idle ones right away, busy ones before their next
+  // prompt). Created before the agent services, which take it as `McpReloadControl`.
+  const mcpReloadTracker = new McpReloadTracker({
+    // The MCP service's `<agentDir>/mcp.json` (its own `configPath` is built the same way).
+    configPath: mcpConfigPath,
+    // Live, unclaimed, non-spawning sessions: exactly what the spec's `reloadIdleAgents` may
+    // reload (a reload during a run would be refused by Pi, and the ack could not tell).
+    idleSessions: () =>
+      manager
+        .listAll()
+        .flatMap((managed) =>
+          managed.session !== null &&
+          !manager.isClaimed(managed.record.id) &&
+          !manager.isSpawning(managed.record.id)
+            ? [managed.session]
+            : [],
+        ),
+    logger: logger.child({ component: "mcp" }),
+  });
+
   const registry = new HandlerRegistry(logger);
 
   // ── Core agent/session/timeline handlers ──────────────────────────
@@ -474,6 +504,7 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
     broadcast,
     streams: streamSubscriptions,
     logger,
+    mcpReload: mcpReloadTracker,
     generateAgentTitle: createAgentTitleGenerator(
       resolvePiAuthPaths(config),
       config.agents.metadataGeneration.providers,
@@ -487,6 +518,7 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
     service: agentService,
     broadcast,
     streams: streamSubscriptions,
+    mcpReload: mcpReloadTracker,
   });
   sessionOps.registerHandlers(registry, getActiveSessions);
   registerSteeringControlHandlers(
@@ -507,6 +539,7 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
     service: agentService,
     broadcast,
     logger,
+    mcpReload: mcpReloadTracker,
   });
   slashCommandOps.registerHandlers(registry, getActiveSessions);
   registerShakeHandlers(registry, {
@@ -518,6 +551,7 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
     hasPendingUi: (agentId) => agentUiService.listPending(agentId).length > 0,
     releaseUi: (agentId) => agentUiService.sweep(agentId, "aborted"),
     logger,
+    mcpReload: mcpReloadTracker,
   });
 
   registerTimelineHandler(registry, { manager, resolveClient, logger });
@@ -758,8 +792,9 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
   registerPiPackagesHandlers(registry, { service: resourceService, logger: resourcesLogger });
 
   // ── MCP servers (swe/features/mcp-servers.md): Pi's global <agentDir>/mcp.json ────────────────
-  // Writes share the same Pi-config lock as package installs/removals. `afterWrite` stays a no-op
-  // here until sprint-203/t002 fills it with the idle-agent reload.
+  // Writes share the same Pi-config lock as package installs/removals. After every write the
+  // tracker above reloads each idle live agent whose applied fingerprint differs
+  // (sprint-203/t002, P3).
   const mcpLogger = logger.child({ component: "mcp" });
   const mcpStatusRunner = new McpStatusRunner({ config, logger: mcpLogger });
   const mcpServersService = new McpServersService({
@@ -768,6 +803,7 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
     statusRunner: mcpStatusRunner,
     broadcast: (message) => broadcast(getActiveSessions(), message),
     logger: mcpLogger,
+    afterWrite: () => mcpReloadTracker.reloadIdleAgents(),
   });
   registerMcpServersHandlers(registry, { service: mcpServersService, logger: mcpLogger });
 

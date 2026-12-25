@@ -6,7 +6,7 @@ import type { Logger } from "../logging/logger.js";
 import type { AgentRecord } from "../persistence/entity-schemas.js";
 import { agentListEntry } from "./agent-list-entry.js";
 import { BUSY_REASON, type AgentManager } from "./agent-manager.js";
-import type { AgentService } from "./agent-service.js";
+import type { AgentService, McpReloadControl } from "./agent-service.js";
 import { ensureSession } from "./agent-service.js";
 import { displayTitle, nextForkTitle } from "./fork-title.js";
 import {
@@ -40,6 +40,9 @@ export interface SlashCommandOpsDeps {
   /** Records a compaction's events (`recorded`, `failOpenCompaction`). */
   service: AgentService;
   broadcast: (sessions: Iterable<Session>, message: unknown) => void;
+  /** Live-session MCP reloads (`McpReloadControl`, sprint-203/t002): compaction and fork await an
+   *  in-flight reload before they touch a live session; a spawn marks its pre-start fingerprint. */
+  mcpReload?: McpReloadControl;
   logger?: Logger;
 }
 
@@ -166,6 +169,10 @@ export class SlashCommandOperationsService {
     msg: Record<string, unknown>,
     getSessions: () => Iterable<Session>,
   ): Promise<unknown> {
+    // An in-flight MCP reload is a prompt on the live process: it must have settled before the
+    // compaction's own `abort`-first `compact()` runs (sprint-203/t002).
+    const live = this.deps.manager.get(agentId)?.session;
+    if (live) await this.deps.mcpReload?.awaitReload(live);
     const session = await ensureSession(this.deps, agentId);
     if (!session.compact) throw unsupported(agentId, "compact");
     const customInstructions =
@@ -261,6 +268,9 @@ export class SlashCommandOperationsService {
     }
     const source = manager.get(agentId);
     if (!source) throw new RpcError("not_found", `unknown agent: ${agentId}`);
+    // An in-flight MCP reload restarts the source's extension runner: it must have settled before
+    // the session file is read and copied (sprint-203/t002).
+    if (source.session) await this.deps.mcpReload?.awaitReload(source.session);
     const client = this.deps.resolveClient(source.record.provider);
     const sourceHandle = source.record.persistence as PersistenceHandle | undefined;
     if (!client.forkSession || !sourceHandle?.nativeHandle) {

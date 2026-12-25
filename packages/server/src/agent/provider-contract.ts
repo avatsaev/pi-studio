@@ -322,11 +322,13 @@ export interface AgentSession {
 
   describePersistence(): PersistenceHandle | null;
   /**
-   * Whether the session's runtime has child processes now (Pi: a stdio MCP server, a helper an
-   * extension started). The daemon never closes such a session for idleness; a runtime whose answer
-   * cannot be had answers `true`. Absent: the session is never closed for idleness.
+   * Whether the session's runtime has child processes other than its own enabled stdio MCP servers
+   * (Pi: a helper an extension started, a stdio server that is no longer enabled —
+   * features/mcp-servers.md § Reaper, D16/D26). The daemon never closes such a session for
+   * idleness; a runtime whose answer cannot be had answers `true`. Absent: the session is never
+   * closed for idleness.
    */
-  hasChildProcesses?(): Promise<boolean>;
+  hasBlockingChildProcesses?(): Promise<boolean>;
   interrupt(): Promise<void>;
   /**
    * Ends the runtime. A turn still running ends first as `turn_canceled` (never `turn_failed`), so
@@ -378,6 +380,13 @@ export interface AgentSession {
   /** Re-read the model configuration (Pi: `models.json`, credentials) in this process, so `listModels` and
    *  `setProviderModel` see later edits without a restart. Resolves `false` when the runtime cannot. */
   reloadModels?(): Promise<boolean>;
+  /** Re-read the runtime's resources in this process — Pi's MCP config included
+   *  (swe/features/mcp-servers.md § Applying changes to agents, D15) — so MCP servers and other
+   *  file-defined resources apply to the LIVE process without a restart. Resolves `true` when the
+   *  runtime acked the reload handled, which is after the reload finished; `false` when the runtime
+   *  cannot (Pi without the hidden command). */
+  reloadResources?(): Promise<boolean>;
+
   /** `/model` (cycle) — mirrors Pi RPC `cycle_model`. */
   cycleModel?(): Promise<AgentCycleModelResult>;
   /** `/copy` — mirrors Pi RPC `get_last_assistant_text`. */

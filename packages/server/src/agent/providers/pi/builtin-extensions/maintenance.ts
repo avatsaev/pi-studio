@@ -21,10 +21,16 @@ import { AUTO_PRESET, planShake, projectBranch } from "./shake/index.js";
  * compaction when the settings say it should not run (Auto-Compact off, or context still under the trigger).
  * Pi's overflow recovery and a manual `/compact` are never touched.
  *
- * It also registers {@link REFRESH_MODELS_COMMAND} (swe/features/model-list-refresh.md): Pi reads `models.json` and
- * the credentials once per process, and has no RPC to read them again, so the daemon sends this command to a live
- * process whose files changed. Pi acks an extension command once its handler has run, so the next
- * `get_available_models` already answers from the new files.
+ * It also registers two hidden daemon commands:
+ *
+ * - {@link RELOAD_COMMAND} (swe/features/mcp-servers.md § Applying changes to agents): the daemon sends it to a
+ *   live process whose MCP config changed, and `ctx.reload()` makes Pi re-read its resources (MCP config
+ *   included) without a restart. Pi acks the command only after `ctx.reload()` has finished, so the ack is
+ *   the "done" signal.
+ * - {@link REFRESH_MODELS_COMMAND} (swe/features/model-list-refresh.md): Pi reads `models.json` and the
+ *   credentials once per process, and has no RPC to read them again, so the daemon sends this command to a
+ *   live process whose files changed. Pi acks an extension command once its handler has run, so the next
+ *   `get_available_models` already answers from the new files.
  */
 
 /** Daemon-set variables: the settings file, the folder of every agent's spill files, and this agent's id. */
@@ -40,6 +46,10 @@ export const STATUS_CANCEL = "cancel";
 export const STATUS_PROCEED = "proceed";
 /** Hidden command that re-reads `models.json` and the credentials (the daemon's copy: `providers/pi/agent.ts`). */
 export const REFRESH_MODELS_COMMAND = "pi-studio-refresh-models";
+/** Hidden command that makes the live process re-read its resources — MCP config included
+ *  (swe/features/mcp-servers.md § Applying changes to agents; the daemon's copy: `providers/pi/agent.ts`).
+ *  Pi acks the command only after `ctx.reload()` has finished, so the ack is the "done" signal. */
+export const RELOAD_COMMAND = "pi-studio-reload";
 
 /** Most bytes one agent's spill folder may hold (the daemon's `SHAKE_FOLDER_CAP_BYTES`). */
 export const SPILL_FOLDER_CAP_BYTES = 500 * 1024 * 1024;
@@ -424,6 +434,16 @@ export function createMaintenanceExtension(
         );
       }
       return undefined;
+    });
+
+    // Re-reads the resources in the live process (D15). Hidden like {@link REFRESH_MODELS_COMMAND}: the
+    // daemon filters both out of `get_commands`, so a user is never offered them.
+    pi.registerCommand(RELOAD_COMMAND, {
+      description: "Pi Studio: re-read this process's resources (MCP config included)",
+      handler: async (_args, ctx) => {
+        await ctx.reload();
+        return;
+      },
     });
 
     // Local only: the endpoints' own catalogues are the daemon's business (custom-provider sync).
