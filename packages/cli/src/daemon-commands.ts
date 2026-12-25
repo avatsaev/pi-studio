@@ -6,7 +6,6 @@ import {
   loadConfig,
   UNPROTECTED_BIND_CODE,
   unprotectedBindMessage,
-  type PersistedConfig,
 } from "@av-pi-studio/server";
 
 import { type CliContext, type GlobalOptions, EXIT_ERROR, EXIT_OK } from "./cli-core.js";
@@ -17,18 +16,14 @@ import {
   daemonStatus,
   daemonPaths,
   defaultDaemonRuntime,
-  persistRelayEnvOverrides,
-  rotateDaemonKeypair,
   setDaemonPassword,
   stopDaemon,
   waitForDaemon,
 } from "./daemon-control.js";
-import { buildPairingUrl, readDaemonPublicKey, type PairingRelayInfo } from "./pairing.js";
-import { renderQrToTerminal } from "./qr.js";
 
 /**
- * Daemon command group + local spawn + QR pairing (features/cli.md § Command tree (daemon),
- * § Behavior; architecture/daemon-bootstrap.md; architecture/relay-e2ee.md § Pairing).
+ * Daemon command group + local spawn (features/cli.md § Command tree (daemon), § Behavior;
+ * architecture/daemon-bootstrap.md).
  */
 
 const STILL_RUNNING_MESSAGE = "the daemon did not exit in time; it is still running.";
@@ -40,50 +35,6 @@ function resolveCtxHome(ctx: CliContext, opts: GlobalOptions): string {
 
 function runtimeOf(ctx: CliContext): DaemonRuntime {
   return ctx.daemon ?? defaultDaemonRuntime();
-}
-
-/**
- * Read `daemon.relay` from `config.json` (env-overlaid, matching how the daemon itself resolves
- * relay config) and translate it into the `PairingRelayInfo` `buildPairingUrl` needs — `null` when
- * the relay isn't enabled or has no usable client-facing endpoint. The client-facing endpoint
- * prefers `publicEndpoint`/`publicUseTls` (the address clients should dial) and falls back to
- * `endpoint`/`useTls` (the daemon's own outbound-dial target) when no separate public address was
- * configured — the common case for a relay reachable at the same address from both sides.
- *
- * `printPairing` also forwards `config.app.baseUrl` (env `PI_STUDIO_APP_BASE_URL`) as
- * `buildPairingUrl`'s `baseUrl` — self-hosted/local deployments should override this to their own
- * web-client origin (e.g. `http://localhost:8080`) instead of `DEFAULT_PAIRING_BASE`
- * (`pairing.ts`), which defaults to Pi-Studio's own production web-client
- * (`https://app.molagent.ai`) — correct for a daemon that's meant to be pairable from THAT origin,
- * but wrong for a self-hosted deployment's own separately-running web-client instance.
- */
-function resolvePairingRelayInfo(config: PersistedConfig): PairingRelayInfo | null {
-  const relay = config.daemon.relay;
-  if (!relay.enabled) return null;
-  const endpoint = relay.publicEndpoint ?? relay.endpoint;
-  if (!endpoint) return null;
-  const useTls = relay.publicEndpoint !== undefined ? relay.publicUseTls : relay.useTls;
-  return { endpoint, useTls };
-}
-
-interface ResolvedPairing {
-  url: string;
-  relay: PairingRelayInfo | null;
-}
-
-/** Build the pairing link for the daemon at `home`; `null` when no keypair exists yet. */
-function resolvePairing(home: string, hostArg: string | undefined): ResolvedPairing | null {
-  const publicKey = readDaemonPublicKey(home);
-  if (!publicKey) return null;
-  const config = loadConfig(daemonPaths(home).config);
-  const relay = resolvePairingRelayInfo(config);
-  const { host, port } = parseHost(hostArg);
-  const url = buildPairingUrl(publicKey, {
-    host: `${host}:${port}`,
-    relay: relay ?? undefined,
-    baseUrl: config.app.baseUrl,
-  });
-  return { url, relay };
 }
 
 /**
@@ -110,60 +61,24 @@ export async function reportingConfigErrors(
 }
 
 /**
- * Render the pairing QR + link for the daemon at `home`. Returns an exit code. With `json` it
- * writes one `{ pairingUrl, relay }` / `{ error: "no_keypair" }` line instead (no QR, no prose).
- */
-export async function printPairing(
-  ctx: CliContext,
-  home: string,
-  hostArg: string | undefined,
-  json = false,
-): Promise<number> {
-  const pairing = resolvePairing(home, hostArg);
-  if (!pairing) {
-    if (json) ctx.sink.write(JSON.stringify({ error: "no_keypair" }));
-    else
-      ctx.sink.error(
-        "no daemon keypair found — start the daemon first (`pi-studio daemon start`).",
-      );
-    return EXIT_ERROR;
-  }
-  const { url, relay } = pairing;
-  if (json) {
-    ctx.sink.write(JSON.stringify({ pairingUrl: url, relay: relay?.endpoint ?? null }));
-    return EXIT_OK;
-  }
-  const qr = await renderQrToTerminal(url);
-  ctx.sink.write(qr);
-  ctx.sink.write(`Pairing link: ${url}`);
-  if (relay) {
-    ctx.sink.write(
-      `(routed via relay ${relay.endpoint} — reachable without a direct connection to this daemon)`,
-    );
-  }
-  return EXIT_OK;
-}
-
-/**
- * Ensure a local daemon is running (start it if not), then print the pairing QR. With
+ * Ensure a local daemon is running (start it if not) and say where it listens. With
  * `startOpts.json` (only `daemon start|restart` pass it) it writes exactly one JSON line instead:
- * `{ up, started, host, port, pairingUrl, relay }`, `{ up: false, host, port, error: "not_healthy" }`,
- * `{ up: false, host, port, error: "unprotected_bind" }` (non-loopback host, no password),
+ * `{ up, started, host, port }`, `{ up: false, host, port, error: "not_healthy" }`,
+ * `{ up: false, host, port, error: "unprotected_bind" }` (non-loopback host, no password) or
  * `{ up: false, host, port, error: "config_unreadable" }` (`config.json` damaged; nothing is spawned
- * and the message goes to stderr in text mode),
- * or, when healthy but no keypair file exists, `{ up: true, started, host, port, error: "no_keypair" }`.
+ * and the message goes to stderr in text mode).
  */
-export async function ensureLocalDaemonAndPair(
+export async function ensureLocalDaemon(
   ctx: CliContext,
   opts: GlobalOptions,
   startOpts: { sleep?: (ms: number) => Promise<void>; json?: boolean } = {},
 ): Promise<number> {
   return reportingConfigErrors(ctx, opts.host, startOpts.json === true, () =>
-    startAndPair(ctx, opts, startOpts),
+    startIfDown(ctx, opts, startOpts),
   );
 }
 
-async function startAndPair(
+async function startIfDown(
   ctx: CliContext,
   opts: GlobalOptions,
   startOpts: { sleep?: (ms: number) => Promise<void>; json?: boolean },
@@ -171,7 +86,6 @@ async function startAndPair(
   const json = startOpts.json === true;
   const runtime = runtimeOf(ctx);
   const home = resolveCtxHome(ctx, opts);
-  persistRelayEnvOverrides(home);
   const { host, port } = parseHost(opts.host);
 
   let started = false;
@@ -205,22 +119,7 @@ async function startAndPair(
     if (!json) ctx.sink.write(`daemon listening at ${host}:${port}`);
   }
 
-  if (!json) return printPairing(ctx, home, opts.host);
-  const pairing = resolvePairing(home, opts.host);
-  if (!pairing) {
-    ctx.sink.write(JSON.stringify({ up: true, started, host, port, error: "no_keypair" }));
-    return EXIT_ERROR;
-  }
-  ctx.sink.write(
-    JSON.stringify({
-      up: true,
-      started,
-      host,
-      port,
-      pairingUrl: pairing.url,
-      relay: pairing.relay?.endpoint ?? null,
-    }),
-  );
+  if (json) ctx.sink.write(JSON.stringify({ up: true, started, host, port }));
   return EXIT_OK;
 }
 
@@ -244,9 +143,9 @@ export function registerDaemonCommands(
 
   daemon
     .command("start")
-    .description("start a local daemon and show a pairing QR code")
+    .description("start a local daemon")
     .action(async () => {
-      setExit(await ensureLocalDaemonAndPair(ctx, g(), { json: g().json }));
+      setExit(await ensureLocalDaemon(ctx, g(), { json: g().json }));
     });
 
   daemon
@@ -283,19 +182,7 @@ export function registerDaemonCommands(
         setExit(EXIT_ERROR);
         return;
       }
-      setExit(await ensureLocalDaemonAndPair(ctx, g(), { json: g().json }));
-    });
-
-  daemon
-    .command("pair")
-    .description("render the pairing QR code / link")
-    .action(async () => {
-      const home = resolveCtxHome(ctx, g());
-      setExit(
-        await reportingConfigErrors(ctx, g().host, g().json, () =>
-          printPairing(ctx, home, g().host, g().json),
-        ),
-      );
+      setExit(await ensureLocalDaemon(ctx, g(), { json: g().json }));
     });
 
   daemon
@@ -311,33 +198,11 @@ export function registerDaemonCommands(
       );
     });
 
-  daemon
-    .command("rotate-key")
-    .description("replace the daemon's pairing keypair (revokes every existing pairing link)")
-    .action(async () => {
-      const home = resolveCtxHome(ctx, g());
-      // Stop first: a live daemon holds the old key in memory and keeps answering on the old relay
-      // session id, so deleting the file under it would revoke nothing until it exited anyway.
-      const { error } = await stopDaemon(home, runtimeOf(ctx));
-      if (error) {
-        ctx.sink.error(STILL_RUNNING_MESSAGE);
-        setExit(EXIT_ERROR);
-        return;
-      }
-      const rotated = rotateDaemonKeypair(home);
-      ctx.sink.write(
-        rotated
-          ? "keypair rotated — every previously-issued pairing link/QR is now invalid; re-pair all clients."
-          : "no existing keypair found — a new one was created.",
-      );
-      setExit(await ensureLocalDaemonAndPair(ctx, g()));
-    });
-
-  // top-level `onboard` — start/connect + show QR.
+  // top-level `onboard` — start/connect.
   program
     .command("onboard")
-    .description("start a local daemon (if needed) and show a pairing QR code")
+    .description("start a local daemon (if needed)")
     .action(async () => {
-      setExit(await ensureLocalDaemonAndPair(ctx, g()));
+      setExit(await ensureLocalDaemon(ctx, g()));
     });
 }

@@ -1,13 +1,13 @@
 # `@av-pi-studio/workbench` — AGENTS.md
 
-The Pi-Studio client application as a library, consumed by `packages/web-client` (browser shell)
-and the desktop app (`desktop/apps/pistudiodesktop`). **Private workspace package, not published to npm**
-(`"private": true`, absent from `PUBLISH_ORDER`); both shells build it from source through Vite aliases. Spec: `swe/architecture/workbench-package.md`,
+The Pi-Studio client application as a library, consumed by the desktop app
+(`desktop/apps/pistudiodesktop`, which also serves it to a plain browser for UI development).
+**Private workspace package, not published to npm**
+(`"private": true`, absent from `PUBLISH_ORDER`); the app builds it from source through Vite aliases. Spec: `swe/architecture/workbench-package.md`,
 `swe/architecture/workbench-host-adapter.md`. Plan: sprints 091–095 in `swe/sprints/PLAN.md`, all on
 the `feat/workbench` branch, merged once.
 
-**Current state (sprint 094 done):** the application code lives here (moved from
-`packages/web-client/src` with `git mv`, paths unchanged). `src/index.ts` is the supported public
+**Current state (sprint 094 done):** the application code lives here. `src/index.ts` is the supported public
 API (`public-api.test.ts` pins the exact value exports): components `Workbench`,
 `WorkbenchProvider`, `WorkbenchBoot`, `WorkspaceShell`, `ConnectionBar`, `SessionList`, `PaneArea`
 (= internal `TabPanelHost`), `RightSidebar`, `StatusBar`, `OpenWorkspaceDialog`, `SettingsDialog`
@@ -19,7 +19,7 @@ every host type. All browser-bound code is behind the host adapter (see
 build-time `define`s). The library build and `check-dist` are in place.
 
 Feature-level documentation (layout, stores, hooks, invariants) is in "Application reference"
-below, moved from web-client's AGENTS in sprint 094. User-facing docs: `README.md`. A change users
+below. User-facing docs: `README.md`. A change users
 see gets a changelog fragment in `changes/` (`changes/README.md`), product `desktop`.
 
 ---
@@ -109,18 +109,17 @@ Spec: `swe/architecture/workbench-host-adapter.md`. `src/host/`:
   The browser host never calls `onStateChange`. `src/test/test-host.ts` records every upload and save in
   `transfers` (kind, target, options, plus `progress`, `state`, `finish`, `fail` to drive a call;
   `holdTransfers: true` keeps calls pending; a signal that aborts rejects the call with an `AbortError`).
-- `browser-connection.ts` — the browser `connection`: relay transport for a relay pairing link;
-  every other target throws `LITE_REFUSAL` ("Pi Studio Lite connects with a pairing link. …"), so a
-  host-hint pairing link is refused too and the bearer subprotocol is never offered. Developer
-  switch: `createBrowserHost({ devDirect })` (the shell passes `import.meta.env.DEV`) also lets the
-  page's same-origin `/daemon-ws` URL through (default socket, `undefined`); `timers` from
+- `browser-connection.ts` — the browser `connection`: every target throws `DIRECT_REFUSAL` ("A
+  browser cannot connect to a daemon directly. Use the desktop app."), so the bearer subprotocol is
+  never offered. Developer switch: `createBrowserHost({ devDirect })` (the shell passes
+  `import.meta.env.DEV`) lets the page's same-origin `/daemon-ws` URL through (default socket,
+  `undefined`; the desktop app's Vite dev server proxies it to the daemon); `timers` from
   `browser-worker-timers.ts` (worker-backed, `setTimeout` fallback); `onResume` = `visibilitychange`
   (to visible) + `online`. `WorkbenchBoot` subscribes once with
   `lib/connection/resume-handler.ts`'s `createResumeHandler()` (probe/reconnect decision unchanged).
   A throwing `createTransport` fails that `connect()` and sets the store's `error`.
-- `browser-launch.ts` — the browser `launch`: `parseBrowserConnectIntent` (pure; `?pair=` and an own-URL
-  `#offer=` always connect; the `?host=&password=&cwd=&connect=1` grammar is gone; under `devDirect`
-  with no link it connects to the same-origin `/daemon-ws`) and `#agent=<id>` via
+- `browser-launch.ts` — the browser `launch`: no URL grammar for connecting; under `devDirect` it
+  connects to the same-origin `/daemon-ws`, otherwise there is no connect intent. Reads `#agent=<id>` via
   `hashchange`, consumed with `history.replaceState`. `hooks/use-connection.ts`'s
   `applyConnectIntent` pre-fills the bar and connects to its host field (no password anywhere); `hooks/use-agent-deep-link-boot.ts`'s `startAgentDeepLinkBoot` feeds the pending-target store.
 - `install.ts` — `installHost` (first install wins; the same host again is silent, a different one
@@ -183,7 +182,7 @@ src/
   fonts.css  fonts/    Bundled terminal font faces (Cascadia Mono NF, two unicode-range files) + license.
                        Copied verbatim into `dist/` by the build (`./fonts.css` export).
   features/ stores/ hooks/ timeline/ lib/ viewer-plugins/
-                       The application (moved from web-client, layout unchanged).
+                       The application.
   test/                Shared test helpers (`reset-stores.ts`, `test-host.ts`, `test-daemons.ts` — an
                        in-memory `HostDaemons` with the registry's rules, sprint-109); excluded from the build.
                        `test-updates.ts` — a scripted `HostUpdates` (`createTestUpdates`).
@@ -192,7 +191,7 @@ src/
   asset-modules.d.ts   Ambient `*.webp` typing (the bundler resolves an import to a URL).
 vite/index.ts          `pdfjsAssetsPlugin()` — Node-side Vite plugin serving/emitting pdf.js data
                        under `<base>/pdfjs/`; typed structurally (no `vite` type import). Published as
-                       `./vite` (`dist/vite/index.{js,d.ts}`); web-client imports it by relative path.
+                       `./vite` (`dist/vite/index.{js,d.ts}`); the desktop app's Vite config imports it.
 vite.config.ts         Vite 6 library mode, entries `index` + `vite/index`: ES, every dependency/peer
                        and `node:*` external (deep subpaths too), CSS Modules scoped as
                        `piwb-<Component>_<class>_<hash>`, one `styles.css`, lazy chunks under
@@ -226,14 +225,14 @@ inlined as base64, so fonts are copied verbatim and the `*.webp` imports are emi
 
 ## Development workflow
 
-`web-client` (Vite + its tsconfig reference) and the root `vitest.config.ts` resolve
+The desktop app (`npm run dev:ui` at the repo root) and the root `vitest.config.ts` resolve
 `@av-pi-studio/workbench` to `src/index.ts` through an alias, as they do for `ui-library`. The
 built `dist` is therefore only what `build:workbench` and `check-dist` assert; nothing packs or
 publishes it (there is no pack smoke).
 
 ## Invariants
 
-- Relative imports only inside the package (no `@web-client/*` alias): emitted `.d.ts` files must
+- Relative imports only inside the package (no path alias): emitted `.d.ts` files must
   resolve for a consumer.
 - Workspace dependencies use `*` (this package is private; `npm run version:set` moves its version in
   lockstep but never rewrites its ranges).
@@ -242,8 +241,7 @@ publishes it (there is no pack smoke).
 
 # Application reference
 
-Moved from `packages/web-client/AGENTS.md` in sprint 094 (task-004), when that package became the
-browser shell. Paths below are relative to `packages/workbench/src/` unless they start with
+Paths below are relative to `packages/workbench/src/` unless they start with
 `packages/`. Older entries name the code's pre-move homes (`Boot` → `shell/WorkbenchBoot.tsx`,
 `AppProviders` → `shell/WorkbenchProvider.tsx`, `WorkspacePage` → `shell/WorkspaceShell.tsx`);
 sprint history references (`sprint-0NN`) are kept as written.
@@ -259,14 +257,10 @@ src/
   lib/compaction-trigger.ts where Auto-Compact starts (`compactionTrigger(settings, window)`, `percentTrigger`,
                            the 16,384-token default reserve; mirrors the daemon's `triggerTokens`), shared by
                            Settings → Context's sentence and the context meter (+ test)
-  lib/connection/          connection-store (Zustand + DaemonClient/PiStudioClient; keeps
-                           `errorReason` — the `RelayConnectError` reason, via connect-failure.ts —
-                           beside `error`, sprint-110; also handles
-                           relay-transport pairing-link connections; constructs
+  lib/connection/          connection-store (Zustand + DaemonClient/PiStudioClient; constructs
                            ReconnectionManager with createWorkerTimers()'s injected timers (`disconnect()`
                            detaches the daemon's state listener first, so a late close stays `idle`) —
-                           sprint-050), resolve-connect-target (pure routing: plain address vs.
-                           pairing link, direct vs. relay + tests), normalize-url (accepts
+                           sprint-050), normalize-url (accepts
                            ws/wss/http/https/bare-host, maps http→ws / https→wss; its cases are
                            `normalize-url.vectors.json`, which the desktop's Rust address rule
                            (`desktop/crates/model/src/address_rule.rs`) runs too — change a vector
@@ -599,7 +593,7 @@ src/
                            in either surface invalidates one cache, never two fetch paths)
   features/
     daemons/               (sprint-110, desktop registry; nothing renders without `host.daemons`). Invariants: the registry is
-                            `host.daemons` and this feature holds no copy of it; a password or pairing link is never
+                            `host.daemons` and this feature holds no copy of it; a password is never
                             read back (the edit form shows a "Saved" marker and an empty field); one
                             `connectCurrent` runs at a time (boot, Retry and the lifecycle's connect share
                             it); a local daemon that comes up from a start while the window is connected to
@@ -642,9 +636,7 @@ src/
                             daemon-lifecycle.ts (pure `lifecycleReactions(prev, next)`: leave —
                             manual disconnect + open the screen — when the current local or SSH entry goes
                             `stopping` (an SSH Stop reports `stopping` only once the host's facts allow it, so
-                            `checking` keeps the window) or the current entry is removed; mark a relay entry "pairing
-                            link no longer valid" on `wrong_key`, clear it on connect or a saved new
-                            link; `local.refresh()` once per dropped local connection, except while a
+                            `checking` keeps the window) or the current entry is removed; `local.refresh()` once per dropped local connection, except while a
                             restart is expected (`restartExpected`); the page connects when the local
                             entry reaches `running` from `starting`, `updating`, `downloading` or
                             `installing`, and when the current SSH entry reaches `running` from `starting`,
@@ -1165,7 +1157,7 @@ src/
                             reads as `skipped`),
                             `daemonOutcome` (`waiting{text}` | `failed{reason, retry}` | `connected` from
                             the local/remote states, a coded transport failure and the run's clock:
-                            15 s `DIAL_LIMIT_MS` from the first dial for an address or pairing link and
+                            15 s `DIAL_LIMIT_MS` from the first dial for an address and
                             from `running` without `open` for local and SSH, otherwise the host's own
                             states), `daemonAutoAction` (SSH install/update/start, a look at an `unknown`
                             SSH state, and connect, P4; Stop and Restart are the Daemons screen's, never run
@@ -1217,15 +1209,15 @@ src/
                             workspace" — two cards, "Coding" and "Computational Chemistry - MolAgent", each
                             with a decorative lucide icon (`Code`, `Atom`) above its title, as a native
                             radio group, "Coding" preselected; card texts live in the component, R11), DaemonStep.tsx (+ `.module.css`:
-                            the daemon step — four cards as a radio group, each input carrying
-                            `data-onboarding-choice="local|ssh|direct|relay"` and, when disabled (no
+                            the daemon step — three cards as a radio group, each input carrying
+                            `data-onboarding-choice="local|ssh|direct"` and, when disabled (no
                             `localDownloadBytes`, P8), `aria-disabled="true"`; below them the chosen kind's
                             `DaemonForm` (kind fixed, `formId` set, submitted by the footer's Connect) or
                             nothing for "This machine" (Continue); then the progress, or the failure with
                             Retry and "Choose another" (D21, D27); the existing stage shows the progress
                             only), daemon-step.ts (+ test; pure: `daemonCards`, `daemonPrimaryLabel`,
                             `transportFailureOf` — the connection store's `error` while the status is not
-                            `idle` becomes a coded failure: the relay's `errorReason`, or a direct message
+                            `idle` becomes a coded failure: a direct message
                             matched like `shortConnectionReason` (auth, certificate, host name), else the
                             message as written —, `dialClockRunning` (the 15 s clock: first dial for an
                             address/link, `running` for local/SSH), `followedOutcome` (+ what
@@ -1764,13 +1756,13 @@ src/
 
 - **Agent deep link (`#agent=<urlencoded agentId>`, sprint-082).** `hooks/use-agent-deep-link-boot.ts`
   (mounted in `Boot` after `useConnectionBoot`) parses the fragment on mount and on `hashchange`
-  into `stores/deep-link-store.ts` (memory only). It NEVER connects: `?pair=`, `#offer=` or manual
+  into `stores/deep-link-store.ts` (memory only). It NEVER connects: the launch intent or manual
   Connect decide that (no auto-connect from a bare link). The apply runs once, after `runSessionRestore` settles
   (`useSessionRestore`), via `features/sessions/apply-agent-deep-link.ts`: activate + setCwd +
   `openChatTab` exactly as a sidebar click, or one warning toast `Agent not found: <id>` (archived
   and unknown are indistinguishable; English literal, no i18n). A consumed target is never
-  re-applied; the `agent` key is then removed via `history.replaceState` (sibling fragment keys such
-  as `offer=` and the query string stay). A `hashchange` applies immediately only when the
+  re-applied; the `agent` key is then removed via `history.replaceState` (sibling fragment keys
+  and the query string stay). A `hashchange` applies immediately only when the
   connection is open and restore has finished. Grammar: first `agent` value, empty or >256 chars
   decoded ⇒ ignored; `+` in a raw id must be sent as `%2B`. No server/protocol change.
 - **No raw WebSockets.** All daemon traffic goes through `@av-pi-studio/client`.
@@ -1791,20 +1783,12 @@ not a function` (real regression: pane-id minting, chat's optimistic-echo `clien
 - **`accentForeground`, never a hardcoded white, for content on an accent fill.** The `zinc`
   variant's accent is near-white, so white text/icons on it are invisible.
 - **Protocol append-only** — ignore unknown session-message `type`s gracefully.
-- **Connection input is the toolbar field or a URL param; the browser accepts only a relay pairing
-  link** — the `ui-store.ts` host field (empty by default; seeded from `?pair=<url>` or a
-  `#offer=...` fragment already on the page's own URL, all in `use-connection.ts`; there is no
-  password field or store value) is parsed as either (a host with a registry, the desktop app, dials
-  through its own transport):
-  a direct daemon address (`ws://`/`wss://`, `http://`/`https://` mapped to `ws`/`wss`, or a bare
-  `host:port`, normalized by `lib/connection/normalize-url.ts`), or a full pairing link from
-  `pi-studio daemon pair` (architecture/relay-e2ee.md § Pairing) pasted verbatim. `connection-
-store.ts#connect()` routes between the two via `resolveConnectTarget()`
-  (`lib/connection/resolve-connect-target.ts`), which detects a pairing link via `@av-pi-studio/
-client`'s `parsePairingUrl` and switches to `createRelayTransport` when the link carries a relay
-  offer; the pairing link's public key is itself the credential. The browser host then refuses a
-  direct address (and a host-hint link) with `LITE_REFUSAL`, except the dev-only same-origin
-  `/daemon-ws`.
+- **The connection target is a daemon address** — a host with a registry (the desktop app) dials the
+  registry entry through its own transport; without one, `ui-store.ts`'s host field (empty by
+  default, set by the launch intent; there is no password field or store value) is normalized by
+  `lib/connection/normalize-url.ts` (`ws://`/`wss://`, `http://`/`https://` mapped to `ws`/`wss`, or
+  a bare `host:port`). The browser host refuses every address with `DIRECT_REFUSAL`, except the
+  dev-only same-origin `/daemon-ws`.
 - **Connection resume triggers (sprint-050; host-routed since sprint-093).** The resume signal comes
   from the host's `connection.onResume` (browser host: `visibilitychange` `hidden → visible` only,
   and `online`; `host/browser-connection.ts`), subscribed once by `WorkbenchBoot`'s effect with
@@ -1837,8 +1821,8 @@ client`'s `parsePairingUrl` and switches to `createRelayTransport` when the link
   `connection-store.ts`'s single `new ReconnectionManager(daemon, …)` call site) keep the backoff
   ladder's scheduled retries accurate in a hidden/throttled tab; the resume handler is the
   complementary path for the moment the user actually returns. The socket itself comes from the
-  host's `connection.createTransport(target, options)` (browser host: relay transport for a relay
-  pairing link; anything else refused, bar the dev-only `/daemon-ws`). Close code `4000` is in the WebSocket private-use range —
+  host's `connection.createTransport(target, options)` (browser host: refused, bar the dev-only
+  `/daemon-ws`). Close code `4000` is in the WebSocket private-use range —
   it appears only in logs, no wire meaning.
 - **One request timeout, the SDK's.** `connection-store.ts` builds its `DaemonClient` with no
   `rpcTimeoutMs`, so every request waits `DEFAULT_RPC_TIMEOUT_MS` (30 s) and then fails alone
@@ -2862,11 +2846,11 @@ mimePrefixes?, liveRefresh }`. `liveRefresh` is a **required** field: a new `Vie
   `file:<path>`), on by default through the `pdfviewer` viewer-settings row (`VIEWER_DEFAULTS` has no entry, so an
   an absent row = enabled — no daemon change); disabled falls back to `binary`'s download card. Rules a change must not break:
   1. **`pdfjs-runtime.ts` is the only `pdfjs-dist` import site; the worker and the data base URL
-     come from the host (sprint-093).** `web-client`'s `main.tsx` builds the worker (`?worker`
+     come from the host (sprint-093).** The shell builds the worker (`?worker`
      import → emitted as a `.js` asset, so no static server needs a `.mjs` MIME mapping) and passes
      `assetBaseUrl: <base>pdfjs/`; without `host.pdf` the viewer shows "PDF preview is not available
      in this application." plus Download. The workbench's `vite/index.ts` (published as `./vite`)
-     `pdfjsAssetsPlugin` (used by `vite.config.ts`) serves/emits the `cmaps`,
+     `pdfjsAssetsPlugin` (used by the desktop app's `vite.config.ts`) serves/emits the `cmaps`,
      `standard_fonts`, `wasm` (minus `quickjs-eval.*`, the PDF-JavaScript engine) and `iccs`
      directories under `<base>/pdfjs/`. Missing data files do not error — pdf.js misrenders — and
      behind the SPA fallback a 404 would come back as `index.html` with a 200, so keep the plugin
@@ -3028,7 +3012,7 @@ Infinity`, permanent leak). Do not migrate this cache onto Query — re-implemen
   feature-detected) — the daemon composes an image-rendering instruction into a NEW agent's system
   prompt only when it sees this flag on the creating connection, alongside the file-link
   instruction when `file_link_markdown` is also advertised (`packages/server/AGENTS.md` § Agent
-  subsystem); the web-client side of this feature is just "always tell the daemon we can render
+  subsystem); the client side of this feature is just "always tell the daemon we can render
   `![](path)`," nothing here reads the flag back.
 - **File link rendering (sprint-051, tasks 1-6 — fully wired).** Sibling to inline image rendering:
   `[label](path)` in a finalized assistant markdown block becomes an actionable open-file element
@@ -3464,7 +3448,7 @@ var(--pi-spacing-128); max-width: 200px`, and only `.tabLabel` ellipsises. `.tab
   labels across tabs; removed outright rather than kept as a fallback. Live-verified: two browser
   tabs on the same agent, one sends the first prompt, both the sidebar row and the tab label update
   in BOTH tabs with no reload.
-- **Slash-command picker (`/` in the composer, web-client slash commands).** Discovers Pi's
+- **Slash-command picker (`/` in the composer).** Discovers Pi's
   `agent_list_commands_request` (`packages/server/AGENTS.md` § "Command discovery") through
   `use-agent-commands.ts`, keyed by `["agents","commands",sessionId]` (session id,
   not agent id, so a draft that materializes mid-open doesn't orphan its cache entry), with no
@@ -3529,10 +3513,7 @@ var(--pi-spacing-128); max-width: 200px`, and only `.tabLabel` ellipsises. `.tab
     internal-API-only) — passing it as a plain JSX attribute fails typecheck with "did you mean
     onCloseAutoFocus". `CommandMenu.tsx`'s `preventOpenAutoFocus` constant is typed separately and
     spread in (`{...preventOpenAutoFocus}`), which is honest about the gap without widening
-    `DropdownMenu.Content`'s props as a whole. This was a real, unnoticed break because
-    `packages/web-client` isn't in the root `tsconfig.json`'s project references — `npm run
-typecheck` never covers it; only the full `npm run build` (which runs `vite build`'s own
-    `tsc -b`) catches it.
+    `DropdownMenu.Content`'s props as a whole.
   - **Extension-sourced commands are hidden, not disabled, while a turn is running**
     (`commandOptions(commands, { running })` in `slash-commands.ts`): Pi rejects extension commands
     on `steer`/`follow_up` (`_throwIfExtensionCommand`), the only send path while a turn is in
@@ -3793,7 +3774,7 @@ typecheck` never covers it; only the full `npm run build` (which runs `vite buil
   empty state, not the sidebar) and is unaffected by this rule.
 - **The connection bar's state shape lives in `connection-presentation.ts`, not in the component.**
   `ConnectionBar.tsx` binds stores to DOM only; which of the five states is active, the pill text,
-  whether the pairing-link field renders or freeze, and the primary action's label/variant/disabled
+  and the primary action's label/variant/disabled
   flag all come from `connectionBarView()` (design spec § 08). `closing` is a real `ConnectionState`
   the spec doesn't draw — it renders as the connected shape with a disabled action rather than a
   sixth visual.
@@ -3811,11 +3792,8 @@ typecheck` never covers it; only the full `npm run build` (which runs `vite buil
   ("certificate rejected"), a host name the daemon does not accept ("host not allowed"), a timeout,
   401/403/password ("auth failed"), then the loose `refus`. Reordering brings back a wrong password
   that reads "connection refused" (found live, desktop sprint-116/task-005).
-- **Only the pairing-link field may shrink in the bar.** Title, status pill, action and panel
-  toggles are all `flex: none`; the fields carry `flex: 0 1 <basis>` plus a `min-width` floor, and
-  the bar itself scrolls horizontally once that floor is hit — it never wraps to a second row.
-  `input.field` uses element+class selectors so the bar's restyle of the `TextInput` primitive wins
-  regardless of CSS-module bundle order.
+- **The bar never wraps to a second row.** Title, status pill, action and panel toggles are all
+  `flex: none`, and the bar scrolls horizontally.
 - **Stacked dialogs: the lower one MUST suppress dismissal that belongs to the upper one
   (sprint-065).** Every `Dialog` portals its content to `body`, so two open dialogs are DOM
   siblings, not nested — a pointerdown inside the upper dialog is an _outside_ interaction on the
@@ -3857,9 +3835,8 @@ typecheck` never covers it; only the full `npm run build` (which runs `vite buil
   `logoutProvider` on the `PiStudioClient` facade (`packages/client/AGENTS.md`'s Provider auth
   section). A live sweep entering a real key through the browser confirmed: on a **direct**
   connection the typed value appears in exactly one outbound WS frame
-  (`provider_auth_respond_request`, the wire's only legitimate carrier) and nowhere else; over the
-  **relay** transport it appears in zero frames at all (E2EE-wrapped before it ever reaches the
-  wire); in both cases `localStorage` and the DOM contain zero copies after submit, and the
+  (`provider_auth_respond_request`, the wire's only legitimate carrier) and nowhere else;
+  `localStorage` and the DOM contain zero copies after submit, and the
   daemon's own debug-level logs never print it. `qrcode` (`QrCode.tsx`) is a `devDependencies`
   entry, not a runtime dependency — bundled only into the lazy `features/settings`/
   `features/provider-auth` chunk (`ConnectionBar.tsx`'s comment on why the settings import is
@@ -4013,6 +3990,6 @@ typecheck` never covers it; only the full `npm run build` (which runs `vite buil
   `scrollIntoView` (that would also scroll the timeline); a row's text is line-clamped to 3 lines and
   the blocked label ellipsized so a 500-character subject or 50 blocked ids cannot own the panel;
   the panel is `flex: 0 0 auto` + `max-height: 40%` (shrinking let a collapsed header be crushed);
-  expanded-row state is local and not persisted. Strings are English literals: web-client has no
+  expanded-row state is local and not persisted. Strings are English literals: the workbench has no
   i18n library, so the spec's `todos.*` i18next keys were dropped. Tokens only (`var(--pi-*)`).
 

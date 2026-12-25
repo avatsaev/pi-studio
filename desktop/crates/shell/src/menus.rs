@@ -235,7 +235,7 @@ mod tests {
         json!({"currentId": current, "local": local, "entries": [
             {"id": "local", "kind": "local", "name": "This machine", "hasPassword": false},
             {"id": "b", "kind": "direct", "name": "B", "address": "h:1", "hasPassword": false},
-            {"id": "c", "kind": "relay", "name": "C", "hasPassword": false},
+            {"id": "c", "kind": "ssh", "name": "C", "hasPassword": false},
         ]})
     }
 

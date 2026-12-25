@@ -21,7 +21,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use pistudiodesktop_engine::{CliToolHost, Dial, LocalRequest, Session};
+use pistudiodesktop_engine::{CliToolHost, Dial, DialPlan, LocalRequest, Session};
 use pistudiodesktop_model::pin::this_target;
 use pistudiodesktop_model::{CliToolState, FailReason, LocalState};
 use serde_json::Value;
@@ -84,8 +84,7 @@ pub trait LocalAccess {
     /// Store the state a request reached.
     fn apply(&self, state: LocalState);
     /// What to dial for the current entry, for the page: [`Session::plan_dial`] with the dial
-    /// address of [`cli_answers::dial_address`], then [`pistudiodesktop_engine::DialPlan::finish`],
-    /// which reads the store (and may block) for a relay entry's pairing link only.
+    /// address of [`cli_answers::dial_address`]. The secret store is not read.
     fn resolve(&self) -> Result<Dial, &'static str>;
     /// Run the engine command `id` (`daemon.local.start` and the like); `Err` is its error text.
     fn request(&self, id: &str) -> Result<(), String>;
@@ -109,13 +108,7 @@ impl LocalAccess for Mutex<Session> {
     }
 
     fn resolve(&self) -> Result<Dial, &'static str> {
-        // Plan under the lock, read the store outside it: a read may block, and the lock is the
-        // one every other caller of this session waits on.
-        let (plan, store) = {
-            let session = lock(self);
-            (session.plan_dial(cli_answers::dial_address)?, session.secret_store())
-        };
-        plan.finish(&*store)
+        lock(self).plan_dial(cli_answers::dial_address).map(DialPlan::into_dial)
     }
 
     fn request(&self, id: &str) -> Result<(), String> {

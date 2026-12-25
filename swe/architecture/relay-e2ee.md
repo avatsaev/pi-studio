@@ -1,5 +1,8 @@
 # Relay & End-to-End Encryption — Clean Room Scope
 
+> **Retired:** the relay and pairing links were removed
+> ([../features/sunset-relay-web-client.md](../features/sunset-relay-web-client.md)). Kept as a record.
+
 > Part of: [MAIN-SCOPE.md](../MAIN-SCOPE.md)
 > Related scopes: [auth-security.md](auth-security.md), [websocket-protocol.md](websocket-protocol.md),
 > [daemon-bootstrap.md](daemon-bootstrap.md)

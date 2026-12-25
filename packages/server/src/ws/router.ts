@@ -71,8 +71,7 @@ export class HandlerRegistry {
   }
 }
 
-/** Handlers a session has running now (dispatched, reply not yet sent). Keyed by session so a
- *  direct socket and a relay session are counted the same way. */
+/** Handlers a session has running now (dispatched, reply not yet sent). */
 const inflightBySession = new WeakMap<Session, number>();
 
 /**

@@ -53,18 +53,17 @@ describe("createDesktopConnection", () => {
   });
 
   describe("createTransport", () => {
-    const DIRECT: ConnectTarget = { mode: "direct", url: "wss://daemon.example" };
-    const RELAY: ConnectTarget = { mode: "relay", url: "wss://relay.example/r?host=wss://daemon.example", daemonPublicKey: new Uint8Array(32) };
+    const DIRECT: ConnectTarget = { url: "wss://daemon.example" };
     const entry = (id: string, kind: DaemonEntryView["kind"]): DaemonEntryView => ({
       id,
       kind,
       name: id,
       hasPassword: kind === "direct",
     });
-    const entries = [entry("l", "local"), entry("d", "direct"), entry("r", "relay")];
+    const entries = [entry("l", "local"), entry("d", "direct"), entry("s", "ssh")];
 
-    it("gives a direct and a local current entry the proxied transport", async () => {
-      for (const id of ["d", "l"]) {
+    it("gives every current entry the proxied transport", async () => {
+      for (const id of ["d", "l", "s"]) {
         const { connection, createTransport, browserTransport, invoke } = setup(true, entries, id);
         const transport = connection.createTransport(DIRECT, {});
         expect(transport).toBeDefined();
@@ -72,17 +71,6 @@ describe("createDesktopConnection", () => {
         expect(createTransport).not.toHaveBeenCalled();
         await transport?.connect(DIRECT.url).catch(() => undefined);
         expect(invoke).toHaveBeenCalledWith("transport_open", { url: DIRECT.url });
-      }
-    });
-
-    it("gives a relay current entry the proxied transport, whatever the target", async () => {
-      for (const target of [RELAY, DIRECT]) {
-        const { connection, createTransport, browserTransport, invoke } = setup(true, entries, "r");
-        const transport = connection.createTransport(target, { password: "pw" });
-        expect(transport).not.toBe(browserTransport);
-        expect(createTransport).not.toHaveBeenCalled();
-        await transport?.connect(target.url).catch(() => undefined);
-        expect(invoke).toHaveBeenCalledWith("transport_open", { url: target.url });
       }
     });
 

@@ -291,7 +291,7 @@ const helloWith = (clientId: string, appVersion?: string) =>
   });
 
 describe("Session connection metadata (sprint-084/task-003)", () => {
-  it("retains hello.appVersion, peer address, transport and connectedAt on the Session", async () => {
+  it("retains hello.appVersion, peer address and connectedAt on the Session", async () => {
     const before = Date.now();
     const { port, sessions } = await startServer();
     const ws = await connect(port);
@@ -299,7 +299,6 @@ describe("Session connection metadata (sprint-084/task-003)", () => {
     await nextMessage(ws);
     const s = sessions[0]!;
     expect(s.appVersion).toBe("pistudiodashboard/0.1.0");
-    expect(s.transport).toBe("direct");
     expect(s.remoteAddress).toMatch(/127\.0\.0\.1$/);
     expect(s.connectedAt).toBeGreaterThanOrEqual(before);
     expect(s.connectedAt).toBeLessThanOrEqual(Date.now());

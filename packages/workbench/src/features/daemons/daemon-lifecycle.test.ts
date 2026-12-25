@@ -18,16 +18,6 @@ const LOCAL_UP: LifecycleFacts = {
   local: "running",
   remote: null,
   status: "open",
-  errorReason: null,
-  restartExpected: false,
-};
-const RELAY_CONNECTING: LifecycleFacts = {
-  currentId: "r",
-  currentKind: "relay",
-  local: "running",
-  remote: null,
-  status: "connecting",
-  errorReason: null,
   restartExpected: false,
 };
 const DIRECT_UP: LifecycleFacts = {
@@ -36,7 +26,6 @@ const DIRECT_UP: LifecycleFacts = {
   local: "running",
   remote: null,
   status: "open",
-  errorReason: null,
   restartExpected: false,
 };
 
@@ -96,25 +85,6 @@ describe("lifecycleReactions", () => {
     expect(react(DIRECT_UP, { status: "open" })).toEqual([]);
   });
 
-  it("marks the relay entry that failed with wrong_key", () => {
-    expect(react(RELAY_CONNECTING, { status: "closed", errorReason: "wrong_key" })).toEqual([
-      { kind: "markLinkInvalid", id: "r" },
-    ]);
-  });
-
-  it("marks nothing for daemon_offline, or for a failure on a non-relay entry", () => {
-    expect(react(RELAY_CONNECTING, { status: "closed", errorReason: "daemon_offline" })).toEqual(
-      [],
-    );
-    expect(react({ ...DIRECT_UP, status: "connecting" }, { errorReason: "wrong_key" })).toEqual([]);
-  });
-
-  it("clears the marker when the entry connects", () => {
-    expect(react(RELAY_CONNECTING, { status: "open" })).toEqual([
-      { kind: "clearLinkInvalid", id: "r" },
-    ]);
-  });
-
   it("refreshes the local daemon when its connection drops", () => {
     expect(react(LOCAL_UP, { status: "closed" })).toEqual([{ kind: "refreshLocal" }]);
   });
@@ -135,8 +105,6 @@ describe("lifecycleReactions", () => {
 interface Recorded {
   leaves: number;
   opened: number;
-  marked: string[];
-  cleared: string[];
   refreshes: number;
   connects: number;
 }
@@ -145,8 +113,6 @@ function recordingEffects(): { effects: LifecycleEffects; log: Recorded } {
   const log: Recorded = {
     leaves: 0,
     opened: 0,
-    marked: [],
-    cleared: [],
     refreshes: 0,
     connects: 0,
   };
@@ -158,8 +124,6 @@ function recordingEffects(): { effects: LifecycleEffects; log: Recorded } {
         // The real manual disconnect: back to idle, no reconnection.
         useConnectionStore.getState().disconnect();
       },
-      markLinkInvalid: (id) => log.marked.push(id),
-      clearLinkInvalid: (id) => log.cleared.push(id),
       refreshLocal: () => log.refreshes++,
       connect: () => log.connects++,
       openScreen: () => log.opened++,
@@ -168,7 +132,7 @@ function recordingEffects(): { effects: LifecycleEffects; log: Recorded } {
 }
 
 function setConnection(
-  patch: Partial<Pick<LifecycleFacts, "status" | "errorReason">> & { error?: string | null },
+  patch: Partial<Pick<LifecycleFacts, "status">> & { error?: string | null },
 ): void {
   useConnectionStore.setState(patch);
 }
@@ -185,7 +149,7 @@ function mount(daemons: TestDaemons): { log: Recorded } {
 beforeEach(() => {
   resetHostForTests();
   useConnectionStore.getState().disconnect();
-  setConnection({ status: "idle", error: null, errorReason: null });
+  setConnection({ status: "idle", error: null });
 });
 
 afterEach(() => {
@@ -287,35 +251,6 @@ describe("watchDaemonLifecycle", () => {
     expect(log.opened).toBe(1);
   });
 
-  it("marks only the relay entry being connected on wrong_key, and nothing on daemon_offline", () => {
-    const daemons = createTestDaemons({
-      entries: [{ id: "r", kind: "relay", name: "Relay", pairingLink: "https://x/#offer=a" }],
-      currentId: "r",
-    });
-    const { log } = mount(daemons);
-    setConnection({ status: "connecting" });
-
-    setConnection({ status: "closed", error: "offline", errorReason: "daemon_offline" });
-    expect(log.marked).toEqual([]);
-
-    setConnection({ status: "connecting", error: null, errorReason: null });
-    setConnection({ status: "closed", error: "no", errorReason: "wrong_key" });
-    expect(log.marked).toEqual(["r"]);
-  });
-
-  it("clears the marker when the relay entry connects", () => {
-    const daemons = createTestDaemons({
-      entries: [{ id: "r", kind: "relay", name: "Relay", pairingLink: "https://x/#offer=a" }],
-      currentId: "r",
-    });
-    const { log } = mount(daemons);
-    setConnection({ status: "connecting" });
-
-    setConnection({ status: "open" });
-
-    expect(log.cleared).toEqual(["r"]);
-  });
-
   it("refreshes the local daemon once per drop and never starts it", () => {
     const daemons = createTestDaemons({ local: { state: "running", host: "127.0.0.1", port: 1 } });
     let starts = 0;
@@ -356,7 +291,6 @@ describe("opening the screen for an SSH entry (S8)", () => {
     local: "running",
     remote: "checking",
     status: "idle",
-    errorReason: null,
     restartExpected: false,
   };
   const OPEN = [{ kind: "openScreen" }];
@@ -410,7 +344,6 @@ describe("the window and the SSH daemon's stop and start (T9)", () => {
     local: "running",
     remote: "running",
     status: "open",
-    errorReason: null,
     restartExpected: false,
   };
   const LEAVE = [{ kind: "leave" }];

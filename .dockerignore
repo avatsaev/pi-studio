@@ -31,7 +31,6 @@ docs
 
 # Docker + local env
 docker
-!docker/web-client.nginx.conf.template
 Dockerfile*
 .dockerignore
 docker-compose*.yml

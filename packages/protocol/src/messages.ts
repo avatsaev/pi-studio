@@ -37,7 +37,7 @@ export type WireTimestamp = z.infer<typeof wireTimestampSchema>;
 
 /**
  * Client kinds that may connect. The enum is CLOSED on purpose: a daemon up to 0.0.117 fails `hello`
- * validation on an unknown value (silently on a relay connection), so a new kind of client must
+ * validation on an unknown value, so a new kind of client must
  * connect as one of these and say what it is through `hello.platform`. The desktop app connects as
  * `browser` with `platform: "desktop"`.
  */
@@ -699,7 +699,7 @@ export const agentSessionStatsResponseSchema = z
         tokens: agentTokenUsageSchema.optional(),
         cost: z.number().optional(),
         contextUsage: agentContextUsageSchema.optional(),
-        /** Current model id (sprint-042: poll-authoritative source for the web-client status
+        /** Current model id (sprint-042: poll-authoritative source for the workbench status
          * bar's model segment; back-filled server-side when the provider's own stats omit it). */
         model: z.string().optional(),
       })
@@ -1651,7 +1651,7 @@ export type ProviderCustomRemoveResponse = z.infer<typeof providerCustomRemoveRe
 // Viewer settings — additive, new in sprint-073
 //
 // Durable, multi-client, per-viewer enable/disable state, owned by the daemon (not
-// `localStorage`) so a phone over the relay and a desktop browser talking to the same daemon
+// `localStorage`) so two clients talking to the same daemon
 // never disagree about which viewers exist. Real `sessionMessageSchema` union members — the
 // `provider_auth_*` posture — not the `sessionMessageBaseSchema` passthrough fallback used by
 // `checkout_status_update` / `file_changed` / `provider_auth_flow_event`, because the push
@@ -1828,6 +1828,7 @@ export const daemonClientInfoSchema = z
     platform: z.string().optional(),
     connectedAt: z.number(),
     remoteAddress: z.string().optional(),
+    /** Only `"direct"` is sent; `"relay"` stays so that the field is never narrowed. */
     transport: z.enum(["direct", "relay"]),
   })
   .passthrough();

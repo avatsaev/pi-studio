@@ -8,7 +8,6 @@ import {
   bannerView,
   buildDaemonsScreenView,
   FILE_SECRET_STORE_NOTE,
-  LINK_INVALID_LABEL,
   OUTPUT_MAX_CHARS,
   OUTPUT_MAX_LINES,
   settingsFailureText,
@@ -29,12 +28,12 @@ const DIRECT_B: DaemonEntryView = {
   address: "ws://10.0.0.2:6767",
   hasPassword: true,
 };
-const RELAY_C: DaemonEntryView = { id: "c", kind: "relay", name: "Office", hasPassword: false };
+const OFFICE_C: DaemonEntryView = { id: "c", kind: "direct", name: "Office", hasPassword: false };
 
 function snapshot(
   local: LocalDaemonState,
   currentId: string | null,
-  entries: DaemonEntryView[] = [LOCAL, DIRECT_B, RELAY_C],
+  entries: DaemonEntryView[] = [LOCAL, DIRECT_B, OFFICE_C],
 ): DaemonsSnapshot {
   return {
     currentId,
@@ -222,13 +221,13 @@ describe("the SSH row", () => {
 
 describe("buildDaemonsScreenView rows", () => {
   const view = buildDaemonsScreenView(snapshot({ state: "stopped" }, "b"), null);
-  const [local, direct, relay] = view.rows;
+  const [local, direct, office] = view.rows;
 
   it("has one row per entry, in registry order, named and typed", () => {
     expect(view.rows.map((r) => [r.id, r.name, r.kindLabel])).toEqual([
       ["local", "This machine", "This machine"],
       ["b", "Build box", "Address"],
-      ["c", "Office", "Relay"],
+      ["c", "Office", "Address"],
     ]);
   });
 
@@ -246,7 +245,7 @@ describe("buildDaemonsScreenView rows", () => {
   });
 
   it("offers Open, Edit and Remove on another entry", () => {
-    expect(relay?.actions).toEqual(["open", "edit", "remove"]);
+    expect(office?.actions).toEqual(["open", "edit", "remove"]);
   });
 
   it("shows an address for a direct entry only, and local state for the local entry only", () => {
@@ -463,28 +462,6 @@ describe("settingsFailureText", () => {
   it("falls back to a generic sentence", () => {
     expect(settingsFailureText(new Error(" "))).toBe("This setting could not be saved.");
     expect(settingsFailureText("nope")).toBe("This setting could not be saved.");
-  });
-});
-
-describe("buildDaemonsScreenView pairing link marker", () => {
-  const marked = new Set(["c"]);
-
-  it("marks a relay row and offers Replace link first after Open", () => {
-    const view = buildDaemonsScreenView(snapshot({ state: "stopped" }, "b"), null, marked);
-    const relay = view.rows.find((row) => row.id === "c");
-
-    expect(relay?.linkInvalid).toBe(true);
-    expect(relay?.actions).toEqual(["open", "replaceLink", "edit", "remove"]);
-    expect(LINK_INVALID_LABEL).toBe("Pairing link no longer valid");
-  });
-
-  it("marks nothing without a marker, or on a non-relay id", () => {
-    const plain = buildDaemonsScreenView(snapshot({ state: "stopped" }, "b"), null);
-    const wrong = buildDaemonsScreenView(snapshot({ state: "stopped" }, "b"), null, new Set(["b"]));
-
-    expect(plain.rows.every((row) => !row.linkInvalid)).toBe(true);
-    expect(wrong.rows.every((row) => !row.linkInvalid)).toBe(true);
-    expect(plain.rows.find((row) => row.id === "c")?.actions).toEqual(["open", "edit", "remove"]);
   });
 });
 

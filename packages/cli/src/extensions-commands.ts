@@ -36,7 +36,7 @@ import { renderJson, renderTable } from "./output.js";
  * `select`, `sync`, plus a daemon-free `list --local` mode mirroring the `auth` group's operation.
  */
 
-/** Resolve the effective `$PI_STUDIO_HOME` — mirrors `daemon-commands.ts`/`relay-commands.ts`. */
+/** Resolve the effective `$PI_STUDIO_HOME` — mirrors `daemon-commands.ts`. */
 function resolveCtxHome(ctx: CliContext, opts: GlobalOptions): string {
   return ctx.connectOverrides?.home ?? opts.home ?? resolveHome();
 }

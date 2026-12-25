@@ -128,7 +128,7 @@
   font-size: var(--pi-font-size-xs);
 }
 
-/* CommandMenu-only additions (web-client slash commands) — command descriptions run far longer
+/* CommandMenu-only additions — command descriptions run far longer
    than a model's "(id)" suffix, so these give the popup a sane max width, room to breathe between
    rows, and a clear visual hierarchy between the command name, its type pill, and its
    description (distinct weight/size/color for each, not three same-looking lines of text). */

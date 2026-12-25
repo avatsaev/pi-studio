@@ -15,8 +15,8 @@ const keyOf = (agentId: string): string => `${KEY_PREFIX}${agentId}`;
  * shared by the agent service, the session and slash-command operations and the subscribe RPCs.
  *
  * Each subscription is also an entry in the daemon's {@link SessionSubscriptions} under
- * `agent_stream:<agentId>`, so the daemon's per-session cleanup (`disposeSession`, direct and relay
- * sessions alike) removes a closed session from every agent it watched, and the per-session cap
+ * `agent_stream:<agentId>`, so the daemon's per-session cleanup (`disposeSession`)
+ * removes a closed session from every agent it watched, and the per-session cap
  * counts the entries that registry holds.
  */
 export class AgentStreamSubscriptions {

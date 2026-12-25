@@ -1,5 +1,8 @@
 # Feature — Desktop Relay in Rust and SSH Entries
 
+> **Relay half retired:** the relay, pairing links and relay entries were removed
+> ([sunset-relay-web-client.md](sunset-relay-web-client.md)). The SSH half is current.
+
 > **Status: built and checked on Linux 2026-11-22 (sprints 124–130, 27 tasks).** Milestone 4 of the desktop client. macOS and Windows were built by the release workflow (a manual run, nothing published) and not run (owner's decision). Open items are in § TODO(verify).
 > Decisions D1–D23 are from the grill ([../grills/desktop-relay-ssh.md](../grills/desktop-relay-ssh.md),
 > closed by the owner on 2026-11-22: D21–D23 are the owner's own, D1–D20 were proposed by the agent

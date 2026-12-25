@@ -20,7 +20,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "Add Daemon",
             menu: &[],
             shortcut: None,
-            params: r#"{"kind": "direct", "name": string, "address": string, "password"?: string} | {"kind": "relay", "name": string, "pairingLink": string} | {"kind": "ssh", "name": string, "host": string, "user"?: string, "port"?: number, "identityFile"?: string, "jump"?: string, "daemonPort"?: number (default 6767), "password"?: string, "sshPassword"?: string, "passphrase"?: string}"#,
+            params: r#"{"kind": "direct", "name": string, "address": string, "password"?: string} | {"kind": "ssh", "name": string, "host": string, "user"?: string, "port"?: number, "identityFile"?: string, "jump"?: string, "daemonPort"?: number (default 6767), "password"?: string, "sshPassword"?: string, "passphrase"?: string}"#,
             enabled: always,
             run: add,
         },
@@ -29,7 +29,7 @@ pub fn specs() -> Vec<CommandSpec> {
             label: "Edit Daemon",
             menu: &[],
             shortcut: None,
-            params: r#"{"id": string, "name"?: string, "address"?: string, "password"?: string | null, "pairingLink"?: string, "host"?: string, "user"?: string | null, "port"?: number | null, "identityFile"?: string | null, "jump"?: string | null, "daemonPort"?: number, "sshPassword"?: string | null, "passphrase"?: string | null}"#,
+            params: r#"{"id": string, "name"?: string, "address"?: string, "password"?: string | null, "host"?: string, "user"?: string | null, "port"?: number | null, "identityFile"?: string | null, "jump"?: string | null, "daemonPort"?: number, "sshPassword"?: string | null, "passphrase"?: string | null}"#,
             enabled: always,
             run: update,
         },
@@ -98,10 +98,6 @@ fn plan_add(s: &Session, p: &Value) -> Result<SecretJob> {
             secrets.extend(optional("password", Slot::Password)?);
             NewEntry::Direct { name, address: params::req_str(p, "address")?.to_owned(), has_password: !secrets.is_empty() }
         }
-        "relay" => {
-            secrets.push((Slot::PairingLink, Secret::new(params::req_str(p, "pairingLink")?)));
-            NewEntry::Relay { name }
-        }
         "ssh" => {
             let ssh = SshFields {
                 host: params::req_str(p, "host")?.to_owned(),
@@ -120,7 +116,7 @@ fn plan_add(s: &Session, p: &Value) -> Result<SecretJob> {
             new
         }
         other => {
-            return Err(EngineError::BadParams(format!("`kind` must be `direct`, `relay` or `ssh`, got `{}`", other.chars().take(32).collect::<String>())));
+            return Err(EngineError::BadParams(format!("`kind` must be `direct` or `ssh`, got `{}`", other.chars().take(32).collect::<String>())));
         }
     };
     s.plan_add_job(new, secrets).map_err(code)
@@ -137,7 +133,6 @@ fn plan_update(s: &Session, p: &Value) -> Result<SecretJob> {
         name: params::str_param(p, "name")?.map(str::to_owned),
         address: params::str_param(p, "address")?.map(str::to_owned),
         password: clearable_secret(p, "password")?,
-        pairing_link: params::str_param(p, "pairingLink")?.map(Secret::new),
         host: params::str_param(p, "host")?.map(str::to_owned),
         user: clearable_str(p, "user")?,
         port,

@@ -9,8 +9,7 @@ const RESUME_EVENT = "connection_resume";
 /**
  * The browser host's `connection`, whose `onResume` also hears the app's resume event and whose
  * `createTransport` goes through Rust for every kind of current entry (decisions D4, T1): the page
- * opens no relay or daemon socket of its own, and a relay refusal comes back as a
- * `RelayConnectError`. With no current entry, the browser host decides. `options.password` is
+ * opens no daemon socket of its own. With no current entry, the browser host decides. `options.password` is
  * ignored: Rust reads the secret itself, so it is sent to no command.
  */
 export function createDesktopConnection(
@@ -23,9 +22,8 @@ export function createDesktopConnection(
     ...base,
     createTransport(target, options) {
       const { currentId, entries } = daemons.snapshot();
-      const kind = entries.find((entry) => entry.id === currentId)?.kind;
-      if (kind === undefined) return base.createTransport(target, options);
-      return createProxiedTransport(ipc, undefined, kind === "relay");
+      if (!entries.some((entry) => entry.id === currentId)) return base.createTransport(target, options);
+      return createProxiedTransport(ipc);
     },
     onResume(listener) {
       const call = (): void => {

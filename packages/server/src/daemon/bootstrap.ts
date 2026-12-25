@@ -23,7 +23,6 @@ import {
   type BinaryHandler,
 } from "../ws/router.js";
 import { Session } from "../ws/session.js";
-import { createInMemoryCapabilityStore } from "../ws/capability-store.js";
 import { SessionSubscriptions } from "../ws/session-subscriptions.js";
 import { createHostChecker } from "../http/host-allowlist.js";
 import { createPasswordAuth, resolvePasswordHash } from "../auth/password-auth.js";
@@ -133,11 +132,9 @@ import {
 } from "../update/update-service.js";
 
 import { SERVER_FEATURES } from "@av-pi-studio/protocol";
-import { resolveDaemonKeypair, resolveServerId } from "./identity-files.js";
+import { removeDaemonKeypair, resolveServerId } from "./identity-files.js";
 import { parseDaemonListen } from "./index.js";
 import { isUnprotectedBind, unprotectedBindError } from "./loopback.js";
-import { attachRelaySession } from "./relay-sessions.js";
-import { connectRelay, type RelayTransportHandle } from "./relay-transport.js";
 import { runShutdown } from "./shutdown.js";
 
 export interface DaemonOptions {
@@ -322,7 +319,10 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
     throw err;
   }
   const serverId = resolveServerId(home, logger, opts.serverId);
-  const daemonKeypairB64 = resolveDaemonKeypair(home, logger);
+  removeDaemonKeypair(home, logger);
+  if (config.daemon.relay !== undefined) {
+    logger.warn({ configPath }, "daemon.relay is ignored: the relay has been removed");
+  }
   // The PID file is written once `listen` has succeeded (see the "listening" handler below).
   logger.info({ home, configPath, serverId }, "daemon starting");
 
@@ -346,10 +346,8 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
     logger,
   });
 
-  const relaySessions = new Set<Session>();
-  const relayCapabilityStore = createInMemoryCapabilityStore();
   const sessionsHolder: { sessions: Iterable<Session> } = { sessions: [] };
-  const getActiveSessions = (): Session[] => [...sessionsHolder.sessions, ...relaySessions];
+  const getActiveSessions = (): Session[] => [...sessionsHolder.sessions];
 
   // ── Preinstalled-extensions sync (constructed here; kicked off after the WS server is
   // accepting connections — see the fire-and-forget block right before `return` below). Every
@@ -591,8 +589,8 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
   });
   registerDaemonUpdateHandlers(registry, { service: updateService });
   /**
-   * The current status, right after `server_info` (direct and relay handshakes); each of the two
-   * call sites then asks `updateService.checkIfStale()` for a check when the last one is old.
+   * The current status, right after `server_info`; the call site then asks
+   * `updateService.checkIfStale()` for a check when the last one is old.
    */
   const sendUpdateStatus = (session: Session): void => {
     try {
@@ -866,8 +864,8 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
   });
   const auth = createPasswordAuth(passwordHash);
 
-  // Per-session cleanup shared by direct and relay sessions: without it a closed client's
-  // subscriptions and transfers would leak until a failed send.
+  // Per-session cleanup: without it a closed client's subscriptions and transfers would leak until
+  // a failed send.
   const disposeSession = (session: Session): void => {
     subscriptions.disposeSession(session);
     daemonStatusService.disposeSession(session);
@@ -885,7 +883,7 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
     hostnames,
   });
 
-  /** `server_info.features`: every `SERVER_FEATURES` key (incl. `daemonUpdate`), direct and relay. */
+  /** `server_info.features`: every `SERVER_FEATURES` key (incl. `daemonUpdate`). */
   const serverFeatures = Object.fromEntries(Object.values(SERVER_FEATURES).map((k) => [k, true]));
 
   const devAllowedOrigins = config.daemon.devAllowedOrigins;
@@ -926,58 +924,6 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
 
   sessionsHolder.sessions = wsHandle.sessions;
 
-  // ── Optional outbound relay (architecture/relay-protocol.md § Behavior — Daemon;
-  // architecture/daemon-bootstrap.md § Behavior — `connectRelay`). Fully opt-in:
-  // `config.daemon.relay.enabled` defaults to false, so a daemon with no relay config behaves
-  // identically to before — only the direct WS listener above ever starts. When enabled,
-  // `connectRelay` keeps one control socket registered and opens a data connection per client
-  // (`relay_dial`); each connection gets its own `Session` through `attachRelaySession` — the relay
-  // twin of the direct `hello` path, routed through the same `registry`/`routeTextFrame` surface and
-  // disposed by the same per-session cleanup (`disposeSession`) when its socket closes.
-  let relayHandle: RelayTransportHandle | undefined;
-  if (config.daemon.relay.enabled) {
-    relayHandle = connectRelay(
-      {
-        publicKey: Buffer.from(daemonKeypairB64.publicKeyB64, "base64"),
-        secretKey: Buffer.from(daemonKeypairB64.secretKeyB64, "base64"),
-      },
-      config.daemon.relay,
-      {
-        logger,
-        onConnection: (conn) =>
-          attachRelaySession(conn, {
-            registry,
-            routeTextFrame,
-            routeBinaryFrame,
-            binaryHandler,
-            capabilityStore: relayCapabilityStore,
-            buildServerInfo: () => ({
-              status: "server_info",
-              serverId,
-              hostname: opts.host,
-              version: SERVER_VERSION,
-              // Same value the direct-WS handshake reports (`ws/ws-server.ts`): the DAEMON's home
-              // dir, which a relay-remote client (different machine, possibly different OS) has no
-              // other way to learn.
-              homeDir: homedir(),
-              capabilities: {},
-              features: serverFeatures,
-            }),
-            onSessionOpen: (session) => {
-              relaySessions.add(session);
-              sendUpdateStatus(session);
-              void updateService.checkIfStale();
-            },
-            onSessionClose: (session) => {
-              relaySessions.delete(session);
-              disposeSession(session);
-            },
-            logger,
-          }),
-      },
-    );
-  }
-
   // Recover persisted agents on boot (best-effort; provider sessions are re-attached lazily).
   // `recovered` settles to whether it worked: the figures sweep below must not run on an empty list.
   const recovered: Promise<boolean> = manager.recover().then(
@@ -992,7 +938,7 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
   );
 
   // A listen failure (e.g. EADDRINUSE) fails cleanly instead of an unhandled 'error' throw, and
-  // runs the same shutdown as every other exit: the relay, the update service and agent recovery
+  // runs the same shutdown as every other exit: the update service and agent recovery
   // are already running by now, and the PID file is left alone (never written, and
   // `removePidLock` skips one that names another process).
   //
@@ -1066,13 +1012,12 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
       await runShutdown(
         [
           {
-            // First, so nothing new starts while the agents close: no upgrades, no dials, no
-            // requests (`shutting_down`), no update check.
+            // First, so nothing new starts while the agents close: no upgrades, no requests
+            // (`shutting_down`), no update check.
             name: "stop accepting",
             run: () => {
               registry.stopAccepting();
               wsHandle.stopAccepting();
-              relayHandle?.stopAccepting();
               updateService.close();
             },
           },
@@ -1105,7 +1050,6 @@ export function startDaemon(opts: DaemonOptions): DaemonHandle {
           { name: "file watch", run: () => fileWatchService.close() },
           { name: "status service", run: () => daemonStatusService.dispose() },
           { name: "log service", run: () => daemonLogsService.dispose() },
-          { name: "relay", run: () => relayHandle?.close() },
           { name: "sockets", run: () => wsHandle.close() },
           { name: "http", run: () => closeHttpServer(httpServer) },
           { name: "pid file", run: () => removePidLock(home), always: true },

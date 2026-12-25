@@ -1205,7 +1205,7 @@ export function createMockClient(options?: MockSessionOptions): MockAgentClient 
 }
 
 /** Renders a scripted dialog's answer as short, human-readable assistant text (task-001: "the mock
- *  echoes what it received"). Dev/test-only tooling — unlike the web-client's presentation rules
+ *  echoes what it received"). Dev/test-only tooling — unlike the workbench's presentation rules
  *  (sprint-068/task-004), this deliberately may name a typed value, since it exists to prove the
  *  round trip during manual verification. */
 function describeUiResponse(response: ProviderUiResponse): string {

@@ -3,7 +3,7 @@
 //! The app drives the local daemon only through `pi-studio --json daemon ...`. The exit code is
 //! never used to decide anything (`status` exits 1 while the daemon is down, `start` exits non-zero
 //! with `no_keypair` while it is healthy); the answer is the last non-empty line of standard output.
-//! `pairingUrl` carries a secret and is never copied out of the line.
+//! `pairingUrl`, which older versions of the CLI print, carries a secret and is never copied out of the line.
 
 use std::time::Duration;
 

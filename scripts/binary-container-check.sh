@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Minimal acceptance check of an unpacked linux binary folder in a bare container (no Node, no npm):
-# --version, daemon start/status/stop, __pi, __skills, relay start/stop; then
-# the folder is moved and --version and a daemon start run again. The release smoke test is a
-# separate, larger script (sprint-140/task-003).
+# --version, daemon start/status/stop, __pi, __skills; then the folder is moved and --version and a
+# daemon start run again. The release smoke test is a separate, larger script (sprint-140/task-003).
 #
 #   scripts/binary-container-check.sh [dist-binary/pi-studio-<version>-linux-x64]
 #
@@ -24,7 +23,7 @@ fi
 export HOME=/tmp/home PI_STUDIO_HOME=/tmp/psh PI_CODING_AGENT_DIR=/tmp/home/.pi/agent
 export PI_SKIP_VERSION_CHECK=1 PI_TELEMETRY=0
 mkdir -p "$HOME" "$PI_STUDIO_HOME"
-DAEMON=127.0.0.1:16767 RELAY=127.0.0.1:17000
+DAEMON=127.0.0.1:16767
 fail() { echo "FAIL: $*"; exit 1; }
 ok() { echo "ok:   $*"; }
 get() ( # get <port> <path> → the HTTP status line, through bash's /dev/tcp (no curl in the image)
@@ -57,12 +56,6 @@ ok "--json daemon start / status / stop"
 ok "__pi --version"
 [[ "$("$BIN" __skills --help)" == *"Manage Skills"* ]] || fail "__skills --help"
 ok "__skills --help"
-
-"$BIN" relay start --listen "$RELAY" >/dev/null
-for _ in $(seq 40); do get 17000 /health >/dev/null 2>&1 && break; sleep 0.25; done
-[[ "$(get 17000 /health)" == *" 200 "* ]] || fail "relay /health is not 200"
-"$BIN" relay stop >/dev/null
-ok "relay start / stop"
 
 mv /check/one /check/moved
 BIN=/check/moved/pi-studio

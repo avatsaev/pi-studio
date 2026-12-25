@@ -1,15 +1,7 @@
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { installHost, resetHostForTests } from "./install.js";
 import { createTestHost } from "../test/test-host.js";
 import { loadPdfjs, PdfUnavailableError, pdfjsAssetUrls } from "../features/files/pdfjs-runtime.js";
-
-function pdfjsRange(pkg: string): string | undefined {
-  const path = fileURLToPath(new URL(`../../../${pkg}/package.json`, import.meta.url));
-  const manifest = JSON.parse(readFileSync(path, "utf8"));
-  return manifest.dependencies?.["pdfjs-dist"] ?? manifest.devDependencies?.["pdfjs-dist"];
-}
 
 beforeEach(() => resetHostForTests());
 
@@ -46,14 +38,5 @@ describe("pdf.js runtime through the host", () => {
     expect(createWorker).toHaveBeenCalledTimes(1);
     expect(first.assetUrls.wasmUrl).toBe("https://app.example/pdfjs/wasm/");
     vi.unstubAllGlobals();
-  });
-});
-
-describe("pdfjs-dist versions", () => {
-  // The worker comes from web-client's `pdfjs-dist`, the API and data from the workbench's: a
-  // mismatch fails at run time ("The API version does not match the Worker version").
-  it("web-client and the workbench declare the same pdfjs-dist range", () => {
-    expect(pdfjsRange("web-client")).toBeDefined();
-    expect(pdfjsRange("web-client")).toBe(pdfjsRange("workbench"));
   });
 });

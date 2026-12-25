@@ -15,7 +15,7 @@ export const USAGE_DATA_SENT: readonly string[] = [
   "Your system: Windows, macOS or Linux, and the CPU type (x86_64 or aarch64).",
   "The app version and how it was installed (AppImage, deb, rpm, app, nsis, msi).",
   "Your system language, such as en-US, when the system reports one.",
-  "How many daemon entries you keep of each kind: local, direct, relay and SSH. Counts only.",
+  "How many daemon entries you keep of each kind: local, direct and SSH. Counts only.",
   "A random anonymous ID, the same on every event, so people are counted once.",
   "Your country, derived by PostHog from the connection. Your IP address is not stored.",
 ];

@@ -67,8 +67,7 @@ function fakeAgentCtx(agentId: string): { ctx: CliContext; out: string[] } {
 
 function safeCtx(): CliContext {
   // A neutralized context for option-parsing tests: the default root action (onboard) must not
-  // spawn a real daemon or hit the network. probe→true short-circuits to pairing, which then
-  // no-ops (no keypair in this empty home).
+  // spawn a real daemon or hit the network. probe→true means nothing is started.
   return {
     connect: (opts) => connectDaemon(opts),
     sink: { write: () => {}, error: () => {} },

@@ -3,7 +3,7 @@
 // Content-Security-Policy.
 //
 //   npm run snapshot -- --out ui.png
-//   npm run snapshot -- --query 'host=127.0.0.1:6767&connect=1' --wait-for 'text=connected'
+//   npm run snapshot -- --wait-for 'text=Connect'
 //
 // The page is the built frontend (`npm run build`), served from disk with the policy in
 // `src-tauri/tauri.conf.json`, and a headless browser draws it. That browser is Playwright's, not
@@ -13,8 +13,8 @@
 //   --out FILE         PNG to write (default snapshot.png)
 //   --size WxH         size in CSS pixels (default 1280x800)
 //   --scale N          device pixels per CSS pixel (default 2)
-//   --query STRING     the page's query string: the workbench's launch grammar
-//                      (`host=`, `password=`, `cwd=`, `connect=1`), e.g. to connect to a daemon
+//   --query STRING     the page's query string. The built page has no connect grammar: it shows the
+//                      disconnected app (a daemon is reached only by the dev server, `npm run dev:ui`)
 //   --wait-for SEL     wait for this Playwright selector before the screenshot
 //   --steps FILE       then run this ES module's default export, `async (page) => {}`, with the
 //                      Playwright page: click, type, open a file

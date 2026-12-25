@@ -33,7 +33,7 @@ const B: DaemonEntryView = {
   address: "b.example:6767",
   hasPassword: false,
 };
-const R: DaemonEntryView = { id: "r", kind: "relay", name: "Relay one", hasPassword: false };
+const R: DaemonEntryView = { id: "r", kind: "ssh", name: "Remote one", hasPassword: false };
 
 function snapshot(currentId: string | null, local: LocalDaemonState): DaemonsSnapshot {
   return {
@@ -236,12 +236,7 @@ describe("daemonSwitcherView", () => {
 
     expect(view.items.map((item) => item.id)).toEqual(["local", "a", "b", "r"]);
     expect(view.items.filter((item) => item.current).map((item) => item.id)).toEqual(["b"]);
-    expect(view.items.map((item) => item.kindLabel)).toEqual([
-      "Local",
-      "Direct",
-      "Direct",
-      "Relay",
-    ]);
+    expect(view.items.map((item) => item.kindLabel)).toEqual(["Local", "Direct", "Direct", "SSH"]);
   });
 
   it("keeps a 64-character name whole; the DOM ellipsises it", () => {
@@ -259,46 +254,6 @@ describe("daemonSwitcherView", () => {
 
   it("names the manage row 'Manage daemons…'", () => {
     expect(MANAGE_DAEMONS_LABEL).toBe("Manage daemons…");
-  });
-});
-
-describe("daemonSwitcherView pairing link marker", () => {
-  const marked = new Set(["r"]);
-
-  it("marks the item and says why the current relay entry is not connected", () => {
-    const view = daemonSwitcherView({
-      snapshot: snapshot("r", RUNNING),
-      status: "closed",
-      error: "The pairing link does not match this daemon.",
-      invalidLinks: marked,
-    });
-
-    expect(view.items.find((item) => item.id === "r")?.linkInvalid).toBe(true);
-    expect(view.items.filter((item) => item.linkInvalid)).toHaveLength(1);
-    expect(view.statusLabel).toBe("Pairing link no longer valid");
-    expect(view.kind).toBe("error");
-    expect(view.action).toMatchObject({ intent: "retry" });
-  });
-
-  it("shows the plain status while connecting or connected", () => {
-    const view = daemonSwitcherView({
-      snapshot: snapshot("r", RUNNING),
-      status: "open",
-      error: null,
-      invalidLinks: marked,
-    });
-
-    expect(view.statusLabel).toBe("connected");
-  });
-
-  it("marks nothing when no link is marked", () => {
-    const view = daemonSwitcherView({
-      snapshot: snapshot("r", RUNNING),
-      status: "idle",
-      error: null,
-    });
-
-    expect(view.items.some((item) => item.linkInvalid)).toBe(false);
   });
 });
 

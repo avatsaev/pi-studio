@@ -1,9 +1,8 @@
 /**
  * How the window reacts to what happens to the daemon it is connected to
  * (`swe/features/desktop-daemon-registry.md` § Local daemon state, § Adding, editing, removing,
- * § Error handling): the local or the current SSH daemon stopping, the current entry being removed, a relay
- * link that no longer matches its daemon, a dropped connection to the local daemon, the native menu's
- * "Manage daemons…".
+ * § Error handling): the local or the current SSH daemon stopping, the current entry being removed, a
+ * dropped connection to the local daemon, the native menu's "Manage daemons…".
  *
  * `lifecycleReactions` is the decision, pure over two looks at the facts. `watchDaemonLifecycle`
  * reads the facts from the registry and the connection store, applies the decision through
@@ -13,7 +12,7 @@
  * the window is connected to nothing, it connects.
  */
 
-import { type ConnectionState, type RelayConnectReason } from "@av-pi-studio/client";
+import { type ConnectionState } from "@av-pi-studio/client";
 import {
   type DaemonEntryView,
   type HostDaemons,
@@ -32,7 +31,6 @@ export interface LifecycleFacts {
   /** The current SSH entry's daemon state; `null` when the current entry is not `ssh`. */
   remote: RemoteDaemonState["state"] | null;
   status: ConnectionState;
-  errorReason: RelayConnectReason | null;
   /** The daemon announced `restarting` (a self-update): a drop of its socket is not a stop. */
   restartExpected: boolean;
 }
@@ -40,8 +38,6 @@ export interface LifecycleFacts {
 export type LifecycleReaction =
   /** Disconnect without retrying (what the Disconnect button does) and open the Daemons screen. */
   | { kind: "leave" }
-  | { kind: "markLinkInvalid"; id: string }
-  | { kind: "clearLinkInvalid"; id: string }
   /** Ask the host to probe the local daemon again; once per drop. */
   | { kind: "refreshLocal" }
   /** The local daemon came up from a start and the window is connected to nothing: connect. */
@@ -63,19 +59,6 @@ export function lifecycleReactions(
     (next.currentKind === "ssh" && prev.remote !== "stopping" && next.remote === "stopping");
   const removed = prev.currentId !== null && next.currentId === null;
   if (stopping || removed) reactions.push({ kind: "leave" });
-
-  if (
-    next.currentId !== null &&
-    next.currentKind === "relay" &&
-    next.errorReason === "wrong_key" &&
-    prev.errorReason !== "wrong_key"
-  ) {
-    reactions.push({ kind: "markLinkInvalid", id: next.currentId });
-  }
-
-  if (next.currentId !== null && next.status === "open" && prev.status !== "open") {
-    reactions.push({ kind: "clearLinkInvalid", id: next.currentId });
-  }
 
   // `open` straight to `closed` is the socket going away; a manual disconnect passes `closing`.
   // A daemon that announced its restart is not probed: the probe would find it down for the
@@ -132,8 +115,6 @@ export function lifecycleReactions(
 
 export interface LifecycleEffects {
   leave(): void;
-  markLinkInvalid(id: string): void;
-  clearLinkInvalid(id: string): void;
   refreshLocal(): void;
   connect(): void;
   openScreen(): void;
@@ -148,12 +129,6 @@ function applyReaction(effects: LifecycleEffects, reaction: LifecycleReaction): 
       effects.leave();
       effects.openScreen();
       return;
-    case "markLinkInvalid":
-      effects.markLinkInvalid(reaction.id);
-      return;
-    case "clearLinkInvalid":
-      effects.clearLinkInvalid(reaction.id);
-      return;
     case "refreshLocal":
       effects.refreshLocal();
       return;
@@ -165,14 +140,13 @@ function applyReaction(effects: LifecycleEffects, reaction: LifecycleReaction): 
 
 function readFacts(daemons: HostDaemons): LifecycleFacts {
   const snapshot = daemons.snapshot();
-  const { status, errorReason } = useConnectionStore.getState();
+  const { status } = useConnectionStore.getState();
   return {
     currentId: snapshot.currentId,
     currentKind: snapshot.entries.find((entry) => entry.id === snapshot.currentId)?.kind ?? null,
     local: snapshot.local.state,
     remote: snapshot.remote?.state ?? null,
     status,
-    errorReason,
     restartExpected: isRestartExpected(
       useDaemonUpdateStore.getState().restartAnnouncedAt,
       Date.now(),

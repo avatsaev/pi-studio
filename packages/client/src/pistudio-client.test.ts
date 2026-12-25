@@ -1478,8 +1478,8 @@ describe("PiStudioClient — provider auth remote login (sprint-065/task-001)", 
 
   it(
     "a respond RPC that times out (peer unreachable but the socket itself stays open — e.g. a " +
-      "relay-mediated daemon death) settles ok:false connection_lost — no hang (sprint-065/task-007, " +
-      "found live: the daemon's own WS to the relay had died, but the browser's WS to the relay had " +
+      "a daemon that dies behind a proxy) settles ok:false connection_lost — no hang (sprint-065/task-007, " +
+      "found live: the daemon's end of the connection had died, but the client's own socket had " +
       "not, so no `onStateChange('closed')` ever fired; only a genuine RPC timeout can detect this)",
     async () => {
       const { client, fake } = await makeFacade();

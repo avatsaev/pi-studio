@@ -184,43 +184,7 @@ interface Transport {
 `createWebSocketTransport(factory?: WsFactory)` is the default Node/browser WebSocket-backed
 implementation. `factory` is an injectable `(url, protocols?) => AnyWebSocket` — inject a stub for
 tests, or a custom factory to carry a bearer-password subprotocol (there is no built-in `password`
-parameter; see `web-client`'s `connection-store.ts` for that pattern).
-
-### Relay transport (E2EE, via `@av-pi-studio/relay`)
-
-```ts
-import { createRelayTransport, parsePairingUrl, relayDialUrl } from "@av-pi-studio/client";
-
-// offer: { publicKey, publicKeyB64, host? } OR { publicKey, publicKeyB64, relay: { endpoint, useTls } }
-const offer = parsePairingUrl(pairingUrlOrFragment);
-
-// sessionId defaults to deriveRelaySessionId(offer.publicKey) — the SAME id the daemon's own
-// outbound relay dial always registers under — so it never needs to be transmitted separately.
-// connectTimeoutMs (default 15 000) caps connect(); it never hangs.
-const transport = createRelayTransport({ daemonPublicKey: offer!.publicKey });
-
-const daemon = new DaemonClient({
-  url: relayDialUrl(offer!.relay!), // the relay's own address, not the daemon's
-  clientId,
-  clientType: "cli",
-  transport,
-});
-await daemon.connect(); // completes the E2EE handshake before the `hello` RPC ever crosses the wire
-```
-
-Options: `daemonPublicKey`, `sessionId?`, `factory?` (WebSocket factory, tests), `connectTimeoutMs?`
-(default 15 000). A failed `connect()` rejects with `RelayConnectError` (exported), whose `reason`
-is one of `daemon_offline`, `daemon_unresponsive`, `too_many_clients`, `daemon_outdated`,
-`timeout`, `wrong_key`, `relay_unreachable` or `protocol_error`, and whose `message` says what to
-do (e.g. `daemon_offline`: the daemon may be offline, or its key replaced so the pairing link is no
-longer valid). A refusal is a failed connect like any other. Text and binary travel as binary
-WebSocket frames; binary arrives as `ArrayBuffer`.
-
-`createRelayTransport` implements the exact same `Transport` contract as
-`createWebSocketTransport` — swap it in via `DaemonClientOptions.transport` and every other
-`DaemonClient`/`PiStudioClient` API works unchanged, whether the daemon is direct or reached
-through a relay. See `@av-pi-studio/relay`'s README for running a relay server and
-`@av-pi-studio/server`'s README for pointing a daemon at one.
+parameter; see `workbench`'s `connection-store.ts` for that pattern).
 
 ## Design rules
 

@@ -3,7 +3,7 @@
 The **Pi-Studio daemon** — the long-lived server process that runs on a developer's machine and is
 the heart of Pi-Studio. It supervises AI-agent processes, PTY terminals, git worktrees, and projects,
 and exposes a single **WebSocket JSON+binary API** (plus a small
-HTTP surface) that every client — the CLI, the web UI, and future native apps — connects to.
+HTTP surface) that every client — the CLI, the desktop app, and future native apps — connects to.
 
 Your code never leaves your machine: the daemon runs locally, talks to the `pi` agent locally, and
 persists all state under a local home directory.
@@ -166,7 +166,7 @@ binaries need glibc 2.17 or newer; `git` must be on the machine for `skills add 
 
 `src/daemon/dev-main.ts` is a development entry that wires only a **minimal handler subset**
 (`dev-bootstrap.ts`: agent list/archive/delete, workspaces/projects listing, providers, file
-read/diff — no terminals, git ops, worktrees, or relay), the mock
+read/diff — no terminals, git ops or worktrees), the mock
 provider, and in-memory state, and binds `127.0.0.1:6767` (override with `PI_STUDIO_LISTEN`; non-loopback logs a no-auth warning) with developer-friendly defaults. From the root:
 
 ```bash
@@ -174,7 +174,7 @@ npm run dev:daemon
 ```
 
 > `bootstrap.ts` (production) registers the **full** RPC surface — agents, terminals, git/worktrees/
-> GitHub, files, rewind, optional outbound relay — with the
+> GitHub, files, rewind — with the
 > real provider and disk persistence. `dev-bootstrap.ts` stays intentionally minimal for fast local
 > iteration and **must never grow to duplicate that surface**; `bootstrap.ts` must never import
 > `dev-bootstrap.ts` (the reverse — `dev-bootstrap.ts` importing one shared helper,
@@ -183,11 +183,10 @@ npm run dev:daemon
 ### Docker
 
 A production daemon image (multi-stage, compiles the native `node-pty` addon, ships `git` + the
-bundled `pi` runtime) lives at `docker/daemon.Dockerfile`, with a compose file that also runs the
-relay. From the repo root:
+bundled `pi` runtime) lives at `docker/daemon.Dockerfile`, with a compose file. From the repo root:
 
 ```bash
-cd docker && docker compose up --build   # daemon :6767 + relay :7000
+cd docker && docker compose up --build   # daemon :6767
 ```
 
 `$PI_STUDIO_HOME` is `/data` (mount a volume); bind-mount your projects at `/workspace`. See
@@ -214,12 +213,6 @@ All optional.
 | `PI_STUDIO_HOSTNAMES` | `localhost,*.localhost` | Allowed `Host` header values (comma-separated, or `true` to allow all) |
 | `PI_STUDIO_DEV_ALLOWED_ORIGINS` | _(empty)_ | Developer switch: comma-separated browser `Origin`s (exact scheme+host+port) the direct WebSocket port accepts; overrides `config.json` `daemon.devAllowedOrigins`. Any other `Origin` gets `403 Origin not allowed`; requests without an `Origin` (CLI, desktop) are unaffected. Logs a `warn` at start when non-empty |
 | `PI_STUDIO_SERVER_ID` | _(persisted/generated)_ | Stable server identity |
-| `PI_STUDIO_RELAY_ENABLED` | `false` | Opt into the outbound relay dial (env equivalent of `daemon.relay.enabled`; `1`/`true`/`yes`/`on`) |
-| `PI_STUDIO_RELAY_ENDPOINT` | _(unset)_ | Relay server to dial outbound to when `daemon.relay.enabled` (`host:port`) |
-| `PI_STUDIO_RELAY_USE_TLS` | `false` | Use `wss://` for the outbound relay dial (`1`/`true`/`yes`/`on`) |
-| `PI_STUDIO_RELAY_PUBLIC_ENDPOINT` | _(unset)_ | Client-facing relay address, if different from the daemon's own dial target |
-| `PI_STUDIO_RELAY_PUBLIC_USE_TLS` | `false` | TLS setting for the client-facing relay address (independent of the outbound dial) |
-| `PI_STUDIO_APP_BASE_URL` | `https://app.molagent.ai` | Pairing link origin (`daemon pair`) — set to your own web-client URL for self-hosted/local pairing |
 | `PI_STUDIO_UPDATE_AUTOCHECK` | `true` | Daemon self-update checks (`daemon.update.autoCheck`): `false`/`0` means no check at start and no 6 h timer; "Check now" still works. Env wins over `config.json` |
 | `PI_STUDIO_AGENT_IDLE_TIMEOUT_MINUTES` | `20` | Minutes without activity after which an agent's Pi process is closed (`agents.idleTimeoutMinutes`); its next prompt resumes it. `0` never closes; a value that is not a number ≥ 0 is ignored. An agent whose Pi process has child processes, or still holds a queued message, is never closed. Env wins over `config.json` |
 | `PI_STUDIO_INSTALL_KIND` | _(detected)_ | `npm-global`, `docker`, `source`, `binary` or `unknown`; wins over detection and decides whether the daemon can update itself. The Docker image sets `docker`. The compiled single binary is detected as `binary` without it |
@@ -250,8 +243,7 @@ defaults and `.passthrough()` tolerance for unknown/future keys. Notable section
   "daemon": {
     "listen": "127.0.0.1:6767",
     "hostnames": ["localhost", "*.localhost"],
-    "auth": { "password": "$2b$…bcrypt-hash…" },
-    "relay": { "enabled": false, "endpoint": "relay-host:7000", "useTls": false }
+    "auth": { "password": "$2b$…bcrypt-hash…" }
   },
   "agents": {
     "providers": {
@@ -265,27 +257,6 @@ To use a **different `pi` binary** than the bundled one, set
 `agents.providers.pi.command` to an absolute path as shown above. `agents.providers` accepts only
 the `pi` key; any other key fails config load.
 
-**Relay (opt-in, off by default):** with `daemon.relay.enabled: true`, the daemon dials outbound
-to the `endpoint` (a self-hosted `@av-pi-studio/relay` server) after the WS server is up, so remote
-clients can reach it without an inbound port. It keeps one **control socket** registered under a
-**deterministic** rendezvous session id derived from its own persistent public key
-(`deriveRelaySessionId`, `@av-pi-studio/relay`), so a pairing link printed once
-(`pi-studio daemon pair`) keeps working across relay drops and restarts. A dropped control socket
-is redialed with backoff (1 s doubling to 30 s, ±20 %); a relay that never answers the registration
-within 10 s speaks an older protocol, and the daemon logs that the relay must be updated. See
-`@av-pi-studio/relay`'s README for running a relay (`pi-studio-relay` bin / `pi-studio relay
-start`). Direct WebSocket connections are completely unaffected either way — the relay only adds
-an additional connection path.
-
-Each client that opens the pairing link gets its **own** daemon connection: the relay asks the
-daemon over the control socket to open a data socket for it, and the two run their own E2EE
-handshake, `hello` and daemon-side `Session`. Several clients (up to 32) can be connected at once
-and none replaces another; closing one disposes only its session. Terminal I/O and file-transfer
-chunks work over a relay connection like over a direct one (the channel carries text and binary
-application messages as encrypted binary frames; see `@av-pi-studio/relay`'s README § Wire
-protocol), and file downloads are paced on the connection's queue, so no daemon or web-client
-feature is direct-connection-only. A daemon on this version needs a protocol-2 relay (and clients
-on protocol 2): older relays and clients cannot connect.
 
 ---
 
@@ -381,11 +352,10 @@ All state lives under `$PI_STUDIO_HOME/`. Every write goes through `AtomicStore`
 (write-to-temp-then-rename) for crash safety.
 
 ```
-config.json                      Daemon config (password hash, provider overrides, relay, …)
+config.json                      Daemon config (password hash, provider overrides, …)
 pi-studio.pid                    PID of the running daemon (removed on a clean shutdown when it still names that process)
 update-result.json               Written by the update restart helper once the new daemon answers; read once and removed (`lastResult`), at the start or within 30 s after it
 server-id                        Stable server identity (plain UUID via randomUUID())
-daemon-keypair.json              Persistent Curve25519 keypair (pairing / outbound relay E2EE)
 logs/                            Rotating NDJSON log files (pino)
 logs/update-restart.log            The update restart helper's own log
 agents/
@@ -478,7 +448,7 @@ The daemon logs its full operational lifecycle through one `pino` logger created
 (`src/logging/logger.ts`): startup (home, config, serverId), agent recovery, WS client
 connect/disconnect (with close code + duration), upgrade/auth rejections, every RPC (at `debug`,
 with duration; failures at `warn`), agent create/turn lifecycle (prompt *sizes*, never contents),
-terminal open/kill/exit, `pi` provider process spawn/exit, and relay events (control socket connected/registered/closed with the next redial delay, replaced, outdated relay, ignored dials, data-socket close).
+terminal open/kill/exit, and `pi` provider process spawn/exit.
 
 Output goes to **stdout always** — pretty on a TTY, NDJSON otherwise (so `docker logs` /
 journald / PM2 work out of the box) — **plus** a rotating NDJSON file under

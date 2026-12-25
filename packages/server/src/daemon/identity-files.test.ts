@@ -1,12 +1,10 @@
 import type * as NodeFs from "node:fs";
 import {
-  chmodSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   renameSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,12 +13,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { recordingLogger } from "../test-support/recording-logger.js";
-import {
-  generateDaemonKeypair,
-  resolveDaemonKeypair,
-  resolveServerId,
-  writeDaemonKeypair,
-} from "./identity-files.js";
+import { removeDaemonKeypair, resolveServerId } from "./identity-files.js";
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeFs>();
@@ -47,128 +40,18 @@ afterEach(() => {
   vi.mocked(renameSync).mockImplementation(actualRename);
 });
 
-describe("resolveDaemonKeypair", () => {
-  it("creates a missing key pair quietly, owner-only", () => {
+describe("removeDaemonKeypair", () => {
+  it("deletes the old secret key and is quiet when there is none", () => {
     const home = tmpHome();
+    const path = join(home, "daemon-keypair.json");
+    writeFileSync(path, "secret");
     const { logger, lines } = recordingLogger();
 
-    const keypair = resolveDaemonKeypair(home, logger);
+    removeDaemonKeypair(home, logger);
+    removeDaemonKeypair(home, logger);
 
-    const path = join(home, "daemon-keypair.json");
-    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual(keypair);
-    expect(statSync(path).mode & 0o777).toBe(0o600);
-    expect(readdirSync(home)).toEqual(["daemon-keypair.json"]);
+    expect(readdirSync(home)).toEqual([]);
     expect(lines).toEqual([]);
-  });
-
-  it("returns the stored pair on the next start, and tightens a file written with wider rights", () => {
-    const home = tmpHome();
-    const path = join(home, "daemon-keypair.json");
-    const first = resolveDaemonKeypair(home, recordingLogger().logger);
-    chmodSync(path, 0o644);
-    const { logger, lines } = recordingLogger();
-
-    expect(resolveDaemonKeypair(home, logger)).toEqual(first);
-
-    expect(statSync(path).mode & 0o777).toBe(0o600);
-    expect(lines).toEqual([]);
-  });
-
-  it.each([
-    ["is not JSON", "{ truncated"],
-    ["is empty", ""],
-    ["has no secret key", JSON.stringify({ publicKeyB64: "PUB" })],
-    ["holds a non-string key", JSON.stringify({ publicKeyB64: "PUB", secretKeyB64: 7 })],
-    ["is JSON null", "null"],
-  ])("a key pair file that %s is set aside whole, replaced, and logged once", (_name, bytes) => {
-    const home = tmpHome();
-    const path = join(home, "daemon-keypair.json");
-    writeFileSync(path, bytes);
-    const { logger, lines } = recordingLogger();
-
-    const keypair = resolveDaemonKeypair(home, logger);
-
-    const [aside, ...rest] = setAside(home, "daemon-keypair.json");
-    expect(rest).toEqual([]);
-    expect(readFileSync(join(home, aside!), "utf8")).toBe(bytes);
-    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual(keypair);
-    expect(statSync(path).mode & 0o777).toBe(0o600);
-    expect(readdirSync(home)).toHaveLength(2);
-    expect(lines).toEqual([
-      expect.objectContaining({
-        level: "error",
-        msg: expect.stringMatching(/pairing links are revoked and devices must pair again/),
-        obj: expect.objectContaining({ path, quarantinedTo: join(home, aside!) }),
-      }),
-    ]);
-  });
-
-  it("a key pair that cannot be written is logged, and the pair is used for this run", () => {
-    const home = tmpHome();
-    const blocker = join(home, "blocker");
-    writeFileSync(blocker, "a file, so nothing can be created below it");
-    const { logger, lines } = recordingLogger();
-
-    const keypair = resolveDaemonKeypair(join(blocker, "home"), logger);
-
-    expect(keypair.publicKeyB64).toEqual(expect.any(String));
-    expect(lines).toEqual([
-      expect.objectContaining({
-        level: "error",
-        msg: expect.stringContaining("key pair could not be written"),
-      }),
-    ]);
-  });
-
-  it("a damaged file that cannot be set aside stays as it is and nothing is written over it", () => {
-    const home = tmpHome();
-    const path = join(home, "daemon-keypair.json");
-    writeFileSync(path, "{ truncated");
-    vi.mocked(renameSync).mockImplementation(() => {
-      throw new Error("rename refused");
-    });
-    const { logger, lines } = recordingLogger();
-
-    const keypair = resolveDaemonKeypair(home, logger);
-
-    expect(keypair.publicKeyB64).toEqual(expect.any(String));
-    expect(readFileSync(path, "utf8")).toBe("{ truncated");
-    expect(readdirSync(home)).toEqual(["daemon-keypair.json"]);
-    expect(lines).toEqual([
-      expect.objectContaining({ level: "error", obj: expect.objectContaining({ path }) }),
-    ]);
-  });
-});
-
-describe("writeDaemonKeypair (crash simulation)", () => {
-  it("a crash before the rename leaves the previous file whole and no temp file", () => {
-    const home = tmpHome();
-    const path = join(home, "daemon-keypair.json");
-    const previous = JSON.stringify(generateDaemonKeypair());
-    writeFileSync(path, previous);
-    vi.mocked(renameSync).mockImplementation((from, to) => {
-      if (String(from).endsWith(".tmp")) throw new Error("crash before rename");
-      actualRename(from, to);
-    });
-
-    expect(() => writeDaemonKeypair(home, generateDaemonKeypair())).toThrow("crash before rename");
-
-    expect(readFileSync(path, "utf8")).toBe(previous);
-    expect(readdirSync(home)).toEqual(["daemon-keypair.json"]);
-  });
-
-  it("replaces the previous file in one step, owner-only", () => {
-    const home = tmpHome();
-    const path = join(home, "daemon-keypair.json");
-    writeFileSync(path, "old");
-    chmodSync(path, 0o644);
-    const next = generateDaemonKeypair();
-
-    writeDaemonKeypair(home, next);
-
-    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual(next);
-    expect(statSync(path).mode & 0o777).toBe(0o600);
-    expect(readdirSync(home)).toEqual(["daemon-keypair.json"]);
   });
 });
 
@@ -215,6 +98,35 @@ describe("resolveServerId", () => {
         obj: expect.objectContaining({ path, quarantinedTo: join(home, aside!) }),
       }),
     ]);
+  });
+
+  it("a damaged file that cannot be set aside stays as it is and nothing is written over it", () => {
+    const home = tmpHome();
+    const path = join(home, "server-id");
+    writeFileSync(path, "  ");
+    vi.mocked(renameSync).mockImplementation(() => {
+      throw new Error("rename refused");
+    });
+    const { logger, lines } = recordingLogger();
+
+    expect(resolveServerId(home, logger)).not.toBe("");
+
+    expect(readFileSync(path, "utf8")).toBe("  ");
+    expect(readdirSync(home)).toEqual(["server-id"]);
+    expect(lines).toEqual([
+      expect.objectContaining({ level: "error", obj: expect.objectContaining({ path }) }),
+    ]);
+  });
+
+  it("a crash before the rename leaves no temp file", () => {
+    const home = tmpHome();
+    vi.mocked(renameSync).mockImplementation(() => {
+      throw new Error("crash before rename");
+    });
+
+    resolveServerId(home, recordingLogger().logger);
+
+    expect(readdirSync(home)).toEqual([]);
   });
 
   it("an id that cannot be read is set aside and replaced", () => {

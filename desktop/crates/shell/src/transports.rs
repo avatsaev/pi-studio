@@ -22,10 +22,8 @@ pub enum TransportState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Via {
-    /// A dial to the daemon's own address: a local or direct entry, or a pairing link with a host hint.
+    /// A dial to the daemon's own address: a local or direct entry.
     Direct,
-    /// Through the relay.
-    Relay,
     /// A channel of the entry's SSH session.
     Ssh,
 }
@@ -133,10 +131,7 @@ mod tests {
 
     #[test]
     fn the_way_is_lowercase_and_the_ssh_view_holds_a_state_and_two_counts() {
-        assert_eq!(
-            [Via::Direct, Via::Relay, Via::Ssh].map(|via| serde_json::to_value(via).ok()),
-            [Some(json!("direct")), Some(json!("relay")), Some(json!("ssh"))]
-        );
+        assert_eq!([Via::Direct, Via::Ssh].map(|via| serde_json::to_value(via).ok()), [Some(json!("direct")), Some(json!("ssh"))]);
         assert_eq!(serde_json::to_value(SshView::default()).ok(), Some(json!({"state": "none", "hops": 0, "channels": 0})));
         let open = SshView { state: SshState::Open, hops: 2, channels: 3 };
         assert_eq!(serde_json::to_value(open).ok(), Some(json!({"state": "open", "hops": 2, "channels": 3})));

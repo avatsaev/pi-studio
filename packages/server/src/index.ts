@@ -1,4 +1,4 @@
-// @av-pi-studio/server — the daemon: WS API, agent supervision, stores, relay.
+// @av-pi-studio/server — the daemon: WS API, agent supervision, stores.
 import { PROTOCOL_PACKAGE } from "@av-pi-studio/protocol";
 
 export const SERVER_PACKAGE = "@av-pi-studio/server" as const;

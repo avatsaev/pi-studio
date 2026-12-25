@@ -1,4 +1,4 @@
-import { SUBCOMMAND, type DaemonOpts, type RelayOpts } from "@av-pi-studio/server";
+import { SUBCOMMAND, type DaemonOpts } from "@av-pi-studio/server";
 
 /**
  * Which program the compiled binary runs for its arguments (`swe/architecture/single-binary-daemon.md`
@@ -8,7 +8,6 @@ import { SUBCOMMAND, type DaemonOpts, type RelayOpts } from "@av-pi-studio/serve
  */
 export type BinaryCommand =
   | { kind: "daemon"; opts: DaemonOpts }
-  | { kind: "relay"; opts: RelayOpts }
   | { kind: "pi"; args: string[] }
   | { kind: "skills"; args: string[] }
   | { kind: "update-helper"; json: string }
@@ -55,25 +54,12 @@ export function parseDaemonOpts(json: string | undefined): DaemonOpts {
   return { host, port: requirePort(name, fields), home: requireString(name, fields, "home") };
 }
 
-/** `__relay`'s argument (`RelayOpts`). */
-export function parseRelayOpts(json: string | undefined): RelayOpts {
-  const name = SUBCOMMAND.relay;
-  const fields = parseJsonObject(name, json);
-  return {
-    host: requireString(name, fields, "host"),
-    port: requirePort(name, fields),
-    logDir: requireString(name, fields, "logDir"),
-  };
-}
-
 /** Decide what to run from the arguments after the executable (`process.argv.slice(2)`). */
 export function parseBinaryCommand(args: readonly string[]): BinaryCommand {
   const [first, ...rest] = args;
   switch (first) {
     case SUBCOMMAND.daemon:
       return { kind: "daemon", opts: parseDaemonOpts(rest[0]) };
-    case SUBCOMMAND.relay:
-      return { kind: "relay", opts: parseRelayOpts(rest[0]) };
     case SUBCOMMAND.pi:
       return { kind: "pi", args: rest };
     case SUBCOMMAND.skills:

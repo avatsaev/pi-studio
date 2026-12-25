@@ -1,5 +1,9 @@
 # Architecture — Viewer plugin system (phase 1: contract, registry, molviewer move)
 
+> **`packages/web-client` was removed**
+> ([../features/sunset-relay-web-client.md](../features/sunset-relay-web-client.md)); the viewer code is in
+> `packages/workbench`. Paths and gates below that name `web-client` are a record.
+
 > Part of: [../MAIN-SCOPE.md](../MAIN-SCOPE.md)
 > Dependencies: [features/feature-panels-ui.md](../features/feature-panels-ui.md),
 > [features/workspace-split-panes.md](../features/workspace-split-panes.md),

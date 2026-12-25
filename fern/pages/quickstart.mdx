@@ -17,7 +17,7 @@ subtitle: Install the desktop app or the CLI, log in to a model provider, and ru
    which research areas matter to you (molecular dynamics, quantum chemistry and DFT, and so on) and turns
    on the skills of those areas; change them later in Settings → Skills. Set up this machine's programs
    and cluster later with `/molagent:init` in a chat.
-3. Choose where the daemon runs: this machine, an SSH host, an address or a pairing link. Nothing is
+3. Choose where the daemon runs: this machine, an SSH host or an address. Nothing is
    downloaded before you choose. "This machine" (macOS and Linux) downloads the app's own `pi-studio`
    daemon and starts it; there is no Node, npm or CLI to install. Windows has no local daemon: choose a
    daemon on another machine or in WSL2.
@@ -83,12 +83,11 @@ and agents that are already running pick them up too, with no restart.
 ## Start the daemon and open the UI
 
 ```bash
-# start a local daemon (if one isn't already running) and print a pairing QR code
+# start a local daemon (if one isn't already running)
 pi-studio daemon start
 ```
 
-For the full workspace, use the desktop app, which opens this daemon as "This machine". In a browser, see
-[Web UI](/web-ui).
+For the full workspace, use the desktop app, which opens this daemon as "This machine".
 
 ## Or stay in the terminal
 
@@ -113,8 +112,7 @@ pi-studio --host workstation.local:6767 agent ls
 A bare `host:port` is resolved to `ws://host:port`; `http(s)://` URLs are accepted for
 familiarity and mapped to `ws(s)://`, since the daemon is an HTTP server that upgrades to
 WebSocket on the same port. With no `--host`, the CLI targets `ws://127.0.0.1:6767`. If the
-daemon isn't reachable directly — behind a NAT or firewall — see the
-[E2EE relay](/configuration/relay).
+daemon isn't reachable directly, use the desktop app's SSH connection.
 
 ## Next steps
 

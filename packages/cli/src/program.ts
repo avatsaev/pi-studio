@@ -2,11 +2,10 @@ import { Command } from "commander";
 
 import { registerAgentCommands } from "./agent-commands.js";
 import { registerAuthCommands } from "./auth-commands.js";
-import { registerDaemonCommands, ensureLocalDaemonAndPair } from "./daemon-commands.js";
+import { registerDaemonCommands, ensureLocalDaemon } from "./daemon-commands.js";
 import { registerExtensionsCommands } from "./extensions-commands.js";
 import { registerFeatureCommands, runOpenProject } from "./feature-commands.js";
 import { registerPiCommands } from "./pi-commands.js";
-import { registerRelayCommands } from "./relay-commands.js";
 import { registerUpdateCommands } from "./update-commands.js";
 import { type CliContext, type GlobalOptions, defaultContext } from "./cli-core.js";
 import { PACKAGE_VERSION as version } from "./version.generated.js";
@@ -33,14 +32,14 @@ export function buildProgram(ctx: CliContext, setExit: (code: number) => void): 
     .exitOverride();
 
   // Default action (no subcommand): `pi-studio <path>` opens a project; bare `pi-studio` starts a
-  // local daemon (if needed) and shows a pairing QR.
+  // local daemon (if needed).
   program.action(async (path: string | undefined) => {
     const opts = program.opts<GlobalOptions>();
     if (path) {
       setExit(await runOpenProject(ctx, opts, path));
       return;
     }
-    setExit(await ensureLocalDaemonAndPair(ctx, opts));
+    setExit(await ensureLocalDaemon(ctx, opts));
   });
 
   registerCommands(program, ctx, setExit);
@@ -67,7 +66,6 @@ function registerCommands(
   registerExtensionsCommands(program, ctx, setExit);
   registerFeatureCommands(program, ctx, setExit);
   registerPiCommands(program, ctx, setExit);
-  registerRelayCommands(program, ctx, setExit);
   registerUpdateCommands(program, ctx, setExit);
 }
 

@@ -8,7 +8,7 @@ import { applyStreamEvent, EMPTY_TIMELINE } from "./reducer.js";
  * are shaped exactly like the mock provider's `#tool` / `#tool empty` recipe (start running, 3
  * growing `partial: true` snapshots, completed end). A fetched timeline page holds only the start
  * and end rows (partials are never persisted), so the live replay must converge on the same row as
- * applying just those two events. Fixture duplicated from the server test on purpose: web-client
+ * applying just those two events. Fixture duplicated from the server test on purpose: the client
  * and server do not import each other.
  */
 

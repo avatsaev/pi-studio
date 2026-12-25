@@ -1,5 +1,5 @@
 {
-  "formatVersion": 5,
+  "formatVersion": 6,
   "files": {
     "agent_archived.json": {
       "/message/agentId": "string",

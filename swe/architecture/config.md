@@ -22,11 +22,9 @@ normalization on load.
     listen: "127.0.0.1:6767",
     hostnames: true | string[],
     devAllowedOrigins: string[],           # browser Origins allowed on WS upgrades (dev switch; default none)
-    relay: { enabled, endpoint, publicEndpoint, useTls, publicUseTls },
     piHome?: string,                       # redirects the bundled Pi CLI's own .pi config dir
     auth: { password: string }             # bcrypt hash, optional
   },
-  app: { baseUrl },
   agents: {
     providers: { pi?: ProviderOverride },   # only `pi`; other keys are a config error
     metadataGeneration: { providers: [{ provider, model?, thinkingOptionId? }] },
@@ -35,6 +33,7 @@ normalization on load.
 }
 ```
 - All fields optional with sensible defaults.
+- A `daemon.relay` block left by an older version is ignored with one warning at start.
 - `agents.metadataGeneration.providers` sets the preferred fallback order for daemon-side structured
   generation (commit messages, PR text, branch names, titles); tried in order, then dynamic defaults,
   then current selection.
@@ -60,8 +59,7 @@ supported`). Fields: `command?` (string[]), `env?`. See
 
 ### Environment-variable precedence (selected)
 Env overrides config.json for: `PI_STUDIO_HOME`, `PI_STUDIO_LISTEN`, `PI_STUDIO_SERVER_ID`, `PI_STUDIO_PASSWORD`,
-`PI_STUDIO_HOSTNAMES`, `PI_STUDIO_PI_HOME` (`daemon.piHome`), `PI_STUDIO_RELAY_ENDPOINT`, `PI_STUDIO_RELAY_PUBLIC_ENDPOINT`,
-`PI_STUDIO_RELAY_USE_TLS`, `PI_STUDIO_RELAY_PUBLIC_USE_TLS`, `PI_STUDIO_APP_BASE_URL` (pairing link origin, `app.baseUrl`),
+`PI_STUDIO_HOSTNAMES`, `PI_STUDIO_PI_HOME` (`daemon.piHome`),
 `PI_STUDIO_DEV_ALLOWED_ORIGINS` (`daemon.devAllowedOrigins`).
 
 ## Behavior & Algorithms

@@ -4,14 +4,13 @@
 # - Publishes the version in packages/*/package.json; it never changes it. In CI that is the
 #   release's version, written by `scripts/set-version.mjs next` (the committed one is only a
 #   floor); locally it is the committed one. Every workspace package stays on one aligned version
-#   number (web-client shows its own version in the UI), even though only the five packages below
-#   are pushed to the registry. workbench, ui-library and web-client are private (built from
-#   source by the desktop app and the web-client image).
+#   number, even though only the four packages below are pushed to the registry. workbench and
+#   ui-library are private (built from source by the desktop app).
 # - Refuses to run when the lockstep versions or the published packages' internal
 #   "@av-pi-studio/*" ranges do not match that version.
 # - Builds, typechecks, and tests before publishing anything.
-# - Publishes the packages to npm in dependency order (protocol/relay have no workspace deps and
-#   go first; client depends on protocol+relay; server/cli depend on the others and go last).
+# - Publishes the packages to npm in dependency order (protocol has no workspace deps and goes
+#   first; client depends on protocol; server/cli depend on the others and go last).
 #   A package already on npm at this version is skipped, so a re-run is safe.
 #
 # Usage:
@@ -27,11 +26,11 @@ cd "$ROOT_DIR"
 
 # Packages actually published to the npm registry, in dependency order. They must not depend on
 # any private workspace package.
-PUBLISH_ORDER=(protocol relay client server cli)
+PUBLISH_ORDER=(protocol client server cli)
 
 # Every versioned workspace package, kept in version lockstep (scripts/set-version.mjs sets them).
-# The private ones (ui-library workbench web-client) are versioned but never published.
-ALL_PACKAGES=(protocol relay client server cli ui-library workbench web-client)
+# The private ones (ui-library workbench) are versioned but never published.
+ALL_PACKAGES=(protocol client server cli ui-library workbench)
 
 DRY_RUN=false
 for arg in "$@"; do

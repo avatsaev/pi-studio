@@ -1,7 +1,7 @@
 # Gateway architecture
 
 The **daemon** is Pi-Studio's gateway: a single long-lived Node process that accepts client
-connections over WebSocket (browser, CLI, mobile), authenticates and routes every frame, and
+connections over WebSocket (desktop app, CLI, mobile), authenticates and routes every frame, and
 fans work out to feature services. The most important of those services is the **agent layer**,
 which spawns and drives `pi` agent processes and streams their output back to every connected
 client.
@@ -19,7 +19,7 @@ happens when a new user query (a chat prompt) arrives**.
 ```mermaid
 flowchart LR
   subgraph Outside["Outside the gateway"]
-    Browser["Browser client<br/>(@av-pi-studio/web-client)"]
+    Desktop["Desktop app"]
     CLI["CLI<br/>(@av-pi-studio/cli)"]
     Mobile["Mobile"]
   end
@@ -46,7 +46,7 @@ flowchart LR
     Mock["mock provider"]
   end
 
-  Browser & CLI & Mobile -- "WS upgrade + frames" --> HTTP
+  Desktop & CLI & Mobile -- "WS upgrade + frames" --> HTTP
   HTTP --> Sec
   Sec -- "ok" --> WS
   WS --> Sess
@@ -168,9 +168,9 @@ the connection survives.
 This is the central flow: a chat prompt from the POC becomes a real `pi` turn whose output streams
 back to **every** connected client.
 
-The web-client creates a **deferred draft** by calling `create_agent_request` **without** `initialPrompt`,
+The workbench creates a **deferred draft** by calling `create_agent_request` **without** `initialPrompt`,
 which persists an `AgentRecord` and spawns **no** provider process (`agent-service.ts:174-182`).
-The draft materializes at tab-open time via `ensureMaterialized` (`web-client/src/stores/materialize.ts`),
+The draft materializes at tab-open time via `ensureMaterialized` (`workbench/src/stores/materialize.ts`),
 so every send — first or follow-up — is `send_agent_prompt`. Both RPCs are registered by `AgentService`
 (`agent/agent-service.ts`).
 
@@ -383,9 +383,8 @@ event, so a missing pi never crashes the daemon. The `pi` process tree is `treeK
 Two properties make the system feel live and consistent:
 
 - **Every agent event is broadcast to every session.** Recipients come from `getActiveSessions()`
-(`bootstrap.ts:224`), which includes live WebSocket sessions **plus** `relaySessions`, so a relayed
-client receives the same broadcasts as a direct one. Each message is wrapped through
-`wrapSessionEnvelope` (`bootstrap.ts:174-180`), which wraps a bare update in `{type:"session", message}`
+(`bootstrap.ts`), which returns the live WebSocket sessions. Each message is wrapped through
+`wrapSessionEnvelope` (`bootstrap.ts`), which wraps a bare update in `{type:"session", message}`
 and passes an already-wrapped message through unchanged. This ensures every `agent_update`,
 `agent_stream`, `terminals_update`, etc. reaches all connected clients.
 - **Every event is appended to a per-agent timeline** with a monotonic `seq` and timestamp

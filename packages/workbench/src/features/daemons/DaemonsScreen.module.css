@@ -207,11 +207,6 @@
   user-select: text;
 }
 
-.linkInvalid {
-  font-size: var(--pi-font-size-xs);
-  color: var(--pi-color-statusDanger);
-}
-
 .notice {
   display: flex;
   flex-direction: column;

@@ -40,16 +40,16 @@ src/
     self.ts                       The runtime seam (A3): `isBinary` (build-time define `PI_STUDIO_BINARY`,
                                    `false` when undefined), `piCommand(args)` / `skillsCommand(args)`
                                    (`null` on Node when the package is not installed), `daemonCommand(opts,
-                                   resolveServerUrl)` / `relayCommand(opts, resolveRelayUrl)`,
+                                   resolveServerUrl)`,
                                    `helperCommand(params, script)`, `assetsDir()`.
                                    Node: exactly the argv each site built before; binary:
-                                   `[execPath, "__pi" | "__skills" | "__daemon" | "__relay" |
+                                   `[execPath, "__pi" | "__skills" | "__daemon" |
                                    "__update-helper", …]` (`SUBCOMMAND`). Every function takes a trailing
                                    `SelfRuntime` (`{isBinary, execPath}`, default `currentRuntime()`) so
-                                   tests pin both branches. Also owns `daemonStartScript` /
-                                   `relayStartScript` (the Node `-e` texts; `runDaemon`, never
-                                   `startDaemon`). The module resolvers are passed in by the CLI, which
-                                   resolves them in its own module graph (npm may nest the server).
+                                   tests pin both branches. Also owns `daemonStartScript`
+                                   (the Node `-e` text; `runDaemon`, never `startDaemon`). The module
+                                   resolver is passed in by the CLI, which resolves it in its own
+                                   module graph (npm may nest the server).
   update/                         Self-update engine (features/self-update.md); pure/process-control
                                    surface re-exported from the package index for the CLI.
     npm.ts                        npmLatestVersion (`npm view`, 15 s, null on failure), compareVersions,
@@ -124,10 +124,10 @@ src/
     binary-runtime.ts             The compiled binary's start-up, all behind `isBinary` or called only by `packages/cli/src/binary-main.ts`: `preparePiRuntime()` (Pi's `dist/bun/runtime-setup.js`: the OAuth flows and provider modules the executable cannot find by file name; no-op on Node; also handed to the CLI's `auth login` as `prepareAuth`), `prepareBinaryDaemon()` (`preparePiRuntime`, then `applyPiOverrides` with `<assetsDir>/bun` and `BINARY_EXCLUDED_PACKAGES`; no-op on Node; awaited before `runDaemon`), `runBundledPiCli()` (overrides, then Pi's `dist/bun/cli.js`), `runBundledSkillsCli()` (`skills/dist/cli.mjs`). Pi's files are imported by a relative path into the root `node_modules` (its `exports` map does not publish `dist/bun/`); the modules run on import, so each import is dynamic on purpose. `binary-runtime.test.ts` pins that both prepare steps leave a Node process alone.
     dev-main.ts                   Dev entry: wires dev-bootstrap.ts (in-memory, mock-only); loopback default.
     loopback.ts                   `isLoopbackHost`, `isUnprotectedBind` and the open-bind refusal message/error (`unprotected_bind`), shared with the CLI.
-    identity-files.ts             `resolveServerId`, `resolveDaemonKeypair` (called by `startDaemon`), `generateDaemonKeypair`/`writeDaemonKeypair` (also used by the CLI's `daemon rotate-key`): the `server-id` and `daemon-keypair.json` files, synchronous, written temp-then-rename (key pair 0600). See "Damaged identity files".
+    identity-files.ts             `resolveServerId` (the `server-id` file, synchronous, written temp-then-rename) and `removeDaemonKeypair` (deletes a leftover `daemon-keypair.json` at start). See "Damaged identity files".
     bootstrap.ts                  PRODUCTION handler wiring — the full RPC surface (agents,
                                    projects/git/worktrees/GitHub, terminals, files,
-                                   provider auth, optional outbound relay).
+                                   provider auth).
                                    `close()` is memoized (a second call returns the first's
                                    promise) and lists its steps through `shutdown.ts` — order in
                                    "Daemon shutdown" below. shutdown.test.ts covers it.
@@ -142,31 +142,10 @@ src/
                                    (`PI_STUDIO_DEV_UPDATE`, see "Daemon update service");
                                    option `mockExtDelayMs` sets the mock's `#ext idle` spacing;
                                    `close()` is memoized and runs the same runner with the steps the
-                                   dev daemon has (no file watch, relay or PID file).
+                                   dev daemon has (no file watch or PID file).
     shutdown.ts                   `runShutdown(steps, logger)` and `SHUTDOWN_DEADLINE_MS` (10 s) — the
                                    shutdown runner both bootstraps list their steps through; see
                                    "Daemon shutdown".
-    relay-transport.ts            connectRelay(keypair, config, { onConnection, logger, limits?,
-                                   random?, timers? }) — keeps ONE control socket registered with
-                                   protocol 2 (`relay_daemon_register`; 10 s registration answer,
-                                   90 s silence) and redials it with backoff (1→30 s ±20 %, a fixed
-                                   30 s after close 4107 `replaced`); opens a RelayConnection per
-                                   `relay_dial` (cap 32, extra dials ignored and logged).
-                                   `stopAccepting()` ignores every later dial (open connections
-                                   stay); close() also closes every data socket. Opt-in via
-                                   config.daemon.relay.enabled (bootstrap.ts only).
-    relay-connection.ts           openRelayConnection — one relay data socket per client connection
-                                   (protocol 2): dials, sends relay_daemon_attach, waits for
-                                   relay_paired, runs createDaemonChannel; RelayConnection (text,
-                                   binary, bufferedAmount, isOpen, close(code), terminate(), onReady once the key
-                                   exchange is done, onClose once).
-    relay-sessions.ts             attachRelaySession — one Session per RelayConnection: first text
-                                   record must be a valid hello within HELLO_TIMEOUT_MS of the key
-                                   exchange (else close 1008, same reasons as
-                                   ws-server.ts), capability store by clientId, status/server_info
-                                   reply, socket facade (bufferedAmount/isOpen/close), later records
-                                   to the injected router; conn close → deps.onSessionClose (the
-                                   same disposal a direct close runs). Wired by bootstrap.ts.
 
   agent/                          Agent lifecycle, provider registry, session operations.
     agent-manager.ts              AgentManager — in-memory state + persistence + broadcast;
@@ -659,7 +638,7 @@ src/
     session.ts                    Session — per-connection state, send()/sendText()/sendBinary() behind the
                                    MAX_SEND_QUEUE_BYTES cut-off, capability checks; read-only
                                    connection metadata `connectedAt`, `appVersion` (hello), `remoteAddress`
-                                   (direct only), `transport` (`"direct"|"relay"`) — never persisted.
+                                   — never persisted.
     router.ts                     HandlerRegistry + frame router (dispatch session messages; at most
                                    MAX_INFLIGHT_REQUESTS running per session);
                                    `registry.stopAccepting()` makes every later request an
@@ -880,7 +859,7 @@ src/
                                     children and waits for the mutex.
                                     `onChanged(reason)` dep (bootstrap.ts wires it to an
                                     `extension_packs_changed` broadcast to every active session,
-                                    direct + relay): fires `"selection"` once a selection is
+                                    ): fires `"selection"` once a selection is
                                     persisted (setSelectedPacks; not when config.json is
                                     unreadable), `"sync"` after EVERY sync ends (noop/skipped/
                                     bootstrap included) and `"update"` after every update, AFTER
@@ -1311,21 +1290,18 @@ src/
 2. Checks password via `PasswordAuth` (bcrypt or WS subprotocol bearer token).
 3. Expects first frame to be `hello`; a non-`hello` first frame closes the socket (1008), and so
    does a socket with no valid `hello` after `HELLO_TIMEOUT_MS` (10 s, `deps.helloTimeoutMs` in
-   tests; the timer starts at connect and is cleared by the hello). The relay path has the same
-   rule (`deps.helloTimeoutMs`), counted from `RelayConnection.onReady` — dialling and pairing have
-   their own limits in `relay-connection.ts`.
+   tests; the timer starts at connect and is cleared by the hello).
 4. Emits `status`/`server_info` after accepting the hello — including `homeDir: os.homedir()`, the
-   daemon host's home directory, which every remote client (browser, relay peer, possibly on another
-   OS) needs to expand a `~` path against the right machine. The relay handshake path
-   (`buildServerInfo` in `daemon/bootstrap.ts`, sent by `relay-sessions.ts`) reports the same value; keep the two in sync.
+   daemon host's home directory, which every remote client (possibly on another OS) needs to expand
+   a `~` path against the right machine.
 5. Calls `deps.onSession(session)` once handshake completes.
 6. Routes subsequent frames to `deps.onMessage(session, frame)`. The server is created with
    `maxPayload: MAX_FRAME_BYTES` (32 MiB): a larger message closes that socket with 1009 while it is
    read and the `error` event `ws` raises is logged, never thrown; other sessions go on. The size
    follows the largest real client frame: upload chunks are 32 KiB, terminal input a few bytes, a
    file save at most 5 MiB (`MAX_INLINE_FILE_READ_BYTES`; about six times that once JSON-escaped),
-   a prompt carries its images as base64 (no cap in the UI, a 20 MB picture is 27 MB). The relay
-   (100 MiB) and the desktop proxy (128 MiB) carry more on purpose; this limit is the daemon's. A
+   a prompt carries its images as base64 (no cap in the UI, a 20 MB picture is 27 MB). The desktop
+   proxy (128 MiB) carries more on purpose; this limit is the daemon's. A
    binary frame reaches `onMessage` as a view of the received buffer, not a copy: every binary
    decoder (`tryDecodeFileTransferFrame`, `tryDecodeTerminalFrame`) `slice()`s the payload it
    keeps, so no handler holds the view after it returns (a test overwrites the source buffer after
@@ -1338,8 +1314,7 @@ src/
    so `daemon_status`, `onSessionClose` disposes its subscriptions, and the close is logged with
    code 1006. The timer is `unref`'d. A socket the server has stopped reading
    (`session.pauseReading()` for upload back-pressure, `ws.isPaused`) cannot show life, so it is
-   neither pinged nor judged while it is paused. Relay sockets are not part of it (their own 90 s
-   silence timer, `RELAY_DEFAULTS.silenceTimeoutMs`) and the JSON `ping`/`pong` messages are
+   neither pinged nor judged while it is paused. The JSON `ping`/`pong` messages are
    unchanged. Clients need no code to answer: browsers and Node `ws` (the SDK's `DaemonClient`) do
    it themselves, and so does each leg of the desktop proxy (`desktop/crates/net`, tungstenite:
    reading a ping queues the pong, the next read, write or flush of that leg sends it; the pump
@@ -1351,11 +1326,10 @@ src/
    open after `SOCKET_CLOSE_GRACE_MS` (1 s) — `wss.close()` alone waits for every client, and `ws`
    gives a half-open one 30 s.
 9. Slow clients (`Session.queueIsFull`, one choke point): a send first reads the socket's queue
-   (`bufferedAmount`, a direct socket's or a relay data socket's). Above `MAX_SEND_QUEUE_BYTES`
+   (`bufferedAmount`). Above `MAX_SEND_QUEUE_BYTES`
    (16 MiB, `limits.ts`) the session is closed with 1013 ("send queue full") and `terminate()`d
-   (the relay facade's `terminate` is `RelayConnection.terminate()`), a warn names the client
-   (`clientId`, `clientType`, `sessionId`, `via`, `queuedBytes`; the sessions get the daemon's
-   logger from `ws-server.ts` and `relay-sessions.ts`), and the session sends nothing more. The
+   a warn names the client (`clientId`, `clientType`, `sessionId`, `queuedBytes`; the sessions get
+   the daemon's logger from `ws-server.ts`), and the session sends nothing more. The
    close frame sits behind the backlog and `terminate` discards it, so the peer sees an abnormal
    close (1006): the SDK's `ReconnectionManager` reconnects on any close, and the workbench's
    `use-session-resync.ts` brings its sessions up to date when the connection opens again. The `ws`
@@ -1375,9 +1349,6 @@ socket is not judged, `close()` clears the timer), `packages/cli/src/ping-livene
 (the SDK's `DaemonClient` on the Node `ws` transport stays connected across six intervals; it lives
 in `cli` because only `cli` depends on both client and server), `router.test.ts` ("requests in
 flight": the 65th request, per-session counting, a failing handler frees its slot),
-`relay-sessions.test.ts` (hello timeout counted from `onReady`, the 65th request on a relay
-connection, a relay session over the send-queue cap is closed 1013 and terminated),
-`relay-connection.test.ts` (`onReady`, `terminate()` after a `close` drops the queue),
 `files/file-transfer.test.ts` (an upload fed views of a buffer that is overwritten afterwards stays
 byte-exact). Slow clients: `ws/session.test.ts` (the cap, once-only cut-off, the log line, a socket
 with no queue never cut), `daemon/broadcast.test.ts` (one `JSON.stringify` per broadcast whatever
@@ -1391,7 +1362,7 @@ reconnect after a 1013 close and after the daemon's own cut-off).
 - `register(type, handler)` — register a handler for a message type.
 - A handler that throws yields a correlated `rpc_error` back to the sender.
 - A session has at most `MAX_INFLIGHT_REQUESTS` (64) handlers running (a `WeakMap` counter in
-  `router.ts`, direct and relay sessions alike; the slot is freed after the reply and its
+  `router.ts`; the slot is freed after the reply and its
   `afterReply` hooks, or when the handler threw). One more is answered `rpc_error` code
   `too_many_requests` when it has a `requestId` and dropped when it has none; it is not run. No
   ordering is imposed. `ping`/`pong` are not counted.
@@ -1402,15 +1373,15 @@ reconnect after a 1013 close and after the daemon's own cut-off).
 - `registry.stopAccepting()` (irreversible; first shutdown step): every later `session` message gets
   `rpc_error` code `shutting_down` when it has a `requestId` and is dropped when it has none, and no
   handler runs; a top-level `ping` is still answered and a request already running finishes and
-  replies. The relay sessions route through the same registry, so it covers both transports.
+  replies.
 
 `Session` (`session.ts`):
 - Wraps one WebSocket connection.
 - `session.send(msg)` — sends a JSON-serialised message; `session.sendText(text)` sends text that is already serialised (a broadcast stringifies once and hands every session the same text); `session.sendBinary(bytes)`. All three first look at the socket's queue: above `MAX_SEND_QUEUE_BYTES` (16 MiB) the session is cut off (socket `close(1013, "send queue full")` then `terminate()`, a warn log naming the client, nothing more is sent), see "Slow clients" under the socket limits.
 - `session.supports(flag)` — checks a `CLIENT_CAPS` flag stored by `CapabilityStore`.
-- `session.clientId`, `session.clientType`, `session.platform` (the hello's optional `platform`, `undefined` when absent or dropped; reported on `daemon_status` client entries; nothing branches on it), `session.capabilities`. A session receives `agent_stream` frames only for the agents it subscribed to (`agent_stream_subscribe_request`, sprint-166; `hello.agentStreams` and `agentStreamsMode` are gone, an old client's field is ignored). Live frame and byte counts before and after, through a relay, with a socket dropped mid-answer: `docs/stream-subscriptions-live-results.md`.
-- `session.bufferedAmount` (the socket's unflushed bytes — a direct socket's, or a relay connection's data socket's; `undefined` only for a stand-in socket that cannot say) and `session.isOpen` (`readyState`; a socket with none counts as open): bulk senders pace on them, see `file-transfer.ts` below.
-- Connection metadata (optional ctor opts; defaults `connectedAt = Date.now()`, `transport = "direct"`): `connectedAt`, `appVersion` (hello's, verbatim), `remoteAddress` (direct sessions only), `transport`. Connection facts, not capabilities: never written to the capability store. A closed relay session runs the same `SessionSubscriptions.disposeSession` a direct close does.
+- `session.clientId`, `session.clientType`, `session.platform` (the hello's optional `platform`, `undefined` when absent or dropped; reported on `daemon_status` client entries; nothing branches on it), `session.capabilities`. A session receives `agent_stream` frames only for the agents it subscribed to (`agent_stream_subscribe_request`, sprint-166; `hello.agentStreams` and `agentStreamsMode` are gone, an old client's field is ignored). Live frame and byte counts before and after, with a socket dropped mid-answer: `docs/stream-subscriptions-live-results.md`.
+- `session.bufferedAmount` (the socket's unflushed bytes; `undefined` only for a stand-in socket that cannot say) and `session.isOpen` (`readyState`; a socket with none counts as open): bulk senders pace on them, see `file-transfer.ts` below.
+- Connection metadata (optional ctor opts; default `connectedAt = Date.now()`): `connectedAt`, `appVersion` (hello's, verbatim), `remoteAddress`. Connection facts, not capabilities: never written to the capability store. `daemon_status` reports every client's `transport` as `"direct"` (the wire value `"relay"` stays in the protocol schema, unsent).
 
 ### Agent subsystem (`agent/`)
 
@@ -1518,7 +1489,7 @@ reconnect after a 1013 close and after the daemon's own cut-off).
 - On startup, `recover()` rehydrates every persisted record with no live session attached, and
   normalizes any record still stuck at `running`/`initializing` (daemon killed mid-turn) back to
   `idle` — both in memory and on disk — since neither status is a legal resting state without a
-  session. Without this, a crash mid-turn permanently wedges that session in the web UI: the
+  session. Without this, a crash mid-turn permanently wedges that session in the UI: the
   "working" indicator never clears, and `interrupt_agent` (Stop) is a no-op because there is no
   session to interrupt. `interrupt_agent` applies the same normalization as a second line of
   defense whenever it finds a session-less record still claiming `running`/`initializing` and no
@@ -1527,7 +1498,7 @@ reconnect after a 1013 close and after the daemon's own cut-off).
 - **Deferred draft creation** — `create_agent_request` (`agent-service.ts` `handleCreate`) with no
   `initialPrompt` persists the `AgentRecord` (including the raw client `config`, so it survives to
   a later first spawn) but does **not** spawn a provider process: `managed.session` stays `null`
-  and `record.persistence` stays unset. Backs the web-client's "New chat" tab materializing into a
+  and `record.persistence` stays unset. Backs the workbench's "New chat" tab materializing into a
   real, restorable draft — surviving reload/reconnect — without paying for a `pi` process or a
   Pi-owned JSONL session file until the user actually sends. Every other caller of this RPC (CLI
   `run`) always passes
@@ -1674,9 +1645,9 @@ no live process, or another provider's session all go to the catalogue. `AgentSe
 the per-process primitive (Pi: `get_available_models` on the session transport; mock: absent).
 Since sprint-070/task-001 each entry additionally carries `reasoning?: boolean` and
 `thinkingLevels?: string[]` (Pi adapter derives them from the raw `Model` object; the mock marks
-its model reasoning with its static list) so the web-client can drive a thinking-level selector
+its model reasoning with its static list) so the workbench can drive a thinking-level selector
 for drafts from the same cached query.
-Backs the web-client composer's model-selector popup (`packages/web-client/src/features/chat/
+Backs the workbench composer's model-selector popup (`packages/workbench/src/features/chat/
 ModelMenu.tsx`). Like `list_providers`/`list_agents_request`, it is registered as a flat ad hoc RPC
 with no protocol schema and is not in `sessionMessageSchema`'s discriminated union — it validates
 via the `sessionMessageBaseSchema` passthrough fallback. Each returned `AgentModelDefinition`
@@ -1697,7 +1668,7 @@ ask `get_state`, then closing it — `--no-session` guarantees no scratch JSONL 
 the exact risk flagged for spawning a session-anchored process just to read metadata) and returns
 `{ type: "resolve_default_model_response", requestId, provider, model?, modelProvider? }`. Answered
 by `ModelCatalogue.defaultModel` (see "Model discovery"), so a changed `defaultModel` in
-`settings.json` is picked up on the next request. Backs the web-client's "preselect the default model on a
+`settings.json` is picked up on the next request. Backs the workbench's "preselect the default model on a
 new chat" (`stores/materialize.ts` `resolveDefaultModel`): purely a display seed, never itself
 persisted until a draft materializes (`ensureMaterialized`), at which point it's pinned into
 `config.model`/`config.modelProvider` exactly like an explicit pick — see "Deferred draft
@@ -1809,16 +1780,16 @@ creation" above.
   by `get_commands`). Wired as `agent_list_commands_request`/`_response` by
   `slash-command-operations.ts`'s `handleListCommands`; unlike every other handler in that file it
   lazily spawns/resumes (`ensureSession`, same as `AgentService.handleSendPrompt`) instead
-  of requiring an already-live `managed.session` — the web-client's `/` picker must work on a
+  of requiring an already-live `managed.session` — the workbench's `/` picker must work on a
   never-sent "New chat" draft, which otherwise has no process yet. `AgentCommandDefinition` carries
   `name` (required), optional `id`/`label`/`description`/`source`
   (`extension`\|`prompt`\|`skill`)/`scope` (`user`\|`project`\|`temporary`)/`path`. Implemented for
   `pi` (maps `RpcSlashCommand.sourceInfo`) and `mock` (fixed 3-entry list, one per source, for
   dependency-free testing); unimplemented on a provider → `rpc_error`, never silent. Consumed by the
   SDK (`client.agent(id).listCommands()`), CLI (`pi-studio agent commands <agentId>`), and the
-  web-client's `/` composer picker (`packages/workbench/AGENTS.md` § Slash-command picker).
+  workbench's `/` composer picker (`packages/workbench/AGENTS.md` § Slash-command picker).
 - **A `/`-prefixed prompt must not hang the turn** (`providers/pi/agent.ts`'s `run`/
-  `runSlashPrompt`, web-client slash commands): Pi runs an extension command inline and returns
+  `runSlashPrompt`, workbench slash commands): Pi runs an extension command inline and returns
   from `prompt()` immediately — **no turn lifecycle event is ever emitted for it** — but
   `PiAgentSession.run()` otherwise only resolves on `turn_completed`/`turn_failed`/`turn_canceled`,
   so awaiting one for an inline command would hang the turn (and the agent's `"running"` status)
@@ -2022,7 +1993,7 @@ creation" above.
 - **`text_end`/`thinking_end` map to textless `final: true` markers** (`assistant_message`/
   `reasoning`). They used to fall through to `null`, which left `agent_end → turn_completed` as
   the only signal a message had finished — an entire tool loop after the model actually stopped
-  writing. Clients use `final` to finalize a row (the web client swaps its plain-text streaming
+  writing. Clients use `final` to finalize a row (the workbench swaps its plain-text streaming
   tier for rendered markdown there); see `assistant_message.final` in `packages/protocol/
   AGENTS.md`. `session-hydration.ts` sets the same flag on each whole text/thinking block it
   replays out of Pi's JSONL, so restored history finalizes identically.
@@ -2108,7 +2079,7 @@ creation" above.
 ### Provider auth (`agent/provider-auth/`)
 
 Remote-driven Pi login flows over the WebSocket (sprint-055, swe/features/provider-auth-rpc.md) —
-lets a browser/relay-remote client without CLI shell access run the same login Pi's `ModelRuntime`
+lets a remote client without CLI shell access run the same login Pi's `ModelRuntime`
 drives for `pi-studio auth login` (`packages/cli`'s independent, local-only sibling — the two share
 no code, only the same underlying `auth.json`/`models.json` files via `resolvePiAuthPaths`).
 
@@ -2707,7 +2678,7 @@ loads itself; the workbench renders its result as a figure row (sprint 180).
   one `manager.kill()` triggers through this listener).
 - `killAll()` — async: kill every live terminal and clear its pending flush timer; called from
   `startDaemon(...).close()` (after `AgentManager.closeAll()`) so a stray PTY can't emit output
-  after the transports it would flush through (relay/WS) have already been torn down on shutdown.
+  after the transports it would flush through (WS) have already been torn down on shutdown.
   It resolves when every shell has exited: `kill()` (also used alone) sends SIGTERM and starts a
   reaper that SIGKILLs a shell still alive after `killGraceMs` (default 2 s; warn `terminal ignored
   SIGTERM: killed`); `killAll()` waits for every reaper in flight.
@@ -2748,7 +2719,7 @@ Terminal RPC handlers (`terminal-rpc.ts`) — text RPCs, all `_request`-suffixed
   unconditional rather than per-path: no subscribe RPC exists, see root AGENTS.md § Protocol
   overview) broadcasts to **every** active session on create, rename, kill, self-exit,
   `start_workspace_script`, and — as of sprint-053/task-007 — a size-changing resize from either
-  size path. The web client has two consumers today: `use-terminal-exit-watch.ts`'s
+  size path. The workbench has two consumers today: `use-terminal-exit-watch.ts`'s
   `useTerminalExitWatch` (sprint-053/task-003, `packages/workbench/AGENTS.md`), reconciling open
   terminal tabs against the live list to mark an exited PTY's tab `exited`; and
   `TerminalPanel.tsx`'s own per-panel listener (sprint-053/task-007), which re-seeds
@@ -2872,14 +2843,12 @@ passthrough fallback, NOT a `messages.ts` discriminated union):
     `session.bufferedAmount` is above `DOWNLOAD_HIGH_WATER_BYTES` (1 MiB) and resumes at or below
     `DOWNLOAD_LOW_WATER_BYTES` (256 KiB), polling every 10 ms (`ws` has no drain event). The marks were
     chosen, not measured, and are injectable (`FileTransferDeps`). A socket that cannot report its
-    queue (`bufferedAmount` `undefined`) is not paced; direct sockets and relay connections both
-    report it (a relay session reports its data socket's queue), so relay downloads are paced like
-    direct ones. A socket that closes mid-transfer ends it with no
+    queue (`bufferedAmount` `undefined`) is not paced. A socket that closes mid-transfer ends it with no
     further frames (no `End`, no `Error`).
   - *Read error.* One `Error` frame (`read_failed`), no `End`; the response was already sent.
   - *Owned streams.* Each pending upload records the opening session's id; binary frames from any
     other session are ignored, and `disposeSession(session)` (the one closure in `bootstrap.ts`
-    that both direct and relay session closes run) frees the stream, closes the handle and removes the temporary file. Frames carry the `PendingUpload`
+    that every session close runs) frees the stream, closes the handle and removes the temporary file. Frames carry the `PendingUpload`
     they were queued for, so a frame still in flight can never land on a recycled stream id.
   - *`fileTransferAck`.* `file_upload_request.ack === true` makes the daemon push
     `file_upload_complete` (`{transferId, stream, ok, bytesWritten, error?}`) to the uploading
@@ -2900,8 +2869,7 @@ passthrough fallback, NOT a `messages.ts` discriminated union):
     next start. A journal that cannot be written or read only loses that cleanup.
   - *Upload pacing.* Each upload counts the `Chunk` bytes received and not yet written. While any
     upload of a session is above `UPLOAD_HIGH_WATER_BYTES` (1 MiB) the service calls
-    `session.pauseReading()` (`ws` `pause()`; a relay session pauses its data socket through
-    `RelayConnection.pause()`; a stand-in socket without it: no-op), and it calls
+    `session.pauseReading()` (`ws` `pause()`; a stand-in socket without it: no-op), and it calls
     `session.resumeReading()` once every upload of the session is under `UPLOAD_LOW_WATER_BYTES`
     (256 KiB). An upload that ends (success, failure, client `Error`) or `disposeSession` stops
     counting; dispose always resumes. A stopped socket also delays the client's other requests on
@@ -3004,17 +2972,18 @@ first (`loadConfigOrRefuse`): on that error it logs one error with the path and 
 socket, like the `unprotected_bind` refusal (`daemon/config-refusal.test.ts`). The server writers
 `persistExtensionPacks` and `persistUpdateAutoCheck` share `updateRawConfig` (raw read via
 `readRawConfig`, merge, `atomicWriteJson`, chmod 0600) and throw the same error without writing; the
-CLI's `setDaemonPassword` and `persistRelayEnvOverrides` use `readRawConfig` and `rawObject` too.
+CLI's `setDaemonPassword` uses `readRawConfig` and `rawObject` too.
+
+An old `daemon.relay` block (the relay was removed) is ignored: `startDaemon` logs one warning.
 
 **Damaged identity files** (sprint-155, `daemon/identity-files.ts`): `startDaemon` needs the server id
-and the key pair before it listens, so these two files use synchronous helpers (same temp file, fsync,
-rename and `.corrupt-<UTC timestamp>` naming as `persistence/atomic-store.ts`). A missing file is
-created without a log line. `daemon-keypair.json` that is unreadable, not JSON or without both keys is
-renamed aside, one error is logged (path, set-aside path, reason, and that pairing links are revoked
-and devices must pair again) and a new pair is written atomically with mode 0600. `server-id` that is
-empty or unreadable is set aside the same way (error: a new id is used). A failed write is logged at
-error and the value is used for this run only; a file that cannot be set aside is logged, left as it
-is, and nothing is written over it. `PI_STUDIO_SERVER_ID` / the `serverId` option still win and touch
+before it listens, so this file uses synchronous helpers (same temp file, fsync, rename and
+`.corrupt-<UTC timestamp>` naming as `persistence/atomic-store.ts`). A missing file is created
+without a log line. A `server-id` that is empty or unreadable is set aside and one error is logged
+(path, set-aside path, reason, and that a new id is used). A failed write is logged at error and the
+value is used for this run only; a file that cannot be set aside is logged, left as it is, and
+nothing is written over it. A `daemon-keypair.json` left by the removed relay pairing is deleted at
+every start. `PI_STUDIO_SERVER_ID` / the `serverId` option still win and touch
 no file. Tests: `daemon/identity-files.test.ts` (incl. a crash before the rename).
 
 **Entity file locations** (relative to `$PI_STUDIO_HOME`):
@@ -3302,8 +3271,8 @@ clears both timers.
   check broadcasts `checking`; an automatic one does not, and a failed automatic check changes nothing
   (not even `checkedAt`/`checkError`) a client sees: the daemon log gets one `info` line, `update: check
   found no release` (`by`, `failure`), the only trace of it. A running update owns the state: checks are no-ops.
-- **Check on connect (`checkIfStale()`).** A session that completed `hello` (direct: `onSession`; relay:
-  `onSessionOpen`; the one call each, after `sendUpdateStatus`) asks for an automatic check: it runs
+- **Check on connect (`checkIfStale()`).** A session that completed `hello` (`onSession`, after
+  `sendUpdateStatus`) asks for an automatic check: it runs
   unless auto-check is off, the service is closed, a check or an update is running, or the last
   **attempt** began less than `UPDATE_CONNECT_CHECK_MIN_AGE_MS` (10 min) ago. An attempt is any
   `check()` that ran (`lastAttemptAt`, set when it begins): the start-up check, the timer's, a manual
@@ -3313,7 +3282,7 @@ clears both timers.
   nothing, a version skipped after a rollback is not offered. Ten connects in one tick start one check
   (`checking` is set synchronously). The 6 h timer is unchanged and the dev daemon (`dev-bootstrap.ts`)
   has no hook, so its scripted flow is unaffected. Tests: `update-service.test.ts` (fake clock and
-  registry), `daemon/update-e2e.test.ts` (direct) and the relay case in `daemon/bootstrap.test.ts`, on
+  registry), `daemon/update-e2e.test.ts`, on
   `test-support/update-check-rig.ts`.
 - **Apply.** Refusals `in_progress` / `cannot_update` / `not_available`; otherwise `installing` is
   broadcast, `{ ok: true }` answers, and the injected `UpdatePipeline` (required dep; production:
@@ -3332,8 +3301,7 @@ clears both timers.
   `daemon/run.ts` `runDaemon()` is the process entry (`main.ts`, the binary and any detached starter):
   signals and fatal errors → `close()` → exit (see "Daemon shutdown"), and `onUpdateRestart: process.exit`. `startDaemon` alone
   never ends its host. `server_info.features.daemonUpdate` is advertised on both handshakes (one
-  `serverFeatures` map in `bootstrap.ts`, passed to the direct WS server and the relay's
-  `buildServerInfo`).
+  `serverFeatures` map in `bootstrap.ts`, passed to the WS server).
 - **Binary install kind (milestone 6, features/self-update.md § Check/Apply/Helper Binary).**
   `UpdateServiceDeps.binary` (`BinaryUpdateProbes`: `lookup()` → `{kind:"ok", version, hasAsset}` |
   `offline` | `bad_answer`; `blocker()` → `unmanaged_binary|not_writable|null`) replaces
@@ -3406,7 +3374,7 @@ clears both timers.
   `rpc_error` (`handler_error`, the message names the file), the file is left byte-identical and the
   service keeps its current setting.
 - **Wire.** Responses are flat (`status` at the top level); every change is broadcast as
-  `daemon_update_status`, and each session (direct and relay) gets the current status right after
+  `daemon_update_status`, and each session gets the current status right after
   `server_info`. The root `vitest.config.ts` pins `PI_STUDIO_UPDATE_AUTOCHECK=false` so tests never ask
   the real registry; every path is tested through injected seams (`update-service.test.ts`,
   `update-rpc.test.ts`, `daemon/update-e2e.test.ts`).
@@ -3431,8 +3399,7 @@ over with `currentVersion` `9.9.9` (the handshake `version` is a getter on the r
 handlers are registered by `registerDaemonStatusHandlers` in **both** `bootstrap.ts` and
 `dev-bootstrap.ts`. Both build the service just before the `AgentManager` (agents are read lazily via
 `manager.list()`, which already excludes archived agents) and call `disposeSession` from
-`onSessionClose` (production: the shared `disposeSession` closure, which a relay connection's close
-also runs) and `dispose()` on `close()`.
+`onSessionClose` (production: the `disposeSession` closure) and `dispose()` on `close()`.
 
 - **Snapshot:** `version` (`SERVER_VERSION`, `version.ts`), `pid`, `nodeVersion`, `startedAt` (wall clock
   at service construction = bootstrap start), monotonic `uptimeMs`, `cpuPercent` (delta of one
@@ -3440,7 +3407,7 @@ also runs) and `dispose()` on `close()`.
   (`monitorEventLoopDelay` mean; NaN -> 0), `agentsByStatus`, `clients[]` (uncapped; sorted by
   `connectedAt` then `clientId`).
 - **`Session` metadata** (`ws/session.ts`): `appVersion`, `platform`, `connectedAt`, `remoteAddress`,
-  `transport: "direct" | "relay"`; the defaults keep directly constructed test sessions valid.
+  the defaults keep directly constructed test sessions valid.
 - **Timer lifecycle:** one shared `unref()`ed `setInterval` and one event-loop histogram exist only
   while >= 1 session is subscribed; one snapshot and one envelope per tick shared by all
   subscribers; a throwing `send` drops only that subscriber. E2E tests drive the interval with fake
@@ -3499,7 +3466,7 @@ kill switch every future viewer plugin reads. Invariants:
   `viewer_settings_update` to every active session — the requesting one too — before the RPC
   response is sent, so no session (not even the one that made the change) ever observes success
   while its own cached copy is stale (`slash-command-operations.ts:216-221` ordering).
-- **Registered in both bootstraps**, unlike extensions (production-only): the web client is
+- **Registered in both bootstraps**, unlike extensions (production-only): the workbench is
   developed against the dev daemon, and without this family every dev session would run the
   capability-absent degrade path and could never exercise the toggle.
 
@@ -3535,19 +3502,18 @@ kill switch every future viewer plugin reads. Invariants:
   the CLI derives its `daemon stop` wait (`SHUTDOWN_DEADLINE_MS` + 5 s) from the constant without
   loading the rest of `daemon/`. The module imports only a logger type; keep it that way.
 - **Production order** (`bootstrap.ts`): `stop accepting` (registry `shutting_down`, WS upgrades 503,
-  relay dials ignored, update timers) → `idle sweep` (stops the idle reaper's and the timeline sweep's timers) → `agents`
+  update timers) → `idle sweep` (stops the idle reaper's and the timeline sweep's timers) → `agents`
   (`manager.closeAll()`, 7 s per session, in parallel) → `session files` (`SessionFileReader.close()`:
   ends the session-file worker thread; production order only)
   → `terminals` (`killAll()`: SIGKILL after 2 s for a shell that ignores SIGTERM) → `installs`
   (`extensionsService.close()`, which also stops the managed Python's uv, + `resourceService.close()` + the MCP
   closes, `mcpServersService.close()` and `mcpStatusRunner.close()`) → `login flows`
   (`providerAuthService.close()`) → `transfers` (`fileTransfer.close()`) → `file watch` →
-  `status service` → `log service` → `relay` (control and data
-  sockets) → `sockets` (`wsHandle.close()`, 1 s grace) → `http` (`closeHttpServer`: closes the
+  `status service` → `log service` → `sockets` (`wsHandle.close()`, 1 s grace) → `http` (`closeHttpServer`: closes the
   listener and drops idle and active connections instead of waiting for them) → `pid file`
   (`always`; removed only when it still names this process).
 - **Dev order** (`dev-bootstrap.ts`): the same without `idle sweep` (the timeline sweep's timer stops in
-  `stop accepting`), `session files`, `installs`, `login flows`, `file watch`, `relay` and `pid file`; in
+  `stop accepting`), `session files`, `installs`, `login flows`, `file watch` and `pid file`; in
   place of `installs` it has an `mcp` step after `terminals` (`mcpServersService.close()`,
   `mcpStatusRunner.close()`).
 - **Nothing the daemon started outlives it.** A terminal's descendants are signalled before its shell
@@ -3574,7 +3540,7 @@ kill switch every future viewer plugin reads. Invariants:
 - **PID file and a lost port.** `pi-studio.pid` is written on the HTTP server's `listening` event
   (not before, and not once a shutdown has begun), so a second daemon that loses the bind never
   names itself in it. Any listen error (`EADDRINUSE` or other) runs `closeDaemon()` — the same
-  steps as a signal, since the relay, the update service and agent recovery already started — and
+  steps as a signal, since the update service and agent recovery already started — and
   then calls `onFatalError`; the `pid file` step still removes only a file that names this process.
 - **Tests:** `daemon/shutdown.test.ts` — the runner under fake timers (throw, reject, a step that
   never returns, an `always` step); for each daemon the order, read from the `shutdown step done`
@@ -3585,8 +3551,7 @@ kill switch every future viewer plugin reads. Invariants:
   (mocked `startDaemon`, fake timers: second signal, rejecting and hanging `close`, hard-kill timer,
   startup failure), `daemon/listen.test.ts` (listen failure: whole shutdown before `onFatalError`,
   no PID file). `ws-server.test.ts` (503, 1001, the grace), `router.test.ts`
-  (`shutting_down`), `http-server.test.ts` (`closeHttpServer`), `relay-transport.test.ts`
-  (`stopAccepting`).
+  (`shutting_down`), `http-server.test.ts` (`closeHttpServer`).
   `daemon/shutdown-children.test.ts` runs a real daemon process (`vite-node`) with a stand-in `npm`
   install and a terminal whose shell ignores SIGTERM: SIGTERM must end it, code 0, within
   `SHUTDOWN_DEADLINE_MS` with every process of its tree gone.
@@ -3620,7 +3585,7 @@ The daemon creates ONE logger in `startDaemon`/`startDevDaemon` (injectable via
 
 | Where | What gets logged |
 |---|---|
-| `bootstrap.ts` / `dev-bootstrap.ts` | daemon starting (home, configPath, serverId), agent recovery count, agent archived/deleted, relay dial lifecycle, bind errors, shutdown |
+| `bootstrap.ts` / `dev-bootstrap.ts` | daemon starting (home, configPath, serverId), agent recovery count, agent archived/deleted, bind errors, shutdown |
 | `daemon/shutdown.ts` | `debug` per finished step (name, durationMs), `error` for a failed step, `warn` for an abandoned or skipped one |
 | `ws/ws-server.ts` | upgrade rejections (host allowlist, origin, auth — `warn`), handshake failures (`warn`), client disconnect with close code + duration (`info`) |
 | `ws/router.ts` (`HandlerRegistry(logger)`) | every RPC at `debug` (type, requestId, clientId, durationMs), handler failures at `warn`, unknown types at `debug` — one instrumentation point covering the whole RPC surface |
@@ -3659,7 +3624,7 @@ messages are fair game.
 - **`bootstrap.ts` must never import `dev-bootstrap.ts`** (the reverse is fine, and happens today —
   `dev-bootstrap.ts` imports the shared `wrapSessionEnvelope`/`broadcast` helpers from `bootstrap.ts`, nothing
   more). `bootstrap.ts` owns the full disk-backed feature surface (real provider,
-  git, relay) and is production-only; `dev-bootstrap.ts` stays intentionally minimal (in-memory,
+  git) and is production-only; `dev-bootstrap.ts` stays intentionally minimal (in-memory,
   mock provider) for fast local iteration and must not grow that same surface.
 - **A non-loopback bind with no password is refused.** `startDaemon` checks it right after resolving the listen address (before the pid lock or any service): it logs an error naming `PI_STUDIO_PASSWORD` and `daemon.auth.password`, sets `process.exitCode = 1`, calls `onFatalError` with an error whose `code` is `unprotected_bind`, and throws; nothing listens. `startDevDaemon` (no auth) refuses every non-loopback host the same way. There is no warning-and-start path.
 - **`startDaemon` never calls `process.exit()`.** On an unrecoverable HTTP-server error (in
@@ -3684,24 +3649,6 @@ messages are fair game.
   *processes*, but those processes still share the machine's single port space, so two
   concurrently-booting daemons could collide — a real, reproduced ~1-in-6 suite flake. `port: 0`
   makes the collision impossible by construction; do not reintroduce a guessed port.
-- **Each relay connection has its own `Session`, and the daemon speaks relay protocol 2 only.**
-  `connectRelay` keeps one control socket and, for every `relay_dial`, opens a `RelayConnection`
-  (own data socket, own E2EE channel, own `hello`); `bootstrap.ts` serves each with
-  `attachRelaySession`. A second client (reload, second tab, another device) never replaces the
-  first; up to 32 connections run at once and more dials are ignored and logged. The session's
-  close is the shared `disposeSession` closure direct sessions use, and the session sits in
-  `relaySessions` (so `getActiveSessions` — broadcasts, `daemon_status` — sees it) only while
-  open. A control-socket drop (backoff redial, or the 30 s wait after `replaced`) never touches
-  open connections. The first text record of a connection must be a valid `hello`
-  (`relay-sessions.ts`): a bare dispatch that piped every record into `routeTextFrame` hung every
-  relay client past the handshake once, so keep that rule and its `bootstrap.test.ts` coverage.
-- **A relay `Session`'s socket is a facade over its `RelayConnection`**: `send(string)` →
-  `sendText`, `send(Uint8Array)` → `sendBinary`, plus real `bufferedAmount`, `isOpen` and
-  `close(code)`. Daemon → client binary needs no inbound binary first (a file download sends
-  unprompted `Begin`/`Chunk`/`End`; the client only ever sends text). Regression test:
-  `bootstrap.test.ts` "file download round-trips Begin/Chunk/End BINARY frames over relay". Text
-  and binary both cross the relay as encrypted binary WebSocket frames, told apart by record kind
-  (see `@av-pi-studio/relay`'s AGENTS.md).
 
 ---
 
@@ -3748,4 +3695,4 @@ for the same update first.
 
 ## Direct-port Origin rule
 
-`ws/ws-server.ts` refuses (`403 Origin not allowed`, socket destroyed, `warn` with origin + remote address) every upgrade carrying an `Origin` header that is not in `deps.allowedOrigins` (exact match; default none). Order: Host, Origin, password. CLI/desktop send no `Origin` and are unaffected; the relay path has no daemon-side upgrade. Developer switch: `daemon.devAllowedOrigins` in `config.json`, overridden by `PI_STUDIO_DEV_ALLOWED_ORIGINS` (comma-separated); `bootstrap.ts` logs one `warn` naming them when non-empty. `dev-bootstrap.ts` (`npm run dev:daemon`) hardcodes `http://localhost:5173` and `http://127.0.0.1:5173`.
+`ws/ws-server.ts` refuses (`403 Origin not allowed`, socket destroyed, `warn` with origin + remote address) every upgrade carrying an `Origin` header that is not in `deps.allowedOrigins` (exact match; default none). Order: Host, Origin, password. CLI/desktop send no `Origin` and are unaffected. Developer switch: `daemon.devAllowedOrigins` in `config.json`, overridden by `PI_STUDIO_DEV_ALLOWED_ORIGINS` (comma-separated); `bootstrap.ts` logs one `warn` naming them when non-empty. `dev-bootstrap.ts` (`npm run dev:daemon`) hardcodes `http://localhost:5173` and `http://127.0.0.1:5173`.

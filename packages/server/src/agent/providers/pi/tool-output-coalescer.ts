@@ -32,7 +32,7 @@ import type { AgentStreamEvent } from "@av-pi-studio/protocol";
 /** Minimum spacing between emitted partials of one call (≤5 broadcasts/s per tool call). */
 export const PARTIAL_MIN_INTERVAL_MS = 200;
 
-/** Largest tail (UTF-8 bytes) of a snapshot put on the wire; bounds relay frame size. */
+/** Largest tail (UTF-8 bytes) of a snapshot put on the wire; bounds frame size. */
 export const PARTIAL_OUTPUT_CAP_BYTES = 65536;
 
 type ToolCallEvent = Extract<AgentStreamEvent, { kind: "tool_call" }>;

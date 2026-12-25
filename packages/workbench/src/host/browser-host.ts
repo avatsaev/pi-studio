@@ -19,7 +19,7 @@ export interface BrowserHostOptions {
   app: AppIdentity;
   /**
    * The PDF runtime. Only the application bundle can build the pdf.js worker, so it passes it in
-   * (`packages/web-client/src/main.tsx` shows the Vite form: a worker import of `pdfjs-dist`'s
+   * (`desktop/apps/pistudiodesktop/src/main.tsx` shows the Vite form: a worker import of `pdfjs-dist`'s
    * `build/pdf.worker.min.mjs`, and the app base plus `pdfjs/`). Omitted: no PDF preview.
    */
   pdf: HostPdf;
@@ -30,7 +30,7 @@ export interface BrowserHostOptions {
   saveTarget?: (suggestedName: string) => Promise<SaveTarget | null>;
   /**
    * Developer switch: also dial the page's same-origin `/daemon-ws` proxy directly, and connect to
-   * it at boot. A shell passes `import.meta.env.DEV`. Default off: Lite connects by pairing link only.
+   * it at boot. A shell passes `import.meta.env.DEV`. Default off: a browser has no connection.
    */
   devDirect?: boolean;
 }
@@ -54,7 +54,7 @@ const browserDialogs: HostDialogs = {
   alert: async (message) => window.alert(message),
 };
 
-/** The host `web-client` uses: today's browser behaviour behind the host contract. */
+/** The browser behaviour behind the host contract; a native shell builds its host on it. */
 export function createBrowserHost(overrides: Partial<BrowserHostOptions> = {}): WorkbenchHost {
   removeLegacyPassword();
   return {

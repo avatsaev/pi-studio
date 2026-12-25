@@ -17,7 +17,7 @@ class FakeSocket {
   }
 }
 
-function setup(over: { transport?: "direct" | "relay" } = {}) {
+function setup() {
   const socket = new FakeSocket();
   const warn = vi.fn();
   const logger: Logger = { ...silentLogger(), warn };
@@ -28,7 +28,6 @@ function setup(over: { transport?: "direct" | "relay" } = {}) {
     capabilities: {},
     socket: socket as unknown as WebSocket,
     logger,
-    ...over,
   });
   return { socket, warn, session };
 }
@@ -66,14 +65,13 @@ describe("Session send queue cap", () => {
         clientId: "client-slow",
         clientType: "browser",
         sessionId: "s1",
-        via: "direct",
         queuedBytes: MAX_SEND_QUEUE_BYTES + 1,
       });
     },
   );
 
   it("cuts a session off once: later sends are dropped without a second close or log line", () => {
-    const { socket, session, warn } = setup({ transport: "relay" });
+    const { socket, session, warn } = setup();
     socket.bufferedAmount = MAX_SEND_QUEUE_BYTES + 1;
     session.sendText("a");
     socket.bufferedAmount = 0; // even if the queue were to read empty afterwards
@@ -84,7 +82,6 @@ describe("Session send queue cap", () => {
     expect(socket.close).toHaveBeenCalledTimes(1);
     expect(socket.terminate).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn.mock.calls[0]![0]).toMatchObject({ via: "relay" });
   });
 
   it("never cuts off a socket that cannot report its queue", () => {

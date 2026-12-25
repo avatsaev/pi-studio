@@ -1619,7 +1619,7 @@ describe("slash-command operations (sprint-037)", () => {
   });
 });
 
-describe("slash-prompt turn completion (web-client slash commands, step 1)", () => {
+describe("slash-prompt turn completion (workbench slash commands, step 1)", () => {
   /**
    * Extends {@link FakeTransport} for the slash-prompt correlation path (`PiAgentSession.run`
    * routes a `/`-prefixed prompt through `transport.request("prompt", …)` instead of `notify`, and

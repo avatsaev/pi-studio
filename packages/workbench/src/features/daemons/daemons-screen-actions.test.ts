@@ -31,7 +31,7 @@ function registry() {
   return createTestDaemons({
     entries: [
       { id: "b", kind: "direct", name: "Build box", address: "ws://10.0.0.2:6767" },
-      { id: "c", kind: "relay", name: "Office", pairingLink: "pi-studio://pair?x=1" },
+      { id: "c", kind: "direct", name: "Office", address: "ws://office:1" },
     ],
     currentId: "b",
   });

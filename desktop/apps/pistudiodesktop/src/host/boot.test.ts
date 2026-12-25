@@ -118,6 +118,14 @@ describe("text and selection", () => {
     expect(parseBootSnapshot({ ...good, notices: [notice] })?.notices).toEqual([notice]);
     expect(noticeText(notice)).toMatch(/could not be moved to the secret store/);
   });
+  it("accepts and words what the removal of the relay entries leaves to say", () => {
+    const removed = { kind: "relay_entries_removed" } as const;
+    const kept = { kind: "secret_not_removed", entry: "d1" } as const;
+    expect(parseBootSnapshot({ ...good, notices: [kept, removed] })?.notices).toEqual([kept, removed]);
+    expect(noticeText(removed)).toMatch(/pairing link were removed/);
+    expect(noticeText(kept)).toMatch(/still stored there/);
+    expect(parseBootSnapshot({ ...good, notices: [{ kind: "secret_not_removed" }] })).toBeNull();
+  });
   it("accepts a reset file that could not be renamed and words it without a name", () => {
     const notice = { kind: "file_reset", file: "secrets.json", keptAs: null } as const;
     expect(parseBootSnapshot({ ...good, notices: [notice] })?.notices).toEqual([notice]);

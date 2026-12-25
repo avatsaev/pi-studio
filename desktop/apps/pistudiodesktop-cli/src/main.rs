@@ -49,7 +49,7 @@ enum Command {
         #[arg(long, value_name = "keychain|file", requires = "config_dir")]
         secret_store: Option<secret_choice::Preference>,
         /// A command id, optionally followed by its JSON params: --cmd 'settings.set {"key":"checkForUpdates","value":false}'.
-        /// Arguments show in the process list and the shell history: a password or pairing link passed
+        /// Arguments show in the process list and the shell history: a password passed
         /// here is visible there; that is the caller's choice.
         #[arg(long = "cmd", value_name = "ID [JSON]")]
         cmds: Vec<String>,

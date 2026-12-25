@@ -40,7 +40,7 @@ export type SpacingKey = keyof Spacing;
 // fontSize — a dense, mostly 1px-step ladder covering the rungs the UI actually uses, plus the
 // document base and the display sizes above it. Every `font-size` in the app resolves to one of
 // these rungs through `var(--pi-font-size-*)`; CSS modules never hardcode a literal, so this
-// table is the ONE lever for the app's text size (packages/web-client/AGENTS.md § Invariants).
+// table is the ONE lever for the app's text size (packages/workbench/AGENTS.md § Invariants).
 // Values are px and are typed as `number` (not literals) so `applyAppearance` can patch them at
 // runtime; `theme/css-bridge.ts` emits them as rem against the untouched 16px root.
 export type FontSizeKey =

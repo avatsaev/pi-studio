@@ -607,7 +607,7 @@ describe("delegation to optional AgentSession methods", () => {
     await expect(ops.handleThinkingLevels({ agentId: "nope" })).rejects.toThrow(/unknown agent/);
   });
 
-  it("agent_list_commands_request on a still-unspawned deferred draft lazily spawns and returns the mock's command list, instead of throwing 'has no live session' (web-client slash commands)", async () => {
+  it("agent_list_commands_request on a still-unspawned deferred draft lazily spawns and returns the mock's command list, instead of throwing 'has no live session' (workbench slash commands)", async () => {
     const { service, ops, manager } = makeSetup();
     // Deferred-draft creation: no `initialPrompt` means `handleCreate` persists the record but
     // never spawns a provider process (`agent-service.ts` `handleCreate`'s deferred branch) —

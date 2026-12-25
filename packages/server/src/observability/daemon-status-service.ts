@@ -80,7 +80,7 @@ function toClientInfo(session: Session): DaemonClientInfo {
     ...(session.appVersion !== undefined ? { appVersion: session.appVersion } : {}),
     connectedAt: session.connectedAt,
     ...(session.remoteAddress !== undefined ? { remoteAddress: session.remoteAddress } : {}),
-    transport: session.transport,
+    transport: "direct",
   };
 }
 

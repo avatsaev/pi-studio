@@ -55,7 +55,7 @@ describe("defaults", () => {
     expect(cfg.version).toBe(1);
     expect(cfg.daemon.listen).toBe("127.0.0.1:6767");
     expect(cfg.daemon.hostnames).toEqual(["localhost", "*.localhost"]);
-    expect(cfg.daemon.relay.enabled).toBe(false);
+    expect(cfg.daemon.relay).toBeUndefined();
     expect(cfg.agents.providers).toEqual({});
     expect(cfg.daemon.extensions).toEqual({ autoSync: true, packs: [] });
   });
@@ -90,23 +90,15 @@ describe("env overlay (env wins)", () => {
     ).toEqual(["http://b.test", "http://c.test"]);
   });
 
-  it("overrides listen, password, relay, app.baseUrl and piHome keys", () => {
+  it("overrides listen, password and piHome keys", () => {
     const base = persistedConfigSchema.parse({});
     const cfg = overlayEnv(base, {
       PI_STUDIO_LISTEN: "0.0.0.0:7000",
       PI_STUDIO_PASSWORD: "$2b$hash",
-      PI_STUDIO_RELAY_ENABLED: "true",
-      PI_STUDIO_RELAY_ENDPOINT: "relay.internal:9000",
-      PI_STUDIO_RELAY_USE_TLS: "true",
-      PI_STUDIO_APP_BASE_URL: "http://localhost:8080",
       PI_STUDIO_PI_HOME: "/custom/.pi",
     });
     expect(cfg.daemon.listen).toBe("0.0.0.0:7000");
     expect(cfg.daemon.auth.password).toBe("$2b$hash");
-    expect(cfg.daemon.relay.enabled).toBe(true);
-    expect(cfg.daemon.relay.endpoint).toBe("relay.internal:9000");
-    expect(cfg.daemon.relay.useTls).toBe(true);
-    expect(cfg.app.baseUrl).toBe("http://localhost:8080");
     expect(cfg.daemon.piHome).toBe("/custom/.pi");
   });
 

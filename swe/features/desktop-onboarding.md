@@ -1,5 +1,8 @@
 # Feature — Desktop onboarding
 
+> **Partly retired:** the "pairing link" daemon choice was removed with the relay
+> ([sunset-relay-web-client.md](sunset-relay-web-client.md)). The rest is current.
+
 > **Status: built 2026-11-30 (sprints 159–163); checked live on Linux, not yet on macOS and Windows.** The
 > items of § Acceptance still open are marked there (SSH choice, the Help menu's tour end to end, the provider
 > step with a credential, the release's `update-check`, Windows/macOS runners, usage data). **Addition

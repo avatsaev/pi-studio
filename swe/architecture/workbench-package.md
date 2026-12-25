@@ -2,6 +2,12 @@
 
 > **Status: built on `feat/workbench` (sprints 091, 092, 094, 095, 2026-11-14); first npm release with the merge of that branch**
 
+> **Changed by [../features/sunset-relay-web-client.md](../features/sunset-relay-web-client.md).**
+> `packages/web-client` and `packages/relay` were removed; the desktop frontend is the workbench's only
+> application, and `workbench` and `ui-library` are private. What follows about `web-client`, the
+> relay, publishing and the dependency graph is a record of the extraction. The current graph and
+> publish order are in the root `AGENTS.md`.
+
 > Part of: [../MAIN-SCOPE.md](../MAIN-SCOPE.md)
 > Dependencies: [workbench-host-adapter.md](workbench-host-adapter.md) (the platform seam this
 > package is built around), [design-system.md](design-system.md) and

@@ -49,7 +49,7 @@ const REMOTE_FAIL_REASONS = [
   "stop_failed",
 ] as const;
 const REMOTE_STAGES = ["downloading", "sending", "unpacking", "starting"] as const;
-const ENTRY_KINDS = ["local", "direct", "relay", "ssh"] as const;
+const ENTRY_KINDS = ["local", "direct", "ssh"] as const;
 
 /** A string, or `undefined` for an absent or null field; `null` for any other type. */
 function optionalString(value: unknown): string | undefined | null {

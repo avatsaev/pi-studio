@@ -17,7 +17,7 @@ In this codebase, four practical problems arise:
 3. **Errors** — a remote failure must surface as a local failure, not a hang. (here: `rpc_error`)
 4. **Server-initiated messages** — sometimes the daemon talks first (streaming agent output). Not a reply to anything. (here: *broadcasts*)
 
-Pi-Studio does **not** use HTTP request/response. It uses **one long-lived WebSocket per client** (browser, CLI, mobile app, relayed client), and every call, reply, and stream event shares that single pipe.
+Pi-Studio does **not** use HTTP request/response. It uses **one long-lived WebSocket per client** (desktop app, CLI, mobile app), and every call, reply, and stream event shares that single pipe.
 
 ---
 
@@ -137,7 +137,7 @@ Naming convention: flat **snake_case** is the real standard (`agent_rewind_reque
 
 ## 6. Broadcasts: the other direction
 
-A `session` message with **no matching pending `requestId`** is not a reply — it falls through to `onSessionMessage` subscribers (`daemon-client.ts:396-402`). The web-client's timeline and session store subscribe to these raw broadcasts:
+A `session` message with **no matching pending `requestId`** is not a reply — it falls through to `onSessionMessage` subscribers (`daemon-client.ts:396-402`). The workbench's timeline and session store subscribe to these raw broadcasts:
 
 ```ts
 // Client subscribes
@@ -146,7 +146,7 @@ client.onSessionMessage((msg) => {
 })
 ```
 
-This is how multiple browser tabs, the CLI, and a relayed mobile phone all stay in sync off one client's action — every event is pushed to **every** connected session.
+This is how multiple desktop windows, the CLI, and a mobile phone all stay in sync off one client's action — every event is pushed to **every** connected session.
 
 ---
 
@@ -246,7 +246,7 @@ this.broadcastAll(getSessions(), {
 
 `AgentTimelineStore.append` (`timeline-store.ts:181-190`) stamps three **daemon-owned** fields: monotonic `seq`, `epoch` (bumped by `startEpoch()` at the top of each turn), and `timestamp`. The exactly-once `user_message` rule: the daemon records it when the prompt is accepted, before the provider session is spawned or resumed, keyed by `clientMessageId` (else a new id); a provider's own copy of it is dropped. A prompt that fails after acceptance (the session cannot start, `run` rejects) ends as one `turn_failed` row carrying the reason.
 
-Recipients come from `getActiveSessions()` = WS sessions **plus** relay sessions (`bootstrap.ts:224`), so a relayed client receives every event.
+Recipients come from `getActiveSessions()`, the live WebSocket sessions (`bootstrap.ts`), so every client receives every event.
 
 When `session.run()` resolves, `executeTurn` unsubscribes, derives status from the *last timeline row* (`turn_failed`/`error` → `error`, else `idle`), and broadcasts a final `agent_update`.
 

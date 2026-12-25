@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { parseBrowserConnectIntent } from "./browser-launch.js";
 import { installHost, resetHostForTests } from "./install.js";
 import { applyConnectIntent } from "../hooks/use-connection.js";
 import { startAgentDeepLinkBoot } from "../hooks/use-agent-deep-link-boot.js";
@@ -9,10 +8,6 @@ import { useDeepLinkStore } from "../stores/deep-link-store.js";
 import { useSessionStore } from "../stores/session-store.js";
 import { resetLayoutStore, resetSessionStore, resetTabStore } from "../test/reset-stores.js";
 import { createTestHost } from "../test/test-host.js";
-
-function loc(search = "", hash = "") {
-  return { href: `http://app.local/${search}${hash}`, search, hash };
-}
 
 function fields(initialHost = "ws://127.0.0.1:6767") {
   const state = { host: initialHost, cwd: "" };
@@ -28,28 +23,6 @@ function fields(initialHost = "ws://127.0.0.1:6767") {
     },
   };
 }
-
-describe("browser launch URL grammar", () => {
-  it("has no intent without launch parameters", () => {
-    expect(parseBrowserConnectIntent(loc())).toBeNull();
-    expect(parseBrowserConnectIntent(loc("", "#agent=a1"))).toBeNull();
-  });
-
-  it("has no address, password or auto-connect grammar", () => {
-    expect(parseBrowserConnectIntent(loc("?host=box:6767&password=pw&cwd=/w"))).toBeNull();
-    expect(parseBrowserConnectIntent(loc("?host=box:6767&connect=1"))).toBeNull();
-    expect(parseBrowserConnectIntent(loc("?connect=1"))).toBeNull();
-  });
-
-  it("always connects a pairing link, from ?pair= or from the page's own #offer=", () => {
-    expect(parseBrowserConnectIntent(loc("?pair=https%3A%2F%2Fx%2F%23offer%3Dabc"))).toEqual({
-      url: "https://x/#offer=abc",
-      connect: true,
-    });
-    const own = loc("", "#offer=abc");
-    expect(parseBrowserConnectIntent(own)).toEqual({ url: own.href, connect: true });
-  });
-});
 
 describe("applying a connect intent", () => {
   it("boots from the installed host's initial intent, read once", () => {

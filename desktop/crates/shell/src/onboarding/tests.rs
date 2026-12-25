@@ -304,7 +304,7 @@ mod requests {
     fn transport_of() -> TransportView {
         TransportView {
             entry_id: "local".into(),
-            via: Via::Relay,
+            via: Via::Ssh,
             state: TransportState::Connecting,
             frames_in: 0,
             frames_out: 0,

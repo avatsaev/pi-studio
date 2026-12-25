@@ -16,11 +16,11 @@
 // replaced by a later release of the same number.
 //
 // It rewrites, and leaves uncommitted:
-//   - `version` of every lockstep package (the published five plus the private ui-library,
-//     workbench and web-client; ui-gallery is private and not versioned in lockstep);
+//   - `version` of every lockstep package (the published four plus the private ui-library and
+//     workbench; ui-gallery is private and not versioned in lockstep);
 //   - the `@av-pi-studio/*` ranges of the PUBLISHED packages to `^<version>` (dependencies and
 //     devDependencies; private packages keep their `*` ranges);
-//   - the committed `src/version.generated.ts` of server, cli and relay (their build regenerates
+//   - the committed `src/version.generated.ts` of server and cli (their build regenerates
 //     them too; `version.generated.test.ts` fails on drift);
 //   - package-lock.json.
 import { execFileSync } from "node:child_process";
@@ -29,18 +29,9 @@ import { fileURLToPath } from "node:url";
 import { daemonTagVersions, highest, nextRelease, resolveTarget } from "./release/version.mjs";
 
 // Same sets as ALL_PACKAGES and PUBLISH_ORDER in publish.sh, which checks the lockstep before publishing.
-const LOCKSTEP = [
-  "protocol",
-  "relay",
-  "client",
-  "server",
-  "cli",
-  "ui-library",
-  "workbench",
-  "web-client",
-];
-const PUBLISHED = ["protocol", "relay", "client", "server", "cli"];
-const WITH_GENERATED_VERSION = ["server", "cli", "relay"];
+const LOCKSTEP = ["protocol", "client", "server", "cli", "ui-library", "workbench"];
+const PUBLISHED = ["protocol", "client", "server", "cli"];
+const WITH_GENERATED_VERSION = ["server", "cli"];
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const manifestPath = (pkg) => `${root}packages/${pkg}/package.json`;

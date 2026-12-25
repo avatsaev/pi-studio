@@ -27,7 +27,7 @@ import {
  * `update` command (features/cli.md § Command tree — top-level `update`). Self-updates the
  * globally installed CLI to the latest version published on npm, via the same `npm install -g`
  * path the user originally installed it with (README.md § Install) — pure local/npm process
- * control, same shape as `relay`/`daemon` commands — and then always also runs `pi update
+ * control, same shape as `daemon` commands — and then always also runs `pi update
  * --extensions` against the same embedded/global Pi CLI `pi-studio pi` proxies to, so a single
  * `pi-studio update` closes both update loops: the CLI itself, and whatever curated (deliberately
  * unpinned — see extensions-service.ts) extensions are already installed. The extensions step

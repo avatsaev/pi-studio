@@ -9,9 +9,7 @@
  * for the build to resolve.
  *
  * Falls back to plain `setTimeout`/`clearTimeout` if `Worker`/`Blob`/`URL.createObjectURL` is
- * unavailable or Worker construction throws (e.g. a CSP without `worker-src blob:` — see
- * `docker/web-client.nginx.conf.template`, which today sets no CSP at all, so this is a
- * forward-looking safety net rather than an active constraint). The fallback decision is latched
+ * unavailable or Worker construction throws (e.g. a CSP without `worker-src blob:`). The fallback decision is latched
  * on first use: a throwing Worker is never retried on a later `setTimer` call. Behavior in the
  * fallback path is identical to not having this module at all — the feature degrades, never
  * regresses.

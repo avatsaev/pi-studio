@@ -1,12 +1,12 @@
 /**
  * The daemon step's pure decisions beyond the flow reducer (`swe/features/desktop-onboarding.md` § 4,
- * O11; grill D21, D27, P8): the four cards and their texts, which words the connection store's failure
+ * O11; grill D21, D27, P8): the three cards and their texts, which words the connection store's failure
  * gets, when the 15 s clock runs, the outcome that follows the host's calls that rejected, and the key
  * that keeps an automatic action to once per run and state. The effects around them are
  * `use-daemon-step.ts`.
  */
 
-import { type ConnectionState, type RelayConnectReason } from "@av-pi-studio/client";
+import { type ConnectionState } from "@av-pi-studio/client";
 import {
   type DaemonEntryView,
   type LocalDaemonState,
@@ -42,7 +42,7 @@ function megabytes(bytes: number): number {
 }
 
 /**
- * The four cards (§ 4). "This machine" is disabled with its reason where the system cannot run a
+ * The three cards (§ 4). "This machine" is disabled with its reason where the system cannot run a
  * local daemon: `localDownloadBytes` absent (P8).
  */
 export function daemonCards(localDownloadBytes: number | undefined): DaemonCard[] {
@@ -72,12 +72,6 @@ export function daemonCards(localDownloadBytes: number | undefined): DaemonCard[
       text: "A daemon already running at a network address",
       disabled: false,
     },
-    {
-      kind: "relay",
-      title: "Pairing link",
-      text: "A daemon reached through a relay, from `pi-studio daemon pair`",
-      disabled: false,
-    },
   ];
 }
 
@@ -94,7 +88,6 @@ export function daemonPrimaryLabel(kind: DaemonKind): string {
 export interface ConnectionFacts {
   status: ConnectionState;
   error: string | null;
-  errorReason: RelayConnectReason | null;
 }
 
 const CODED_MESSAGES = {
@@ -116,16 +109,15 @@ const MESSAGE_MAX_LENGTH = 300;
  * The failure of the dial this run made, in words for the person, or `null`. The store sets `error`
  * only when `connect()` rejected (the transport does not retry before the first `open`) and clears
  * it when `connect()` starts, so an `error` while the status is not `idle` is this run's; an `idle`
- * status (after `disconnect()`) is a stale one. A relay failure carries the SDK's own code and
- * message; a direct one has only a message, which is matched to a code the way the connection bar
- * matches it; a message that matches none is shown as the desktop app wrote it.
+ * status (after `disconnect()`) is a stale one. A failure has only a message, which is matched to a
+ * code the way the connection bar matches it; a message that matches none is shown as the desktop
+ * app wrote it.
  */
 export function transportFailureOf(facts: ConnectionFacts): TransportFailure | null {
-  const { status, error, errorReason } = facts;
+  const { status, error } = facts;
   if (error === null || status === "idle" || status === "open") return null;
   const text = (error.split("\n")[0] ?? "").trim();
   if (text === "") return null;
-  if (errorReason !== null) return { code: errorReason, message: text };
   const code = CODED_LABELS[shortConnectionReason(error)];
   if (code !== undefined) return { code, message: CODED_MESSAGES[code] };
   const message =
@@ -147,8 +139,8 @@ export function currentKind(snapshot: {
 }
 
 /**
- * Whether the run's 15 s clock runs (`DIAL_LIMIT_MS`, O11): from the first dial for an address and
- * a link; from the moment the daemon is `running` for this machine and an SSH host, since the host
+ * Whether the run's 15 s clock runs (`DIAL_LIMIT_MS`, O11): from the first dial for an address;
+ * from the moment the daemon is `running` for this machine and an SSH host, since the host
  * has no limit once it is up. An open connection stops it.
  */
 export function dialClockRunning(
@@ -161,7 +153,6 @@ export function dialClockRunning(
     case "ssh":
       return input.remote.state === "running";
     case "direct":
-    case "relay":
       return input.connection !== "idle";
   }
 }

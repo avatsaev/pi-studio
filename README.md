@@ -32,9 +32,8 @@ another one, and pick up where they got to.
 - **The daemon owns the work.** Agents, their conversations, terminals and git worktrees live in the
   `pi-studio` daemon, not in a window. Quitting the app or losing the network only detaches a client: a
   running turn finishes, and a question the agent asks waits until someone answers.
-- **Attach from anywhere.** Pi Studio Desktop and the browser client attach to the same daemon, directly, over
-  SSH or through an end-to-end encrypted relay. Several windows can follow the same session at once, and one
-  that reconnects gets the whole history.
+- **Attach from anywhere.** Pi Studio Desktop and the CLI attach to the same daemon, directly or over SSH.
+  Several windows can follow the same session at once, and one that reconnects gets the whole history.
 - **Run it where the work is.** The daemon runs on your laptop, or on a workstation, GPU box or server you
   own; the app installs and updates it there over SSH. On a machine that stays on, the agents keep working
   while your laptop sleeps.
@@ -58,7 +57,7 @@ The native app for macOS, Linux and Windows is the main way to use Pi Studio.
    macOS and Windows warn before the first open
    ([how to open it anyway](https://pi-studio.docs.buildwithfern.com/quickstart)).
 2. **Open it.** The first launch asks what kind of work you do (Coding or [Scientist](#for-scientists-molagent))
-   and where the daemon runs: your computer, an SSH host, an address or a pairing link. The "This machine"
+   and where the daemon runs: your computer, an SSH host or an address. The "This machine"
    option downloads the app's own `pi-studio` daemon and starts it; there is no Node or npm to install.
    Windows has no local daemon: choose another machine or WSL2.
 3. **Log in to a model provider** in Settings → Model Providers, or add a model you run yourself
@@ -71,20 +70,19 @@ The published app sends a few anonymous usage events; turn them off in Settings 
 
 - **It runs the daemon.** It installs, starts and updates the daemon on your computer and, from its Daemons
   screen, on an SSH host.
-- **It keeps secrets out of the page.** Passwords, pairing links and SSH passphrases are in the system's
+- **It keeps secrets out of the page.** Passwords and SSH passphrases are in the system's
   keychain (macOS Keychain, Windows Credential Manager, the Secret Service on Linux), or in a file only you
   can read when there is none.
 
 ### Connect to any daemon
 
-The Daemons screen keeps a list of daemons and the app opens on the one used last. There are four kinds:
+The Daemons screen keeps a list of daemons and the app opens on the one used last. There are three kinds:
 
 | Kind         | What it reaches                                       | What it needs |
 | ------------ | ----------------------------------------------------- | ------------- |
 | This machine | The daemon the app runs locally (macOS and Linux)     | Nothing |
 | SSH          | A daemon on a Linux or macOS host you can `ssh` into  | No open daemon port; uses your `~/.ssh/config` |
 | Address      | A daemon at `host:port`                               | The daemon's password when it listens beyond loopback |
-| Relay        | A daemon behind NAT or a firewall, through the [E2EE relay](#e2ee-relay) | A pairing link from `pi-studio daemon pair` |
 
 ### Local models, for privacy
 
@@ -213,7 +211,7 @@ x64) on the `daemon-v<version>` GitHub releases: the CLI, the daemon and Pi toge
 is the binary the desktop app installs ([requirements](https://pi-studio.docs.buildwithfern.com/quickstart)).
 
 ```bash
-# start a local daemon (if one isn't already running) and print a pairing QR code
+# start a local daemon (if one isn't already running)
 pi-studio daemon start
 
 # run an agent, list it, attach to stream live output
@@ -235,25 +233,16 @@ Run `pi-studio --help` (or `<command> --help`) for the full command tree, and se
 [`packages/cli/README.md`](packages/cli/README.md) for the complete CLI reference — every command
 group, global option, and the library API.
 
-## In a browser: Pi Studio Lite
-
-The browser client ("Pi Studio Lite") shows the same workspace in a tab, for a machine where you cannot
-install the app. It connects only through the [E2EE relay](#e2ee-relay), with a pairing link from
-`pi-studio daemon pair`. To host it yourself, see [Docker](#docker).
-
----
-
 ## Self-hosting
 
-The desktop app sets up a daemon for you. This section is for running the daemon, the relay or the web client
-yourself; the [docs](https://pi-studio.docs.buildwithfern.com/configuration/daemon) have every option.
+The desktop app sets up a daemon for you. This section is for running the daemon yourself; the
+[docs](https://pi-studio.docs.buildwithfern.com/configuration/daemon) have every option.
 
 ### Daemon configuration
 
 The daemon reads `$PI_STUDIO_HOME/config.json` and environment variables. The desktop app starts its daemon in
 your login shell's environment, so a variable exported in your shell profile applies there too. Set a
-password with `pi-studio daemon set-password <password>` (enforced on next start); revoke every pairing link
-ever issued with `pi-studio daemon rotate-key`.
+password with `pi-studio daemon set-password <password>` (enforced on next start).
 
 <details>
 <summary>Common environment variables</summary>
@@ -263,9 +252,6 @@ ever issued with `pi-studio daemon rotate-key`.
 | `PI_STUDIO_HOME`           | `~/.pi-studio`          | State + config + logs directory                           |
 | `PI_STUDIO_LISTEN`         | `127.0.0.1:6767`        | Daemon listen address (`host:port`); also `config.json` `daemon.listen`. Use `0.0.0.0:6767` + `PI_STUDIO_PASSWORD` for LAN access (a non-loopback bind without a password is refused) |
 | `PI_STUDIO_PASSWORD`       | _(unset)_               | Require this password for connections (bcrypt-checked)    |
-| `PI_STUDIO_RELAY_ENABLED`  | `false`                 | Opt in to dialing out to a relay                          |
-| `PI_STUDIO_RELAY_ENDPOINT` | _(unset)_               | Relay `host:port` to dial                                 |
-| `PI_STUDIO_RELAY_USE_TLS`  | `false`                 | Use `wss://` to reach the relay                           |
 | `PI_STUDIO_AGENT_IDLE_TIMEOUT_MINUTES` | `20`            | Minutes without activity after which an idle agent's Pi process is closed to free memory; the next prompt resumes it. `0` never closes |
 
 Example — run on a different port with a password and an isolated home:
@@ -287,64 +273,13 @@ start, and clients reconnect by themselves. A daemon in Docker, a source checkou
 command to run instead; from a terminal, `pi-studio update`. Details:
 [Updating the daemon](https://pi-studio.docs.buildwithfern.com/configuration/daemon#updating-the-daemon).
 
-### E2EE relay
-
-For a daemon that cannot accept inbound connections (behind NAT, no port forward): the daemon dials
-**outbound** to a relay, clients connect to the same relay, and all traffic is end-to-end encrypted between
-client and daemon (Curve25519 + NaCl `box`). The relay is **zero-knowledge**: it forwards ciphertext and never
-sees message contents. It is opt-in; up to 32 clients can share one daemon through it.
-
-```bash
-# 1) start a relay on a reachable host (defaults to 0.0.0.0:7000)
-npx @av-pi-studio/relay --listen 0.0.0.0:7000
-
-# 2) point the daemon at it, in config.json or the environment
-#    { "daemon": { "relay": { "enabled": true, "endpoint": "relay-host:7000", "useTls": false } } }
-PI_STUDIO_RELAY_ENABLED=true PI_STUDIO_RELAY_ENDPOINT=relay-host:7000 pi-studio daemon start
-
-# 3) print a pairing link (and QR code) for a client
-pi-studio daemon pair
-```
-
-Add the link in the desktop app as a "Relay (pairing link)" daemon, or open it in a browser.
-
-> **Treat a pairing link like a password.** Its `offer=` key *is* the credential, so a leaked link keeps
-> working until you run `pi-studio daemon rotate-key` (all clients then re-pair).
-
-<details>
-<summary>How the relay connects a client to the daemon</summary>
-
-```mermaid
-graph LR
-  subgraph client_net["Client network"]
-    C["Client<br/>(desktop app / browser)"]
-  end
-  subgraph public["Public / reachable host"]
-    R["Relay server<br/>(pi-studio-relay :7000)<br/>zero-knowledge bridge"]
-  end
-  subgraph daemon_net["Daemon network (NAT / firewall)"]
-    D["Daemon<br/>(server)"]
-    A["Pi agent"]
-  end
-
-  D -- "① control socket<br/>relay_daemon_register{sessionId}" --> R
-  C -- "② relay_client_connect{sessionId}" --> R
-  R -. "③ relay_dial → daemon opens a data socket<br/>(relay_daemon_attach) → relay_paired,<br/>then forwards ciphertext verbatim" .- R
-  C == "④ E2EE channel (Curve25519 + NaCl box),<br/>one per client, opaque to the relay" ==> D
-  D --> A
-```
-
-The full protocol and the library API: [`packages/relay/README.md`](packages/relay/README.md).
-
-</details>
-
 ### Docker
 
-Dockerfiles and compose for the daemon, relay, and web UI live in [`docker/`](docker/).
+A Dockerfile and compose file for the daemon live in [`docker/`](docker/).
 
 ```bash
 cd docker
-PI_STUDIO_PASSWORD=choose-a-password docker compose up --build   # relay :7000 + daemon :6767 + web UI :8080
+PI_STUDIO_PASSWORD=choose-a-password docker compose up --build   # daemon :6767
 ```
 
 Then add it in the desktop app as an "Address" daemon (`localhost:6767`, with the password). Mount your projects

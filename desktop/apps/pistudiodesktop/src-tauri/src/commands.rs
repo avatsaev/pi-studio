@@ -83,11 +83,8 @@ pub async fn engine_command(bridge: State<'_, Bridge>, supervisor: State<'_, Arc
 /// What to dial for the current entry: `{ url, connect: true }`, or an error code. While
 /// the local daemon is starting or being probed this waits for it (at most a few minutes), and
 /// starts it when it is stopped and the setting says so. It runs off the session's thread, which
-/// is never held up. Takes no id: the page is trusted with the entry it opens and no other. For a
-/// local or direct entry the answer holds no password (`transport_open` reads it, in Rust); for a
-/// relay entry `url` is the relay's address (`ws(s)://<relay host>`, or `ws://<host>` for a link
-/// with a host hint), derived from the stored link, which no command returns. Nothing here
-/// logs a secret.
+/// is never held up. Takes no id: the page is trusted with the entry it opens and no other. The
+/// answer holds no password (`transport_open` reads it, in Rust), and nothing here logs one.
 #[tauri::command]
 pub async fn daemon_resolve_current(bridge: State<'_, Bridge>, supervisor: State<'_, Arc<Supervisor>>) -> Result<Value, String> {
     let (access, supervisor) = (bridge.access(), Arc::clone(&supervisor));
@@ -96,13 +93,11 @@ pub async fn daemon_resolve_current(bridge: State<'_, Bridge>, supervisor: State
 
 /// Open a connection to the current entry's daemon and answer `{ localUrl }`: a single-use
 /// `ws://127.0.0.1:<port>/<token>` the page connects its own `WebSocket` to, once Rust's socket to
-/// the daemon is open. `url` is what the page derived from the entry (a local or direct entry's
-/// stored address, a relay entry's relay address); it is checked against the entry, never dialled
-/// for its own sake. A relay entry is opened here too, by relay protocol 2 with the key of its
-/// stored pairing link, and an SSH entry through a channel of the entry's shared SSH session. The
-/// passwords and the link stay in Rust. Errors are `{ code, message }`
-/// ([`Failure`]): a dial's codes, the relay's reasons (`wrong_key`, `daemon_offline`, …),
-/// `invalid_link` and the SSH codes (`auth_failed`, `host_key_unknown`, `daemon_not_running`, …).
+/// the daemon is open. `url` is what the page derived from the entry (its address); it is checked
+/// against the entry, never dialled for its own sake. An SSH entry is opened through a channel of
+/// the entry's shared SSH session. The passwords stay in Rust. Errors are `{ code, message }`
+/// ([`Failure`]): a dial's codes and the SSH codes (`auth_failed`, `host_key_unknown`,
+/// `daemon_not_running`, …).
 /// Takes the calling webview's origin from the webview.
 /// A connection that opened says the daemon is reachable, so a file transfer that waits to try
 /// again does it now (the engine only ever serves the current entry, which is the one just opened).

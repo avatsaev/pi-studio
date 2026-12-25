@@ -99,9 +99,9 @@ describe("buildIgnoredMatcher", () => {
   });
 
   it("handles nested ignored directories and a / root", () => {
-    const isIgnored = buildIgnoredMatcher("/proj", ["packages/web-client/dist/"]);
-    expect(isIgnored("/proj/packages/web-client/dist/assets/app.js")).toBe(true);
-    expect(isIgnored("/proj/packages/web-client/src")).toBe(false);
+    const isIgnored = buildIgnoredMatcher("/proj", ["packages/ui-gallery/dist/"]);
+    expect(isIgnored("/proj/packages/ui-gallery/dist/assets/app.js")).toBe(true);
+    expect(isIgnored("/proj/packages/ui-gallery/src")).toBe(false);
     expect(buildIgnoredMatcher("/", ["tmp/"])("/tmp/x")).toBe(true);
   });
 

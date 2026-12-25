@@ -134,7 +134,7 @@ Properties, the same on every event except `duration_s`:
 | `app_version` | the app's version (`CARGO_PKG_VERSION`) |
 | `install_kind` | `InstallKind::as_str()`: `appimage`, `deb`, `rpm`, `app`, `nsis`, `msi`, `unknown` |
 | `locale` | U11; absent when unknown |
-| `daemons_local`, `daemons_direct`, `daemons_relay`, `daemons_ssh` | the number of registry entries of each kind, at the moment of the event |
+| `daemons_local`, `daemons_direct`, `daemons_ssh` | the number of registry entries of each kind, at the moment of the event |
 | `duration_s` | `app_closed` only: whole seconds since the process started |
 
 Nothing else is sent: no names, addresses or host names of daemons, no paths, no project, workspace,

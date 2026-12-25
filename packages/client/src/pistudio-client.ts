@@ -443,7 +443,7 @@ export interface PiStudioProviderActions {
     opts?: { agentId?: string; refresh?: boolean },
   ): Promise<ListProviderModelsResponse>;
   /** Resolve the model a brand-new session would run on with no override — backs the
-   * web-client's "preselect the default model on a new chat" before anything is spawned. */
+   * workbench's "preselect the default model on a new chat" before anything is spawned. */
   resolveDefaultModel(provider: string, cwd?: string): Promise<ResolveDefaultModelResponse>;
   /** Trigger an explicit provider snapshot refresh (no hidden revalidation). */
   refreshSnapshot(): Promise<unknown>;

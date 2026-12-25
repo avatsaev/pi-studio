@@ -18,16 +18,12 @@ import { connectDaemon } from "./connection.js";
 import {
   type DaemonRuntime,
   daemonStatus,
-  persistRelayEnvOverrides,
-  rotateDaemonKeypair,
   setDaemonPassword,
   stopDaemon,
   waitForDaemon,
 } from "./daemon-control.js";
-import { ensureLocalDaemonAndPair, printPairing } from "./daemon-commands.js";
+import { ensureLocalDaemon } from "./daemon-commands.js";
 import { buildProgram } from "./program.js";
-import { renderQrToTerminal } from "./qr.js";
-import { buildPairingUrl, readDaemonPublicKey } from "./pairing.js";
 import { bcryptHasher } from "./daemon-control.js";
 import bcrypt from "bcryptjs";
 
@@ -122,60 +118,6 @@ describe("setDaemonPassword", () => {
   });
 });
 
-// ─── relay env persistence ──────────────────────────────────────────────────────
-
-describe("persistRelayEnvOverrides", () => {
-  it("does nothing when no PI_STUDIO_RELAY_* env var is set", () => {
-    const home = tmpHome();
-    persistRelayEnvOverrides(home, {});
-    expect(() => readFileSync(join(home, "config.json"), "utf8")).toThrow();
-  });
-
-  it("writes daemon.relay into a fresh config.json", () => {
-    const home = tmpHome();
-    persistRelayEnvOverrides(home, {
-      PI_STUDIO_RELAY_ENABLED: "true",
-      PI_STUDIO_RELAY_ENDPOINT: "relay.molagent.ai",
-      PI_STUDIO_RELAY_USE_TLS: "true",
-    });
-    const config = JSON.parse(readFileSync(join(home, "config.json"), "utf8"));
-    expect(config.daemon.relay).toEqual({
-      enabled: true,
-      endpoint: "relay.molagent.ai",
-      useTls: true,
-    });
-    expect(config.version).toBe(1);
-  });
-
-  it("preserves existing config keys and merges into an existing daemon.relay block", () => {
-    const home = tmpHome();
-    writeFileSync(
-      join(home, "config.json"),
-      JSON.stringify({
-        version: 1,
-        daemon: { listen: "0.0.0.0:6767", relay: { enabled: false, endpoint: "old.example" } },
-        app: { baseUrl: "x" },
-      }),
-    );
-    persistRelayEnvOverrides(home, { PI_STUDIO_RELAY_ENABLED: "true" });
-    const config = JSON.parse(readFileSync(join(home, "config.json"), "utf8"));
-    expect(config.daemon.listen).toBe("0.0.0.0:6767");
-    expect(config.app.baseUrl).toBe("x");
-    expect(config.daemon.relay).toEqual({ enabled: true, endpoint: "old.example" });
-  });
-
-  it("a later invocation with no relay env vars leaves a previously persisted relay config untouched", () => {
-    const home = tmpHome();
-    persistRelayEnvOverrides(home, {
-      PI_STUDIO_RELAY_ENABLED: "true",
-      PI_STUDIO_RELAY_ENDPOINT: "r.example",
-    });
-    persistRelayEnvOverrides(home, {});
-    const config = JSON.parse(readFileSync(join(home, "config.json"), "utf8"));
-    expect(config.daemon.relay).toEqual({ enabled: true, endpoint: "r.example" });
-  });
-});
-
 // ─── stop ───────────────────────────────────────────────────────────────────────
 
 describe("stopDaemon", () => {
@@ -253,129 +195,7 @@ describe("stopDaemon", () => {
   });
 });
 
-// ─── pairing ────────────────────────────────────────────────────────────────────
-
-describe("pairing", () => {
-  it("builds a pairing URL with the key in the fragment", () => {
-    const url = buildPairingUrl("PUBKEYB64", { host: "127.0.0.1:6767" });
-    expect(url).toContain("#");
-    expect(url.split("#")[1]).toContain("offer=PUBKEYB64");
-    // The key must be after the fragment marker (never sent to the origin).
-    expect(url.split("#")[0]).not.toContain("PUBKEYB64");
-  });
-
-  it("defaults to the production web-client origin, not an unreachable placeholder", () => {
-    const url = buildPairingUrl("PUBKEYB64", { host: "127.0.0.1:6767" });
-    expect(url.split("#")[0]).toBe("https://app.molagent.ai/");
-  });
-
-  it("carries relay info instead of host when relay info is given", () => {
-    const url = buildPairingUrl("PUBKEYB64", {
-      host: "127.0.0.1:6767",
-      relay: { endpoint: "relay.molagent.ai", useTls: true },
-    });
-    const fragment = url.split("#")[1] as string;
-    expect(fragment).toContain("relay=relay.molagent.ai");
-    expect(fragment).toContain("relayTls=1");
-    expect(fragment).not.toContain("host=");
-  });
-
-  it("reads the daemon public key from daemon-keypair.json", () => {
-    const home = tmpHome();
-    writeFileSync(join(home, "daemon-keypair.json"), JSON.stringify({ publicKeyB64: "ABC" }));
-    expect(readDaemonPublicKey(home)).toBe("ABC");
-  });
-
-  it("printPairing renders a QR + link when a keypair exists", async () => {
-    const home = tmpHome();
-    writeFileSync(join(home, "daemon-keypair.json"), JSON.stringify({ publicKeyB64: "KEY123" }));
-    const { ctx, out } = ctxWith(home, fakeRuntime());
-    const code = await printPairing(ctx, home, "127.0.0.1:6767");
-    expect(code).toBe(0);
-    expect(out.join("\n")).toContain("Pairing link:");
-    expect(out.join("\n")).toContain("offer=KEY123");
-  });
-
-  it("printPairing carries the relay endpoint (not host) when daemon.relay.enabled in config.json", async () => {
-    const home = tmpHome();
-    writeFileSync(join(home, "daemon-keypair.json"), JSON.stringify({ publicKeyB64: "KEY123" }));
-    writeFileSync(
-      join(home, "config.json"),
-      JSON.stringify({
-        version: 1,
-        daemon: { relay: { enabled: true, endpoint: "relay.molagent.ai", useTls: true } },
-      }),
-    );
-    const { ctx, out } = ctxWith(home, fakeRuntime());
-    const code = await printPairing(ctx, home, "127.0.0.1:6767");
-    expect(code).toBe(0);
-    const printed = out.join("\n");
-    expect(printed).toContain("relay=relay.molagent.ai");
-    expect(printed).toContain("relayTls=1");
-    expect(printed).not.toContain("host=");
-    expect(printed).toContain("routed via relay relay.molagent.ai");
-  });
-
-  it("printPairing uses config.app.baseUrl instead of the default placeholder host", async () => {
-    const home = tmpHome();
-    writeFileSync(join(home, "daemon-keypair.json"), JSON.stringify({ publicKeyB64: "KEY123" }));
-    writeFileSync(
-      join(home, "config.json"),
-      JSON.stringify({ version: 1, app: { baseUrl: "http://localhost:8080" } }),
-    );
-    const { ctx, out } = ctxWith(home, fakeRuntime());
-    const code = await printPairing(ctx, home, "127.0.0.1:6767");
-    expect(code).toBe(0);
-    const printed = out.join("\n");
-    expect(printed).toContain("Pairing link: http://localhost:8080/#offer=KEY123");
-    expect(printed).not.toContain("app.pi-studio.sh");
-  });
-
-  it("printPairing prefers publicEndpoint/publicUseTls over endpoint/useTls when both are set", async () => {
-    const home = tmpHome();
-    writeFileSync(join(home, "daemon-keypair.json"), JSON.stringify({ publicKeyB64: "KEY123" }));
-    writeFileSync(
-      join(home, "config.json"),
-      JSON.stringify({
-        version: 1,
-        daemon: {
-          relay: {
-            enabled: true,
-            endpoint: "internal-relay:7000",
-            useTls: false,
-            publicEndpoint: "relay.molagent.ai",
-            publicUseTls: true,
-          },
-        },
-      }),
-    );
-    const { ctx, out } = ctxWith(home, fakeRuntime());
-    await printPairing(ctx, home, "127.0.0.1:6767");
-    const printed = out.join("\n");
-    expect(printed).toContain("relay=relay.molagent.ai");
-    expect(printed).toContain("relayTls=1");
-  });
-
-  it("printPairing falls back to host when relay is not enabled", async () => {
-    const home = tmpHome();
-    writeFileSync(join(home, "daemon-keypair.json"), JSON.stringify({ publicKeyB64: "KEY123" }));
-    const { ctx, out } = ctxWith(home, fakeRuntime());
-    await printPairing(ctx, home, "127.0.0.1:6767");
-    const printed = out.join("\n");
-    expect(printed).toContain("host=127.0.0.1%3A6767");
-    expect(printed).not.toContain("relay=");
-  });
-
-  it("printPairing errors when no keypair exists", async () => {
-    const home = tmpHome();
-    const { ctx, err } = ctxWith(home, fakeRuntime());
-    const code = await printPairing(ctx, home, undefined);
-    expect(code).not.toBe(0);
-    expect(err.join("\n")).toContain("no daemon keypair");
-  });
-});
-
-// ─── waitForDaemon / ensureLocalDaemonAndPair ─────────────────────────────────────
+// ─── waitForDaemon / ensureLocalDaemon ────────────────────────────────────────────
 
 describe("waitForDaemon", () => {
   it("returns true once the probe succeeds", async () => {
@@ -393,10 +213,9 @@ describe("waitForDaemon", () => {
   });
 });
 
-describe("ensureLocalDaemonAndPair", () => {
-  it("starts a daemon when none is running, then pairs", async () => {
+describe("ensureLocalDaemon", () => {
+  it("starts a daemon when none is running and says where it listens", async () => {
     const home = tmpHome();
-    writeFileSync(join(home, "daemon-keypair.json"), JSON.stringify({ publicKeyB64: "K" }));
     let started = false;
     let probeCalls = 0;
     const runtime = fakeRuntime({
@@ -405,72 +224,43 @@ describe("ensureLocalDaemonAndPair", () => {
       start: async () => ((started = true), 123),
     });
     const { ctx, out } = ctxWith(home, runtime);
-    const code = await ensureLocalDaemonAndPair(ctx, { home }, { sleep: noSleep });
+    const code = await ensureLocalDaemon(ctx, { home }, { sleep: noSleep });
     expect(code).toBe(0);
     expect(started).toBe(true);
-    expect(out.join("\n")).toContain("starting local daemon");
-    expect(out.join("\n")).toContain("Pairing link:");
-  });
-
-  it("persists PI_STUDIO_RELAY_* env vars into config.json (features/cli.md § daemon start)", async () => {
-    const home = tmpHome();
-    writeFileSync(join(home, "daemon-keypair.json"), JSON.stringify({ publicKeyB64: "K" }));
-    const runtime = fakeRuntime({ probe: async () => false, start: async () => 123 });
-    const { ctx } = ctxWith(home, runtime);
-    const prev = {
-      PI_STUDIO_RELAY_ENABLED: process.env.PI_STUDIO_RELAY_ENABLED,
-      PI_STUDIO_RELAY_ENDPOINT: process.env.PI_STUDIO_RELAY_ENDPOINT,
-      PI_STUDIO_RELAY_USE_TLS: process.env.PI_STUDIO_RELAY_USE_TLS,
-    };
-    process.env.PI_STUDIO_RELAY_ENABLED = "true";
-    process.env.PI_STUDIO_RELAY_ENDPOINT = "relay.molagent.ai";
-    process.env.PI_STUDIO_RELAY_USE_TLS = "true";
-    try {
-      await ensureLocalDaemonAndPair(ctx, { home }, { sleep: noSleep });
-    } finally {
-      for (const [key, value] of Object.entries(prev)) {
-        if (value === undefined) delete process.env[key];
-        else process.env[key] = value;
-      }
-    }
-    const config = JSON.parse(readFileSync(join(home, "config.json"), "utf8"));
-    expect(config.daemon.relay).toEqual({
-      enabled: true,
-      endpoint: "relay.molagent.ai",
-      useTls: true,
-    });
+    expect(out).toEqual([
+      "starting local daemon at 127.0.0.1:6767 …",
+      "daemon listening at 127.0.0.1:6767",
+    ]);
   });
 
   it("forwards --pi-home to runtime.start", async () => {
     const home = tmpHome();
-    writeFileSync(join(home, "daemon-keypair.json"), JSON.stringify({ publicKeyB64: "K" }));
     let receivedPiHome: string | undefined;
     const runtime = fakeRuntime({
       probe: async () => false,
       start: async (opts) => ((receivedPiHome = opts.piHome), 123),
     });
     const { ctx } = ctxWith(home, runtime);
-    await ensureLocalDaemonAndPair(ctx, { home, piHome: "/custom/.pi" }, { sleep: noSleep });
+    await ensureLocalDaemon(ctx, { home, piHome: "/custom/.pi" }, { sleep: noSleep });
     expect(receivedPiHome).toBe("/custom/.pi");
   });
 
   it("skips spawning when a daemon is already running", async () => {
     const home = tmpHome();
-    writeFileSync(join(home, "daemon-keypair.json"), JSON.stringify({ publicKeyB64: "K" }));
     let started = false;
     const runtime = fakeRuntime({
       probe: async () => true,
       start: async () => ((started = true), 1),
     });
     const { ctx, out } = ctxWith(home, runtime);
-    const code = await ensureLocalDaemonAndPair(ctx, { home }, { sleep: noSleep });
+    const code = await ensureLocalDaemon(ctx, { home }, { sleep: noSleep });
     expect(code).toBe(0);
     expect(started).toBe(false);
     expect(out.join("\n")).toContain("already running");
   });
 });
 
-describe("ensureLocalDaemonAndPair on a non-loopback host", () => {
+describe("ensureLocalDaemon on a non-loopback host", () => {
   const savedPw = process.env.PI_STUDIO_PASSWORD;
   afterEach(() => {
     if (savedPw === undefined) delete process.env.PI_STUDIO_PASSWORD;
@@ -483,7 +273,7 @@ describe("ensureLocalDaemonAndPair on a non-loopback host", () => {
     let started = false;
     const runtime = fakeRuntime({ start: async () => ((started = true), 1) });
     const { ctx, out, err } = ctxWith(home, runtime);
-    const code = await ensureLocalDaemonAndPair(
+    const code = await ensureLocalDaemon(
       ctx,
       { home, host: "0.0.0.0:6767" },
       { sleep: noSleep, json: true },
@@ -503,7 +293,7 @@ describe("ensureLocalDaemonAndPair on a non-loopback host", () => {
     delete process.env.PI_STUDIO_PASSWORD;
     const home = tmpHome();
     const { ctx, out, err } = ctxWith(home, fakeRuntime());
-    const code = await ensureLocalDaemonAndPair(ctx, { home, host: "0.0.0.0:6767" });
+    const code = await ensureLocalDaemon(ctx, { home, host: "0.0.0.0:6767" });
     expect(code).toBe(1);
     expect(out).toEqual([]);
     expect(err.join("\n")).toMatch(/PI_STUDIO_PASSWORD.*daemon\.auth\.password/);
@@ -512,7 +302,6 @@ describe("ensureLocalDaemonAndPair on a non-loopback host", () => {
   it("starts when a password is configured", async () => {
     delete process.env.PI_STUDIO_PASSWORD;
     const home = tmpHome();
-    writeFileSync(join(home, "daemon-keypair.json"), JSON.stringify({ publicKeyB64: "K" }));
     writeFileSync(
       join(home, "config.json"),
       JSON.stringify({ version: 1, daemon: { auth: { password: "hashed" } } }),
@@ -524,86 +313,15 @@ describe("ensureLocalDaemonAndPair on a non-loopback host", () => {
       start: async () => ((started = true), 1),
     });
     const { ctx } = ctxWith(home, runtime);
-    const code = await ensureLocalDaemonAndPair(
-      ctx,
-      { home, host: "0.0.0.0:6767" },
-      { sleep: noSleep },
-    );
+    const code = await ensureLocalDaemon(ctx, { home, host: "0.0.0.0:6767" }, { sleep: noSleep });
     expect(code).toBe(0);
     expect(started).toBe(true);
-  });
-});
-
-// ─── rotate-key ───────────────────────────────────────────────────────────────
-
-describe("rotateDaemonKeypair", () => {
-  it("replaces the keypair with a new one, owner-only, leaving no temp file", () => {
-    const home = tmpHome();
-    const path = join(home, "daemon-keypair.json");
-    writeFileSync(path, JSON.stringify({ publicKeyB64: "LEAKED", secretKeyB64: "S" }));
-    chmodSync(path, 0o644);
-    expect(readDaemonPublicKey(home)).toBe("LEAKED");
-
-    expect(rotateDaemonKeypair(home)).toBe(true);
-
-    const fresh = readDaemonPublicKey(home);
-    expect(fresh).toEqual(expect.any(String));
-    expect(fresh).not.toBe("LEAKED");
-    const written = JSON.parse(readFileSync(path, "utf8"));
-    expect(Buffer.from(written.publicKeyB64, "base64")).toHaveLength(32);
-    expect(Buffer.from(written.secretKeyB64, "base64")).toHaveLength(32);
-    expect(statSync(path).mode & 0o777).toBe(0o600);
-    expect(readdirSync(home)).toEqual(["daemon-keypair.json"]);
-  });
-
-  it("reports false when there was no keypair to revoke, and writes a first one", () => {
-    const home = tmpHome();
-
-    expect(rotateDaemonKeypair(home)).toBe(false);
-
-    expect(readDaemonPublicKey(home)).toEqual(expect.any(String));
-    expect(statSync(join(home, "daemon-keypair.json")).mode & 0o777).toBe(0o600);
-  });
-
-  it("invalidates the leaked pairing link: the next link carries a different offer key", async () => {
-    const home = tmpHome();
-    writeFileSync(
-      join(home, "daemon-keypair.json"),
-      JSON.stringify({ publicKeyB64: "LEAKED", secretKeyB64: "S" }),
-    );
-    const leakedLink = buildPairingUrl(readDaemonPublicKey(home)!, { host: "127.0.0.1:6767" });
-
-    rotateDaemonKeypair(home);
-
-    const { ctx, out } = ctxWith(home, fakeRuntime({ probe: async () => true }));
-    const code = await printPairing(ctx, home, "127.0.0.1:6767");
-    expect(code).toBe(0);
-    const printed = out.join("\n");
-    expect(printed).toContain(
-      buildPairingUrl(readDaemonPublicKey(home)!, { host: "127.0.0.1:6767" }),
-    );
-    expect(printed).not.toContain("LEAKED");
-    expect(printed).not.toContain(leakedLink);
-  });
-
-  it("leaves config.json (password hash, relay config) untouched — only the identity rotates", () => {
-    const home = tmpHome();
-    writeFileSync(join(home, "daemon-keypair.json"), JSON.stringify({ publicKeyB64: "K" }));
-    setDaemonPassword(home, "pw", fakeRuntime());
-    const before = readFileSync(join(home, "config.json"), "utf8");
-
-    rotateDaemonKeypair(home);
-    expect(readFileSync(join(home, "config.json"), "utf8")).toBe(before);
   });
 });
 
 // ─── --json (command level) ───────────────────────────────────────────────────────
 
 const HOST = "127.0.0.1:6767";
-
-function writeKeypair(home: string, key = "KEY123"): void {
-  writeFileSync(join(home, "daemon-keypair.json"), JSON.stringify({ publicKeyB64: key }));
-}
 
 /** Drive the real root program (global options + exit handling) with a recording sink. */
 async function runCli(
@@ -621,9 +339,8 @@ async function runCli(
 }
 
 describe("daemon --json", () => {
-  it("start --json prints one line with started:true and no QR when it spawns a daemon", async () => {
+  it("start --json prints one line with started:true when it spawns a daemon", async () => {
     const home = tmpHome();
-    writeKeypair(home);
     let probes = 0;
     const { out, err, code } = await runCli(
       home,
@@ -638,14 +355,11 @@ describe("daemon --json", () => {
       started: true,
       host: "127.0.0.1",
       port: 6767,
-      pairingUrl: buildPairingUrl("KEY123", { host: HOST }),
-      relay: null,
     });
   });
 
   it("start --json reports started:false (exit 0) when a daemon is already running", async () => {
     const home = tmpHome();
-    writeKeypair(home);
     let spawned = false;
     const { out, code } = await runCli(
       home,
@@ -658,31 +372,10 @@ describe("daemon --json", () => {
     expect(JSON.parse(out[0] as string)).toMatchObject({ up: true, started: false });
   });
 
-  it("start --json reports the relay endpoint the link routes through", async () => {
-    const home = tmpHome();
-    writeKeypair(home);
-    writeFileSync(
-      join(home, "config.json"),
-      JSON.stringify({
-        version: 1,
-        daemon: { relay: { enabled: true, endpoint: "relay.molagent.ai", useTls: true } },
-      }),
-    );
-    const { out } = await runCli(home, fakeRuntime({ probe: async () => true }), [
-      "--json",
-      "daemon",
-      "start",
-    ]);
-    const parsed = JSON.parse(out[0] as string);
-    expect(parsed.relay).toBe("relay.molagent.ai");
-    expect(parsed.pairingUrl).toContain("relay=relay.molagent.ai");
-  });
-
   it("start --json prints the not_healthy shape on stdout and exits non-zero", async () => {
     vi.useFakeTimers();
     try {
       const home = tmpHome();
-      writeKeypair(home);
       const pending = runCli(home, fakeRuntime({ probe: async () => false }), [
         "--json",
         "daemon",
@@ -704,27 +397,8 @@ describe("daemon --json", () => {
     }
   });
 
-  it("start --json with a healthy daemon but no key file prints no_keypair and exits non-zero", async () => {
-    const { out, err, code } = await runCli(tmpHome(), fakeRuntime({ probe: async () => true }), [
-      "--json",
-      "daemon",
-      "start",
-    ]);
-    expect(code).toBe(1);
-    expect(err).toEqual([]);
-    expect(out).toHaveLength(1);
-    expect(JSON.parse(out[0] as string)).toEqual({
-      up: true,
-      started: false,
-      host: "127.0.0.1",
-      port: 6767,
-      error: "no_keypair",
-    });
-  });
-
   it("restart --json prints exactly one line (the start result)", async () => {
     const home = tmpHome();
-    writeKeypair(home);
     writeFileSync(join(home, "pi-studio.pid"), "9999", "utf8");
     let probes = 0;
     const { out, code } = await runCli(home, fakeRuntime({ probe: async () => probes++ > 0 }), [
@@ -735,25 +409,6 @@ describe("daemon --json", () => {
     expect(code).toBe(0);
     expect(out).toHaveLength(1);
     expect(JSON.parse(out[0] as string)).toMatchObject({ up: true, started: true });
-  });
-
-  it("pair --json prints pairingUrl and relay, no QR", async () => {
-    const home = tmpHome();
-    writeKeypair(home);
-    const { out, code } = await runCli(home, fakeRuntime(), ["--json", "daemon", "pair"]);
-    expect(code).toBe(0);
-    expect(out).toHaveLength(1);
-    expect(JSON.parse(out[0] as string)).toEqual({
-      pairingUrl: buildPairingUrl("KEY123", { host: HOST }),
-      relay: null,
-    });
-  });
-
-  it("pair --json before any daemon has run prints no_keypair on stdout and exits non-zero", async () => {
-    const { out, err, code } = await runCli(tmpHome(), fakeRuntime(), ["--json", "daemon", "pair"]);
-    expect(code).toBe(1);
-    expect(err).toEqual([]);
-    expect(out).toEqual([JSON.stringify({ error: "no_keypair" })]);
   });
 
   it("stop --json prints stopped:true / stopped:false with today's exit codes", async () => {
@@ -812,7 +467,6 @@ describe("daemon --json", () => {
 
   it("restart waits for the old process to exit before it starts a new one", async () => {
     const home = tmpHome();
-    writeKeypair(home);
     writeFileSync(join(home, "pi-studio.pid"), "9999", "utf8");
     // The old daemon keeps answering health (and stays alive) for the first polls after SIGTERM.
     let oldAliveChecks = 0;
@@ -856,7 +510,6 @@ describe("daemon --json", () => {
 
   it("restart starts nothing and reports still_running when the old process never exits", async () => {
     const home = tmpHome();
-    writeKeypair(home);
     writeFileSync(join(home, "pi-studio.pid"), "9999", "utf8");
     let started = false;
     const { out, code } = await runCli(
@@ -875,72 +528,12 @@ describe("daemon --json", () => {
     ]);
   });
 
-  it("without --json, start and pair output is unchanged byte for byte", async () => {
-    const home = tmpHome();
-    writeKeypair(home);
-    const url = buildPairingUrl("KEY123", { host: HOST });
-    const qr = await renderQrToTerminal(url);
-
-    let probes = 0;
-    const start = await runCli(home, fakeRuntime({ probe: async () => probes++ > 0 }), [
-      "daemon",
-      "start",
-    ]);
-    expect(start.out).toEqual([
-      "starting local daemon at 127.0.0.1:6767 …",
-      "daemon listening at 127.0.0.1:6767",
-      qr,
-      `Pairing link: ${url}`,
-    ]);
-
-    const running = await runCli(home, fakeRuntime({ probe: async () => true }), [
-      "daemon",
-      "start",
-    ]);
-    expect(running.out).toEqual([
-      "daemon already running at 127.0.0.1:6767",
-      qr,
-      `Pairing link: ${url}`,
-    ]);
-
-    const pair = await runCli(home, fakeRuntime(), ["daemon", "pair"]);
-    expect(pair.out).toEqual([qr, `Pairing link: ${url}`]);
-
-    const noKey = await runCli(tmpHome(), fakeRuntime(), ["daemon", "pair"]);
-    expect(noKey.out).toEqual([]);
-    expect(noKey.err).toEqual([
-      "no daemon keypair found — start the daemon first (`pi-studio daemon start`).",
-    ]);
-
-    const stop = await runCli(tmpHome(), fakeRuntime(), ["daemon", "stop"]);
-    expect(stop.out).toEqual(["no running daemon found"]);
-  });
-
-  it("rotate-key and onboard ignore --json", async () => {
-    const url = buildPairingUrl("KEY123", { host: HOST });
-    const qr = await renderQrToTerminal(url);
-
-    const onboardHome = tmpHome();
-    writeKeypair(onboardHome);
-    const onboard = await runCli(onboardHome, fakeRuntime({ probe: async () => true }), [
+  it("onboard ignores --json", async () => {
+    const onboard = await runCli(tmpHome(), fakeRuntime({ probe: async () => true }), [
       "--json",
       "onboard",
     ]);
-    expect(onboard.out).toEqual([
-      "daemon already running at 127.0.0.1:6767",
-      qr,
-      `Pairing link: ${url}`,
-    ]);
-
-    const rotateHome = tmpHome();
-    writeKeypair(rotateHome);
-    const rotate = await runCli(rotateHome, fakeRuntime({ probe: async () => true }), [
-      "--json",
-      "daemon",
-      "rotate-key",
-    ]);
-    expect(rotate.out[0]).toContain("keypair rotated");
-    expect(rotate.out.every((l) => !l.startsWith("{"))).toBe(true);
+    expect(onboard.out).toEqual(["daemon already running at 127.0.0.1:6767"]);
   });
 });
 
@@ -985,7 +578,6 @@ describe("desktop app contract: CLI output read by the desktop app", () => {
   it("--json daemon start and restart: up/host/port typed as the app reads them", async () => {
     for (const cmd of ["start", "restart"]) {
       const home = tmpHome();
-      writeKeypair(home);
       let probes = 0;
       const { out } = await runCli(home, fakeRuntime({ probe: async () => probes++ > 0 }), [
         "--json",
@@ -996,7 +588,6 @@ describe("desktop app contract: CLI output read by the desktop app", () => {
       expect(o.up).toBe(true);
       expect(typeof o.host).toBe("string");
       expect(typeof o.port).toBe("number");
-      expect(typeof o.pairingUrl).toBe("string");
     }
   });
 
@@ -1021,19 +612,6 @@ describe("desktop app contract: CLI output read by the desktop app", () => {
       } finally {
         vi.useRealTimers();
       }
-
-      // no_keypair: healthy, but no key file.
-      const { out, code } = await runCli(tmpHome(), fakeRuntime({ probe: async () => true }), [
-        "--json",
-        "daemon",
-        cmd,
-      ]);
-      const o = onlyJsonObject(out);
-      expect(o.up).toBe(true);
-      expect(typeof o.host).toBe("string");
-      expect(typeof o.port).toBe("number");
-      expect(typeof o.error).toBe("string");
-      expect(code).toBe(1);
     }
   });
 
@@ -1080,10 +658,9 @@ describe("desktop app contract: CLI output read by the desktop app", () => {
 
 const DAMAGED_CONFIG = '{ "daemon": { "auth": { "password": "$2a$10$abcdefghijklmnopqrstuv"';
 
-/** A home whose config.json is truncated mid-password-hash, with a keypair and no other file. */
+/** A home whose config.json is truncated mid-password-hash, with no other file. */
 function damagedHome(): { home: string; configPath: string } {
   const home = tmpHome();
-  writeKeypair(home);
   const configPath = join(home, "config.json");
   writeFileSync(configPath, DAMAGED_CONFIG);
   return { home, configPath };
@@ -1093,7 +670,6 @@ describe("a damaged config.json", () => {
   it.each([
     ["daemon start", ["daemon", "start"]],
     ["daemon restart", ["daemon", "restart"]],
-    ["daemon pair", ["daemon", "pair"]],
     ["daemon set-password", ["daemon", "set-password", "pw"]],
     ["extensions list --local", ["extensions", "list", "--local"]],
   ])(
@@ -1119,14 +695,13 @@ describe("a damaged config.json", () => {
       expect(start).not.toHaveBeenCalled();
       expect(kill).not.toHaveBeenCalled();
       expect(readFileSync(configPath, "utf8")).toBe(DAMAGED_CONFIG);
-      expect(readdirSync(home).toSorted()).toEqual(["config.json", "daemon-keypair.json"]);
+      expect(readdirSync(home)).toEqual(["config.json"]);
     },
   );
 
   it.each([
     ["daemon start", ["daemon", "start"]],
     ["daemon restart", ["daemon", "restart"]],
-    ["daemon pair", ["daemon", "pair"]],
     ["daemon set-password", ["daemon", "set-password", "pw"]],
     ["extensions list --local", ["extensions", "list", "--local"]],
   ])("%s prints the message naming the file on stderr and exits non-zero", async (_name, args) => {
@@ -1140,38 +715,15 @@ describe("a damaged config.json", () => {
     expect(readFileSync(configPath, "utf8")).toBe(DAMAGED_CONFIG);
   });
 
-  it("start with a relay env var does not rewrite the damaged file", async () => {
-    const { home, configPath } = damagedHome();
-    const saved = process.env.PI_STUDIO_RELAY_ENABLED;
-    process.env.PI_STUDIO_RELAY_ENABLED = "true";
-    try {
-      const { code } = await runCli(home, fakeRuntime(), ["--json", "daemon", "start"]);
-      expect(code).toBe(1);
-    } finally {
-      if (saved === undefined) delete process.env.PI_STUDIO_RELAY_ENABLED;
-      else process.env.PI_STUDIO_RELAY_ENABLED = saved;
-    }
-    expect(readFileSync(configPath, "utf8")).toBe(DAMAGED_CONFIG);
-  });
-
   it("setDaemonPassword throws config_unreadable and leaves the file byte-identical", () => {
     const { home, configPath } = damagedHome();
     expect(() => setDaemonPassword(home, "pw", fakeRuntime())).toThrow(ConfigUnreadableError);
     expect(readFileSync(configPath, "utf8")).toBe(DAMAGED_CONFIG);
-    expect(readdirSync(home).toSorted()).toEqual(["config.json", "daemon-keypair.json"]);
-  });
-
-  it("persistRelayEnvOverrides throws config_unreadable and leaves the file byte-identical", () => {
-    const { home, configPath } = damagedHome();
-    expect(() => persistRelayEnvOverrides(home, { PI_STUDIO_RELAY_ENABLED: "true" })).toThrow(
-      ConfigUnreadableError,
-    );
-    expect(readFileSync(configPath, "utf8")).toBe(DAMAGED_CONFIG);
+    expect(readdirSync(home)).toEqual(["config.json"]);
   });
 
   it("a config that fails the schema is refused the same way", async () => {
     const home = tmpHome();
-    writeKeypair(home);
     writeFileSync(
       join(home, "config.json"),
       JSON.stringify({ agents: { providers: { other: {} } } }),
@@ -1184,7 +736,6 @@ describe("a damaged config.json", () => {
   it("writers leave no temp file behind and keep 0600 on success", () => {
     const home = tmpHome();
     setDaemonPassword(home, "pw", fakeRuntime());
-    persistRelayEnvOverrides(home, { PI_STUDIO_RELAY_ENABLED: "true" });
     expect(readdirSync(home)).toEqual(["config.json"]);
     expect(statSync(join(home, "config.json")).mode & 0o777).toBe(0o600);
   });

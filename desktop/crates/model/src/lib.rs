@@ -8,7 +8,6 @@
 mod address_rule;
 mod cli_tool;
 mod onboarding;
-pub mod pairing;
 pub mod pin;
 mod registry;
 
@@ -16,9 +15,9 @@ pub use address_rule::{address_matches, normalize_daemon_url};
 pub use cli_tool::CliToolState;
 pub use onboarding::{AppName, Onboarding, Stage};
 pub use registry::{
-    DEFAULT_DAEMON_PORT, EntryV3, EntryView, FailReason, Kind, LocalState, MAX_ADDRESS_CHARS, MAX_ENTRIES, MAX_HOST_CHARS, MAX_IDENTITY_FILE_CHARS,
-    MAX_JUMP_CHARS, MAX_LINK_CHARS, MAX_NAME_CHARS, MAX_PASSWORD_CHARS, MAX_USER_CHARS, MigratedSecret, NewEntry, REGISTRY_V3, RegistryError, RegistryV3,
-    RemoteFailReason, RemoteInstallStage, RemoteState, Secret, SshFields, SshView, Update, check_host, check_identity_file, check_jump, check_link,
+    AnyRegistry, DEFAULT_DAEMON_PORT, EntryV3, EntryView, FailReason, Kind, LocalState, MAX_ADDRESS_CHARS, MAX_ENTRIES, MAX_HOST_CHARS,
+    MAX_IDENTITY_FILE_CHARS, MAX_JUMP_CHARS, MAX_NAME_CHARS, MAX_PASSWORD_CHARS, MAX_USER_CHARS, MigratedSecret, NewEntry, REGISTRY_V3, RegistryError,
+    RegistryV3, RemoteFailReason, RemoteInstallStage, RemoteState, Secret, SshFields, SshView, Update, check_host, check_identity_file, check_jump,
     check_password, check_port, check_user, decode_registry_any, decode_registry_v3, encode_registry_v3,
 };
 
@@ -536,7 +535,7 @@ mod tests {
         assert_eq!(Stage::classify(&fresh, 0, true), Stage::Existing, "a file in daemon-state");
         let used = RegistryV3 { last_used_id: Some(EntryId::local()), ..RegistryV3::default() };
         assert_eq!(Stage::classify(&used, 0, false), Stage::Existing, "lastUsedId");
-        let added = fresh.add(id, NewEntry::Relay { name: "Relay".to_owned() }).unwrap();
+        let added = fresh.add(id, NewEntry::Direct { name: "Work".to_owned(), address: "h:1".to_owned(), has_password: false }).unwrap();
         assert_eq!(Stage::classify(&added, 0, false), Stage::Existing, "a non-local entry");
     }
 }

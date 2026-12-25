@@ -26,7 +26,6 @@
     "clean": "rm -rf dist *.tsbuildinfo"
   },
   "dependencies": {
-    "@av-pi-studio/protocol": "^0.3.22",
-    "@av-pi-studio/relay": "^0.3.22"
+    "@av-pi-studio/protocol": "^0.3.22"
   }
 }

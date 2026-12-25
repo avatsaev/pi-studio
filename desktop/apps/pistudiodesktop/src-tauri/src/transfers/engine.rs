@@ -49,25 +49,11 @@ const EARLY_CANCEL_MAX: usize = 64;
 const MAX_ID_BYTES: usize = 64;
 
 /// The codes of a refused open that another attempt can mend (spec § What the engine retries): the
-/// daemon, or the way to it, is not up yet (`unreachable`, `timeout`, `handshake`; the relay's
-/// `relay_unreachable`, `daemon_offline`, `daemon_unresponsive`, `too_many_clients`; an SSH host's
+/// daemon, or the way to it, is not up yet (`unreachable`, `timeout`, `handshake`; an SSH host's
 /// `daemon_not_running`, `ssh_lost`), the local daemon is still starting, or the owner thread did not
-/// answer in time (`busy`). Every other code waits for the user: a wrong password or key, a link or a
-/// config that is not valid, a daemon that must be updated, a host key to trust.
-const RETRIED: [&str; 12] = [
-    "unreachable",
-    "timeout",
-    "handshake",
-    "relay_unreachable",
-    "daemon_offline",
-    "daemon_unresponsive",
-    "too_many_clients",
-    "daemon_not_running",
-    "ssh_lost",
-    "local_not_ready",
-    "local_stopped",
-    "busy",
-];
+/// answer in time (`busy`). Every other code waits for the user: a wrong password or key, a config
+/// that is not valid, a daemon that must be updated, a host key to trust.
+const RETRIED: [&str; 8] = ["unreachable", "timeout", "handshake", "daemon_not_running", "ssh_lost", "local_not_ready", "local_stopped", "busy"];
 
 fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     // Nothing under these locks can leave their data half-changed.
@@ -80,7 +66,7 @@ fn connect_error(refusal: Refusal) -> ConnectError {
 }
 
 /// The engine's supplier of sockets: the current entry's daemon, opened as `transport_open` opens
-/// it (a dialled address and password, the relay, or a channel of the shared SSH session) with the
+/// it (a dialled address and password, or a channel of the shared SSH session) with the
 /// engine's message limit.
 pub struct AppConnector {
     access: OwnerAccess,
@@ -337,29 +323,12 @@ mod tests {
     /// § What the engine retries, whole: the app's table and the engine's `FINAL_CODES` agree with it.
     #[test]
     fn the_codes_are_retried_or_final_as_the_spec_says() {
-        for code in [
-            "unreachable",
-            "timeout",
-            "handshake",
-            "relay_unreachable",
-            "daemon_offline",
-            "daemon_unresponsive",
-            "too_many_clients",
-            "daemon_not_running",
-            "ssh_lost",
-            "local_not_ready",
-            "local_stopped",
-            "busy",
-        ] {
+        for code in ["unreachable", "timeout", "handshake", "daemon_not_running", "ssh_lost", "local_not_ready", "local_stopped", "busy"] {
             assert!(connect_error(Refusal::new(code, "Try again.")).retry, "{code} is retried");
             assert!(!FINAL_CODES.contains(&code), "{code} is retried and final");
         }
         // What no retry mends, from the engine's own list down to the app's: the app never asks to retry any.
         let by_the_engine = [
-            "wrong_key",
-            "daemon_outdated",
-            "protocol_error",
-            "invalid_link",
             "auth_failed",
             "host_key_unknown",
             "host_key_changed",

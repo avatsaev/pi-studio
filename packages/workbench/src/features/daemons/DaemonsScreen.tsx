@@ -38,7 +38,6 @@ import {
 import {
   buildDaemonsScreenView,
   type BannerView,
-  LINK_INVALID_LABEL,
   type EntryRowView,
   type LocalRowView,
   type RemoteRowView,
@@ -61,7 +60,6 @@ function DaemonsDialog({ daemons }: { daemons: HostDaemons }) {
   const error = useDaemonsStore((s) => s.error);
   const closeScreen = useDaemonsStore((s) => s.closeScreen);
   const setError = useDaemonsStore((s) => s.setError);
-  const invalidLinks = useDaemonsStore((s) => s.invalidLinks);
   const status = useConnectionStore((s) => s.status);
   const snapshot = useDaemons();
   const [form, setForm] = useState<FormMode | null>(null);
@@ -89,7 +87,7 @@ function DaemonsDialog({ daemons }: { daemons: HostDaemons }) {
   }, [open, daemons, localState]);
 
   if (!snapshot) return null;
-  const view = buildDaemonsScreenView(snapshot, error, invalidLinks);
+  const view = buildDaemonsScreenView(snapshot, error);
 
   /** Run a host action; its failure becomes the banner, a stale banner is cleared first. */
   async function run(action: () => Promise<ActionOutcome>): Promise<void> {
@@ -240,11 +238,6 @@ function EntryRow({
           <span className={styles.kind}>{row.kindLabel}</span>
           {row.current && <span className={styles.currentMark}>Current</span>}
         </div>
-        {row.linkInvalid && (
-          <div className={styles.linkInvalid} role="status">
-            {LINK_INVALID_LABEL}
-          </div>
-        )}
         {row.address && (
           <div className={styles.address} title={row.address}>
             {row.address}
@@ -277,11 +270,6 @@ function EntryRow({
         {row.actions.includes("open") && (
           <Button size="xs" variant="secondary" onClick={onOpen}>
             Open
-          </Button>
-        )}
-        {row.actions.includes("replaceLink") && (
-          <Button size="xs" variant="secondary" onClick={onEdit}>
-            Replace link
           </Button>
         )}
         {row.actions.includes("edit") && (

@@ -26,11 +26,11 @@ Or `npm link` inside `packages/cli` to expose `pi-studio` globally on `PATH`.
 `npm run build:binary -- --target <linux-x64|linux-arm64|darwin-arm64|darwin-x64>`
 (`scripts/build-binary.mjs`, after `npm run build`) compiles `dist/binary-main.js` with the root's
 pinned Bun into `dist-binary/pi-studio-<version>-<target>/` and a `.tar.gz`: `pi-studio` (the whole
-CLI plus daemon, relay, Pi and `skills`), the `bun` script and Pi's runtime assets.
+CLI plus daemon, Pi and `skills`), the `bun` script and Pi's runtime assets.
 `binary-main.ts` dispatches on the first argument (`binary-dispatch.ts` decides): `__daemon <json>`,
-`__relay <json>`, `__pi …`, `__skills …`, `__update-helper <json>` (the server's `runBinaryHelperMain`,
+`__pi …`, `__skills …`, `__update-helper <json>` (the server's `runBinaryHelperMain`,
 then `process.exit`), else the normal CLI (`run`). The sub-command names and JSON are the server's runtime
-seam (`SUBCOMMAND`, `DaemonOpts`, `RelayOpts`). `node-pty` is `--external` (never loaded under Bun). The server's
+seam (`SUBCOMMAND`, `DaemonOpts`). `node-pty` is `--external` (never loaded under Bun). The server's
 session-file worker (`session-file-worker.js`) and Pi's two worker files are extra entries; the build pins `--root` to
 the repository and defines `PI_STUDIO_SESSION_WORKER` as the worker's path inside the executable.
 `--version <x.y.z>` (the executable reports that version: the build rewrites the three packages'
@@ -45,7 +45,7 @@ for `scripts/binary-update-check/`, never for a release. Darwin builds are ad-ho
 src/
   cli.ts                 Entrypoint — parse argv, call run(), exit with code.
   binary-main.ts         Entry of the compiled binary (not part of the npm `bin`): runs what `binary-dispatch.ts` picks.
-  binary-dispatch.ts     parseBinaryCommand(args) → daemon|relay|pi|skills|update-helper|cli; parseDaemonOpts/parseRelayOpts validate the JSON arguments.
+  binary-dispatch.ts     parseBinaryCommand(args) → daemon|pi|skills|update-helper|cli; parseDaemonOpts validates the `__daemon` JSON argument.
   binary-dispatch.test.ts
   program.ts             buildProgram() — root Commander program, global options, default action.
   version.generated.ts   PACKAGE_VERSION — generated from package.json by `scripts/gen-version.mjs`
@@ -54,8 +54,7 @@ src/
   connection.ts          parseHost() — parse "host:port" or bare host strings.
   client-id.ts           Stable per-machine client-id storage + resolveHome().
   output.ts              renderTable(), renderObject(), renderJson() — table/JSON output helpers.
-  pairing.ts             buildPairingUrl() + readDaemonPublicKey() — relay pairing URL construction.
-  qr.ts                  renderQrToTerminal() — QR code string via the `qrcode` library.
+  qr.ts                  renderQrToTerminal() — QR code string via the `qrcode` library (`auth login`).
 
   auth-runtime.ts        AuthRuntime seam — resolvePiAuthPaths() (daemon-parity `<piHome>/agent/auth.json`),
                           lazy `ModelRuntime` construction (`defaultAuthRuntime(paths, prepare?)`: `prepare`,
@@ -79,7 +78,7 @@ src/
   agent-commands.test.ts
   agent-commands-e2e.test.ts  run/send/wait/attach against a real dev daemon (stream subscription, failure reason).
 
-  daemon-commands.ts     Daemon command group (start/stop/status/set-password/pair/rotate-key).
+  daemon-commands.ts     Daemon command group (start/stop/status/set-password) and `onboard`.
   daemon-commands.test.ts
 
   extensions-commands.ts `extensions` command group (list/select/sync) + daemon-free `list
@@ -89,10 +88,6 @@ src/
   daemon-control.ts      DaemonRuntime — probe/start/stop/waitForDaemon (spawns server process).
   feature-commands.ts    Feature command group (terminal/provider/worktree/…).
   feature-commands.test.ts
-
-  relay-commands.ts      `relay` command group (start/stop/status) — self-hosted relay-server lifecycle.
-  relay-commands.test.ts
-  relay-control.ts        RelayRuntime — probe/start/stop/waitForRelay (spawns relay process); mirrors daemon-control.ts.
 
   pi-commands.ts         `pi` pass-through command — proxies argv/exit-code to the embedded Pi CLI.
   pi-commands.test.ts
@@ -133,7 +128,7 @@ Registered on the root Commander program:
 Default action (no subcommand):
 
 - `pi-studio <path>` → `open_project` on the daemon at that path.
-- `pi-studio` (bare) → ensure a local daemon is running, then print the pairing QR code.
+- `pi-studio` (bare) → ensure a local daemon is running.
 
 ---
 
@@ -185,7 +180,7 @@ top-level `attach` alias) skip them at the subscription site in `agent-commands.
 `--json` branch, so **both** plain and `--json` modes print nothing for a partial and no duplicate
 `[tool running]` lines appear. `agent logs`/`log` are fetch-based and never see partials (they are
 never persisted). Rendering streamed tool output in the CLI is not implemented; the live tail is a
-web-client affordance.
+desktop app affordance.
 
 **`attach` subscribes (sprint-166).** The daemon sends an agent's `agent_stream` frames only to the
 sessions subscribed to it, so `attachAgent` calls `AgentStreamHub.of(client).subscribe(agentId, …)`
@@ -288,36 +283,29 @@ the file both the CLI and every future agent spawn read, before any agent needs 
 
 | Command                                   | Description                                                                                                                  |
 | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `daemon start`                            | Spawn a local daemon (if not already running), persist any `PI_STUDIO_RELAY_*` env vars into `config.json`, print pairing QR |
+| `daemon start`                            | Spawn a local daemon (if not already running) and print where it listens                                                    |
 | `daemon stop`                             | Send SIGTERM to the local daemon, then wait up to 15 s for the process to exit                                              |
 | `daemon restart`                          | Stop (waiting for the old process to exit), then start the local daemon                                                      |
 | `daemon status`                           | Print health + PID                                                                                                           |
 | `daemon set-password <pw>`                | Bcrypt-hash the password into `$PI_STUDIO_HOME/config.json`                                                                  |
-| `daemon pair`                             | Print the pairing URL / QR for an already-running daemon                                                                     |
-| `daemon rotate-key`                       | Mint a fresh pairing keypair (stop → write new key atomically → restart → print new QR); revokes every previously-issued pairing link |
-| `onboard` (top-level, not under `daemon`) | Alias for `daemon start`'s behavior — start a local daemon if needed and show the pairing QR                                 |
+| `onboard` (top-level, not under `daemon`) | Alias for `daemon start`'s behavior — start a local daemon if needed                                                        |
 
-`ensureLocalDaemonAndPair(ctx, opts)` — shared by the bare `pi-studio` default action, `daemon
+`ensureLocalDaemon(ctx, opts)` — shared by the bare `pi-studio` default action, `daemon
 start`, and `onboard`:
 
-1. `persistRelayEnvOverrides(home)` — see below.
-2. Probe `host:port` with `DaemonRuntime.probe()`.
-3. If not running: call `DaemonRuntime.start({ home, listen })`.
-4. Wait up to N seconds for `GET /api/health` to return 200.
-5. Print pairing QR via `buildPairingUrl()` + `renderQrToTerminal()`.
+1. Probe `host:port` with `DaemonRuntime.probe()`.
+2. If not running: call `DaemonRuntime.start({ home, listen })`.
+3. Wait up to N seconds for `GET /api/health` to return 200.
 
-**`--json` (`start`, `restart`, `pair`, `stop` only).** The global `--json` flag makes each write
-exactly one JSON line to stdout (no QR, no prose; errors are JSON on stdout, not stderr). `start`
-and `restart` pass `{ json: true }` to `ensureLocalDaemonAndPair` (an explicit parameter — the
-function never reads the global flag, so `rotate-key`, `onboard` and the default action stay
-byte-for-byte unchanged under `--json`); `restart` prints only the start result. `pair` passes it to
-`printPairing(ctx, home, host, json)`. `relay` is the relay endpoint string the link routes through
-(`resolvePairingRelayInfo(...).endpoint`) or `null`; `pairingUrl` is a credential on relay links.
+**`--json` (`start`, `restart`, `stop` only).** The global `--json` flag makes each write
+exactly one JSON line to stdout (no prose; errors are JSON on stdout, not stderr). `start`
+and `restart` pass `{ json: true }` to `ensureLocalDaemon` (an explicit parameter — the
+function never reads the global flag, so `onboard` and the default action stay
+byte-for-byte unchanged under `--json`); `restart` prints only the start result.
 
 | Command | Success (exit 0) | Failure (exit 1) |
 | --- | --- | --- |
-| `start`, `restart` | `{"up":true,"started":<bool>,"host","port","pairingUrl","relay"}` (`started:false` when already running) | `{"up":false,"host","port","error":"not_healthy"}` or `"error":"config_unreadable"` (damaged `config.json`, nothing spawned); healthy but no key file: `{"up":true,"started":<bool>,"host","port","error":"no_keypair"}` |
-| `pair` | `{"pairingUrl","relay"}` | `{"error":"no_keypair"}` |
+| `start`, `restart` | `{"up":true,"started":<bool>,"host","port"}` (`started:false` when already running) | `{"up":false,"host","port","error":"not_healthy"}`, `"error":"unprotected_bind"` or `"error":"config_unreadable"` (damaged `config.json`, nothing spawned) |
 | `stop` | `{"stopped":true}` | `{"stopped":false}` (no daemon); `{"stopped":false,"error":"still_running"}` (it did not exit in 15 s) |
 | `restart` when the old daemon did not exit | — | `{"up":false,"host","port","error":"still_running"}` |
 
@@ -338,22 +326,10 @@ Free functions: `waitForDaemon(runtime, host, port, opts)` polls health until up
 process is gone (the signal failed and one liveness check says gone) is removed and reported as not
 running; a process that survives the wait, or cannot be signalled but exists, is
 `{stopped:false, error:"still_running"}`; after a confirmed exit the pid file is removed when it
-still names that pid. `daemon restart` and `daemon rotate-key` stop first and, on `still_running`,
-start nothing (a start would find the old daemon still answering and call it running).
+still names that pid. `daemon restart` stops first and, on `still_running`,
+starts nothing (a start would find the old daemon still answering and call it running).
 
-`persistRelayEnvOverrides(home, env = process.env)` (`daemon-control.ts`) — writes any
-`PI_STUDIO_RELAY_*` env vars present in `env` into `config.json`'s `daemon.relay` (creating the
-file/home if missing), so a `daemon start`/`restart`/`onboard` run WITH relay env vars set makes
-the daemon remember them on a LATER run WITHOUT those env vars. Needed because
-`@av-pi-studio/server`'s `loadConfig`/`overlayEnv` only overlays env vars onto the in-memory config
-for that one process — it never writes back to disk, so without this the relay config a `daemon
-start` was invoked with was otherwise silently forgotten as soon as the shell/env that set it was
-gone. No-ops (never touches or creates `config.json`) when no `PI_STUDIO_RELAY_*` env var is set, so
-a plain `daemon start` can't force a config file into existence or clobber an already-persisted
-relay config. Mirrors `setDaemonPassword`'s read-merge-write shape; only the fields whose env var is
-actually present get overwritten.
-
-`setDaemonPassword` and `persistRelayEnvOverrides` both go through `updateConfigFile`: it reads the
+`setDaemonPassword` goes through `updateConfigFile`: it reads the
 raw `config.json` with the server's `readRawConfig`, edits the `daemon` object, and writes with the
 shared `writeConfigFile`, which is **atomic and owner-only**: a temp file in the same directory
 created `0600`, fsync, rename (so a config written before the `0600` rule is replaced by a `0600`
@@ -364,25 +340,11 @@ file stays byte-identical, and a missing file is still created.
 **Damaged `config.json`.** `reportingConfigErrors(ctx, hostArg, json, run)` (`daemon-commands.ts`,
 also used by `extensions list --local`) turns a `ConfigUnreadableError` into the error message on
 stderr, or with `--json` one `{up:false, host, port, error:"config_unreadable"}` line, and exit 1. It
-wraps `ensureLocalDaemonAndPair` (so `daemon start`, `restart`, `onboard`, `rotate-key`'s start and
-the bare default action), `daemon pair` and `daemon set-password`. `daemon restart` loads the config
+wraps `ensureLocalDaemon` (so `daemon start`, `restart`, `onboard` and
+the bare default action) and `daemon set-password`. `daemon restart` loads the config
 *before* it stops the running daemon, so a refused start never leaves the machine with no daemon.
-Every check runs before a daemon is spawned: `persistRelayEnvOverrides` and the unprotected-bind
-pre-check read the file first, and a schema failure surfaces from the same `loadConfig`.
-
-`rotateDaemonKeypair(home)` (`daemon-control.ts`) — replaces `$PI_STUDIO_HOME/daemon-keypair.json` with
-a new pair (`generateDaemonKeypair` + `writeDaemonKeypair` from the server package: temp file created
-0600 in the same directory, fsync, rename), so the file is never missing or half-written; returns
-whether a key existed before. Credential revocation, not housekeeping: a pairing
-link's `offer=` key IS the credential on a relay-routed connection (`connection-store.ts` ignores
-the password field in that mode), and the relay rendezvous id is
-`deriveRelaySessionId(publicKey)` — deterministic for the life of the key. A leaked pairing
-link/QR therefore grants access forever until the key behind it is replaced, which is what
-`daemon rotate-key` exists for. The command stops the daemon FIRST (a live daemon holds the old key
-in memory and keeps answering on the old relay session id, so replacing the file under it would
-revoke nothing), writes the new key, then goes through `ensureLocalDaemonAndPair` — the daemon reads
-the new pair on boot and the new QR is printed. Deliberately touches nothing in
-`config.json`: the password hash and relay config survive a rotation.
+Every check runs before a daemon is spawned: the unprotected-bind pre-check reads the file first,
+and a schema failure surfaces from the same `loadConfig`.
 
 ### `extensions` group (`extensions-commands.ts`)
 
@@ -432,42 +394,6 @@ maps to a canonical RPC name in `FEATURE_RPC`, all of which match registered dae
 | `provider`    | `ls`, `models <providerId>`                                                                                                                                 | `list_providers`, `list_models`                                                                                                                                                                                                                 |
 | `worktree`    | `create <name> [--workspace]`, `ls`, `archive <name>`                                                                                                       | `create_pistudio_worktree_request`, `pistudio_worktree_list_request`, `pistudio_worktree_archive_request`                                                                                                                                       |
 | _(top-level)_ | `open <path>`                                                                                                                                               | `open_project_request` (same path as the bare `pi-studio <path>` default action)                                                                                                                                                                |
-
-### `relay` group (`relay-commands.ts`)
-
-| Command                               | Description                                                          |
-| ------------------------------------- | -------------------------------------------------------------------- |
-| `relay start [--listen <host:port>]`  | Spawn a local relay server (default `0.0.0.0:7000`), wait for health |
-| `relay stop`                          | Send SIGTERM to the local relay                                      |
-| `relay status [--listen <host:port>]` | Print up/down for the relay at that address                          |
-
-A self-hosted deployment of `@av-pi-studio/relay`'s standalone `startRelayServer()`
-(`packages/relay/src/relay-server.ts` — a `ws` `WebSocketServer` that routes control, data and client
-sockets by their first JSON frame (`control.ts`), pipes each client socket to one daemon data socket,
-plus a bare `GET /health`). Runs as its OWN managed process, entirely separate from the daemon's
-lifecycle — the relay has no identity keypair, no `$PI_STUDIO_HOME` state beyond its own PID file
-(`pi-studio-relay.pid`), and no per-project data; it only pairs a client's connection with a data
-socket the daemon opened outbound, keyed by session id (architecture/relay-protocol.md). Typically run on a
-separate publicly-reachable host from the daemon it relays for.
-
-`RelayRuntime` (`relay-control.ts`, mirrors `DaemonRuntime` exactly):
-
-- `probe(host, port)` — HTTP GET `/health`, returns true if 200.
-- `start(opts)` — `relayCommand` (runtime seam; on Node it resolves `@av-pi-studio/relay/server` via
-  `import.meta.resolve`, the same pattern `subprocessStarter` uses for `@av-pi-studio/server`) and
-  spawn it detached — a `node -e` script calling
-  `startRelayServer({ host, port })`, write the child's pid to
-  `$PI_STUDIO_HOME/pi-studio-relay.pid`.
-- `kill(pid)` — send SIGTERM.
-- `waitForRelay(runtime, host, port, opts)` — poll health until up or timeout; `runRelayStart()`
-  exposes this with an injectable `sleep` for tests, exactly like `ensureLocalDaemonAndPair`'s
-  `startOpts.sleep`.
-
-The package is also directly runnable standalone (no CLI needed) via its own `bin`:
-`pi-studio-relay [--listen host:port]` (or `PI_STUDIO_RELAY_LISTEN` env), e.g.
-`npx @av-pi-studio/relay` on a bare VM.
-
----
 
 ### `pi` command (`pi-commands.ts`)
 
@@ -592,7 +518,6 @@ interface CliContext {
   rpcTimeoutMs?: number; // default RPC timeout override
   connectOverrides?: Pick<ConnectOptions, "transport" | "clientId" | "home">; // test hooks
   daemon?: DaemonRuntime; // local daemon control override for tests
-  relay?: RelayRuntime; // local relay-server control override for tests
   update?: UpdateRuntime; // self-update control override for tests
   pi?: PiRuntime; // embedded Pi CLI proxy runtime override for tests
   auth?: AuthRuntime; // Pi auth-engine seam (ModelRuntime login/status/logout) override for tests
@@ -626,45 +551,17 @@ Exit codes (`cli-core.ts`):
 
 ---
 
-## Pairing / QR
-
-`buildPairingUrl(publicKeyB64, { host, relay, baseUrl })` constructs a pairing URL
-(`https://app.molagent.ai/#offer=<publicKeyB64>&host=<host>` by default — `DEFAULT_PAIRING_BASE`
-in `pairing.ts`, Pi-Studio's own production web-client; override via `PI_STUDIO_APP_BASE_URL`/
-`config.app.baseUrl` for self-hosted deployments, which should point it at THEIR OWN web-client
-origin instead) encoding the daemon's
-persistent **Curve25519** public key in the URL **fragment** (never sent to the pairing web
-origin), plus either a direct `host` hint OR relay-routing info (`&relay=<endpoint>
-&relayTls=<0|1>`) — the two are mutually exclusive; `relay` wins when both are available.
-`printPairing` (`daemon-commands.ts`) resolves which one to pass by reading `daemon.relay` from
-`config.json` (`@av-pi-studio/server`'s `loadConfig`, env-overlaid): when `daemon.relay.enabled`,
-it uses `publicEndpoint`/`publicUseTls` (falling back to `endpoint`/`useTls` if no separate public
-address was configured) and omits `host` entirely — a relay-only daemon behind a firewall/NAT has
-no reachable direct host to offer. `printPairing` also forwards `config.app.baseUrl`
-(`PI_STUDIO_APP_BASE_URL` env override) as `baseUrl` — self-hosted/local deployments (e.g. the
-Docker compose stack, `docker/docker-compose.yml`) should set this to their own reachable
-web-client origin instead of the unreachable default. The QR/link encodes this URL so a
-browser/mobile client can scan/paste it to connect directly (`workbench`'s
-`connection-store.ts#connect()` detects the link via `@av-pi-studio/client`'s `parsePairingUrl` and
-branches to `createRelayTransport` when it carries a relay offer).
-
-`readDaemonPublicKey(home)` reads the keypair from `$PI_STUDIO_HOME/daemon-keypair.json` (same file
-`@av-pi-studio/server`'s `daemon/identity-files.ts` writes/reads — `{ publicKeyB64, secretKeyB64 }`).
-
----
-
 ## Invariants
 
-- **The CLI process never runs daemon/relay code in-process.** It only speaks the WebSocket API to
-  drive an existing daemon, and only resolves `@av-pi-studio/server`/`@av-pi-studio/relay/server`
+- **The CLI process never runs daemon code in-process.** It only speaks the WebSocket API to
+  drive an existing daemon, and only resolves `@av-pi-studio/server`
   via `import.meta.resolve` (never `await import()`) to bake an absolute module URL into a detached
-  `node -e` subprocess it spawns — see `daemon-control.ts`'s `subprocessStarter` and
-  `relay-control.ts`'s `subprocessRelayStarter`. This does **not** extend to Pi's own auth engine:
+  `node -e` subprocess it spawns — see `daemon-control.ts`'s `subprocessStarter`. This does **not** extend to Pi's own auth engine:
   the `auth` group loads `@earendil-works/pi-coding-agent`'s `ModelRuntime` in-process, lazily —
   `auth-runtime.ts` only constructs it inside an `auth login`/`status`/`logout` action, never at
   import or registration time — and writes Pi's own `auth.json` under Pi's own file lock
   (`FileAuthStorageBackend`), the same file the daemon's spawned `pi --mode rpc` processes read.
-  `ModelRuntime` is neither "daemon" nor "relay" code, so this doesn't contradict the rule above;
+  `ModelRuntime` is not "daemon" code, so this doesn't contradict the rule above;
   it's a second, narrower exception worth naming explicitly. Note this is orthogonal to a
   pre-existing, unrelated fact: `daemon-commands.ts` and `pi-commands.ts` already statically import
   `@av-pi-studio/server`, whose module graph transitively pulls in the real
@@ -686,17 +583,17 @@ branches to `createRelayTransport` when it carries a relay offer).
   timing out), SIGINT/SIGTERM → clean close (so `daemon stop` removes `pi-studio.pid`), and the exit
   after a self-update's shutdown (without it the daemon cannot update itself). Test:
   `packages/server/src/runtime/self.test.ts`.
-- **The runtime seam (sprint-139/task-002) is a further narrow exception.** `daemon-control.ts`,
-  `relay-control.ts` and `pi-commands.ts` import `daemonCommand`, `relayCommand`
+- **The runtime seam (sprint-139/task-002) is a further narrow exception.** `daemon-control.ts`
+  and `pi-commands.ts` import `daemonCommand`
   and `piCommand` from `@av-pi-studio/server`'s `runtime/self.ts`: pure argv/path builders
   that spawn and bind nothing. The CLI passes the Node-only module resolvers
-  (`import.meta.resolve("@av-pi-studio/server")` and `…/relay/server`) in as
+  (`import.meta.resolve("@av-pi-studio/server")`) in as
   functions, so they run in its own module graph and are never called by the compiled binary, whose
-  commands are `<binary> __daemon|__relay <json>`, `<binary> __pi|__skills <args>` and
+  commands are `<binary> __daemon <json>`, `<binary> __pi|__skills <args>` and
   `<binary> __update-helper <json>` (`binary-main.ts`).
-- **`binary-main.ts` is the one place the CLI package runs daemon/relay code in-process**, and only
-  as the detached child the starters spawn (`<binary> __daemon|__relay …`): it imports `runDaemon`
-  and `startRelayServer` statically. The CLI program itself (`cli` kind) still only drives daemons
+- **`binary-main.ts` is the one place the CLI package runs daemon code in-process**, and only
+  as the detached child the starter spawns (`<binary> __daemon …`): it imports `runDaemon`
+  statically. The CLI program itself (`cli` kind) still only drives daemons
   over the WebSocket API. Pi's and `skills`' entries are imported dynamically (they run on import),
   from the server's `daemon/binary-runtime.ts`. The `cli` kind passes `prepareAuth: preparePiRuntime`
   (`CliContext`), so `auth login` runs an OAuth flow in the binary; without it the login failed with
@@ -710,7 +607,7 @@ branches to `createRelayTransport` when it carries a relay offer).
   without one. None of these modules start a WS server, bind a port, spawn `pi`, or write daemon
   state; `extensions-commands.ts` never imports `ExtensionsService`/`sync-executor.ts` (the
   orchestration/install-spawning half) or anything under `daemon/`. This is why the rule's
-  "never runs daemon/relay code in-process" is about **daemon lifecycle/mutation** code, not every
+  "never runs daemon code in-process" is about **daemon lifecycle/mutation** code, not every
   line ever exported from `@av-pi-studio/server` — a distinction the auth-engine exception already
   established. `resolvePiAgentDir` (`agent/pi-home.ts`) was extracted out of `provider-registry.ts`
   specifically so this in-process read path never reaches `providers/pi/agent.js` or
@@ -745,11 +642,11 @@ branches to `createRelayTransport` when it carries a relay offer).
 The desktop app runs `pi-studio` and reads its output. Pinned by `describe("desktop app contract …")` in `src/daemon-commands.test.ts`:
 
 - `--json daemon status`: one line `{ up: boolean, host: string, port: number }`; exit 0 when up, 1 when down.
-- `--json daemon start|restart`: one line with `up` (boolean), `host` (string), `port` (number); success adds `started`, `pairingUrl`, `relay`; the failure shapes (`not_healthy`, `no_keypair`, `unprotected_bind` — a non-loopback `-H` host with no `PI_STUDIO_PASSWORD`/`daemon.auth.password`, checked before spawning so the same reason is printed in text mode — `config_unreadable` — a `config.json` that is not valid JSON or fails its schema, checked before anything is spawned or stopped — and for `restart` only `still_running`: `up:false`, the old daemon did not exit) add `error` (string) and exit 1. `daemon pair` and `extensions list --local` print the same `config_unreadable` line under `--json`, and `daemon set-password` does for a file that is not valid JSON (it reads the raw file and does not check the schema).
+- `--json daemon start|restart`: one line with `up` (boolean), `host` (string), `port` (number); success adds `started`; the failure shapes (`not_healthy`, `unprotected_bind` — a non-loopback `-H` host with no `PI_STUDIO_PASSWORD`/`daemon.auth.password`, checked before spawning so the same reason is printed in text mode — `config_unreadable` — a `config.json` that is not valid JSON or fails its schema, checked before anything is spawned or stopped — and for `restart` only `still_running`: `up:false`, the old daemon did not exit) add `error` (string) and exit 1. `extensions list --local` prints the same `config_unreadable` line under `--json`, and `daemon set-password` does for a file that is not valid JSON (it reads the raw file and does not check the schema).
 - `--json daemon stop`: `{ stopped: boolean }`, plus `error: "still_running"` (string) when the process did not exit in 15 s (exit 1). The app reads `stopped` only and ignores the rest.
 - `--version`: one line, a semantic version, nothing else.
 
-The app reads the last non-empty line of standard output as JSON **whatever the exit code** (a down daemon or a failed start exits 1 and the line still says why), within a limit per command (`--version` and `status` 5 s, `start` and `restart` 90 s, `stop` 15 s). It discards `pairingUrl`. `daemon start` always listens on 6767 (`PI_STUDIO_LISTEN` does not apply). Fields may be added. The listed ones must not be removed, renamed or retyped without changing the desktop app too (`desktop/docs/architecture.md` § The registry and the local daemon).
+The app reads the last non-empty line of standard output as JSON **whatever the exit code** (a down daemon or a failed start exits 1 and the line still says why), within a limit per command (`--version` and `status` 5 s, `start` and `restart` 90 s, `stop` 15 s). `daemon start` always listens on 6767 (`PI_STUDIO_LISTEN` does not apply). Fields may be added. The listed ones must not be removed, renamed or retyped without changing the desktop app too (`desktop/docs/architecture.md` § The registry and the local daemon).
 
 ## Testing
 
@@ -759,7 +656,7 @@ npx vitest run packages/cli
 
 Tests cover: command parsing, provider-spec parsing, stream-event formatting, `agent-commands-e2e.test.ts`
 (the agent commands against `startDevDaemon`), daemon-control
-state machine, output rendering, pairing URL construction, and the `auth` group's
+state machine, output rendering, and the `auth` group's
 `auth-runtime.test.ts` (path resolution, lazy `ModelRuntime` construction), `auth-interaction.test.ts`
 (prompt/notify rendering, select delegation, notify/prompt serialization ordering, abort paths),
 and `auth-commands.test.ts` (login/status/logout orchestration against a fake `AuthRuntime`, no

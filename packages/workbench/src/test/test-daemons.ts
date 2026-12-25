@@ -26,7 +26,6 @@ interface StoredEntry {
   name: string;
   address?: string;
   password?: string;
-  pairingLink?: string;
   ssh?: Omit<SshEntryView, "hasSshPassword" | "hasPassphrase">;
   sshPassword?: string;
   passphrase?: string;
@@ -153,10 +152,6 @@ function validAddress(address: string): string {
     throw new DaemonError("invalid_address");
   return address;
 }
-function validLink(link: string): string {
-  if (link.trim().length === 0 || link.length > 4096) throw new DaemonError("invalid_link");
-  return link;
-}
 
 export function createTestDaemons(options: TestDaemonsOptions = {}): TestDaemons {
   let nextId = 0;
@@ -217,13 +212,6 @@ export function createTestDaemons(options: TestDaemonsOptions = {}): TestDaemons
         name,
         address: validAddress(input.address),
         ...(input.password ? { password: input.password } : {}),
-      };
-    } else if (input.kind === "relay") {
-      entry = {
-        id: id ?? `relay-${++nextId}`,
-        kind: "relay",
-        name,
-        pairingLink: validLink(input.pairingLink),
       };
     } else {
       const user = optional(input.user);
@@ -339,7 +327,6 @@ export function createTestDaemons(options: TestDaemonsOptions = {}): TestDaemons
           connect: true,
         };
       }
-      if (entry.kind === "relay") return { url: entry.pairingLink, connect: true };
       if (entry.kind === "ssh") {
         return {
           url: `ws://127.0.0.1:${entry.ssh.daemonPort}`,
@@ -368,25 +355,16 @@ export function createTestDaemons(options: TestDaemonsOptions = {}): TestDaemons
       ] as const;
       const hasSsh = sshKeys.some((key) => patch[key] !== undefined);
       const hasAddress = patch.address !== undefined;
-      const hasLink = patch.pairingLink !== undefined;
-      const hasPassword = patch.password !== undefined;
-      if (
-        (hasAddress && entry.kind !== "direct") ||
-        (hasLink && entry.kind !== "relay") ||
-        (hasSsh && entry.kind !== "ssh") ||
-        (hasPassword && entry.kind === "relay")
-      ) {
+      if ((hasAddress && entry.kind !== "direct") || (hasSsh && entry.kind !== "ssh")) {
         throw new DaemonError("wrong_kind");
       }
       const name = patch.name === undefined ? undefined : validName(patch.name, id);
       const address = hasAddress ? validAddress(patch.address!) : undefined;
-      const link = hasLink ? validLink(patch.pairingLink!) : undefined;
       const host = patch.host === undefined ? undefined : validHost(patch.host);
       const port = patch.port ? validPort(patch.port) : undefined;
       const daemonPort = patch.daemonPort === undefined ? undefined : validPort(patch.daemonPort);
       if (name !== undefined) entry.name = name;
       if (address !== undefined) entry.address = address;
-      if (link !== undefined) entry.pairingLink = link;
       if (entry.ssh) {
         if (host !== undefined) entry.ssh.host = host;
         if (daemonPort !== undefined) entry.ssh.daemonPort = daemonPort;
@@ -407,7 +385,7 @@ export function createTestDaemons(options: TestDaemonsOptions = {}): TestDaemons
           else delete entry[key];
         }
       }
-      if (hasPassword) {
+      if (patch.password !== undefined) {
         if (patch.password) entry.password = patch.password;
         else delete entry.password;
       }

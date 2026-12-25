@@ -307,21 +307,14 @@ async function spawnMockAgent(client: Client, cwd: string): Promise<void> {
 }
 
 async function boot(
-  options: { logger?: Logger; relay?: boolean } = {},
+  options: { logger?: Logger } = {},
 ): Promise<{ handle: DaemonHandle; port: number; home: string }> {
   const home = mkdtempSync(join(tmpdir(), "pi-studio-shutdown-"));
   const piHome = mkdtempSync(join(tmpdir(), "pi-studio-shutdown-pihome-"));
   writeFileSync(
     join(home, "config.json"),
     JSON.stringify({
-      daemon: {
-        piHome,
-        extensions: { autoSync: false },
-        // A relay nothing listens on: the transport is wired and retries, which is all the order needs.
-        ...(options.relay
-          ? { relay: { enabled: true, endpoint: "127.0.0.1:1", useTls: false } }
-          : {}),
-      },
+      daemon: { piHome, extensions: { autoSync: false } },
     }),
     "utf8",
   );
@@ -487,7 +480,6 @@ describe("production daemon shutdown", () => {
         ["shutdown step still running at the deadline: abandoned", "file watch"],
         ["shutdown step skipped: the deadline passed", "status service"],
         ["shutdown step skipped: the deadline passed", "log service"],
-        ["shutdown step skipped: the deadline passed", "relay"],
         ["shutdown step skipped: the deadline passed", "sockets"],
         ["shutdown step skipped: the deadline passed", "http"],
       ]);
@@ -509,9 +501,9 @@ describe("production daemon shutdown", () => {
     });
   }, 15000);
 
-  it("stops in order: accepting, idle sweep, agents, session files, terminals, installs, login flows, transfers, file watch, services, relay, sockets, HTTP, PID file", async () => {
+  it("stops in order: accepting, idle sweep, agents, session files, terminals, installs, login flows, transfers, file watch, services, sockets, HTTP, PID file", async () => {
     const { logger, lines } = recordingLogger();
-    const booted = await boot({ logger, relay: true });
+    const booted = await boot({ logger });
     handle = booted.handle;
 
     await booted.handle.close();
@@ -528,7 +520,6 @@ describe("production daemon shutdown", () => {
       "file watch",
       "status service",
       "log service",
-      "relay",
       "sockets",
       "http",
       "pid file",

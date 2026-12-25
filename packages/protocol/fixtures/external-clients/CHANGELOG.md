@@ -241,3 +241,10 @@ and `context_settings_set_request.json` → `context_settings_response.json`
 `rpc_error`), plus the `context_settings_update.json` broadcast (`compaction`, same shape). New files
 only; no existing fixture changed, so no migration. The scenario and live-request checks cover all
 four, so none carries a manifest `exception`.
+
+## formatVersion 6 — 2026-12-23
+
+Breaking: the relay is gone. The `relay/` subdirectory (relay protocol 2 control frames, close codes and
+encrypted channel fixtures) is deleted. No message fixture changed. Migration: drop relay support; connect
+to the daemon directly or through SSH. `daemon_status` client entries keep `transport: "direct" | "relay"`,
+and the daemon only sends `"direct"`.

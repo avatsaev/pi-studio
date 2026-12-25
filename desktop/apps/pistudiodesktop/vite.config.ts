@@ -21,11 +21,10 @@ export default defineConfig({
   worker: { format: "es" },
   define: { __APP_VERSION__: JSON.stringify(version) },
   resolve: {
-    // The monorepo's packages from source, as `packages/web-client` does: a change to the
-    // workbench shows up here without building it, and `vite build` needs no package's `dist`.
+    // The monorepo's packages from source: a change to the workbench shows up here without
+    // building it, and `vite build` needs no package's `dist`.
     alias: {
       "@av-pi-studio/protocol": resolve(packages, "protocol/src/index.ts"),
-      "@av-pi-studio/relay": resolve(packages, "relay/src/index.ts"),
       "@av-pi-studio/client": resolve(packages, "client/src/index.ts"),
       // The more specific keys first: an alias is a prefix match.
       "@av-pi-studio/ui-library/reset.css": resolve(packages, "ui-library/src/reset.css"),
@@ -40,6 +39,14 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     watch: { ignored: ["**/src-tauri/**"] },
+    // UI development in a plain browser (`npm run dev:ui`): the browser host connects to this
+    // same-origin path in a dev build, and the dev server forwards it to the daemon.
+    proxy: {
+      "/daemon-ws": {
+        target: `ws://${process.env.PI_STUDIO_DAEMON_HOST ?? "127.0.0.1"}:${process.env.PI_STUDIO_DAEMON_PORT ?? "6767"}`,
+        ws: true,
+      },
+    },
   },
   build: {
     target: "es2022",

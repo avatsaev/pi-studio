@@ -29,10 +29,11 @@ impl Default for AppInfo {
 ///
 /// ```text
 /// { app: { title, version, platform: "desktop", minDaemonVersion },  title: "MolAgent" once the onboarding stored it, else the app's name
-///   daemons: { currentId, entries, local, settings, secretStore },  the registry view: no password, no pairing link;
+///   daemons: { currentId, entries, local, settings, secretStore },  the registry view: no password;
 ///                                                     secretStore is "keychain" | "file" | "memory"
 ///   storage: { [key]: string },                       the global keys and the current entry's
 ///   notices: [ { kind: "file_reset", file, keptAs: string | null } | { kind: "secrets_not_moved" }
+///            | { kind: "secret_not_removed", entry } | { kind: "relay_entries_removed" }
 ///            | { kind: "secret_store_fallback", reason: "unavailable" | "denied" | "failed" } ],
 ///   preview: "origin" | "inert",                      whether a previewed document's scripts can run
 ///   transfers: "engine" | "page",                     the launch's `--transfers`
