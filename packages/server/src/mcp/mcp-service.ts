@@ -50,8 +50,6 @@ import { builtinDisabled, view } from "./mcp-view.js";
 
 /** Daemon-side cap for one `pi mcp logout <name>` child (D21). */
 export const MCP_LOGOUT_TIMEOUT_MS = 30_000;
-/** Longest logout error text kept in a refusal message. */
-export const MCP_LOGOUT_ERROR_MAX_CHARS = 2048;
 
 /** The subset of {@link McpStatusRunner} the service needs; injectable for tests. */
 export interface McpStatusSource {
@@ -514,16 +512,13 @@ export class McpServersService {
       };
     }
     // T5: exit 0 (including "No stored credentials for MCP server …") is success; a non-zero exit
-    // (for example an unknown name) is `sign_out_failed`.
+    // (for example an unknown name) is `sign_out_failed`. Never forward Pi's output: a damaged
+    // mcp-auth.json makes Node print the offending file line (with stored OAuth tokens) to stderr.
     if (result.exitCode === 0) return { ok: true };
-    const detail = (result.stderr || result.stdout || "").trim();
     return {
       ok: false,
       error: MCP_SERVERS_ERROR_CODES.signOutFailed,
-      message:
-        detail.length > 0
-          ? `pi mcp logout failed: ${detail.slice(0, MCP_LOGOUT_ERROR_MAX_CHARS)}`
-          : `pi mcp logout exited with code ${result.exitCode}`,
+      message: `pi mcp logout failed with exit code ${result.exitCode}`,
     };
   }
 

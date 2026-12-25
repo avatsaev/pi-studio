@@ -531,6 +531,8 @@ describe("mcp_servers_remove_request / sign_out", () => {
     const parsed = mcpServersRemoveResponseSchema.parse(response);
     expect(parsed.ok).toBe(false);
     expect(parsed.error).toBe("sign_out_failed");
+    expect(parsed.message).toBe("pi mcp logout failed with exit code 1");
+    expect(JSON.stringify(parsed)).not.toContain("No MCP server named");
     expect(spawn.calls).toHaveLength(1);
     expect(spawn.calls[0]?.command).toEqual(["pi", "mcp", "logout", "--", "docs"]);
     expect(await readFile(fixture.configPath, "utf8")).toBe(before);

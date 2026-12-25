@@ -639,7 +639,8 @@ describe("McpServersService remove and sign out", () => {
     });
     expect(result.ok).toBe(false);
     expect(result.error).toBe("sign_out_failed");
-    expect(result.message).toContain('No MCP server named "docs".');
+    expect(result.message).toBe("pi mcp logout failed with exit code 1");
+    expect(result.message).not.toContain("No MCP server named");
     expect(await readFile(fixture.configPath, "utf8")).toBe(before);
     expect(rig.broadcasts).toEqual([]);
     expect(rig.status.statusCalls).toEqual([]);
@@ -932,9 +933,30 @@ describe("McpServersService remove and sign out", () => {
     await expect(rig.service.signOut("docs")).resolves.toMatchObject({
       ok: false,
       error: "sign_out_failed",
+      message: "pi mcp logout failed with exit code 1",
     });
     expect(rig.status.invalidations()).toBe(0);
     expect(rig.status.statusCalls).toEqual([]);
+  });
+
+  it("does not forward pi mcp logout stderr, such as a damaged mcp-auth.json line", async () => {
+    const fixture = await makeFixture();
+    await writeConfig(fixture.configPath, { mcpServers: { docs: oauthEntry } });
+    const secret = "ghp_AUTHSECRETTOKEN0123456789";
+    const spawn = fakeSpawn({
+      exitCode: 1,
+      stderr: `<anonymous_script>:1\n{"k": ${secret}}\n      ^\nSyntaxError: Unexpected token 'g', "{"k": ${secret.slice(0, 10)}"... is not valid JSON`,
+    });
+    const rig = buildRig(fixture, { spawn: spawn.spawn });
+
+    const result = await rig.service.signOut("docs");
+    expect(result).toEqual({
+      ok: false,
+      error: "sign_out_failed",
+      message: "pi mcp logout failed with exit code 1",
+    });
+    expect(JSON.stringify({ result, lines: rig.lines })).not.toContain(secret);
+    expect(JSON.stringify(rig.lines)).not.toContain("<anonymous_script>");
   });
 });
 
