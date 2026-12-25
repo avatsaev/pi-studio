@@ -1,4 +1,4 @@
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { z } from "zod";
@@ -79,9 +79,48 @@ export interface ParsedPiMcpList {
 /** The only error text sent for a server whose entry has (or may have) stored secret settings. */
 export const MCP_STATUS_SAFE_ERROR = "connection failed, see the log";
 
+export interface McpStatusParseOptions {
+  /** True when `<agentDir>/mcp-auth.json` exists after the run but cannot be read or parsed. */
+  authFileDamaged?: boolean;
+}
+
+/** Whether Pi's own error text may be sent for this row under the fixed-message rule. */
+function mayShowPiError(
+  name: string,
+  servers: Record<string, unknown> | undefined,
+  authFileDamaged: boolean,
+): boolean {
+  if (authFileDamaged) return false;
+  if (servers === undefined || !Object.hasOwn(servers, name)) return false;
+  const entry = servers[name];
+  if (!isJsonObject(entry)) return false;
+  return !["env", "headers", "oauth", "auth"].some((field) => Object.hasOwn(entry, field));
+}
+
+/**
+ * `<agentDir>/mcp-auth.json` exists and cannot be read or parsed (other than missing entirely).
+ * Pi's damaged-file crash prints the offending line — stored OAuth tokens — so any such file makes
+ * every row use the fixed message.
+ */
+async function mcpAuthFileDamaged(path: string): Promise<boolean> {
+  let text: string;
+  try {
+    text = await readFile(path, "utf8");
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ENOENT";
+  }
+  try {
+    JSON.parse(text);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 function mapServer(
   row: z.infer<typeof piServerRowSchema>,
   servers: Record<string, unknown> | undefined,
+  options: McpStatusParseOptions,
 ): McpStatusServer {
   const exposure = row.exposure ?? "codemode";
   const overrides = row.toolExposure ?? {};
@@ -94,15 +133,9 @@ function mapServer(
   const server: McpStatusServer = { name: row.name, state: row.state, tools };
   if (row.resources !== undefined) server.resources = row.resources;
   if (row.error !== undefined) {
-    server.error =
-      servers !== undefined &&
-      Object.hasOwn(servers, row.name) &&
-      isJsonObject(servers[row.name]) &&
-      !["env", "headers", "oauth"].some((field) =>
-        Object.hasOwn(servers[row.name] as Record<string, unknown>, field),
-      )
-        ? row.error.slice(0, MCP_STATUS_ERROR_MAX_CHARS)
-        : MCP_STATUS_SAFE_ERROR;
+    server.error = mayShowPiError(row.name, servers, options.authFileDamaged === true)
+      ? row.error.slice(0, MCP_STATUS_ERROR_MAX_CHARS)
+      : MCP_STATUS_SAFE_ERROR;
   }
   if (row.authProvider !== undefined) server.authProvider = row.authProvider;
   return server;
@@ -118,6 +151,7 @@ export function parsePiMcpListOutput(
   stdout: string,
   /** The `mcpServers` snapshot of `mcp.json` for this run; undefined when it cannot be trusted. */
   servers?: Record<string, unknown>,
+  options: McpStatusParseOptions = {},
 ): ParsedPiMcpList | undefined {
   let raw: unknown;
   try {
@@ -128,7 +162,7 @@ export function parsePiMcpListOutput(
   const parsed = piListOutputSchema.safeParse(raw);
   if (!parsed.success) return undefined;
   return {
-    servers: parsed.data.servers.map((row) => mapServer(row, servers)),
+    servers: parsed.data.servers.map((row) => mapServer(row, servers, options)),
     // Pi prefixes a config parse failure with the file path and forwards the engine's message,
     // which can quote the file's text; clients receive these strings (D7).
     configErrors: parsed.data.errors.map(redactJsonSyntaxError),
@@ -344,6 +378,7 @@ export class McpStatusRunner {
     const configPath = join(agentDir, "mcp.json");
     let result: InstallSpawnResult;
     let servers: Record<string, unknown> | undefined;
+    let authFileDamaged = false;
     try {
       // A fresh host has no <agentDir> yet; spawning with a missing cwd fails with ENOENT.
       await mkdir(agentDir, { recursive: true });
@@ -360,13 +395,15 @@ export class McpStatusRunner {
       });
       // The entry can only be trusted when the same unchanged file was used for the run.
       if (read.ok && (await fingerprint(configPath)) === before) servers = serversOf(read.doc);
+      // Checked after the run: damage present before or caused during it counts.
+      authFileDamaged = await mcpAuthFileDamaged(join(agentDir, "mcp-auth.json"));
     } catch {
       return this.unavailable("spawn_failed", startedAt);
     }
 
     if (result.timedOut === true) return this.unavailable("timeout", startedAt);
 
-    const parsed = parsePiMcpListOutput(result.stdout ?? "", servers);
+    const parsed = parsePiMcpListOutput(result.stdout ?? "", servers, { authFileDamaged });
     if (parsed === undefined) return this.unavailable("unparsable", startedAt);
 
     const finishedAt = this.now();

@@ -760,7 +760,7 @@ if (n === 0) {
     expect(Date.now() - started).toBeLessThan(1_000);
   });
 
-  it("sends the fixed error for entries with env/headers/oauth and Pi's text otherwise", async () => {
+  it("sends the fixed error for entries with env/headers/oauth/auth and Pi's text otherwise", async () => {
     const home = await mkdtemp(join(tmpdir(), "mcp-status-safe-error-"));
     dirs.push(home);
     const config = persistedConfigSchema.parse({ daemon: { piHome: join(home, "pi-home") } });
@@ -786,6 +786,10 @@ if (n === 0) {
             url: "https://example.com/mcp",
             oauth: { clientId: "id", clientSecret: "secret-oauth" },
           },
+          auth: {
+            url: "https://example.com/mcp",
+            auth: { provider: "github" },
+          },
           both: { url: "https://example.com/mcp", command: "node", env: { A: "secret" } },
         },
       }),
@@ -804,6 +808,7 @@ if (n === 0) {
           failedRow("headers", "secret-header"),
           failedRow("headerscr", "secret\n"),
           failedRow("oauth", "secret-oauth"),
+          failedRow("auth", "secret-auth"),
           failedRow("both", "secret"),
         ],
         errors: [],
@@ -815,7 +820,16 @@ if (n === 0) {
     const errorOf = (name: string) =>
       snapshot.servers.find((server) => server.name === name)?.error ?? "";
     expect(errorOf("plain")).toBe(longError.slice(0, MCP_STATUS_ERROR_MAX_CHARS));
-    for (const name of ["envlit", "envref", "emptyenv", "headers", "headerscr", "oauth", "both"]) {
+    for (const name of [
+      "envlit",
+      "envref",
+      "emptyenv",
+      "headers",
+      "headerscr",
+      "oauth",
+      "auth",
+      "both",
+    ]) {
       expect(errorOf(name)).toBe(MCP_STATUS_SAFE_ERROR);
     }
     const surface = JSON.stringify(snapshot);
@@ -825,6 +839,7 @@ if (n === 0) {
       "empty env error",
       "secret-header",
       "secret-oauth",
+      "secret-auth",
       "secret\n",
     ]) {
       expect(surface).not.toContain(text);
@@ -902,6 +917,80 @@ if (n === 0) {
       MCP_STATUS_SAFE_ERROR,
       MCP_STATUS_SAFE_ERROR,
     ]);
+  });
+
+  it("sends the fixed error for every server when mcp-auth.json is invalid or unreadable after the run", async () => {
+    const home = await mkdtemp(join(tmpdir(), "mcp-status-auth-file-"));
+    dirs.push(home);
+    const config = persistedConfigSchema.parse({ daemon: { piHome: join(home, "pi-home") } });
+    const agentDir = effectivePiHomeKey(config);
+    await mkdir(agentDir, { recursive: true });
+    await writeFile(
+      join(agentDir, "mcp.json"),
+      JSON.stringify({
+        mcpServers: { first: { command: "node" }, second: { command: "node" } },
+      }),
+      "utf8",
+    );
+    const authPath = join(agentDir, "mcp-auth.json");
+    const rows = JSON.stringify({
+      servers: [failedRow("first", "first raw failure"), failedRow("second", "second raw failure")],
+      errors: [],
+    });
+    const runner = (spawn = fakeSpawn(() => ({ exitCode: 1, stderr: "", stdout: rows })).spawn) =>
+      new McpStatusRunner({ config, spawn, piCommand: () => TEST_COMMAND });
+    const errorsOf = async (spawn?: InstallSpawn) =>
+      (await runner(spawn).status({ refresh: true })).servers.map((server) => server.error);
+
+    // Missing auth file: Pi errors pass through.
+    expect(await errorsOf()).toEqual(["first raw failure", "second raw failure"]);
+
+    // Valid auth file: Pi errors pass through.
+    await writeFile(authPath, "{}", "utf8");
+    expect(await errorsOf()).toEqual(["first raw failure", "second raw failure"]);
+
+    // Invalid JSON before the run: every row gets the fixed message, with no file content.
+    const authSecret = "ghp_AUTHSECRETTOKEN0123456789";
+    await writeFile(authPath, `{"k": ${authSecret}}`, "utf8");
+    const invalidSnapshot = await runner().status({ refresh: true });
+    expect(invalidSnapshot.servers.map((server) => server.error)).toEqual([
+      MCP_STATUS_SAFE_ERROR,
+      MCP_STATUS_SAFE_ERROR,
+    ]);
+    expect(JSON.stringify(invalidSnapshot)).not.toContain(authSecret);
+    expect(JSON.stringify(invalidSnapshot)).not.toContain("mcp-auth.json");
+
+    // Checked as it is after the run: a file repaired during the run no longer blocks Pi's text.
+    const repairedSnapshot = await runner(
+      fakeSpawn(async () => {
+        await writeFile(authPath, "{}", "utf8");
+        return { exitCode: 1, stderr: "", stdout: rows };
+      }).spawn,
+    ).status({ refresh: true });
+    expect(repairedSnapshot.servers.map((server) => server.error)).toEqual([
+      "first raw failure",
+      "second raw failure",
+    ]);
+
+    // Cannot be read for another reason than not existing (a directory).
+    await rm(authPath, { force: true });
+    await mkdir(authPath);
+    expect(await errorsOf()).toEqual([MCP_STATUS_SAFE_ERROR, MCP_STATUS_SAFE_ERROR]);
+
+    // Damage caused during the run counts: the file is missing before, invalid after.
+    await rm(authPath, { recursive: true, force: true });
+    const duringSecret = "ghp_DURINGRUNSECRET0123456789";
+    const duringSnapshot = await runner(
+      fakeSpawn(async () => {
+        await writeFile(authPath, `{"k": ${duringSecret}}`, "utf8");
+        return { exitCode: 1, stderr: "", stdout: rows };
+      }).spawn,
+    ).status({ refresh: true });
+    expect(duringSnapshot.servers.map((server) => server.error)).toEqual([
+      MCP_STATUS_SAFE_ERROR,
+      MCP_STATUS_SAFE_ERROR,
+    ]);
+    expect(JSON.stringify(duringSnapshot)).not.toContain(duringSecret);
   });
 
   it("sets PI_CODING_AGENT_DIR to the resolved agent dir last, overriding a relative provider override", async () => {
