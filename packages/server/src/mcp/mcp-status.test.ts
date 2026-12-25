@@ -300,7 +300,8 @@ describe("parsePiMcpListOutput", () => {
           "/tmp/agent/mcp.json: autoEnableCodemode must be a boolean",
           '/tmp/agent/mcp.json: server "legacy": legacy SSE transport is not supported',
           '/tmp/agent/mcp.json: server "legacy" conflicts with "Legacy"',
-          `/tmp/agent/mcp.json: invalid server name "${secret}" (use letters, digits, "_" and "-")`,
+          '/tmp/agent/mcp.json: invalid server name "my server" (use letters, digits, "_" and "-")',
+          '/tmp/agent/mcp.json: invalid server name "git.hub" (use letters, digits, "_" and "-")',
         ],
       }),
     );
@@ -311,7 +312,8 @@ describe("parsePiMcpListOutput", () => {
       "/tmp/agent/mcp.json: autoEnableCodemode must be a boolean",
       '/tmp/agent/mcp.json: server "legacy": legacy SSE transport is not supported',
       '/tmp/agent/mcp.json: server "legacy" conflicts with "Legacy"',
-      "/tmp/agent/mcp.json: invalid JSON",
+      '/tmp/agent/mcp.json: invalid server name "my server" (use letters, digits, "_" and "-")',
+      '/tmp/agent/mcp.json: invalid server name "git.hub" (use letters, digits, "_" and "-")',
     ]);
     expect(JSON.stringify(parsed)).not.toContain(secret);
   });
@@ -794,6 +796,77 @@ if (n === 0) {
     expect(surface).not.toContain(envSecret);
     expect(surface).not.toContain(headerSecret);
     expect(surface).not.toContain(oauthSecret);
+  });
+
+  it("redacts trimmed, unescaped and stderr-tail-cut forms of stored secrets in row.errors", async () => {
+    const home = await mkdtemp(join(tmpdir(), "mcp-status-redact-forms-"));
+    dirs.push(home);
+    const config = persistedConfigSchema.parse({ daemon: { piHome: join(home, "pi-home") } });
+    const agentDir = effectivePiHomeKey(config);
+    await mkdir(agentDir, { recursive: true });
+    const headerSecret = "ghp_HEADERSECRET\nx";
+    const envSecret = "ghp_SECRETTOKEN123";
+    const dollarSecret = "hunter2$SECRET";
+    const bangSecret = "hunter2!SECRET";
+    const token = "S".repeat(40);
+    await writeFile(
+      join(agentDir, "mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          http: {
+            url: "https://example.com/mcp",
+            headers: { "X-Key": ` ${headerSecret}\n` },
+          },
+          stdio: {
+            command: "node",
+            env: {
+              TOKEN: `${envSecret}\n`,
+              PW: "hunter2$$SECRET",
+              PB: "hunter2$!SECRET",
+            },
+          },
+          cut: { command: "node", env: { TOKEN: token } },
+        },
+      }),
+      "utf8",
+    );
+    // Pi's sliceTail(stderr.trim(), 2000) drops the first 15 chars of the 40-char token.
+    const cutTail = `${token.slice(15)}${"y".repeat(1975)}`;
+    const { spawn } = fakeSpawn(() => ({
+      exitCode: 1,
+      stderr: "",
+      stdout: JSON.stringify({
+        servers: [
+          {
+            name: "http",
+            state: "failed",
+            tools: [],
+            error: `Headers.append: "${headerSecret}" is an invalid header value.`,
+          },
+          {
+            name: "stdio",
+            state: "failed",
+            tools: [],
+            error: `output: TOKEN=${envSecret} PW=${dollarSecret} PB=${bangSecret}`,
+          },
+          { name: "cut", state: "failed", tools: [], error: `write EPIPE\n${cutTail}` },
+        ],
+        errors: [],
+      }),
+    }));
+    const runner = new McpStatusRunner({ config, spawn, piCommand: () => TEST_COMMAND });
+
+    const snapshot = await runner.status({ refresh: true });
+    const errorOf = (name: string) =>
+      snapshot.servers.find((server) => server.name === name)?.error ?? "";
+    expect(errorOf("http")).toBe('Headers.append: "[redacted]" is an invalid header value.');
+    expect(errorOf("stdio")).toBe("output: TOKEN=[redacted] PW=[redacted] PB=[redacted]");
+    expect(errorOf("cut").startsWith("write EPIPE\n[redacted]")).toBe(true);
+    expect(errorOf("cut")).not.toContain(token.slice(15, 25));
+    const surface = JSON.stringify(snapshot);
+    for (const secret of [headerSecret, envSecret, dollarSecret, bangSecret, token.slice(15)]) {
+      expect(surface).not.toContain(secret);
+    }
   });
 
   it("sets PI_CODING_AGENT_DIR to the resolved agent dir last, overriding a relative provider override", async () => {

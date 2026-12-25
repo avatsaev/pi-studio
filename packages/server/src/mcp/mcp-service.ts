@@ -108,18 +108,33 @@ export interface RemoveMcpServerRequestInput {
   signOut: boolean;
 }
 
+/** Removes the header control characters the daemon refuses to write, for Pi's loader check. */
+function withoutHeaderControlChars(value: string): string {
+  return value.split("\r").join("").split("\n").join("").split("\0").join("");
+}
+
 /**
- * Whether Pi actually loads the entry stored as `name`: a valid name, a valid entry, and the first
- * valid server with its collision key (`-`/`_` are the same namespace in Pi). Pi skips invalid
- * names and entries before the collision check and loads only the first colliding name in file
- * order, so the others are absent from its loaded servers.
+ * Whether Pi's loader accepts the entry: our mirror minus the stricter header-value rule (Pi's
+ * config loader accepts any string header value; `Headers` trims surrounding whitespace and only
+ * fails when it actually connects, while `pi mcp logout` still finds the server).
  */
+function piLoadsEntry(raw: unknown): boolean {
+  if (!isJsonObject(raw)) return false;
+  if (!isJsonObject(raw.headers)) return mcpServerEntrySchema.safeParse(raw).success;
+  const headers: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(raw.headers)) {
+    headers[key] = typeof value === "string" ? withoutHeaderControlChars(value) : value;
+  }
+  return mcpServerEntrySchema.safeParse({ ...raw, headers }).success;
+}
+
 /**
  * P8: the only servers Pi signs in with OAuth are HTTP entries without an `Authorization` header
  * and without `auth.provider`. Used for the row menu's Sign out and Remove's "Also sign out". An
- * entry Pi would refuse to load (for example the legacy `type: "sse"`, an invalid name, or the
- * second of two names differing only by `-`/`_`) is not OAuth-capable: it is absent from Pi's
- * loaded servers, so `pi mcp logout` would fail and block removing it.
+ * entry Pi does not load (for example the legacy `type: "sse"`, an invalid name, or the second of
+ * two names differing only by `-`/`_`) is absent from Pi's loaded servers, so `pi mcp logout` would
+ * fail and block removing it; it is not OAuth-capable. Pi loads only the first valid entry of a
+ * `-`/`_` collision group, in file order.
  */
 export function isOAuthCapableEntry(
   raw: unknown,
@@ -127,7 +142,7 @@ export function isOAuthCapableEntry(
   servers?: McpServersRecord,
 ): boolean {
   if (!isJsonObject(raw)) return false;
-  if (!mcpServerEntrySchema.safeParse(raw).success) return false;
+  if (!piLoadsEntry(raw)) return false;
   if (name !== undefined) {
     if (mcpServerNameIssue(name) !== undefined) return false;
     if (servers !== undefined) {
@@ -135,7 +150,7 @@ export function isOAuthCapableEntry(
       for (const [candidate, candidateRaw] of Object.entries(servers)) {
         if (mcpCollisionKey(candidate) !== key) continue;
         if (mcpServerNameIssue(candidate) !== undefined) continue;
-        if (!mcpServerEntrySchema.safeParse(candidateRaw).success) continue;
+        if (!piLoadsEntry(candidateRaw)) continue;
         if (candidate !== name) return false;
         break;
       }

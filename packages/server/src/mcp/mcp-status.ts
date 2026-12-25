@@ -98,12 +98,44 @@ function mapServer(
   return server;
 }
 
-/** Every non-empty literal string stored in env/headers/oauth.clientSecret of `doc`. */
+/** Pi's stderr tail for a failed stdio server (`STDERR_TAIL_CHARS` in the bundled Pi). */
+export const PI_MCP_STDERR_TAIL_CHARS = 2000;
+/** Shortest suffix fragment of a stored secret treated as a cut secret at the tail's start. */
+const PARTIAL_SECRET_MIN_CHARS = 4;
+
+/** Pi's literal-value escapes: `$$` → `$` and `$!` → `!` (other `$` sequences are references). */
+function unescapePiLiteral(value: string): string {
+  let out = "";
+  for (let index = 0; index < value.length; index += 1) {
+    const next = value[index + 1];
+    if (value[index] === "$" && (next === "$" || next === "!")) {
+      out += next;
+      index += 1;
+    } else {
+      out += value[index];
+    }
+  }
+  return out;
+}
+
+/**
+ * Every form a stored value can take in a Pi error: as stored, trimmed (Headers and Pi's stderr tail
+ * trim), and with Pi's `$$`/`$!` literal escapes resolved. Empty strings are not secrets.
+ */
 export function collectStoredSecretValues(doc: McpConfigDocument): string[] {
   const servers = isJsonObject(doc.mcpServers) ? doc.mcpServers : {};
   const values = new Set<string>();
   const add = (value: unknown): void => {
-    if (typeof value === "string" && value.length > 0) values.add(value);
+    if (typeof value !== "string" || value.length === 0) return;
+    const variants = [
+      value,
+      value.trim(),
+      unescapePiLiteral(value),
+      unescapePiLiteral(value).trim(),
+    ];
+    for (const variant of variants) {
+      if (variant.length > 0) values.add(variant);
+    }
   };
   for (const raw of Object.values(servers)) {
     if (!isJsonObject(raw)) continue;
@@ -120,11 +152,60 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** Replaces every stored secret value in `text` with `[redacted]` (longest match first). */
+/** Longest prefix of `tail` that is a partial (cut) suffix of a stored secret. */
+function partialSecretLength(tail: string, secrets: readonly string[]): number {
+  // A complete secret at the start is left to the global replacement below (repeated characters
+  // would otherwise let a shorter partial match consume only part of it).
+  if (secrets.some((secret) => secret.length > 0 && tail.startsWith(secret))) return 0;
+  let longest = 0;
+  for (const secret of secrets) {
+    if (secret.length <= 1) continue;
+    const max = Math.min(secret.length - 1, tail.length);
+    const min = Math.min(PARTIAL_SECRET_MIN_CHARS, secret.length - 1);
+    for (let length = max; length >= min && length > longest; length -= 1) {
+      if (tail.startsWith(secret.slice(secret.length - length))) {
+        longest = length;
+        break;
+      }
+    }
+  }
+  return longest;
+}
+
+/**
+ * Redacts a secret that Pi's 2,000-character stderr tail cut off at its start. Pi formats a failed
+ * stdio row's error as `${message}\n${sliceTail(stderr.trim(), 2000)}`, so the cut can land inside
+ * a secret printed at the beginning of stderr, leaving only its suffix.
+ */
+function redactCutStderrSecret(text: string, secrets: readonly string[]): string {
+  const starts = new Set<number>();
+  const errorSeparator = text.indexOf("\n");
+  if (errorSeparator >= 0) starts.add(errorSeparator + 1);
+  for (const tailChars of [PI_MCP_STDERR_TAIL_CHARS, PI_MCP_STDERR_TAIL_CHARS - 1]) {
+    const boundary = text.length - tailChars;
+    if (boundary > 0 && text[boundary - 1] === "\n") starts.add(boundary);
+  }
+  let result = text;
+  // Descending, so an edit at a later start cannot move an earlier start.
+  for (const start of [...starts].toSorted((a, b) => b - a)) {
+    if (start < 0 || start >= result.length) continue;
+    const length = partialSecretLength(result.slice(start), secrets);
+    if (length > 0) {
+      result = `${result.slice(0, start)}[redacted]${result.slice(start + length)}`;
+    }
+  }
+  return result;
+}
+
+/** Replaces every stored secret (and its trimmed/unescaped/cut-tail forms) with `[redacted]`. */
 export function redactStoredSecrets(text: string, secrets: readonly string[]): string {
-  if (secrets.length === 0) return text;
-  const pattern = secrets.map(escapeRegExp).join("|");
-  return text.replace(new RegExp(pattern, "g"), "[redacted]");
+  const ordered = [...new Set(secrets.filter((secret) => secret.length > 0))].toSorted(
+    (a, b) => b.length - a.length,
+  );
+  if (ordered.length === 0) return text;
+  const withCutRedacted = redactCutStderrSecret(text, ordered);
+  const pattern = ordered.map(escapeRegExp).join("|");
+  return withCutRedacted.replace(new RegExp(pattern, "g"), "[redacted]");
 }
 
 /**

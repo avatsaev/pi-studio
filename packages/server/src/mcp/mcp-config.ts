@@ -73,13 +73,15 @@ function isPiMcpConfigRuleMessage(rest: string): boolean {
   return (
     rest === 'expected an object with an "mcpServers" object' ||
     rest === "autoEnableCodemode must be a boolean" ||
-    /^server "[^"\r\n]*"(?:: | |$)/.test(rest)
+    /^server "[^"\r\n]*"(?:: | |$)/.test(rest) ||
+    /^invalid server name "[^"\r\n]*" \(use letters, digits, "_" and "-"\)$/.test(rest)
   );
 }
 
 /**
  * Sanitises a message Pi forwards in `configErrors` (`<path>: <detail>`, D7). Only Pi's own rule
- * messages (`expected an object …`, `autoEnableCodemode must be …`, `server "…" …`) are kept;
+ * messages (`expected an object …`, `autoEnableCodemode must be …`, `server "…" …`, invalid server
+ * name …) are kept;
  * every engine-specific parse error (V8's `Unexpected token …`, Bun's `JSON Parse error: …`) is
  * reduced to `<path>: invalid JSON` (with a numeric position when the message carries one), so the
  * file's source and its secrets never reach a client.

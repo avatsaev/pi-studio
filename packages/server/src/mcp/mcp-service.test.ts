@@ -214,6 +214,15 @@ describe("isOAuthCapableEntry (P8)", () => {
     expect(isOAuthCapableEntry(http, "a-b", servers)).toBe(true);
     expect(isOAuthCapableEntry(http, "a_b", servers)).toBe(false);
   });
+
+  it("still treats an entry with trimmable CR/LF in a header value as loaded by Pi", () => {
+    expect(
+      isOAuthCapableEntry({
+        url: "https://example.com/mcp",
+        headers: { "X-Key": "abc\n" },
+      }),
+    ).toBe(true);
+  });
 });
 
 describe("McpServersService list", () => {
@@ -791,6 +800,23 @@ describe("McpServersService remove and sign out", () => {
     expect(Object.keys((await readConfig(fixture.configPath)).mcpServers as object)).toEqual([
       "a-b",
     ]);
+  });
+
+  it("remove with signOut still logs out an OAuth entry whose header value has trimmable CR/LF", async () => {
+    const fixture = await makeFixture();
+    const entry = { url: "https://example.com/mcp", headers: { "X-Key": "abc\n" } };
+    await writeConfig(fixture.configPath, { mcpServers: { docs: entry } });
+    const spawn = fakeSpawn({ exitCode: 0, stderr: "" });
+    const rig = buildRig(fixture, { spawn: spawn.spawn });
+
+    const result = await rig.service.remove({
+      name: "docs",
+      expectedHash: entryHash(entry),
+      signOut: true,
+    });
+    expect(result.ok).toBe(true);
+    expect(spawn.calls).toHaveLength(1);
+    expect(spawn.calls[0]?.command).toEqual(["pi", "mcp", "logout", "--", "docs"]);
   });
 
   it("standalone signOut answers not_oauth for a second -/_ collision without spawning", async () => {
