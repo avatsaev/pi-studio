@@ -119,22 +119,83 @@ function unescapePiLiteral(value: string): string {
 }
 
 /**
+ * Pi's non-command template (`resolve-config-value.ts`): `$NAME`/`${NAME}` are environment
+ * references; the literal text around them is kept (with `$$`/`$!` unescaped).
+ */
+function piLiteralParts(value: string): string[] {
+  const parts: string[] = [];
+  let current = "";
+  const flush = (): void => {
+    if (current.length > 0) {
+      parts.push(current);
+      current = "";
+    }
+  };
+  let index = 0;
+  while (index < value.length) {
+    const dollar = value.indexOf("$", index);
+    if (dollar < 0) {
+      current += value.slice(index);
+      break;
+    }
+    current += value.slice(index, dollar);
+    const next = value[dollar + 1];
+    if (next === "$" || next === "!") {
+      current += next;
+      index = dollar + 2;
+      continue;
+    }
+    if (next === "{") {
+      const end = value.indexOf("}", dollar + 2);
+      if (end < 0) {
+        current += "$";
+        index = dollar + 1;
+        continue;
+      }
+      const name = value.slice(dollar + 2, end);
+      if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+        flush();
+        index = end + 1;
+        continue;
+      }
+      current += value.slice(dollar, end + 1);
+      index = end + 1;
+      continue;
+    }
+    const match = /^[A-Za-z_][A-Za-z0-9_]*/.exec(value.slice(dollar + 1));
+    if (match !== null) {
+      flush();
+      index = dollar + 1 + match[0].length;
+      continue;
+    }
+    current += "$";
+    index = dollar + 1;
+  }
+  flush();
+  return parts;
+}
+
+/**
  * Every form a stored value can take in a Pi error: as stored, trimmed (Headers and Pi's stderr tail
- * trim), and with Pi's `$$`/`$!` literal escapes resolved. Empty strings are not secrets.
+ * trim), with Pi's `$$`/`$!` literal escapes resolved, and the literal parts of mixed
+ * literal/reference templates. Empty strings are not secrets.
  */
 export function collectStoredSecretValues(doc: McpConfigDocument): string[] {
   const servers = isJsonObject(doc.mcpServers) ? doc.mcpServers : {};
   const values = new Set<string>();
+  const addVariant = (variant: string): void => {
+    if (variant.length > 0) values.add(variant);
+  };
   const add = (value: unknown): void => {
     if (typeof value !== "string" || value.length === 0) return;
-    const variants = [
-      value,
-      value.trim(),
-      unescapePiLiteral(value),
-      unescapePiLiteral(value).trim(),
-    ];
-    for (const variant of variants) {
-      if (variant.length > 0) values.add(variant);
+    const unescaped = unescapePiLiteral(value);
+    addVariant(value);
+    addVariant(value.trim());
+    addVariant(unescaped);
+    addVariant(unescaped.trim());
+    for (const part of piLiteralParts(value)) {
+      addVariant(part);
+      addVariant(part.trim());
     }
   };
   for (const raw of Object.values(servers)) {
@@ -152,13 +213,16 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** Longest prefix of `tail` that is a partial (cut) suffix of a stored secret. */
+/**
+ * Longest prefix of `tail` that is either a complete stored secret or a partial (cut) suffix of
+ * one. A short complete value (for example env `DEBUG: "1"`) must not hide a longer cut secret
+ * that starts with the same character: both are considered and the longest prefix wins.
+ */
 function partialSecretLength(tail: string, secrets: readonly string[]): number {
-  // A complete secret at the start is left to the global replacement below (repeated characters
-  // would otherwise let a shorter partial match consume only part of it).
-  if (secrets.some((secret) => secret.length > 0 && tail.startsWith(secret))) return 0;
   let longest = 0;
   for (const secret of secrets) {
+    if (secret.length === 0) continue;
+    if (tail.startsWith(secret) && secret.length > longest) longest = secret.length;
     if (secret.length <= 1) continue;
     const max = Math.min(secret.length - 1, tail.length);
     const min = Math.min(PARTIAL_SECRET_MIN_CHARS, secret.length - 1);

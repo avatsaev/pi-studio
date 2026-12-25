@@ -179,7 +179,11 @@ describe("isOAuthCapableEntry (P8)", () => {
     ).toBe(true);
 
     expect(isOAuthCapableEntry({ command: "node", args: ["s.js"] })).toBe(false);
-    expect(isOAuthCapableEntry({ url: "https://example.com/mcp", command: "node" })).toBe(false);
+    // Pi's loader picks HTTP when a hand-edited entry has both url and command.
+    expect(isOAuthCapableEntry({ url: "https://example.com/mcp", command: "node" })).toBe(true);
+    expect(
+      isOAuthCapableEntry({ url: "https://example.com/mcp", command: "node", type: "stdio" }),
+    ).toBe(false);
     expect(
       isOAuthCapableEntry({
         url: "https://example.com/mcp",
@@ -222,6 +226,24 @@ describe("isOAuthCapableEntry (P8)", () => {
         headers: { "X-Key": "abc\n" },
       }),
     ).toBe(true);
+  });
+
+  it("follows Pi's loader when a hand-edited entry has both url and command", () => {
+    const servers = {
+      "a-b": { url: "https://example.com/mcp", command: "node" },
+      a_b: { url: "https://example.com/mcp" },
+    };
+    // Pi loads a-b as HTTP (url wins over command), so a_b is the colliding entry it does not load.
+    expect(isOAuthCapableEntry(servers["a-b"], "a-b", servers)).toBe(true);
+    expect(isOAuthCapableEntry(servers.a_b, "a_b", servers)).toBe(false);
+
+    const stdioServers = {
+      "s-1": { url: "https://example.com/mcp", command: "node", type: "stdio" },
+      s_1: { url: "https://example.com/mcp" },
+    };
+    // With type "stdio", Pi loads s-1 as stdio, so s_1 is the colliding entry it does not load.
+    expect(isOAuthCapableEntry(stdioServers["s-1"], "s-1", stdioServers)).toBe(false);
+    expect(isOAuthCapableEntry(stdioServers.s_1, "s_1", stdioServers)).toBe(false);
   });
 });
 
@@ -817,6 +839,26 @@ describe("McpServersService remove and sign out", () => {
     expect(result.ok).toBe(true);
     expect(spawn.calls).toHaveLength(1);
     expect(spawn.calls[0]?.command).toEqual(["pi", "mcp", "logout", "--", "docs"]);
+  });
+
+  it("remove with signOut skips a second -/_ collision when the first has both url and command", async () => {
+    const fixture = await makeFixture();
+    const first = { url: "https://example.com/mcp", command: "node" };
+    const second = { url: "https://example.com/mcp" };
+    await writeConfig(fixture.configPath, { mcpServers: { "a-b": first, a_b: second } });
+    const spawn = fakeSpawn({ exitCode: 1, stderr: "should not run" });
+    const rig = buildRig(fixture, { spawn: spawn.spawn });
+
+    const result = await rig.service.remove({
+      name: "a_b",
+      expectedHash: entryHash(second),
+      signOut: true,
+    });
+    expect(result.ok).toBe(true);
+    expect(spawn.calls).toEqual([]);
+    expect(Object.keys((await readConfig(fixture.configPath)).mcpServers as object)).toEqual([
+      "a-b",
+    ]);
   });
 
   it("standalone signOut answers not_oauth for a second -/_ collision without spawning", async () => {

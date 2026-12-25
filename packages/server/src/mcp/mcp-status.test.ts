@@ -808,7 +808,9 @@ if (n === 0) {
     const envSecret = "ghp_SECRETTOKEN123";
     const dollarSecret = "hunter2$SECRET";
     const bangSecret = "hunter2!SECRET";
-    const token = "S".repeat(40);
+    const token = "ghp_S0123456789abcdefghijklmnopqrstuvwxy";
+    const cutAt = token.indexOf("1");
+    const cutTail = `${token.slice(cutAt)}${".".repeat(2000 - (token.length - cutAt))}`;
     await writeFile(
       join(agentDir, "mcp.json"),
       JSON.stringify({
@@ -823,15 +825,14 @@ if (n === 0) {
               TOKEN: `${envSecret}\n`,
               PW: "hunter2$$SECRET",
               PB: "hunter2$!SECRET",
+              MIXED: "Basic ghp_LITERALPART_${MYVAR}",
             },
           },
-          cut: { command: "node", env: { TOKEN: token } },
+          cut: { command: "node", env: { TOKEN: token, DEBUG: "1" } },
         },
       }),
       "utf8",
     );
-    // Pi's sliceTail(stderr.trim(), 2000) drops the first 15 chars of the 40-char token.
-    const cutTail = `${token.slice(15)}${"y".repeat(1975)}`;
     const { spawn } = fakeSpawn(() => ({
       exitCode: 1,
       stderr: "",
@@ -847,7 +848,7 @@ if (n === 0) {
             name: "stdio",
             state: "failed",
             tools: [],
-            error: `output: TOKEN=${envSecret} PW=${dollarSecret} PB=${bangSecret}`,
+            error: `output: TOKEN=${envSecret} PW=${dollarSecret} PB=${bangSecret} MIXED=Basic ghp_LITERALPART_resolved`,
           },
           { name: "cut", state: "failed", tools: [], error: `write EPIPE\n${cutTail}` },
         ],
@@ -860,11 +861,21 @@ if (n === 0) {
     const errorOf = (name: string) =>
       snapshot.servers.find((server) => server.name === name)?.error ?? "";
     expect(errorOf("http")).toBe('Headers.append: "[redacted]" is an invalid header value.');
-    expect(errorOf("stdio")).toBe("output: TOKEN=[redacted] PW=[redacted] PB=[redacted]");
+    expect(errorOf("stdio")).toBe(
+      "output: TOKEN=[redacted] PW=[redacted] PB=[redacted] MIXED=[redacted]resolved",
+    );
+    // DEBUG is a complete one-character value at the tail's start; the longer cut token still wins.
     expect(errorOf("cut").startsWith("write EPIPE\n[redacted]")).toBe(true);
-    expect(errorOf("cut")).not.toContain(token.slice(15, 25));
+    expect(errorOf("cut")).not.toContain(token.slice(cutAt, cutAt + 8));
     const surface = JSON.stringify(snapshot);
-    for (const secret of [headerSecret, envSecret, dollarSecret, bangSecret, token.slice(15)]) {
+    for (const secret of [
+      headerSecret,
+      envSecret,
+      dollarSecret,
+      bangSecret,
+      "ghp_LITERALPART_",
+      token.slice(cutAt),
+    ]) {
       expect(surface).not.toContain(secret);
     }
   });

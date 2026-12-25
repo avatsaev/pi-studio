@@ -114,18 +114,49 @@ function withoutHeaderControlChars(value: string): string {
 }
 
 /**
- * Whether Pi's loader accepts the entry: our mirror minus the stricter header-value rule (Pi's
- * config loader accepts any string header value; `Headers` trims surrounding whitespace and only
- * fails when it actually connects, while `pi mcp logout` still finds the server).
+ * Pi's loader accepts a hand-edited entry with both `url` and `command`: it picks HTTP when `url`
+ * is present (unless `type` is `"stdio"`), and stdio with `type: "stdio"`. Our writer mirror
+ * rejects both, so strip the transport Pi ignores before validating for loadability.
+ */
+function piLoadCandidate(raw: Record<string, unknown>): Record<string, unknown> {
+  const type = raw.type;
+  if (typeof raw.url === "string") {
+    if (type === undefined || type === "http" || type === "streamable-http") {
+      if (raw.command !== undefined) {
+        const { command: _command, ...withoutCommand } = raw;
+        return withoutCommand;
+      }
+    } else if (type === "stdio" && typeof raw.command === "string") {
+      const { url: _url, ...withoutUrl } = raw;
+      return withoutUrl;
+    }
+  }
+  return raw;
+}
+
+/** Whether Pi treats the entry as an HTTP server (its loader prefers `url` unless `type: "stdio"`). */
+function piTreatsEntryAsHttp(raw: Record<string, unknown>): boolean {
+  if (typeof raw.url !== "string") return false;
+  return raw.type === undefined || raw.type === "http" || raw.type === "streamable-http";
+}
+
+/**
+ * Whether Pi's loader accepts the entry: our mirror minus the stricter header-value rule and with
+ * Pi's transport precedence when a hand-edited entry has both `url` and `command`. Pi's config
+ * loader accepts any string header value; `Headers` trims surrounding whitespace and only fails
+ * when it actually connects, while `pi mcp logout` still finds the server.
  */
 function piLoadsEntry(raw: unknown): boolean {
   if (!isJsonObject(raw)) return false;
-  if (!isJsonObject(raw.headers)) return mcpServerEntrySchema.safeParse(raw).success;
-  const headers: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(raw.headers)) {
-    headers[key] = typeof value === "string" ? withoutHeaderControlChars(value) : value;
+  let candidate = piLoadCandidate(raw);
+  if (isJsonObject(candidate.headers)) {
+    const headers: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(candidate.headers)) {
+      headers[key] = typeof value === "string" ? withoutHeaderControlChars(value) : value;
+    }
+    candidate = { ...candidate, headers };
   }
-  return mcpServerEntrySchema.safeParse({ ...raw, headers }).success;
+  return mcpServerEntrySchema.safeParse(candidate).success;
 }
 
 /**
@@ -156,8 +187,7 @@ export function isOAuthCapableEntry(
       }
     }
   }
-  if (raw.command !== undefined) return false;
-  if (typeof raw.url !== "string" || raw.url.length === 0) return false;
+  if (!piTreatsEntryAsHttp(raw) || raw.url === "") return false;
   const auth = raw.auth;
   if (isJsonObject(auth) && auth.provider !== undefined) return false;
   const headers = raw.headers;
