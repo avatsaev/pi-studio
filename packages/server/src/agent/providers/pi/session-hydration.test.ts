@@ -547,3 +547,197 @@ describe("hydrateTimelineFromSessionFile — extension tool calls", () => {
     });
   });
 });
+
+describe("hydrateTimelineFromSessionFile — nested calls (codemode, features/mcp-servers.md § Timeline)", () => {
+  /** A codemode result like Pi records it: the nested calls, never their results. */
+  function codemodeTurn(sm: ReturnType<typeof makeSessionManager>): string {
+    sm.appendMessage({ role: "user", content: "call the demo tools", timestamp: 1000 });
+    sm.appendMessage({
+      role: "assistant",
+      content: [
+        {
+          type: "toolCall",
+          id: "call_1",
+          name: "codemode",
+          arguments: { code: "await tools.mcp__demo__echo({ text: 'hi' })" },
+        },
+      ],
+      api: "x",
+      provider: "p",
+      model: "m",
+      usage: USAGE,
+      stopReason: "toolUse",
+      timestamp: 2000,
+    });
+    sm.appendMessage({
+      role: "toolResult",
+      toolCallId: "call_1",
+      toolName: "codemode",
+      content: [{ type: "text", text: "Script completed" }],
+      isError: false,
+      timestamp: 3000,
+      nestedCalls: {
+        calls: [
+          {
+            id: "call_1/1",
+            name: "mcp__demo__echo",
+            arguments: { text: "hello nested" },
+            status: "ok",
+            durationMs: 3,
+          },
+          {
+            id: "call_1/2",
+            name: "mcp__demo__boom",
+            arguments: {},
+            status: "error",
+            error: "boom failed on purpose",
+            durationMs: 1,
+          },
+          // Over the per-call argument limit: Pi omits `arguments` and records its size.
+          {
+            id: "call_1/3",
+            name: "mcp__demo__big",
+            argumentsBytes: 9014,
+            status: "ok",
+            durationMs: 1,
+          },
+        ],
+        complete: false,
+      },
+    });
+    sm.appendMessage({
+      role: "assistant",
+      content: [{ type: "text", text: "done" }],
+      api: "x",
+      provider: "p",
+      model: "m",
+      usage: USAGE,
+      stopReason: "stop",
+      timestamp: 4000,
+    });
+    return sm.getSessionFile() as string;
+  }
+
+  it("rebuilds one nested row per recorded call, right after its parent's row", () => {
+    const rows = hydrateTimelineFromSessionFile(codemodeTurn(makeSessionManager()));
+    const calls = rows.map((r) => r.event).filter((e) => e.kind === "tool_call");
+    // The parent's start + result rows, then one row per recorded call, in record order.
+    expect(calls.map((e) => e.callId)).toEqual([
+      "call_1",
+      "call_1",
+      "call_1/1",
+      "call_1/2",
+      "call_1/3",
+    ]);
+    expect(calls.slice(2).map((e) => e.parentCallId)).toEqual(["call_1", "call_1", "call_1"]);
+    expect(calls.slice(2).map((e) => e.status)).toEqual(["completed", "error", "completed"]);
+    // Each nested row carries the parent entry's timestamp.
+    const nestedRows = rows.filter(
+      (r) =>
+        r.event.kind === "tool_call" &&
+        typeof r.event.callId === "string" &&
+        r.event.callId.includes("/"),
+    );
+    expect(nestedRows.map((r) => r.timestamp)).toEqual([
+      new Date(3000).toISOString(),
+      new Date(3000).toISOString(),
+      new Date(3000).toISOString(),
+    ]);
+  });
+
+  it("shows name, arguments and status but NO output on a nested ok row", () => {
+    const rows = hydrateTimelineFromSessionFile(codemodeTurn(makeSessionManager()));
+    const nested = rows
+      .map((r) => r.event)
+      .filter(
+        (e) => e.kind === "tool_call" && typeof e.callId === "string" && e.callId.includes("/"),
+      );
+    const [okRow, errorRow, omittedRow] = nested;
+    expect(okRow?.tool).toEqual({
+      kind: "tool",
+      name: "mcp__demo__echo",
+      arguments: { text: "hello nested" },
+    });
+    expect(errorRow?.tool).toEqual({
+      kind: "tool",
+      name: "mcp__demo__boom",
+      arguments: {},
+      output: "boom failed on purpose",
+    });
+    expect(omittedRow?.tool).toEqual({
+      kind: "tool",
+      name: "mcp__demo__big",
+      argumentsCut: [{ path: "", omittedBytes: 9014 }],
+    });
+  });
+
+  it("maps a nested call still running at its parent's end to an error row saying so", () => {
+    const sm = makeSessionManager();
+    sm.appendMessage({ role: "user", content: "go", timestamp: 1000 });
+    sm.appendMessage({
+      role: "assistant",
+      content: [{ type: "toolCall", id: "call_1", name: "codemode", arguments: { code: "1" } }],
+      api: "x",
+      provider: "p",
+      model: "m",
+      usage: USAGE,
+      stopReason: "toolUse",
+      timestamp: 2000,
+    });
+    sm.appendMessage({
+      role: "toolResult",
+      toolCallId: "call_1",
+      toolName: "codemode",
+      content: [{ type: "text", text: "Script failed" }],
+      isError: true,
+      timestamp: 3000,
+      nestedCalls: {
+        calls: [{ id: "call_1/1", name: "mcp__demo__hang", arguments: {}, status: "unfinished" }],
+        complete: false,
+      },
+    });
+
+    const nested = hydrateTimelineFromSessionFile(sm.getSessionFile() as string)
+      .map((r) => r.event)
+      .filter(
+        (e) => e.kind === "tool_call" && typeof e.callId === "string" && e.callId.includes("/"),
+      );
+    expect(nested).toHaveLength(1);
+    expect(nested[0]?.status).toBe("error");
+    expect(nested[0]?.tool).toEqual({
+      kind: "tool",
+      name: "mcp__demo__hang",
+      arguments: {},
+      output: "did not finish",
+    });
+  });
+
+  it("adds no rows for a toolResult without nestedCalls (plain model-issued result)", () => {
+    const sm = makeSessionManager();
+    sm.appendMessage({ role: "user", content: "read it", timestamp: 1000 });
+    sm.appendMessage({
+      role: "assistant",
+      content: [{ type: "toolCall", id: "call_1", name: "read", arguments: { path: "/a" } }],
+      api: "x",
+      provider: "p",
+      model: "m",
+      usage: USAGE,
+      stopReason: "toolUse",
+      timestamp: 2000,
+    });
+    sm.appendMessage({
+      role: "toolResult",
+      toolCallId: "call_1",
+      toolName: "read",
+      content: [{ type: "text", text: "contents" }],
+      isError: false,
+      timestamp: 3000,
+    });
+
+    const calls = hydrateTimelineFromSessionFile(sm.getSessionFile() as string)
+      .map((r) => r.event)
+      .filter((e) => e.kind === "tool_call");
+    expect(calls.map((e) => e.callId)).toEqual(["call_1", "call_1"]);
+    expect(calls.every((e) => e.parentCallId === undefined)).toBe(true);
+  });
+});

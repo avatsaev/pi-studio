@@ -27,6 +27,10 @@ function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
 }
 
+function str(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
+}
+
 /** ISO timestamp for an entry: session entries use ISO strings; message timestamps are epoch-ms. */
 function timestampOf(entry: SessionEntry): string {
   if (entry.type === "message") {
@@ -66,8 +70,8 @@ function mapMessage(message: unknown): AgentStreamEvent[] {
       return events;
     }
 
-    case "toolResult":
-      return [
+    case "toolResult": {
+      const events: AgentStreamEvent[] = [
         {
           kind: "tool_call",
           callId: typeof m.toolCallId === "string" ? m.toolCallId : undefined,
@@ -78,6 +82,44 @@ function mapMessage(message: unknown): AgentStreamEvent[] {
           status: m.isError ? "error" : "completed",
         },
       ];
+      // The nested calls a tool made while it ran (a codemode script's `ctx.executeTool()` calls —
+      // features/mcp-servers.md § Timeline, D17/P6). Pi never persists the nested results, so each
+      // rebuilt row shows name, arguments, status and — for a failed call — the error text, but no
+      // output; a record with `complete: false` (arguments over the size limits omitted, calls
+      // dropped) simply yields the calls it kept. The parent entry's timestamp applies to every
+      // nested row, so the caller's single `push` timestamp covers them.
+      const nested = asRecord(m.nestedCalls);
+      const calls = Array.isArray(nested.calls) ? nested.calls : [];
+      for (const raw of calls) {
+        const call = asRecord(raw);
+        const status = call.status;
+        const failed = status !== "ok";
+        const tool = mapToolCall({ name: call.name, arguments: call.arguments });
+        if (failed) {
+          // Pi records no result text; the error text (or, for a call still running when its parent
+          // finished, a fixed note) is all the history has.
+          tool.output = str(call.error) ?? "did not finish";
+        }
+        // Arguments over Pi's per-call limit are omitted from the record; `argumentsBytes` then
+        // says how big they were. The wire's `argumentsCut` shape marks that the same way the live
+        // mapper's trims do — everything at the root was left out.
+        if (
+          call.arguments === undefined &&
+          typeof call.argumentsBytes === "number" &&
+          tool.kind === "tool"
+        ) {
+          tool.argumentsCut = [{ path: "", omittedBytes: call.argumentsBytes }];
+        }
+        events.push({
+          kind: "tool_call",
+          callId: str(call.id),
+          parentCallId: typeof m.toolCallId === "string" ? m.toolCallId : undefined,
+          tool,
+          status: failed ? "error" : "completed",
+        });
+      }
+      return events;
+    }
 
     case "bashExecution":
       return [

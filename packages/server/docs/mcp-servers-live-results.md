@@ -1,10 +1,9 @@
-# MCP servers — live results (T2, T4, T5)
+# MCP servers — live results (T2, T4, T5, T6)
 
 Live checks of `swe/features/mcp-servers.md` § TODO(verify) against the bundled Pi **1.11.0** on Linux x64,
-Node v24.23.0. **T2 found a blocker for sprint-203/task-001**: Pi's RPC stream does not emit the reload's
-`session_shutdown` or `session_start` events on which that task requires `reloadResources()` to wait. T4 and T5
-were run separately and need no model. T6 was **not checked here** (it stays open in the spec); T1, T3 and T7 are
-out of scope for this task.
+Node v24.23.0. None needed a model credential: **T6** (sprint-203/task-004) used a scripted OpenAI-compatible
+endpoint (§ T6 setup). **T2** showed that RPC sends no lifecycle event for a reload; the `handled` ack means it is
+done (§ T2). T1, T3 and T7 are out of scope for these tasks.
 
 ## Setup
 
@@ -545,9 +544,96 @@ OAuth-capable and can be signed out with `pi mcp logout`; the pure `mcpSignOutOf
 it. The task's import/form/view modules do not depend on T2 or T6 (both need a model call and stayed
 unchecked here).
 
+## T6 — live codemode `tool_execution_*` events and `nestedCalls` (established in sprint-203/task-004)
+
+### Setup (no model credential needed)
+
+The model itself is scripted: `models.json` in the throwaway home registers provider `fakeprov` pointing at a
+local HTTP server that speaks the OpenAI chat-completions SSE wire (`api: "openai-completions"`, `apiKey:
+"local-dummy"`, one chat model `fake`). The server answers turn 1 with one tool call and turn 2 with plain text,
+so a whole agent turn runs without any provider key. Fixtures were throwaway files under `/tmp/mcp203`
+(not committed):
+
+- `fixtures/fake-openai.mjs <port>` (listened on `127.0.0.1:18901`) — turn 1 streams a `tool_calls` delta for
+  `codemode` (or, `SCENARIO=direct`, for the MCP tool itself); turn 2 streams text. Ends each response with a
+  usage-only chunk and `data: [DONE]`.
+- `fixtures/stdio-server.mjs [initDelayMs]` — the T4 stdio server, plus a `big` tool (echoes the payload
+  length) and, with a delay argument, a slow `initialize` (pending-namespace probe). `boom` returns
+  `isError: true` with text `boom failed on purpose`.
+- `fixtures/rpc-driver.mjs <pi> <out> <message> <pi args…>` — spawns `pi --mode rpc`, sends one `prompt`, writes
+  every stdout record to `<out>` until `agent_settled`.
+- Agent dirs `/tmp/mcp203/agent` (and `agent-slow` with the delayed server as `slow`) held `models.json` and
+  `mcp.json` (`demo` → `fixtures/stdio-server.mjs`). Every command set `PI_CODING_AGENT_DIR` and `PI_OFFLINE=1`
+  on its own command line; nothing under `~/.pi` or `~/.pi-studio` was touched.
+
+Run (the codemode turn):
+
+```bash
+cd /workspace
+node /tmp/mcp203/fixtures/rpc-driver.mjs ./node_modules/.bin/pi /tmp/mcp203/rpc-records.jsonl \
+  "call the demo tools" --mode rpc --tools +codemode --model fakeprov/fake \
+  --session-dir /tmp/mcp203/sessions
+```
+
+The model's script made four nested calls: `bash` (streams partial output), `mcp__demo__echo` (ok),
+`mcp__demo__boom` (error) and `mcp__demo__big` with a 9 000-character argument (over Pi's 8 KiB per-call
+argument limit).
+
+### Findings
+
+- **Model-issued call: no `parentToolCallId`.** `tool_execution_start|update|end` for `call_codemode_1`
+  (`codemode`) carry no `parentToolCallId` field at all.
+- **Nested calls: `parentToolCallId` on every `tool_execution_*` event.** Verified on the wire for start,
+  update and end (the `bash` child streamed four `tool_execution_update` records — each carries
+  `parentToolCallId: "call_codemode_1"` alongside `toolCallId: "call_codemode_1/1"`):
+
+  ```json
+  {"type":"tool_execution_start","toolCallId":"call_codemode_1/2","toolName":"mcp__demo__echo",
+   "args":{"text":"hello nested"},"parentToolCallId":"call_codemode_1"}
+  ```
+
+- **Nested id shape:** `<calling id>/<n>`, counting from 1 per calling call
+  (`call_codemode_1/1` … `call_codemode_1/4`).
+- **`nestedCalls` on the calling tool's result message** (read back from the session file Pi wrote):
+
+  ```json
+  {"calls":[
+    {"id":"call_codemode_1/1","name":"bash","status":"ok","durationMs":1210},
+    {"id":"call_codemode_1/2","name":"mcp__demo__echo","status":"ok","arguments":{"text":"hello nested"},"durationMs":3},
+    {"id":"call_codemode_1/3","name":"mcp__demo__boom","status":"error","arguments":{},"durationMs":1,"error":"boom failed on purpose"},
+    {"id":"call_codemode_1/4","name":"mcp__demo__big","status":"ok","argumentsBytes":9014,"durationMs":1}],
+   "complete":false}
+  ```
+
+  Arguments over the 8 KiB per-call limit are omitted with `argumentsBytes` (9 014 here); the record then has
+  `complete: false`. No nested results are recorded anywhere — the error text is the only failure detail.
+- **Pending namespace** (second run, `mcp.json` naming `slow` — the same server with a 5 000 ms `initialize`
+  delay): while the server connects, no nested `tool_execution_*` events are emitted; the script's pending call
+  shows only inside the *calling* tool's own `tool_execution_update` partial `details.calls` as
+  `{"id":"call_codemode_1/?","name":"mcp__slow__echo","args":"{\"text\":\"waited for it\"}","status":"running"}`
+  — the `?` id marking a call whose real id Pi has not assigned yet. Once the server connected, the normal
+  nested `start`/`end` records arrived (`call_codemode_1/1`, `parentToolCallId` set) and the record
+  (`nestedCalls`) was `complete: true` with `durationMs: 2` — the wait is not counted as the nested call's
+  duration.
+- **Direct call of a codemode-only MCP tool** (`SCENARIO=direct`: the model calls `mcp__demo__echo` directly
+  while codemode is active): one ordinary model-issued `tool_execution_start`/`end` pair with
+  `isError: true` and the text `Tool mcp__demo__echo is not available as a direct tool call: call it from a
+  codemode script, as await tools.mcp__demo__echo(args)` — the spec's 1.11.0 behaviour, no design change.
+- **Cross-check in Pi's own source:** `dist/core/nested-tool-calls.js` assigns `${callerId}/${n}` and emits
+  `parentToolCallId: callerId` on all three event kinds; `dist/extensions/codemode/tool.js` runs scripts'
+  calls through it.
+
+### T6 verdict
+
+Exactly what the spec's § Timeline and § Ground truth assume: nested live events carry `parentToolCallId`, the
+model-issued call carries none, nested ids are `<calling id>/<n>`, and the session file's `nestedCalls` keeps
+name/arguments/status/error but never results, with oversized arguments replaced by `argumentsBytes` and
+`complete: false`. No fallback needed: the daemon maps `parentToolCallId` → `tool_call.parentCallId` directly.
+
 ## Not checked here
 
-- **T2 remainder** (figures/todos/maintenance after reload) — not run after the raw-lifecycle-event blocker above;
-  the spec stays unchanged.
-- **T6** (live codemode `tool_execution_*` events and `nestedCalls`, pending namespace, direct call error) — needs
-  a model call; not run, left open in the spec.
+- **T2** (`/pi-studio-reload` in RPC mode: command ack, events, MCP reconnect, `session_start {reason:"reload"}`,
+  figures/todos/maintenance after reload, RPC behaviour during reload) — needs a real model turn to exercise
+  prompts; not run, left open in the spec.
+- The codemode turn above ran against a **scripted** model, so nothing here says anything about how a real
+  model paces its calls — only about the wire records Pi emits for the calls it does make.

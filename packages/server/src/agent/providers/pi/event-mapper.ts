@@ -42,6 +42,17 @@ function outputOf(tool: Record<string, unknown>): string | undefined {
   return text || undefined;
 }
 
+/**
+ * `parentToolCallId` of a Pi tool event: set only on the `tool_execution_start|update|end` events a
+ * nested call emits (a call another tool made through `ctx.executeTool()`, e.g. from a codemode
+ * script — Pi `dist/core/nested-tool-calls.js`), absent on model-issued calls. Verified live on Pi
+ * 1.11.0 (T6 probe, `packages/server/docs/mcp-servers-live-results.md` § T6): the nested events
+ * carry it, the calling tool's own events do not, and nested ids are `<calling id>/<n>`.
+ */
+function parentCallIdOf(event: Record<string, unknown>): string | undefined {
+  return str(event.parentToolCallId);
+}
+
 /** Tools whose result images are for the model only: the mapper carries neither `images` nor `imagesOmitted`. */
 const NO_IMAGE_TOOLS: ReadonlySet<string> = new Set(["show_figure"]);
 
@@ -235,31 +246,42 @@ export function createPiEventMapper(): PiEventMapper {
         }
 
         // ── Tool execution ──
-        case "tool_execution_start":
+        case "tool_execution_start": {
+          const parentCallId = parentCallIdOf(event);
           return {
             kind: "tool_call",
             callId: str(event.toolCallId),
+            ...(parentCallId ? { parentCallId } : {}),
             tool: mapToolCall(event),
             status: "running",
           };
+        }
         // In-flight output snapshot. Ephemeral (`partial: true`): the mapper stays stateless and
         // forwards exactly the text Pi sent — never concatenating successive updates; rate control
         // and ordering against the terminal event live in `PiAgentSession` (tool-output-coalescer).
-        case "tool_execution_update":
+        // Ephemeral in-flight output snapshot; a nested call's updates carry `parentCallId` too
+        // (features/mcp-servers.md § Timeline): the parent row must grow live, not only at the end.
+        case "tool_execution_update": {
+          const parentCallId = parentCallIdOf(event);
           return {
             kind: "tool_call",
             callId: str(event.toolCallId),
+            ...(parentCallId ? { parentCallId } : {}),
             tool: mapToolCall(event),
             status: "running",
             partial: true,
           };
-        case "tool_execution_end":
+        }
+        case "tool_execution_end": {
+          const parentCallId = parentCallIdOf(event);
           return {
             kind: "tool_call",
             callId: str(event.toolCallId),
+            ...(parentCallId ? { parentCallId } : {}),
             tool: mapToolCall(event),
             status: event.isError ? "error" : "completed",
           };
+        }
 
         // ── Messages Pi adds to the conversation ──
         // `message_end` carries the complete message; `message_start` the same one, so it maps to
