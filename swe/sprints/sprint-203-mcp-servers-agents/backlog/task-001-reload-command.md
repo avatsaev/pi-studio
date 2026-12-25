@@ -28,13 +28,13 @@ change" — confirm with the owner before building either variant.
 ## What to build
 - `maintenance.ts`: register hidden `pi-studio-reload`; handler `await ctx.reload(); return;`.
 - `PiAgentSession.reloadResources(): Promise<boolean>`: when `get_commands` lists the command, send it as a prompt and
-  resolve `true` once Pi acks it handled and the reload's `session_start` has arrived (per T2); `false` when the
-  command is absent. The command name is a constant duplicated in `agent.ts` with an equality test (as for
+  resolve `true` once Pi acks it handled; `false` when the command is absent. The ack arrives after `ctx.reload()`
+  has finished; RPC sends no `session_start` or `session_shutdown` event, so do not wait for one (decided 2026-12-25). The command name is a constant duplicated in `agent.ts` with an equality test (as for
   refresh-models).
 - Contract: optional `reloadResources?(): Promise<boolean>`. Mock provider: resolves `true`, counts calls (for
   s203/t002 tests).
-- Events Pi emits during the reload (`session_shutdown`/`session_start`) must not reach the timeline as rows or flip
-  the agent status; the figures/todos/maintenance recorders keep working (T2 findings).
+- Whatever Pi does send over RPC during the reload must not reach the timeline as rows or flip the agent status; the
+  figures/todos/maintenance recorders keep working.
 
 ## Acceptance criteria
 - [ ] Real-Pi test (`*.pi.test.ts`, the existing gating): after `reloadResources()` with a changed `mcp.json` the new

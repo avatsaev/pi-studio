@@ -1,8 +1,10 @@
-# MCP servers — live results (T4, T5)
+# MCP servers — live results (T2, T4, T5)
 
 Live checks of `swe/features/mcp-servers.md` § TODO(verify) against the bundled Pi **1.11.0** on Linux x64,
-Node v24.23.0. Only **T4** and **T5** were run here: they need no model. T2 and T6 need a model call and were
-**not checked here** (they stay open in the spec); T1, T3 and T7 are out of scope for this task.
+Node v24.23.0. **T2 found a blocker for sprint-203/task-001**: Pi's RPC stream does not emit the reload's
+`session_shutdown` or `session_start` events on which that task requires `reloadResources()` to wait. T4 and T5
+were run separately and need no model. T6 was **not checked here** (it stays open in the spec); T1, T3 and T7 are
+out of scope for this task.
 
 ## Setup
 
@@ -24,6 +26,70 @@ Node v24.23.0. Only **T4** and **T5** were run here: they need no model. T2 and 
   - The two HTTP servers listened on `127.0.0.1:18641` (auth) and `127.0.0.1:18642` (hang).
 - Sizes below are raw stdout/stderr bytes (including the trailing newline); durations are shell wall-clock
   times around the process (`date +%s%3N`), including Node startup (~150–250 ms).
+
+## T2 — `/pi-studio-reload` in RPC mode: blocker on Pi 1.11.0
+
+The probe used a throwaway home `/tmp/mcp203-t2-probe/agent` and working directory
+`/tmp/mcp203-t2-probe/work`; it did not read or write the user's real Pi home. The command was:
+
+```bash
+cd /workspace
+node /tmp/mcp203-t2-probe/probe.mjs
+```
+
+The probe spawned:
+
+```bash
+./node_modules/.bin/pi --mode rpc --offline -ns -np -nc --no-themes \
+  -e /tmp/mcp203-t2-probe/reload-probe.mjs
+```
+
+with `HOME=/tmp/mcp203-t2-probe`, `PI_CODING_AGENT_DIR=/tmp/mcp203-t2-probe/agent`,
+`PI_CODING_AGENT_SESSION_DIR=/tmp/mcp203-t2-probe/sessions` and `PI_OFFLINE=1` on that process only.
+`reload-probe.mjs` registered `pi-studio-reload` with exactly `await ctx.reload(); return;`, and registered
+`session_shutdown`/`session_start` handlers that sent RPC `notify` requests naming the event. The reload
+`session_start` handler waited 2 s so commands could be sent during the reload. Before the command, the probe
+changed an initially empty `mcp.json` to add a local stdio server whose one direct tool is `after_reload`.
+The server and probe driver were throwaway `.mjs` files in the same `/tmp` folder.
+
+Observed output (ids abbreviated, irrelevant `get_state.data` omitted):
+
+```text
+reload listed: true
+reload ack: { "success": true, "data": { "disposition": "handled" } }
+get_state during reload: { "success": true, "data": { "isStreaming": false, "isCompacting": false } }
+/mcp sent during reload ack: { "success": true, "data": { "disposition": "handled" } }
+/mcp sent after reload ack: { "success": true, "data": { "disposition": "handled" } }
+session lifecycle raw events: []
+probe notifications: [
+  "probe:session_start:startup:begin",
+  "probe:session_shutdown:reload",
+  "probe:session_start:reload:begin",
+  "probe:session_start:reload:end"
+]
+MCP notice during reload: "No MCP servers configured. Add them to /tmp/mcp203-t2-probe/agent/mcp.json or .pi/mcp.json."
+MCP notice after reload: "added: connected, 1 tools (direct)"
+extension errors: []
+```
+
+The bundled sources explain the empty raw-event list. `dist/core/agent-session.js:3202,3226` emits both lifecycle
+events through the **extension runner**, not through the session's public `_emit()`. RPC forwards only
+`session.subscribe(...)` events (`dist/modes/rpc/rpc-mode.js:237-245`). Therefore a transport-level wait for
+`session_start {reason:"reload"}` cannot complete. The successful `handled` ack arrives after the command handler
+(and thus `ctx.reload()`) has finished, but sprint-203/task-001 explicitly requires both the ack **and** that raw
+event; returning on the ack alone would be an unapproved fallback.
+
+The concurrent probe also found that `get_state` answers successfully during the delayed reload and a `/mcp`
+prompt is handled immediately by the old extension runner: it reported the old empty configuration. A second
+`/mcp` after the reload connected the added server. Thus MCP reload itself works, but other RPC commands are not
+queued behind it.
+
+**Verdict:** T2 does not establish the event behaviour on which sprint-203/task-001 depends. No daemon source was
+changed and no ack-only implementation was substituted. Figure/todo/maintenance calls after reload were not
+needed to decide this transport blocker and were not probed.
+
+**Decision (2026-12-25, owner):** the `handled` ack alone means the reload is done. The spec and sprint-203/task-001
+are changed; nothing waits for `session_start`.
 
 ## T4 — `pi mcp list --json` on Pi 1.11.0
 
@@ -424,8 +490,7 @@ to stderr.
 
 ## Not checked here
 
-- **T2** (`/pi-studio-reload` in RPC mode: command ack, events, MCP reconnect, `session_start {reason:"reload"}`,
-  figures/todos/maintenance after reload, RPC behaviour during reload) — needs a model call to exercise prompts;
-  not run, left open in the spec.
+- **T2 remainder** (figures/todos/maintenance after reload) — not run after the raw-lifecycle-event blocker above;
+  the spec stays unchanged.
 - **T6** (live codemode `tool_execution_*` events and `nestedCalls`, pending namespace, direct call error) — needs
   a model call; not run, left open in the spec.
