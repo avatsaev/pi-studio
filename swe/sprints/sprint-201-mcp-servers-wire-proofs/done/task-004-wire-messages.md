@@ -1,7 +1,7 @@
 # Task 004 — `mcp_servers_*` messages, pushes, feature flag, `parentCallId`
 
 - **Sprint:** sprints/sprint-201-mcp-servers-wire-proofs
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/protocol
 - **Priority:** P1

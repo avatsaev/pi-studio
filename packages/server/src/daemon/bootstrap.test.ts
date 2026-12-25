@@ -1627,6 +1627,128 @@ describe("skills (sprint-075/task-004)", () => {
   }, 15000);
 });
 
+describe("mcp servers (sprint-202/task-003)", () => {
+  it("registers the eight mcp_servers_* request types on a production daemon", async () => {
+    const booted = await boot();
+    handle = booted.handle;
+    const client = await connect(booted.port);
+
+    const listRes = await client.rpc({ type: "mcp_servers_list_request" });
+    expect(listRes.type).toBe("mcp_servers_list_response");
+    expect(listRes.ok).toBe(true);
+    const configPath = join(booted.piHome, "agent", "mcp.json");
+    expect(listRes.configPath).toBe(configPath);
+
+    const saveRes = await client.rpc({
+      type: "mcp_servers_save_request",
+      name: "alpha",
+      mode: "add",
+      entry: { command: "node" },
+    });
+    expect(saveRes.type).toBe("mcp_servers_save_response");
+    expect(saveRes.ok).toBe(true);
+    expect(existsSync(configPath)).toBe(true);
+    const savedHash = (saveRes.servers as Array<{ entryHash: string }>)[0]?.entryHash as string;
+
+    const patchRes = await client.rpc({
+      type: "mcp_servers_patch_request",
+      name: "alpha",
+      expectedHash: savedHash,
+      enabled: false,
+    });
+    expect(patchRes.type).toBe("mcp_servers_patch_response");
+    expect(patchRes.ok).toBe(true);
+    const patchedHash = (patchRes.servers as Array<{ entryHash: string }>)[0]?.entryHash as string;
+
+    const removeRes = await client.rpc({
+      type: "mcp_servers_remove_request",
+      name: "alpha",
+      expectedHash: patchedHash,
+      signOut: false,
+    });
+    expect(removeRes.type).toBe("mcp_servers_remove_response");
+    expect(removeRes.ok).toBe(true);
+
+    const importRes = await client.rpc({
+      type: "mcp_servers_import_request",
+      servers: { beta: { command: "node" } },
+      replace: {},
+    });
+    expect(importRes.type).toBe("mcp_servers_import_response");
+    expect(importRes.ok).toBe(true);
+
+    const optionsRes = await client.rpc({
+      type: "mcp_servers_set_options_request",
+      autoEnableCodemode: true,
+    });
+    expect(optionsRes.type).toBe("mcp_servers_set_options_response");
+    expect(optionsRes.ok).toBe(true);
+
+    // Malformed requests still prove registration: a domain `invalid`, never an `rpc_error` —
+    // and the status probe never spawns a real `pi mcp list`.
+    const signOutRes = await client.rpc({
+      type: "mcp_servers_sign_out_request",
+      name: "beta",
+    });
+    expect(signOutRes.type).toBe("mcp_servers_sign_out_response");
+    expect(signOutRes).toMatchObject({ ok: false, error: "not_oauth" });
+
+    const statusRes = await client.rpc({
+      type: "mcp_servers_status_request",
+      refresh: "yes",
+    });
+    expect(statusRes.type).toBe("mcp_servers_status_response");
+    expect(statusRes).toMatchObject({ ok: false, error: "invalid" });
+
+    client.close();
+  }, 15000);
+
+  it("server_info.features.mcpServers is advertised on a production daemon", async () => {
+    const booted = await boot();
+    handle = booted.handle;
+
+    const status = await new Promise<Record<string, unknown>>((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${booted.port}`);
+      ws.once("open", () => {
+        ws.send(
+          JSON.stringify({
+            type: "hello",
+            clientId: "mcp-feature-probe",
+            clientType: "cli",
+            protocolVersion: 1,
+          }),
+        );
+      });
+      ws.on("message", (data: Buffer) => {
+        const env = JSON.parse(data.toString("utf8"));
+        if (env.type === "status") {
+          ws.close();
+          resolve(env);
+        }
+      });
+      ws.once("error", reject);
+    });
+
+    const payload = status.payload as { features?: Record<string, boolean> };
+    expect(payload.features?.mcpServers).toBe(true);
+  }, 15000);
+
+  it("the dev daemon answers mcp_servers_list_request against the real file under Pi's home", async () => {
+    const dev = startDevDaemon({ host: "127.0.0.1", port: 0, logger: silentLogger() });
+    const port = await listeningPort(dev.httpServer);
+    try {
+      const client = await connect(port);
+      const res = await client.rpc({ type: "mcp_servers_list_request" });
+      expect(res.type).toBe("mcp_servers_list_response");
+      expect(typeof res.ok).toBe("boolean");
+      expect(res.configPath).toBe(join(homedir(), ".pi", "agent", "mcp.json"));
+      client.close();
+    } finally {
+      await dev.close();
+    }
+  }, 15000);
+});
+
 describe("dev daemon auto-titling", () => {
   it("the dev daemon auto-generates a title too, via its deterministic-only titler (no ModelRuntime)", async () => {
     const dev = startDevDaemon({ host: "127.0.0.1", port: 0, logger: silentLogger() });

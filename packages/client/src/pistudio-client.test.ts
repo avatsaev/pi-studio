@@ -11,6 +11,8 @@ import {
   EXTENSION_PACKS_SYNC_TIMEOUT_MS,
   importAgentSession,
   INSTALL_SKILLS_TIMEOUT_MS,
+  MCP_SIGN_OUT_TIMEOUT_MS,
+  MCP_STATUS_TIMEOUT_MS,
   PI_COMMAND_TIMEOUT_MS,
   PI_PACKAGE_CHANGE_TIMEOUT_MS,
   PREVIEW_SKILL_SOURCE_TIMEOUT_MS,
@@ -26,6 +28,13 @@ import {
   isAgentUiResolved,
   PiStudioClient,
 } from "./pistudio-client.js";
+import type {
+  GetMcpServerStatusOptions,
+  McpServerView,
+  McpStatusSnapshot,
+  McpServersListResponse,
+  SaveMcpServerRequest,
+} from "./index.js";
 import { makeFacade, makeScriptedDaemon } from "./test-support/scripted-daemon.js";
 
 /** Hold the daemon's compact reply until the test releases it, as a slow summariser would. */
@@ -896,6 +905,311 @@ describe("PiStudioClient — skills (sprint-075)", () => {
   });
 });
 
+describe("PiStudioClient — MCP servers (sprint-201/task-005)", () => {
+  it("hasMcpServersCapability reflects the daemon's mcpServers flag", async () => {
+    const { client: withFlag } = await makeFacade({ features: { mcpServers: true } });
+    expect(withFlag.hasMcpServersCapability()).toBe(true);
+    const { client: withoutFlag } = await makeFacade({ features: {} });
+    expect(withoutFlag.hasMcpServersCapability()).toBe(false);
+  });
+
+  it("listMcpServers sends mcp_servers_list_request and resolves the typed response", async () => {
+    const { client, fake } = await makeFacade();
+    const response: McpServersListResponse = await client.listMcpServers();
+    expect(response.ok).toBe(true);
+    expect(response.configPath).toBe("/home/u/.pi/agent/mcp.json");
+    expect(response.autoEnableCodemode).toBe(true);
+    const view: McpServerView | undefined = response.servers?.[0];
+    expect(view).toMatchObject({
+      name: "github",
+      entryHash: "sha256-github",
+      headers: { Authorization: { kind: "reference", value: "Bearer ${GITHUB_TOKEN}" } },
+    });
+    expect(fake.sent.find((m) => m.type === "mcp_servers_list_request")).toEqual({
+      type: "mcp_servers_list_request",
+      requestId: expect.any(String),
+    });
+  });
+
+  it("saveMcpServer sends the request fields; a refusal resolves with its error", async () => {
+    const { client, fake } = await makeFacade();
+    const req: SaveMcpServerRequest = {
+      name: "github",
+      mode: "add",
+      entry: { command: "npx", args: ["-y", "@modelcontextprotocol/server-github"] },
+      keepSecrets: { env: ["GITHUB_TOKEN"] },
+    };
+    const saved = await client.saveMcpServer(req);
+    expect(saved.ok).toBe(true);
+    expect(saved.servers?.[0]?.name).toBe("github");
+    expect(fake.sent.find((m) => m.type === "mcp_servers_save_request")).toEqual({
+      type: "mcp_servers_save_request",
+      requestId: expect.any(String),
+      ...req,
+    });
+
+    const refused = await client.saveMcpServer({
+      ...req,
+      name: "taken",
+      mode: "replace",
+      expectedHash: "stale-hash",
+    });
+    expect(refused).toMatchObject({
+      ok: false,
+      error: "stale",
+      message: "mcp.json changed since it was listed",
+    });
+  });
+
+  it("patchMcpServer sends name/expectedHash/enabled/exposure; a refusal resolves with its error", async () => {
+    const { client, fake } = await makeFacade();
+    const patched = await client.patchMcpServer({
+      name: "github",
+      expectedHash: "sha256-github",
+      enabled: false,
+      exposure: null,
+    });
+    expect(patched.ok).toBe(true);
+    expect(patched.servers?.[0]?.enabled).toBe(false);
+    const sent = fake.sent.find((m) => m.type === "mcp_servers_patch_request");
+    expect(sent).toEqual({
+      type: "mcp_servers_patch_request",
+      requestId: expect.any(String),
+      name: "github",
+      expectedHash: "sha256-github",
+      enabled: false,
+      exposure: null,
+    });
+
+    const refused = await client.patchMcpServer({ name: "gone", expectedHash: "h" });
+    expect(refused).toMatchObject({ ok: false, error: "not_found" });
+  });
+
+  it("removeMcpServer sends name/expectedHash/signOut; a refusal resolves with its error", async () => {
+    const { client, fake } = await makeFacade();
+    const removed = await client.removeMcpServer({
+      name: "github",
+      expectedHash: "sha256-github",
+      signOut: true,
+    });
+    expect(removed.ok).toBe(true);
+    expect(fake.sent.find((m) => m.type === "mcp_servers_remove_request")).toEqual({
+      type: "mcp_servers_remove_request",
+      requestId: expect.any(String),
+      name: "github",
+      expectedHash: "sha256-github",
+      signOut: true,
+    });
+
+    const refused = await client.removeMcpServer({
+      name: "gone",
+      expectedHash: "h",
+      signOut: false,
+    });
+    expect(refused).toMatchObject({ ok: false, error: "not_found" });
+  });
+
+  it("importMcpServers sends servers/replace; a refusal resolves with its error", async () => {
+    const { client, fake } = await makeFacade();
+    const imported = await client.importMcpServers({
+      servers: { github: { command: "npx", args: ["-y", "@modelcontextprotocol/server-github"] } },
+      replace: { existing: "sha256-existing" },
+    });
+    expect(imported.ok).toBe(true);
+    expect(fake.sent.find((m) => m.type === "mcp_servers_import_request")).toEqual({
+      type: "mcp_servers_import_request",
+      requestId: expect.any(String),
+      servers: { github: { command: "npx", args: ["-y", "@modelcontextprotocol/server-github"] } },
+      replace: { existing: "sha256-existing" },
+    });
+
+    const refused = await client.importMcpServers({
+      servers: { taken: { command: "npx" } },
+      replace: {},
+    });
+    expect(refused).toMatchObject({ ok: false, error: "exists" });
+  });
+
+  it("setMcpServerOptions sends autoEnableCodemode, including null", async () => {
+    const { client, fake } = await makeFacade();
+    const on = await client.setMcpServerOptions({ autoEnableCodemode: true });
+    expect(on).toMatchObject({ ok: true, autoEnableCodemode: true });
+    expect(fake.sent.find((m) => m.type === "mcp_servers_set_options_request")).toEqual({
+      type: "mcp_servers_set_options_request",
+      requestId: expect.any(String),
+      autoEnableCodemode: true,
+    });
+
+    const cleared = await client.setMcpServerOptions({ autoEnableCodemode: null });
+    expect(cleared.ok).toBe(true);
+    expect(cleared.autoEnableCodemode).toBeUndefined();
+    const sent = fake.sent.filter((m) => m.type === "mcp_servers_set_options_request");
+    expect(sent.at(-1)).toEqual({
+      type: "mcp_servers_set_options_request",
+      requestId: expect.any(String),
+      autoEnableCodemode: null,
+    });
+  });
+
+  it("signOutMcpServer sends name; a refusal resolves with its error", async () => {
+    const { client, fake } = await makeFacade();
+    const signedOut = await client.signOutMcpServer("github");
+    expect(signedOut.ok).toBe(true);
+    expect(fake.sent.find((m) => m.type === "mcp_servers_sign_out_request")).toEqual({
+      type: "mcp_servers_sign_out_request",
+      requestId: expect.any(String),
+      name: "github",
+    });
+
+    const refused = await client.signOutMcpServer("no-oauth");
+    expect(refused).toMatchObject({ ok: false, error: "not_oauth" });
+  });
+
+  it("getMcpServerStatus sends the status request with the 100 s timeout and forwards refresh", async () => {
+    const { client, daemon, fake } = await makeFacade();
+    const spy = vi.spyOn(daemon, "request");
+    expect(MCP_STATUS_TIMEOUT_MS).toBe(100_000);
+
+    const cached = await client.getMcpServerStatus();
+    expect(cached.ok).toBe(true);
+    const status: McpStatusSnapshot | undefined = cached.status;
+    expect(status).toMatchObject({
+      state: "ready",
+      servers: [{ name: "github", state: "connected", tools: [{ name: "search" }] }],
+      configErrors: [],
+    });
+    expect(spy).toHaveBeenLastCalledWith("mcp_servers_status_request", {}, MCP_STATUS_TIMEOUT_MS);
+
+    const opts: GetMcpServerStatusOptions = { refresh: true };
+    const refreshed = await client.getMcpServerStatus(opts);
+    expect(refreshed.status?.checkedAt).toBe(1_700_000_001_000);
+    expect(spy).toHaveBeenLastCalledWith(
+      "mcp_servers_status_request",
+      { refresh: true },
+      MCP_STATUS_TIMEOUT_MS,
+    );
+    expect(
+      fake.sent.find((m) => m.type === "mcp_servers_status_request" && m.refresh === true),
+    ).toBeDefined();
+  });
+
+  it("getMcpServerStatus outlives the 1 s default and gives up at MCP_STATUS_TIMEOUT_MS", async () => {
+    vi.useFakeTimers();
+    try {
+      const { client, fake } = await makeFacade();
+      const deliver = fake.transport.onMessage;
+      const held: string[] = [];
+      fake.transport.onMessage = (data) => {
+        if (typeof data === "string" && data.includes("mcp_servers_status_response")) {
+          held.push(data);
+        } else {
+          deliver?.(data);
+        }
+      };
+      const outcome = client.getMcpServerStatus({ refresh: true }).then(
+        (value) => ({ value }),
+        (error: unknown) => ({ error }),
+      );
+      await vi.advanceTimersByTimeAsync(MCP_STATUS_TIMEOUT_MS - 1000);
+      held.forEach((frame) => deliver?.(frame));
+      expect(await outcome).toEqual({ value: expect.objectContaining({ ok: true }) });
+
+      const timedOut = client.getMcpServerStatus().then(
+        (value) => ({ value }),
+        (error: unknown) => ({ error }),
+      );
+      await vi.advanceTimersByTimeAsync(MCP_STATUS_TIMEOUT_MS + 1);
+      expect(await timedOut).toEqual({ error: expect.any(RpcTimeoutError) });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("onMcpServersChanged fires only for mcp_servers_changed; unsubscribe stops delivery", async () => {
+    const { client, fake } = await makeFacade();
+    const seen: string[] = [];
+    const unsubscribe = client.onMcpServersChanged((reason) => seen.push(reason));
+
+    fake.push({
+      type: "mcp_servers_status_update",
+      status: { state: "none", servers: [], configErrors: [] },
+    });
+    fake.push({ type: "mcp_servers_changed", reason: "mutation" });
+    await flushProviderAuthMicrotasks();
+    expect(seen).toEqual(["mutation"]);
+
+    unsubscribe();
+    fake.push({ type: "mcp_servers_changed", reason: "mutation" });
+    await flushProviderAuthMicrotasks();
+    expect(seen).toHaveLength(1);
+  });
+
+  it("onMcpServerStatusUpdate fires only for mcp_servers_status_update; unsubscribe stops delivery", async () => {
+    const { client, fake } = await makeFacade();
+    const seen: McpStatusSnapshot[] = [];
+    const unsubscribe = client.onMcpServerStatusUpdate((status) => seen.push(status));
+
+    fake.push({ type: "mcp_servers_changed", reason: "mutation" });
+    const snapshot: McpStatusSnapshot = {
+      state: "unavailable",
+      reason: "timeout",
+      checkedAt: 42,
+      durationMs: 90_000,
+      servers: [],
+      configErrors: [],
+    };
+    fake.push({ type: "mcp_servers_status_update", status: snapshot });
+    await flushProviderAuthMicrotasks();
+    expect(seen).toEqual([snapshot]);
+
+    unsubscribe();
+    fake.push({ type: "mcp_servers_status_update", status: { ...snapshot, state: "ready" } });
+    await flushProviderAuthMicrotasks();
+    expect(seen).toHaveLength(1);
+  });
+
+  it("MCP facade members, timeout constant and types are reachable from the package root", async () => {
+    expect(clientIndex.MCP_STATUS_TIMEOUT_MS).toBe(MCP_STATUS_TIMEOUT_MS);
+    expect(clientIndex.MCP_SIGN_OUT_TIMEOUT_MS).toBe(MCP_SIGN_OUT_TIMEOUT_MS);
+    for (const name of [
+      "hasMcpServersCapability",
+      "listMcpServers",
+      "saveMcpServer",
+      "patchMcpServer",
+      "removeMcpServer",
+      "importMcpServers",
+      "setMcpServerOptions",
+      "signOutMcpServer",
+      "getMcpServerStatus",
+      "onMcpServersChanged",
+      "onMcpServerStatusUpdate",
+    ] as const) {
+      expect(typeof clientIndex.PiStudioClient.prototype[name]).toBe("function");
+    }
+    // Type-level reachability: these protocol/client types come through `./index.js`'s exports.
+    const response: clientIndex.McpServersListResponse = {
+      type: "mcp_servers_list_response",
+      requestId: "r",
+      ok: true,
+    };
+    const view: clientIndex.McpServerView = {
+      name: "n",
+      entryHash: "h",
+      transport: "stdio",
+      valid: true,
+      enabled: true,
+    };
+    const secret: clientIndex.SecretView = { kind: "set" };
+    const status: clientIndex.McpStatusSnapshot = { state: "none", servers: [], configErrors: [] };
+    expect([response.ok, view.valid, secret.kind, status.state]).toEqual([
+      true,
+      true,
+      "set",
+      "none",
+    ]);
+  });
+});
+
 // Deterministic microtask drain — no real wall-clock wait. The scripted daemon delivers every
 // message via `queueMicrotask`, and the SDK's own event handling is synchronous once a message is
 // delivered; a handful of chained ticks comfortably drains any nesting this harness produces.
@@ -1711,6 +2025,42 @@ describe("PiStudioClient — per-request timeouts", () => {
       (c) => c.setPiPackageEnabled("npm:x", true),
       PI_PACKAGE_CHANGE_TIMEOUT_MS,
     ],
+    [
+      "saveMcpServer",
+      "mcp_servers_save_request",
+      (c) => c.saveMcpServer({ name: "n", mode: "add", entry: { command: "node" } }),
+      PI_PACKAGE_CHANGE_TIMEOUT_MS,
+    ],
+    [
+      "patchMcpServer",
+      "mcp_servers_patch_request",
+      (c) => c.patchMcpServer({ name: "n", expectedHash: "h" }),
+      PI_PACKAGE_CHANGE_TIMEOUT_MS,
+    ],
+    [
+      "removeMcpServer",
+      "mcp_servers_remove_request",
+      (c) => c.removeMcpServer({ name: "n", expectedHash: "h", signOut: false }),
+      PI_PACKAGE_CHANGE_TIMEOUT_MS,
+    ],
+    [
+      "importMcpServers",
+      "mcp_servers_import_request",
+      (c) => c.importMcpServers({ servers: { n: { command: "node" } }, replace: {} }),
+      PI_PACKAGE_CHANGE_TIMEOUT_MS,
+    ],
+    [
+      "setMcpServerOptions",
+      "mcp_servers_set_options_request",
+      (c) => c.setMcpServerOptions({ autoEnableCodemode: true }),
+      PI_PACKAGE_CHANGE_TIMEOUT_MS,
+    ],
+    [
+      "signOutMcpServer",
+      "mcp_servers_sign_out_request",
+      (c) => c.signOutMcpServer("n"),
+      MCP_SIGN_OUT_TIMEOUT_MS,
+    ],
   ];
 
   const defaultRequests: Array<[method: string, type: string, call: Call]> = [
@@ -1753,6 +2103,8 @@ describe("PiStudioClient — per-request timeouts", () => {
       COMPACT_TIMEOUT_MS,
       EXTENSION_PACKS_SYNC_TIMEOUT_MS,
       INSTALL_SKILLS_TIMEOUT_MS,
+      MCP_SIGN_OUT_TIMEOUT_MS,
+      MCP_STATUS_TIMEOUT_MS,
       PI_COMMAND_TIMEOUT_MS,
       PI_PACKAGE_CHANGE_TIMEOUT_MS,
       PREVIEW_SKILL_SOURCE_TIMEOUT_MS,

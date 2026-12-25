@@ -50,6 +50,11 @@ import { TerminalManager } from "../terminal/terminal-manager.js";
 import { makeTerminalBinaryHandler, registerTerminalHandlers } from "../terminal/terminal-rpc.js";
 import { registerViewerSettingsHandlers } from "../viewers/viewer-settings-rpc.js";
 import { registerContextSettingsHandlers } from "../context/context-settings-rpc.js";
+import { persistedConfigSchema } from "../config/daemon-config.js";
+import { createLimiter } from "../util/concurrency.js";
+import { McpServersService } from "../mcp/mcp-service.js";
+import { registerMcpServersHandlers } from "../mcp/mcp-rpc.js";
+import { McpStatusRunner } from "../mcp/mcp-status.js";
 import { SERVER_VERSION } from "../version.js";
 import { broadcast, wrapSessionEnvelope } from "./bootstrap.js";
 import { registerDaemonUpdateHandlers } from "../update/update-rpc.js";
@@ -276,6 +281,21 @@ export function startDevDaemon(opts: DevBootstrapOptions): DevBootstrapHandle {
   registerAgentTodosHandlers(registry, { service: agentTodosService });
   registerDaemonStatusHandlers(registry, { service: daemonStatusService });
   registerDaemonLogsHandlers(registry, { service: daemonLogsService });
+
+  // ── MCP servers (swe/features/mcp-servers.md): registered in dev against the real file under
+  // Pi's home, so the panel can be checked against `npm run dev:daemon`. One lock serializes
+  // writes, as in production.
+  const mcpConfig = persistedConfigSchema.parse({});
+  const mcpLogger = logger.child({ component: "mcp" });
+  const mcpStatusRunner = new McpStatusRunner({ config: mcpConfig, logger: mcpLogger });
+  const mcpServersService = new McpServersService({
+    config: mcpConfig,
+    lock: createLimiter(1),
+    statusRunner: mcpStatusRunner,
+    broadcast: (message) => broadcast(getActiveSessions(), message),
+    logger: mcpLogger,
+  });
+  registerMcpServersHandlers(registry, { service: mcpServersService, logger: mcpLogger });
 
   // ── Daemon self-update (features/self-update.md) from a script (`PI_STUDIO_DEV_UPDATE`): no npm,
   // no helper, nothing on disk. The restart is simulated in this process: every socket is dropped,
@@ -538,6 +558,13 @@ export function startDevDaemon(opts: DevBootstrapOptions): DevBootstrapHandle {
           },
           { name: "agents", run: () => manager.closeAll() },
           { name: "terminals", run: () => terminalManager.killAll() },
+          {
+            // Like production's `installs` step for the MCP children: `pi mcp list` and logout end.
+            name: "mcp",
+            run: async () => {
+              await Promise.all([mcpServersService.close(), mcpStatusRunner.close()]);
+            },
+          },
           { name: "transfers", run: () => fileTransfer.close() },
           { name: "status service", run: () => daemonStatusService.dispose() },
           { name: "log service", run: () => daemonLogsService.dispose() },

@@ -361,11 +361,13 @@ src/
                                    `~`-expands and resolves both non-default branches to an
                                    absolute path (against the daemon's own cwd) so every consumer
                                    derives the same directory for a `~`-prefixed or relative
-                                   daemon.piHome/env override. piModelInputFiles(config, cwd) lists
-                                   the files a sessionless Pi answer is read from (agent dir's
-                                   auth/models/settings.json + `<cwd>/.pi/settings.json`; agent dir
-                                   falls back to the daemon's PI_CODING_AGENT_DIR, then ~/.pi/agent)
-                                   for ModelCatalogue. Deliberately dependency-light (only
+                                   daemon.piHome/env override. effectivePiAgentDir(config, env)
+                                   applies Pi's default fallback (resolvePiAgentDir, else the
+                                   daemon's inherited PI_CODING_AGENT_DIR, else ~/.pi/agent) — used
+                                   by piModelInputFiles and the MCP service/status runner.
+                                   piModelInputFiles(config, cwd) lists the files a sessionless Pi
+                                   answer is read from (agent dir's auth/models/settings.json +
+                                   `<cwd>/.pi/settings.json`) for ModelCatalogue. Deliberately dependency-light (only
                                    node:os/node:path + files/resolve-path.ts) — extracted out of
                                    provider-registry.ts specifically so a pure-planning consumer
                                    never pulls in the real PiAgentClient/MockAgentClient runtime.
@@ -3537,19 +3539,23 @@ kill switch every future viewer plugin reads. Invariants:
   (`manager.closeAll()`, 7 s per session, in parallel) → `session files` (`SessionFileReader.close()`:
   ends the session-file worker thread; production order only)
   → `terminals` (`killAll()`: SIGKILL after 2 s for a shell that ignores SIGTERM) → `installs`
-  (`extensionsService.close()`, which also stops the managed Python's uv, + `resourceService.close()`) → `login flows`
+  (`extensionsService.close()`, which also stops the managed Python's uv, + `resourceService.close()` + the MCP
+  closes, `mcpServersService.close()` and `mcpStatusRunner.close()`) → `login flows`
   (`providerAuthService.close()`) → `transfers` (`fileTransfer.close()`) → `file watch` →
   `status service` → `log service` → `relay` (control and data
   sockets) → `sockets` (`wsHandle.close()`, 1 s grace) → `http` (`closeHttpServer`: closes the
   listener and drops idle and active connections instead of waiting for them) → `pid file`
   (`always`; removed only when it still names this process).
 - **Dev order** (`dev-bootstrap.ts`): the same without `idle sweep` (the timeline sweep's timer stops in
-  `stop accepting`), `session files`, `installs`, `login flows`, `file watch`, `relay` and `pid file`.
+  `stop accepting`), `session files`, `installs`, `login flows`, `file watch`, `relay` and `pid file`; in
+  place of `installs` it has an `mcp` step after `terminals` (`mcpServersService.close()`,
+  `mcpStatusRunner.close()`).
 - **Nothing the daemon started outlives it.** A terminal's descendants are signalled before its shell
   (`killTree(pid, signal, then)`, `terminal/pty-backend.ts`), so a foreground process that ignores
   SIGHUP (`nohup`) is stopped too (`pty-backend.test.ts`, real processes). The three steps after
   `terminals` end what the daemon
-  spawned or timed: install children (`pi install`, `skills`) are killed as process trees, SIGTERM
+  spawned or timed: install children (`pi install`, `skills`) and the MCP children (`pi mcp list`,
+  `pi mcp logout`) are killed as process trees, SIGTERM
   then SIGKILL after 2 s (`InstallProcesses.stop()`); queued installs reject; the managed Python's uv group is
   stopped (`ManagedPython.stop()`: SIGTERM, SIGKILL after 5 s; the next start reads `interrupted`); login-flow timers are
   cleared; uploads in flight lose their `.pistudio-upload-*.part` file. The update helper is spawned

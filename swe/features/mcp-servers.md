@@ -72,7 +72,7 @@ RPC mode, pi-mcp's transports and the `nestedCalls` types are unchanged; pi-mcp'
 
 - **Config.** User file `<agentDir>/mcp.json` `{ "$schema"?, "autoEnableCodemode"?, "mcpServers": { <name>: entry } }`. Stdio entry: `command` (one executable), `args?`, `env?`, `cwd?`. HTTP entry: `url`, `headers?`, `oauth?` (8 client fields), `auth?: {provider}` (user file only, HTTPS except loopback). Both: `type?` (`stdio` | `http` | `streamable-http`; `sse` rejected), `enabled?`, `protocol?` (`auto` | `2026-07-28`), `description?`, `timeout?` (seconds, default 60), `exposure?` (`codemode` default, `deferred`, `direct`, `hidden`; alias `codemode-deferred`), `toolExposure?` (tool name or `*` pattern → exposure). `env`/`headers` values may use `${NAME}` or a whole-value `!command`; a leading `~/` in `command`, an arg or `cwd` names the home directory. Names: letters, digits, `_`, `-`; names differing only in `-`/`_` collide. Pi keeps unknown fields. (`dist/core/mcp-config-schema.d.ts`, `docs/mcp.md`.)
 - **No library API.** `loadMcpConfig`, `addMcpServerConfig`, `updateMcpServerConfig`, `signInMcpServer` are not in the package `exports`; the published JSON schema file ships but is not exported either.
-- **CLI.** `pi mcp list --json` connects every enabled server in parallel and prints `{servers: [{name, scope, source, override?, enabled, exposure, transport, authProvider?, state, tools: string[], toolExposure?: {tool: exposure}, resources?: true, error?}], errors: string[], note?}`; it exits 1 when any entry is invalid or any enabled server is not connected. `pi mcp logout <name>` deletes stored OAuth credentials. A killed run prints nothing. (`dist/extensions/mcp/cli.js:406-460`.)
+- **CLI.** `pi mcp list --json` connects every enabled server in parallel and prints `{servers: [{name, scope, source, override?, enabled, exposure, transport, authProvider?, state, tools: string[], toolExposure?: {tool: exposure}, resources?: true, error?}], errors: string[], note?}`; it exits 1 when any entry is invalid or any enabled server is not connected. Live on 2026-12-22 (Pi 1.11.0): states seen `connected`, `disabled`, `needs-auth`, `failed`; a hung **HTTP** server is `failed` after its `timeout` (default 60 s: `MCP request timed out after 60000ms`). A hung **stdio** server was not tried live: its `failed` after `timeout` is read from Pi's source (`McpTimeoutError` is transport-agnostic), not measured. `pi mcp logout <name>` deletes stored OAuth credentials; without stored credentials it prints `No stored credentials for MCP server "<name>".` and exits 0, and an unknown name prints `No MCP server named "<name>". Configured: …` on stderr and exits 1 (live, 2026-12-22). A killed run prints nothing. (`dist/extensions/mcp/cli.js:406-460`.)
 - **Process model.** Each Pi process connects every enabled server at session start; stdio servers are spawned with `cross-spawn`, no shell, `detached` (own process group), and their group is killed when Pi closes them (`pi-mcp/dist/transports/stdio.js:96-103`). Pi's bash tool is detached too (`dist/core/tools/bash.js:80`).
 - **Reload.** RPC mode has no reload command. An extension command's `ctx.reload()` emits `session_shutdown`, reloads every extension, skill, prompt and MCP server, then `session_start {reason:"reload"}`; it cannot run while the agent runs (`docs/extensions.md` § ctx.reload).
 - **Nested calls.** A call made through `ctx.executeTool()` (e.g. from codemode) gets id `<calling id>/<n>`; its live `tool_execution_*` events carry `parentToolCallId`. It is not in the transcript: the calling tool's result message carries `nestedCalls: {calls: [{id, name, arguments?, argumentsBytes?, status: "ok"|"error"|"unfinished", durationMs?, error?}], complete}` with no results, at most 256 calls, 8 KiB of arguments per call and 32 KiB in total (`pi-ai/dist/types.d.ts:434-452`).
@@ -143,7 +143,7 @@ Zod mirror (`packages/protocol/src/mcp-servers.ts`): `mcpServerNameSchema` (lett
 `mcpServerEntrySchema` (stdio xor HTTP by `command`/`url`; both or neither, or `type:"sse"`, invalid;
 `type` consistent with the transport; exposures from the four values plus the alias; `timeout` > 0;
 `auth` only with `url`, which must be `https:` unless the host is loopback), `.passthrough()` throughout,
-`oauth` checked only as an object. Plus the collision key `name.replaceAll("-", "_")`.
+`oauth`'s client fields validated like Pi's `validateOAuth` + `clientRegistration: "cimd"` rules. Plus the collision key `name.replaceAll("-", "_")`.
 
 **Agent stream** (`messages.ts`, `tool_call` envelope): new optional `parentCallId?: string`, the
 `callId` of the tool call that made this call. Absent for model-issued calls. No feature flag: clients
@@ -251,8 +251,12 @@ startStatusRun():                            # single flight
     cache = snapshot; broadcast mcp_servers_status_update; log {outcome, durationMs, servers}
 ```
 
-The run takes no lock: `pi mcp list` only reads config files (it may refresh OAuth tokens through Pi's own
-lock files).
+**Row `error`.** When the server's `mcp.json` entry has any `env`, `headers`, `oauth` or `auth` setting (literal or reference, even an entry Pi only partly loads), when the entry cannot be determined (no entry of that name, unreadable config, or the file changed under the run), or for every server when `<agentDir>/mcp-auth.json` exists after the run and does not parse as JSON or cannot be read (other than not existing), send only `connection failed, see the log` and none of Pi's text; otherwise send Pi's text cut to 2 KiB. Pi quotes invalid header values and stdio stderr tails that can print the environment, and a damaged `mcp-auth.json` makes Node print its stored tokens, so arbitrary Pi error text must not be shown when secrets may be present.
+
+The run takes no daemon lock: `pi mcp list` only reads config files, except that for an enabled OAuth-capable
+HTTP URL it creates `<agentDir>/mcp-auth.json` (`{}`, 0600) when missing (measured 2026-12-22, Pi 1.11.0).
+That run locks `mcp-auth.json` and may refresh OAuth tokens through Pi's own lock files: read from Pi's
+source, not measured.
 
 ### Applying changes to agents (D15, P3)
 
@@ -341,7 +345,8 @@ On macOS the tail comparison is between space-joined strings. Windows keeps toda
 
 - **Writes:** `<agentDir>/mcp.json` only (mode 0600). **Reads:** `mcp.json`, `<agentDir>/settings.json`
   (`extensions`), `/proc/<pid>/cmdline` or `ps` output.
-- **Through Pi only:** `<agentDir>/mcp-auth.json` (`pi mcp logout`), `<agentDir>/mcp.log` (path shown).
+- **Through Pi only:** `<agentDir>/mcp-auth.json` (`pi mcp logout`; `pi mcp list` also creates it as `{}`, 0600
+  when an enabled OAuth-capable HTTP URL is listed — measured 2026-12-22), `<agentDir>/mcp.log` (path shown).
 - **Memory only:** status cache, per-session applied fingerprints. No new file under `$PI_STUDIO_HOME`.
 - **Migration:** none; existing entries are listed as they are.
 
@@ -410,8 +415,8 @@ MCP; non-`mcpServers` paste formats; CLI; telemetry; a file watch (D24).
 - [ ] T1. The single binary carries `builtin:mcp` and the lazy `pi mcp` CLI: `pi-studio __pi mcp list --json` on a built binary.
 - [ ] T2. `/pi-studio-reload` in RPC mode: Pi acks `handled`; figures, todos (`rpiv-todo`) and `maintenance.ts` work after `session_start {reason:"reload"}`; MCP servers reconnect; how Pi treats other RPC commands during the reload. If reload is unsafe, D15 falls back to "applies to agents started after the change".
 - [ ] T3. D26 matcher, live, on Linux and macOS: servers launched by `npx`, `uvx`, `node`, `docker run -i` and a shebang script are matched; a bash-tool child and an extension helper are not.
-- [ ] T4. `pi mcp list --json` on Pi 1.11.0, real run: the `state` values, output size with large tool sets, exit codes.
-- [ ] T5. `pi mcp logout` for a server without stored credentials: exit status and output.
+- [x] T4. (2026-12-22, Pi 1.11.0, `packages/server/docs/mcp-servers-live-results.md`) `state` values seen: `connected`, `disabled`, `needs-auth`, `failed`; exit 0 only when no entry is invalid and every enabled server is connected (else 1); a hung HTTP server is `failed` after its `timeout` (default 60 s, error `MCP request timed out after 60000ms`) — a hung stdio server was not tried (read from Pi's source); 1 000 tools → 26 319 bytes of `--json` stdout.
+- [x] T5. (2026-12-22, Pi 1.11.0, `packages/server/docs/mcp-servers-live-results.md`) Without stored credentials: exit 0, stdout `No stored credentials for MCP server "<name>".`; unknown name: exit 1, stderr `No MCP server named "<name>". Configured: <names>.`; logout creates `mcp-auth.json` `{}` (0600) when absent.
 - [ ] T6. Live `tool_execution_*` events of codemode calls in RPC mode carry `parentToolCallId`.
 - [ ] T7. (iteration 2) A daemon-side GET of a pasted loopback redirect URL completes `pi mcp login`.
 
