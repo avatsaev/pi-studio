@@ -25,7 +25,7 @@ import {
 import { McpImportDialog } from "./McpImportDialog.js";
 import { McpServerFormDialog, type McpServerFormTarget } from "./McpServerFormDialog.js";
 import { mcpImportReplacePrefill, type McpExistingRef } from "./mcp-import.js";
-import { mcpServersView, type McpServerRowView } from "./mcp-servers-view.js";
+import { mcpPanelRows, type McpServerRowView } from "./mcp-servers-view.js";
 import type { McpFormTransport } from "./mcp-server-form.js";
 import {
   mcpAutoEnableCodemode,
@@ -69,7 +69,7 @@ export function McpServersPanel() {
 
   const unreadable = mcpConfigUnreadable(data);
   const busy = operations.operation !== null;
-  const rows = mcpServersView(data.servers ?? [], status.data);
+  const rows = mcpPanelRows(data.servers ?? [], status);
 
   function toggleExpanded(name: string): void {
     setExpanded((current) => {

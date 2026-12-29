@@ -2,11 +2,25 @@
    dialog body supplies its own, matching the `--pi-spacing-14` edge convention of the other
    dialog bodies (InstallSkillDialog.module.css). */
 
+/* Dialog's `.dialog` caps the card at 70vh and `.body` is a flex column with min-height 0; this
+   chain lets the content alone scroll inside the body while the header and footer stay fixed. */
 .dialog {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: var(--pi-spacing-10);
+  min-height: 0;
+  overflow-y: auto;
   padding: var(--pi-spacing-14);
+}
+
+/* Why the import was refused: outside the scrolling content, so it is always in view. */
+.notices {
+  flex-shrink: 0;
+  max-height: 20vh;
+  overflow-y: auto;
+  padding: var(--pi-spacing-8) var(--pi-spacing-14);
+  border-top: 1px solid var(--pi-color-border);
 }
 
 .textarea {

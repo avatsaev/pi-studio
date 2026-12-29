@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename } from "node:path";
+import { npxProcessTitle } from "./npx-process-title.js";
 
 /**
  * The idle reaper's child check (features/daemon-performance.md § A4, features/mcp-servers.md
@@ -84,10 +85,15 @@ function execText(file: string, args: string[]): Promise<{ status: number; stdou
 /** Reads `/proc/<pid>/cmdline` and NUL-splits it; an empty argv (a zombie) is a successful read. */
 export const readProcCmdline: CmdlineReader = async (pid) => {
   const bytes = await readFile(`/proc/${pid}/cmdline`);
-  return bytes
-    .toString("utf8")
-    .split("\0")
-    .filter((part) => part.length > 0);
+  if (bytes.length === 0) return [];
+  const parts = bytes.toString("utf8").split("\0");
+  // Only the final NUL terminates argv. Interior NULs can be real empty arguments.
+  if (parts.at(-1) === "") parts.pop();
+  // process.title overwrites the original argv memory and NUL-pads the unused bytes.
+  if (parts[0]?.startsWith("npm exec ") && parts.slice(1).every((part) => part === "")) {
+    return [parts[0]];
+  }
+  return parts;
 };
 
 /**
@@ -155,11 +161,13 @@ export function expandHomePath(value: string, home: string): string {
 
 /**
  * Whether one child argv is one enabled stdio entry (D26, the argv-tail rule). The command itself
- * often does not appear in the child's argv — `npx` shows up as `node …/npx-cli.js …`, a shebang
+ * often does not appear in the child's argv — npm rewrites `npx` to `npm exec <positionals>`, a shebang
  * script as `python3 /path …` — so the rule matches on the **tail**: the entry's `args` (after `~/`
  * expansion) must end the argv, and an element before that tail must be the command (its basename
- * starting with the command's basename; `npx` → `npx-cli.js`). With empty `args`, the child is the
- * entry itself: `basename(argv[0]) == basename(command)`.
+ * starting with the command's basename). npm's single rewritten title is compared in full after
+ * mirroring npm's leading option parsing and credential redaction (npx-process-title.ts). With
+ * empty `args`, match the command itself or an interpreter, optional flags and the script path
+ * (never an eval/command helper whose argv merely mentions it).
  *
  * Two argv shapes need the tail's basename, not the raw string: the shebang/npx shape (the entry's
  * `command` replaced by an interpreter plus the resolved script path) and the shape where the
@@ -183,7 +191,46 @@ export function matchesMcpEntry(
   if (argv.length === 0) return false;
   const args = entry.args.map((arg) => expandHomePath(arg, home));
   const cmd = basename(expandHomePath(entry.command, home));
-  if (args.length === 0) return basename(argv[0] as string) === cmd;
+  // npm replaces npx's entire argv with one title, omitting its own leading options.
+  // Compare the whole title, never a suffix: an unrelated npm command must still block.
+  if (cmd === "npx") {
+    const title = platform === "darwin" ? argv.join(" ") : argv.length === 1 ? argv[0] : undefined;
+    if (title?.startsWith("npm exec ")) {
+      const expected = npxProcessTitle(args);
+      // ps loses argument boundaries and collapses whitespace in macDirectChildren's splitter.
+      return (
+        expected !== undefined &&
+        title === (platform === "darwin" ? expected.split(/\s+/).join(" ") : expected)
+      );
+    }
+  }
+  if (args.length === 0) {
+    if (basename(argv[0] as string) === cmd) return true;
+    // The kernel replaces a shebang command with its interpreter and the script path.
+    // No prefix match here: helpers or another script with a similar name must block.
+    const script = argv.at(-1);
+    const interpreter = basename(argv[0] as string);
+    const shell = /^(?:sh|bash|dash|zsh)$/.test(interpreter);
+    return (
+      argv.length >= 2 &&
+      argv
+        .slice(1, -1)
+        .every(
+          (arg) =>
+            arg.startsWith("-") &&
+            !(shell
+              ? /^(?:--command(?:=|$)|-[^-]*c)/.test(arg)
+              : /^(?:--(?:eval|print|command|module)(?:=|$)|-[epcm])/.test(arg)),
+        ) &&
+      /^(?:node(?:js)?|python(?:\d+(?:\.\d+)*)?|ruby|perl|sh|bash|dash|zsh)$/.test(
+        basename(argv[0] as string),
+      ) &&
+      script !== undefined &&
+      (entry.command.includes("/")
+        ? script === expandHomePath(entry.command, home)
+        : basename(script) === cmd)
+    );
+  }
   if (argv.length < args.length) return false;
   const tail = argv.slice(argv.length - args.length);
   const head = argv.slice(0, argv.length - args.length);

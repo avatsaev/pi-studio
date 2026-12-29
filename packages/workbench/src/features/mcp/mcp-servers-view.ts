@@ -180,14 +180,23 @@ function statusServerChip(state: string, tools: readonly McpStatusTool[]): McpSt
 export function mcpStatusChip(
   server: McpServerView,
   snapshot: McpStatusSnapshot | undefined,
+  statusFetching = false,
 ): McpStatusChip {
-  if (snapshot?.state === "unavailable") return unavailableChip(snapshot.reason);
+  if (snapshot?.state === "unavailable") {
+    // A cached timeout from an older run is stale while the query fetches a new one.
+    if (statusFetching) return { kind: "checking", label: "Checking…", variant: "muted" };
+    return unavailableChip(snapshot.reason);
+  }
   if (!server.enabled) return { kind: "disabled", label: "Disabled", variant: "muted" };
   if (snapshot === undefined || snapshot.state === "none" || snapshot.state === "running") {
     return { kind: "checking", label: "Checking…", variant: "muted" };
   }
   const statusServer = snapshot.servers.find((candidate) => candidate.name === server.name);
   if (statusServer === undefined) {
+    // The snapshot is from an older run while the status query is fetching a new one (e.g. the
+    // panel was closed during another client's write). Once the run finished, a server Pi
+    // omitted stays Unavailable instead of Checking forever.
+    if (statusFetching) return { kind: "checking", label: "Checking…", variant: "muted" };
     return { kind: "unavailable", label: "Unavailable", variant: "warning" };
   }
   return statusServerChip(statusServer.state, statusServer.tools);
@@ -197,12 +206,19 @@ export function mcpStatusChip(
 export function mcpServerRowView(
   server: McpServerView,
   snapshot: McpStatusSnapshot | undefined,
+  statusFetching = false,
 ): McpServerRowView {
+  // A `running` snapshot carries the previous run's rows (the after-write status reset keeps
+  // them); keep each server's last known details until the new run finishes.
   const statusServer =
-    snapshot?.state === "ready"
+    snapshot?.state === "ready" || snapshot?.state === "running"
       ? snapshot.servers.find((candidate) => candidate.name === server.name)
       : undefined;
-  const chip = mcpStatusChip(server, snapshot);
+  const chip = mcpStatusChip(server, snapshot, statusFetching);
+  const loginHint =
+    server.enabled && (chip.kind === "needs-auth" || statusServer?.state === "needs-auth")
+      ? `/mcp login ${server.name}`
+      : null;
   return {
     name: server.name,
     server,
@@ -210,7 +226,7 @@ export function mcpServerRowView(
     chip,
     tools: statusServer?.tools ?? [],
     error: statusServer?.error ?? null,
-    loginHint: chip.kind === "needs-auth" ? `/mcp login ${server.name}` : null,
+    loginHint,
     signOutOffered: mcpSignOutOffered(server),
     formEditable: server.valid,
     valid: server.valid,
@@ -224,8 +240,9 @@ export function mcpServerRowView(
 export function mcpServersView(
   servers: readonly McpServerView[],
   snapshot: McpStatusSnapshot | undefined,
+  statusFetching = false,
 ): McpServerRowView[] {
-  return servers.map((server) => mcpServerRowView(server, snapshot));
+  return servers.map((server) => mcpServerRowView(server, snapshot, statusFetching));
 }
 
 const REFUSAL_TEXT: Readonly<Record<string, string>> = {
@@ -251,4 +268,12 @@ export function mcpRefusalText(error: string | undefined, message?: string): str
   const detail = message?.trim();
   if (detail) return detail;
   return REFUSAL_TEXT[error] ?? error;
+}
+
+/** Panel rows from the listed servers and the status query's current state. */
+export function mcpPanelRows(
+  servers: readonly McpServerView[],
+  status: { data?: McpStatusSnapshot; isFetching?: boolean } | undefined,
+): McpServerRowView[] {
+  return mcpServersView(servers, status?.data, status?.isFetching === true);
 }

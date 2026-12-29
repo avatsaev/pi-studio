@@ -510,8 +510,17 @@ src/
                                    `pid` of the spawned process. A spawn `ENOENT` names the
                                    working folder when it is missing (`the folder '<cwd>' does
                                    not exist …`), else reports the command as not on PATH.
-        child-processes.ts        createChildProcessCheck — `pgrep -P <pid>` behind
-                                   `AgentSession.hasChildProcesses` (injectable runner).
+        child-processes.ts        createBlockingChildProcessCheck — direct children from pgrep+/proc
+                                   (Linux), ps (macOS), behind `hasBlockingChildProcesses`. Enabled
+                                   stdio MCP servers do not block reaping: preserves empty argv
+                                   elements, recognizes npm's rewritten `npm exec ...` title and
+                                   no-argument shebang scripts with interpreter flags; unknown
+                                   children keep the process. Interpreter flags are checked per
+                                   interpreter: shells allow -e/-eu/-p, but never inline -c/-ec.
+                                   `npx-process-title.ts` mirrors npm 11's
+                                   option boundary (boolean/value/shorthand/=), positional redaction
+                                   and ps title form. Recheck on npm changes; no runtime npm import
+                                   or process spawn, and never log titles/arguments.
         session-hydration.ts      hydrateTimelineFromSessionFile — rebuild a timeline by reading
                                    Pi's own on-disk JSONL session file (no live process needed);
                                    `readTodosFromSessionFile` (throws on an unreadable file). The
@@ -1598,6 +1607,23 @@ reconnect after a 1013 close and after the daemon's own cut-off).
   untouched. Task-005 (below) is what makes the composed value survive a daemon restart:
   `spawnOrResumeSession` passes `record.config.systemPrompt` as `overrides.systemPrompt`, and
   `resumeSession` re-applies it as `--append-system-prompt` (`session-ops.test.ts` pins this).
+
+**MCP reload coordination** (`mcp/mcp-reload-tracker.ts`, `agent/mcp-reload.test.ts`,
+`providers/pi/mcp-review.pi.test.ts`; spec `swe/features/mcp-servers.md`): spawn, resume and import
+mark the pre-spawn fingerprint. Prompts await their own single-flight reload, then recheck the file;
+a change during a reload is applied before the prompt. Only background sweeps share the two-slot
+limiter (queued candidates are revalidated): another agent's unresponsive Pi cannot delay a prompt.
+Stop cancels the entire pre-provider window, including reload; archive/delete release its turn
+claim without invoking `run`. A spontaneous Pi exit is not a user cancellation: its waiting prompt
+ends as `turn_failed`/`error`, preserving the process exit reason. New/switch/clone, like
+compaction/shake/fork, wait for a reload under their existing claim before replacing the runtime.
+New/switch/clone use `AgentService.afterSessionOperationReload`: 15 s deadline (`reload_timeout`),
+Stop (`canceled`), no delayed callback after either refusal, claim freed in `runExclusive`, and
+session identity checked before provider handoff. Timers/Stop registration are cleared on all exits;
+the shared reload continues. Reload errors log only fixed diagnostics, never provider strings.
+Form saves retain a stored `type` omitted from input only if the fully merged entry remains valid
+with it; absent types stay absent and transport switches drop incompatible stored types. The credential-free bundled-Pi regression suite gates real `session_shutdown`
+handlers and checks local provider requests and actual MCP server process counts.
 
 **`ProviderRegistry`** — resolves a provider id string to an `AgentClient`.
 Two built-in providers: `pi` and `mock`.

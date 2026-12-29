@@ -56,7 +56,7 @@ treating MCP servers as a reason to keep a Pi process alive, and MCP tool calls 
 | # | Decision |
 |---|----------|
 | P1 | Flat `mcp_servers_*` names and the **domain-answer** idiom (`{ok, error?, message?}` with the post-change list), like `skills_*` / `pi_packages_*`. Malformed requests answer `{ok:false, error:"invalid"}`; `rpc_error` only for router-level failures. |
-| P2 | Save and import carry entries **in Pi's own `mcp.json` shape**, validated by the one Zod mirror. A save keeps from the stored entry every key the form does not edit (`oauth`, keys unknown to the mirror) and every secret listed in `keepSecrets`; an import replaces an entry wholesale. |
+| P2 | Save and import carry entries **in Pi's own `mcp.json` shape**, validated by the one Zod mirror. A save keeps from the stored entry every key the form does not edit (`oauth`, keys unknown to the mirror, and an omitted stored `type` when compatible with the final merged entry) and every secret listed in `keepSecrets`; an import replaces an entry wholesale. |
 | P3 | Changes reach a live agent by **fingerprint** (`ino:mtimeMs:size` of `mcp.json`), as `ModelCatalogue` does for models: a reload runs when the fingerprint differs from the one the session last applied. Consequence: a hand edit of `mcp.json` also reaches each agent at its next prompt. |
 | P4 | The status run's working directory is `<agentDir>`, so `pi mcp list` never reads a project `.pi/mcp.json` (D3). |
 | P5 | The provider contract member `hasChildProcesses` is replaced (clean cutover) by `hasBlockingChildProcesses`, which excludes the session's stdio MCP servers. The Pi provider receives the enabled stdio entries through an injected getter; `agent/` never imports the MCP service. |
@@ -201,6 +201,8 @@ save(name, mode, input, expectedHash?, keepSecrets?):
     replace: no existing → not_found; entryHash(existing) ≠ expectedHash → stale
              entry = input + {oauth, unknown keys} of existing + kept secrets from existing
              (a kept key absent from existing → invalid)
+             when input omits type, preserve existing.type only if entry + existing.type passes the mirror
+             never synthesize type when absent; explicit input type wins; discard incompatible stored type on transport switch
     doc.mcpServers[name] = entry
 
 patch(name, expectedHash, enabled?, exposure?):
@@ -230,6 +232,22 @@ A value of `env` or `headers` is sent as `{kind:"reference", value}` only when i
 a single word followed by one space and `${NAME}` (e.g. `Bearer ${TOKEN}`), or starts with `!`
 (a command). Every other value is `{kind:"set"}`. `args`, `url` and `cwd` are sent as written; the panel
 says that secrets belong in `env` or `headers`. Log lines never carry values, args or URLs' query strings.
+In the form a stored `{kind:"set"}` secret is never the input's value: the field is empty and only its
+placeholder says one is set. Leaving it empty keeps the stored value in `keepSecrets`; typing puts exactly
+the typed value in `entry`. Only a row the user **added** may replace stored rows of the same name; an
+edited stored row replaces its own exact key only. A non-empty added row whose key matches a kept or
+reference stored key replaces it — that stored key is not also sent in `keepSecrets`; header keys match
+case-insensitively, so an added `authorization` replaces a stored `Authorization`. Untouched stored rows
+are never merged with each other: distinct stored header keys that differ only in case all stay
+(references in `entry`, hidden secrets in `keepSecrets`), and editing one stored row leaves the others.
+An empty duplicate row never replaces a kept secret, a stored reference or an earlier typed value.
+Each stored row remembers its original key: renaming an empty kept secret without typing a new value is a
+visible error (it would otherwise ask the daemon for a different stored secret or leave the old one
+behind); typing a value allows the rename. Duplicate names are visible validation errors rather than
+silent drops: two stored rows colliding after a rename (including a header rename colliding
+case-insensitively with another stored header), two added rows with the same name (env exact; headers
+case-insensitively), or an added row colliding with a typed value on a stored row. A secret key named
+`__proto__` is also a visible error. The `env` or `headers` field error disables Save.
 
 ### Status runs (D8, D23, D25)
 
@@ -264,22 +282,44 @@ source, not measured.
 fingerprint() = stat(configPath) → "ino:mtimeMs:size" | "missing"
 applied: WeakMap<AgentSession, {fingerprint, reloading?}>
 
-on session spawn/attach: applied[session].fingerprint = fingerprint read just before spawn
+on session spawn/resume/import attach: applied[session].fingerprint = fingerprint read just before spawn
 
 reloadIfChanged(session):
+    if applied.reloading: await it; recheck fingerprint and repeat if changed
     fp = fingerprint()
     if applied.fingerprint == fp: return
-    if applied.reloading: return await it
     applied.reloading = session.reloadResources()       # Pi: prompt "/pi-studio-reload" when get_commands lists it
     finally: applied.fingerprint = fp; clear reloading  # a failure counts as applied; logged once
+    recheck fingerprint; repeat if another edit landed during the reload
 
 reloadIdleAgents():                          # after a daemon write
     for each managed agent with a live session, not claimed, not spawning:
-        reloadIfChanged(session) with concurrency 2
+        reloadIfChanged(session) with background concurrency 2
+        recheck that it is still live/unclaimed/non-spawning when its slot opens
 
-AgentService, after startSession and before executeTurn:  await reloadIfChanged(session)
-Before compaction, shake and fork start on a live session: await the in-flight reload, if any.
+AgentService, after startSession and before executeTurn: await reloadIfChanged(session)
+    foreground reloads use no cross-agent limiter (the turn claim bounds work per agent)
+    Stop cancels this entire pre-provider wait; archive/delete end it too
+    a process exit is not cancellation: preserve turn_failed and error, never turn_canceled/idle
+    race the wait against cancellation, release the turn claim, never call session.run for that turn
+Before compaction, shake, fork, new-session, switch-session and clone start on a live session:
+    await the in-flight reload, if any, under the operation's existing claim where applicable.
+New-session, switch-session and clone reload waits:
+    deadline = 15 seconds (well below the client's 90-second timeout)
+    Stop → rpc_error canceled; deadline → rpc_error reload_timeout; both carry fixed clear messages
+    never invoke the operation after either refusal; release the session claim and clear timer/cancel registration
+    a following prompt is accepted even if the original reload remains stuck (Stop can cancel that prompt too)
+    normal reload completion → recheck session identity, then synchronously hand off to the operation
 ```
+
+The tracker reserves an in-flight reload synchronously before yielding, so a session operation cannot
+miss a reload between its fingerprint read and the provider request. Only the wait is raced against
+Stop/deadline, never a callback queued behind the reload: a refused operation cannot execute later.
+The shared reload is not canceled, so a normal reload still reconnects each MCP server only once.
+The session-replacement wait registration is removed before provider handoff; Stop after that point
+retains its existing provider-interrupt behavior. Joining callers recheck after
+every completed reload, including a second edit made while the first was in flight. Reload failures
+log fixed diagnostic text only, never provider error strings (which may contain credentials).
 
 `maintenance.ts` registers `pi-studio-reload` (hidden, like `pi-studio-refresh-models`); its handler runs
 `await ctx.reload(); return;`. The constant is duplicated in `providers/pi/agent.ts` with an equality test.
@@ -296,12 +336,37 @@ hasBlockingChildProcesses():
 
 matches(argv, entry):
     args = entry.args with a leading "~/" expanded; cmd = basename(expand(entry.command))
-    if args empty: return basename(argv[0]) == cmd
+    if cmd == "npx" and argv represents a rewritten "npm exec ..." title:
+        parse configured leading npm options (booleans, values, shorthand, = syntax and --)
+        stop parsing at first positional; preserve everything after that boundary
+        redact configured positionals as npm does (URL passwords, UUIDs, npm tokens)
+        compare the entire expected title, never a suffix or a wildcard
+        on macOS rejoin ps's split title and normalize spaces in the expected title
+    if args empty:
+        return basename(argv[0]) == cmd
+            or argv is [known interpreter, optional flags, exact script path] (basename for a PATH command)
+            with no interpreter-specific inline execution flags (shell -c, node/python eval/print/module)
     if argv does not end with args: return false
     return some element before the tail whose basename starts with cmd
 ```
 
+Linux NUL splitting preserves empty arguments (including the last argument); only the final terminator
+is discarded. npm's title overwrites argv and NUL-pads its unused memory: that padding is not empty
+arguments. A real `npx -y node <script> ...` process on Linux has one `npm exec node <script> ...`
+argument without `-y`, not the pre-title `node .../npx-cli.js -y ...` argv.
+
 On macOS the tail comparison is between space-joined strings. Windows keeps today's answer (`true`).
+The known no-argument shebang interpreters are node/nodejs, python (including version suffixes), ruby,
+perl and sh/bash/dash/zsh. Interpreter flags such as `node --no-warnings` are allowed before the
+script. Flags are interpreter-specific: for shells, `-e`, `-eu`, `-p` and other non-inline options
+are allowed, while `-c` (including a combined flag such as `-ec`) means inline code and is not allowed.
+For node/python-like interpreters the eval/print/command/module exclusions remain; execution helpers
+such as `node --eval=... <script>` are not exempted. Unrecognized shapes conservatively
+keep the process. The pure npm 11 option/redaction mirror is `npx-process-title.ts`: unknown npm options
+fail closed instead of guessing their arity. It is tested against real npx processes and real `ps`
+output, without spawning npm during an idle check or depending on npm's private modules at runtime.
+Only configured arguments are normalized/redacted; observed titles are not redacted again, so a
+mismatching plaintext credential cannot become a match. Titles and arguments never enter logs or UI.
 
 ### Timeline (D17, P6)
 
@@ -314,7 +379,9 @@ On macOS the tail comparison is between space-joined strings. Windows keeps toda
   as `output`; timestamp of the parent entry.
 - **Workbench**: `ToolRow.parentCallId`. The composer renders a row whose parent row exists inside the
   parent card's body, as a collapsible list headed by the call count; a row whose parent is unknown renders
-  flat. `toolLabel(tool)` (`timeline/tool-mapping.ts`) turns `mcp__<server>__<tool>` into `<server> › <tool>` (split at the first `__`
+  flat. A nested `ask_user_question` renders its questionnaire form (or answered group) and a nested
+  `show_figure` renders its figure card in place, like their top-level rows; the reader's open/fold choices
+  survive timeline updates. `toolLabel(tool)` (`timeline/tool-mapping.ts`) turns `mcp__<server>__<tool>` into `<server> › <tool>` (split at the first `__`
   after the prefix); `toolBadge` returns an `MCP` badge for those names and for `list_mcp_resources`,
   `list_mcp_resource_templates`, `read_mcp_resource`.
 
@@ -329,15 +396,32 @@ On macOS the tail comparison is between space-joined strings. Windows keeps toda
   Paste JSON.
 - **Form (add/edit dialog):** transport and name fixed on edit (D22); stdio: command, args, cwd, env rows;
   HTTP: URL, header rows; description; exposure; Advanced: timeout, protocol, `toolExposure` rows
-  (pattern + exposure), `auth.provider` (from `useProviderAuthList`, HTTP only). Kept secrets show as "set"
-  and are sent in `keepSecrets` unless retyped. An entry with `oauth` shows "custom OAuth client — edit via
-  Paste JSON". Client-side validation with the same mirror.
+  (pattern + exposure), `auth.provider` (from `useProviderAuthList`, HTTP only). Kept secrets render an
+  empty field whose placeholder says the secret is set; untouched they are sent in `keepSecrets`, retyped
+  the typed value replaces them. Validation covers only the active transport; whenever Save is disabled
+  every validation reason is visible (inline, or in the summary next to the form when its field is in the
+  collapsed Advanced section or hidden). The form body scrolls inside the dialog with the header and
+  footer fixed; the Paste JSON body scrolls the same way. The summary and a daemon refusal sit
+  between the scrolling body and the footer, so they are always in view. An entry with `oauth` shows "custom OAuth
+  client — edit via Paste JSON". Client-side validation with the same mirror.
 - **Paste JSON:** parses an object with `mcpServers` (a bare map of entries is also accepted), validates
   each entry with the mirror, compares with the current list, and previews each server as new, replaces
-  existing (opt-in per row), or invalid with the reason; Import sends one `import` request.
+  existing (opt-in per row), or invalid with the reason; Import sends one `import` request. The preview is
+  derived from the pasted text and the current server list, so it follows list changes; editing the text
+  keeps the Replace ticks of rows whose pasted name remains — including while a row is temporarily invalid
+  as a field is retyped — and a successful parse prunes only names absent from the parsed text (temporary
+  invalid JSON prunes nothing). A Replace tick is bound to the existing entry's `entryHash` the user saw:
+  when that hash changes (another client edited the server), the row is unticked and its new hash is not
+  sent until the user ticks it again. `__proto__` is refused as an invalid name with a visible reason
+  (never previewed as New).
 - **Remove dialog:** a ui-library `Dialog` with an **Also sign out** checkbox, ticked, shown per P8.
-- Data: a query keyed in `rpc-keys.ts`; `onMcpServersChanged` invalidates the list, `onMcpServerStatusUpdate`
-  replaces the status; `stale` → toast + reload; other refusals → inline error text from a pure function.
+- Data: a query keyed in `rpc-keys.ts`; `onMcpServersChanged` invalidates the list and marks the old
+  status snapshot as running (rows show checking until the next `onMcpServerStatusUpdate` replaces it).
+  A valid server missing from a finished snapshot shows Unavailable, and shows Checking only while the
+  status query is fetching a new run (e.g. the panel reopened after another client's write); a cached
+  `unavailable` snapshot (timeout) also reads as Checking while a new run is fetched. While a status run
+  is in flight, a row keeps the last known tool list, error, resources and `/mcp login` hint until the run
+  ends. `stale` → toast + reload; other refusals → inline error text from a pure function.
   Pure modules with node tests: `mcp-servers-view.ts` (rows, chips, secret display), `mcp-server-form.ts`
   (form ⇄ entry, validation, `keepSecrets`), `mcp-import.ts` (parse + preview).
 
@@ -362,6 +446,16 @@ On macOS the tail comparison is between space-joined strings. Windows keeps toda
 | Both `command` and `url`, neither, `type:"sse"`, `auth` on stdio or on a non-HTTPS remote URL | `invalid` |
 | Entry > 64 KiB, import > 256 KiB or > 64 entries | `too_large` |
 | `keepSecrets` names a key the stored entry lacks | `invalid` |
+| A form row types a non-empty value for a key whose secret is kept | The typed value replaces it in `entry` (headers case-insensitively); the key is not sent in `keepSecrets`; an empty duplicate row leaves the stored secret kept |
+| Untouched stored headers differ only in case | Every stored key stays: references in `entry`, hidden secrets in `keepSecrets` |
+| Two added rows have the same name (env exact; headers case-insensitively) | `invalid` env/headers error; Save disabled; neither is silently dropped |
+| A stored row is renamed onto another stored row's key, or to a new name with no typed value | `invalid` env/headers error; Save disabled; typing a value allows the rename |
+| A header rename collides case-insensitively with another stored header | `invalid` headers error; Save disabled |
+| An added row collides with a typed value on a stored row | `invalid` env/headers error; Save disabled; neither typed value is silently dropped |
+| A secret key is named `__proto__` | `invalid` env/headers error; Save disabled; never silently dropped |
+| A stored row is edited | Only its own exact key changes; other stored rows (including case variants) stay |
+| A status run is in flight | Chips show Checking; an unchanged row keeps its last tools, error, resources and sign-in hint until the run ends |
+| Pasted server named `__proto__` | Preview row `invalid` with a visible reason; never sent as New |
 | Entry invalid on disk (hand-written) | Row `valid:false` with the reason; remove or replace only |
 | Entry has `oauth` | Preserved on save; editable only by import replace |
 | `-builtin:mcp` in global settings | Banner (D20); management still works |
@@ -384,7 +478,9 @@ On macOS the tail comparison is between space-joined strings. Windows keeps toda
 ## Limits (shared-server safety, invariant 10)
 
 One status run at a time, 60 s cache, 90 s cap, 1 MiB stdout; no connection on list. Reloads: at most 2
-at a time, once per agent per fingerprint. Writes serialized by `piPackagesLock`. Request sizes as above.
+at a time for background sweeps, once per agent per fingerprint. Foreground prompts reload only their
+own claimed agent and never queue behind another agent's reload; each agent remains single-flight.
+Writes serialized by `piPackagesLock`. Request sizes as above.
 No per-request process spawn except Test/sign-out, both bounded.
 
 ## Docs to update when built
@@ -429,7 +525,7 @@ MCP; non-`mcpServers` paste formats; CLI; telemetry; a file watch (D24).
 - [ ] Given a damaged `mcp.json`, then the list answers `config_unreadable` with the path, every write is refused, and the file's bytes are unchanged.
 - [ ] Given two Test presses at once, then exactly one `pi mcp list` process runs; a server that never answers shows `failed` while the others show their real state; a run over 90 s is killed and shows status unavailable (timeout).
 - [ ] Given an OAuth server without tokens, then its row shows Needs sign-in with `/mcp login <name>`; after that command in chat, a refreshed status shows connected; Remove with Also sign out deletes its credentials.
-- [ ] Given a pasted Claude Desktop config with three servers, one of which exists, then the preview shows two new and one "replaces existing"; Import with that row opted in writes all three in one write.
+- [ ] Given a pasted Claude Desktop config with three servers, one of which exists, then the preview shows two new and one "replaces existing"; Import with that row opted in writes all three in one write; if that server changed while the dialog was open, its tick clears and its new hash is not sent without a fresh opt-in.
 - [ ] Given an idle agent whose only Pi children are its enabled stdio MCP servers (launched by `npx`), when the idle timeout passes, then the reaper closes it; with any other child it is kept.
 - [ ] Given a codemode script that calls two MCP tools, then the chat shows both nested under the `codemode` card with titles `<server> › <tool>` and an MCP badge, live, and after reopening the agent (without output).
 - [ ] Given `-builtin:mcp` in Pi's global settings, then the panel shows the banner.

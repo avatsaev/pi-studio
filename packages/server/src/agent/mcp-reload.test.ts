@@ -13,6 +13,7 @@ import type { AgentSession } from "./provider-contract.js";
 import { McpReloadTracker } from "../mcp/mcp-reload-tracker.js";
 import { SlashCommandOperationsService } from "./slash-command-operations.js";
 import { handleShake } from "./shake-handler.js";
+import { SessionOperationsService } from "./session-operations.js";
 
 /**
  * Changes to `mcp.json` reach live agents by fingerprint (sprint-203/t002;
@@ -53,6 +54,7 @@ async function setup(opts: { turnDelayMs?: number } = {}): Promise<{
   const manager = new AgentManager({
     home: "/unused",
     saveAgent: () => Promise.resolve(),
+    deleteAgent: () => Promise.resolve(true),
     loadAllAgents: () => Promise.resolve([]),
     now: () => NOW,
   });
@@ -453,5 +455,292 @@ describe("the injected control", () => {
     expect(control.markApplied).toBeTypeOf("function");
     expect(control.reloadIfChanged).toBeTypeOf("function");
     expect(control.awaitReload).toBeTypeOf("function");
+  });
+});
+
+describe("review regressions: turns waiting for reload", () => {
+  it.each(["stop", "archive", "delete"] as const)(
+    "%s ends the waiting turn and releases its claim (5, 6)",
+    async (action) => {
+      const { manager, client, tracker, service, calls } = await setup();
+      const {
+        payload: { agentId },
+      } = await calls.createSettled({
+        config: { provider: "mock", cwd: dir },
+        initialPrompt: "hi",
+      });
+      const session = sessionOf(manager, agentId);
+      const run = vi.spyOn(session, "run");
+      const gate = Promise.withResolvers<boolean>();
+      session.reloadResources = () => gate.promise;
+      await writeConfig(1);
+      const sweep = afterWrite(tracker);
+      await vi.waitFor(async () => {
+        let done = false;
+        void tracker.awaitReload(session).then(() => {
+          done = true;
+        });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(done).toBe(false);
+      });
+      await calls.send({ agentId, prompt: "must not run" });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      try {
+        if (action === "stop") {
+          const ops = new SessionOperationsService({
+            manager,
+            service,
+            resolveClient: () => client,
+            streams: noStreams(),
+            broadcast: () => {},
+          });
+          expect(await ops.handleInterrupt({ agentId }, () => [])).toMatchObject({ ok: true });
+        } else if (action === "archive") await manager.archiveAgent(agentId);
+        else await manager.deleteAgent(agentId);
+        await vi.waitFor(() => expect(manager.isClaimed(agentId)).toBe(false));
+        expect(run).not.toHaveBeenCalled();
+        if (action === "stop") {
+          expect(manager.get(agentId)?.record.lastStatus).toBe("idle");
+          expect(
+            manager.timelines
+              .get(agentId)
+              ?.allRows()
+              .filter((r) => r.event.kind === "turn_canceled"),
+          ).toHaveLength(1);
+        }
+      } finally {
+        gate.resolve(true);
+        await sweep;
+        await service.turnSettled(agentId);
+      }
+      expect(run).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([false, true])(
+    "import marks the pre-spawn fingerprint, edit during import=%s (8)",
+    async (duringImport) => {
+      const { manager, client, tracker, service, calls } = await setup();
+      const source = await calls.createSettled({
+        config: { provider: "mock", cwd: dir },
+        initialPrompt: "hi",
+      });
+      const handle = sessionOf(manager, source.payload.agentId).describePersistence()!;
+      const ops = new SessionOperationsService({
+        manager,
+        service,
+        resolveClient: () => client,
+        streams: noStreams(),
+        broadcast: () => {},
+        mcpReload: tracker,
+      });
+      const importSession = client.importSession.bind(client);
+      if (duringImport)
+        client.importSession = async (args) => {
+          const result = await importSession(args);
+          await writeConfig(1);
+          return result;
+        };
+      const imported = (await ops.handleImport(
+        { provider: "mock", cwd: dir, providerHandleId: handle.nativeHandle },
+        () => [],
+      )) as { agentId: string };
+      const session = sessionOf(manager, imported.agentId);
+      if (!duringImport) await writeConfig(1);
+      await calls.sendSettled({ agentId: imported.agentId, prompt: "after import" });
+      expect(session.reloadResourcesCalls).toBe(1);
+    },
+  );
+
+  it.each(["new", "switch", "clone"] as const)(
+    "%s waits for a reload before replacing the session (16)",
+    async (operation) => {
+      const { manager, tracker, slash, calls } = await setup();
+      const {
+        payload: { agentId },
+      } = await calls.createSettled({
+        config: { provider: "mock", cwd: dir },
+        initialPrompt: "hi",
+      });
+      const session = sessionOf(manager, agentId);
+      const method =
+        operation === "new" ? "newSession" : operation === "switch" ? "switchSession" : "clone";
+      // The mock doesn't implement these Pi session replacements; observe the daemon boundary.
+      session[method] = vi.fn(async () => ({ cancelled: false }));
+      const gate = Promise.withResolvers<boolean>();
+      session.reloadResources = () => gate.promise;
+      await writeConfig(1);
+      const sweep = afterWrite(tracker);
+      await vi.waitFor(async () => {
+        let done = false;
+        void tracker.awaitReload(session).then(() => {
+          done = true;
+        });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(done).toBe(false);
+      });
+      const request =
+        operation === "new"
+          ? slash.handleNewSession({ agentId }, () => [])
+          : operation === "switch"
+            ? slash.handleSwitchSession({ agentId, sessionPath: "old.jsonl" }, () => [])
+            : slash.handleClone({ agentId }, () => []);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(session[method]).not.toHaveBeenCalled();
+      } finally {
+        gate.resolve(true);
+        await Promise.all([sweep, request]);
+      }
+      expect(session[method]).toHaveBeenCalledOnce();
+    },
+  );
+});
+
+describe("session operations cannot outlive their reload wait (B)", () => {
+  it.each([
+    ["new", "timeout"],
+    ["switch", "timeout"],
+    ["clone", "timeout"],
+    ["new", "stop"],
+    ["switch", "stop"],
+    ["clone", "stop"],
+  ] as const)("%s %s releases its claim and never runs later", async (operation, action) => {
+    const { manager, client, tracker, service, slash, calls } = await setup();
+    const {
+      payload: { agentId },
+    } = await calls.createSettled({ config: { provider: "mock", cwd: dir }, initialPrompt: "hi" });
+    const session = sessionOf(manager, agentId);
+    const method =
+      operation === "new" ? "newSession" : operation === "switch" ? "switchSession" : "clone";
+    session[method] = vi.fn(async () => ({ cancelled: false }));
+    const gate = Promise.withResolvers<boolean>();
+    const started = Promise.withResolvers<void>();
+    session.reloadResources = () => {
+      started.resolve();
+      return gate.promise;
+    };
+    await writeConfig(action === "timeout" ? 1 : 2);
+    const sweep = tracker.reloadIdleAgents();
+    await started.promise;
+    vi.useFakeTimers();
+    let error: unknown;
+    let finished = false;
+    const request = (
+      operation === "new"
+        ? slash.handleNewSession({ agentId }, () => [])
+        : operation === "switch"
+          ? slash.handleSwitchSession({ agentId, sessionPath: "old.jsonl" }, () => [])
+          : slash.handleClone({ agentId }, () => [])
+    )
+      .catch((err) => {
+        error = err;
+      })
+      .finally(() => {
+        finished = true;
+      });
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(manager.isClaimed(agentId)).toBe(true);
+      if (action === "stop") {
+        const ops = new SessionOperationsService({
+          manager,
+          service,
+          resolveClient: () => client,
+          streams: noStreams(),
+          broadcast: () => {},
+        });
+        expect(await ops.handleInterrupt({ agentId }, () => [])).toMatchObject({ ok: true });
+        await vi.advanceTimersByTimeAsync(0);
+      } else await vi.advanceTimersByTimeAsync(30000);
+      expect(finished).toBe(true);
+      expect(error).toMatchObject({
+        message: expect.stringMatching(action === "stop" ? /cancel.*Stop/i : /timed out.*reload/i),
+      });
+      expect(manager.isClaimed(agentId)).toBe(false);
+      expect(session[method]).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+      // A prompt is accepted even while the old reload is still stuck, not refused as busy.
+      const ops = new SessionOperationsService({
+        manager,
+        service,
+        resolveClient: () => client,
+        streams: noStreams(),
+        broadcast: () => {},
+      });
+      await calls.send({ agentId, prompt: "accepted before reload unblocks" });
+      await ops.handleInterrupt({ agentId }, () => []);
+      await service.turnSettled(agentId);
+      expect(manager.isClaimed(agentId)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+      gate.resolve(true);
+      await Promise.all([sweep, request]);
+    }
+    expect(session[method]).not.toHaveBeenCalled();
+    await calls.sendSettled({ agentId, prompt: "works after failed operation" });
+    expect(manager.get(agentId)?.record.lastStatus).toBe("idle");
+  });
+});
+
+describe("session-operation reload handoff races and cleanup (B)", () => {
+  it.each([
+    "stop-at-completion",
+    "reload-rejected",
+    "provider-rejected",
+    "session-detached",
+  ] as const)("%s releases claim and clears cancellation/timer state", async (scenario) => {
+    const { manager, calls } = await setup();
+    const {
+      payload: { agentId },
+    } = await calls.createSettled({ config: { provider: "mock", cwd: dir }, initialPrompt: "hi" });
+    const session = sessionOf(manager, agentId);
+    const gate = Promise.withResolvers<void>();
+    const operation = vi.fn(async () => {
+      expect(waitingService.cancelSessionOperationWait(agentId)).toBe(false);
+      if (scenario === "provider-rejected") throw new Error("replacement failed");
+      return "done";
+    });
+    // A minimal control isolates the reload-wait boundary from the tracker's never-throw rule.
+    const control: McpReloadControl = {
+      beforeSpawn: async () => "missing",
+      markApplied: () => {},
+      reloadIfChanged: async () => {},
+      awaitReload: () => gate.promise,
+    };
+    const waitingService = new AgentService({
+      manager,
+      resolveClient: () => new MockAgentClient(),
+      broadcast: () => {},
+      streams: noStreams(),
+      mcpReload: control,
+    });
+    vi.useFakeTimers();
+    let error: unknown;
+    const request = manager
+      .runExclusive(agentId, "session", () =>
+        waitingService.afterSessionOperationReload(agentId, session, operation),
+      )
+      .catch((err) => {
+        error = err;
+      });
+    try {
+      if (scenario === "reload-rejected") gate.reject(new Error("reload failed"));
+      else {
+        gate.resolve();
+        if (scenario === "stop-at-completion") waitingService.cancelSessionOperationWait(agentId);
+        else if (scenario === "session-detached") await manager.closeIdleSession(agentId);
+      }
+      await request;
+      expect(error).toBeDefined();
+      expect(manager.isClaimed(agentId)).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(waitingService.cancelSessionOperationWait(agentId)).toBe(false);
+      expect(operation).toHaveBeenCalledTimes(scenario === "provider-rejected" ? 1 : 0);
+    } finally {
+      gate.resolve();
+      vi.useRealTimers();
+      await request;
+    }
   });
 });

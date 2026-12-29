@@ -1,0 +1,6 @@
+---
+type: fixed
+products: desktop
+---
+
+The MCP Servers settings form now keeps stored secrets hidden and its secret fields empty until you type a replacement, preserves untouched stored headers (even ones differing only in case), replaces stored headers case-insensitively only when you add a row, flags duplicate secret names, renamed secrets without a new value, header rename collisions and `__proto__` as visible errors, and shows why Save is disabled; the add/edit and Paste JSON dialogs now scroll inside their frame with the footer fixed. After server changes the MCP status chips show Checking instead of a stale Unavailable while the new status run is in flight, rows keep their last known tools, errors and sign-in hints until the run ends, and disabled servers do not show a sign-in hint. In chat, nested question forms and figures now render inside their parent tool call. Pasting a server config keeps chosen "Replace existing" rows while you edit — including while a field is briefly invalid — forgets ticks for removed rows, clears a tick when another client changed that server so its edit is not overwritten, follows changes to the server list, and refuses a server named `__proto__` with a visible error instead of silently skipping it.

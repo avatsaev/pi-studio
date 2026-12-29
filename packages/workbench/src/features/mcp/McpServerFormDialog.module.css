@@ -2,11 +2,28 @@
    dialog body supplies its own, matching the `--pi-spacing-14` edge convention of the other
    dialog bodies (InstallSkillDialog.module.css). */
 
+/* Dialog's `.dialog` caps the card at 70vh and `.body` is a flex column with min-height 0; this
+   chain lets the form alone scroll inside the body while the header and footer stay fixed. */
 .form {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: var(--pi-spacing-10);
+  min-height: 0;
+  overflow-y: auto;
   padding: var(--pi-spacing-14);
+}
+
+/* Why Save is disabled or was refused: outside the scrolling form, so it is always in view. */
+.notices {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: var(--pi-spacing-4);
+  max-height: 20vh;
+  overflow-y: auto;
+  padding: var(--pi-spacing-8) var(--pi-spacing-14);
+  border-top: 1px solid var(--pi-color-border);
 }
 
 .field {
@@ -117,6 +134,22 @@
   font-size: var(--pi-font-size-2xs);
   color: var(--pi-color-statusDanger);
   overflow-wrap: anywhere;
+}
+
+.errorSummary {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pi-spacing-2);
+  padding: var(--pi-spacing-8) var(--pi-spacing-10);
+  border: 1px solid var(--pi-color-statusDanger);
+  border-radius: var(--pi-radius-md);
+  font-size: var(--pi-font-size-2xs);
+  color: var(--pi-color-statusDanger);
+  overflow-wrap: anywhere;
+}
+
+.errorSummary p {
+  margin: 0;
 }
 
 .advancedToggle {

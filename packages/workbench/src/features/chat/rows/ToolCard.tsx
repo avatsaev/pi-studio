@@ -36,7 +36,7 @@ import {
 import { ArrowUpRight, ChevronRight } from "lucide-react";
 import { clsx } from "clsx";
 import { Dialog, Icon, Spinner } from "@av-pi-studio/ui-library";
-import { DiffView, parseDiff } from "../../files/DiffView.js";
+import { parseDiff } from "../../files/DiffView.js";
 import { openFileTab } from "../../files/open-file-tab.js";
 import { resolveFileOpenTarget } from "../../../timeline/file-open-target.js";
 import {
@@ -49,15 +49,27 @@ import {
   toolPrimaryField,
   toolDiffStats,
   toolStripText,
-  type ToolBodySection,
 } from "../../../timeline/tool-mapping.js";
 import type { ToolRow } from "../../../timeline/row-model.js";
 import { liveTail } from "../../../timeline/live-tail.js";
 import { useRowFold } from "../use-row-folds.js";
 import { Collapse } from "./Collapse.js";
 import { RowShell } from "./RowShell.js";
-import { CopyArgumentsButton, ToolArguments } from "./ToolArguments.js";
+import { ToolBodySections } from "./ToolBodySections.js";
+import type { QuestionnaireView } from "../../questionnaire/binding.js";
+import { QuestionnaireCard } from "../../questionnaire/QuestionnaireCard.js";
+import { AnsweredGroup } from "../../questionnaire/AnsweredGroup.js";
+import { FigureCard } from "../../figures/FigureCard.js";
+import { parseFigure } from "../../figures/figure-details.js";
 import styles from "./rows.module.css";
+
+/** Questionnaire views the timeline bound for this agent (nested calls need the same forms). */
+export interface ToolCardQuestionnaire {
+  agentId: string | null;
+  views: ReadonlyMap<string, QuestionnaireView>;
+  autoFocusRequestId: string | null;
+  sessionTitle: string;
+}
 
 export interface ToolCardProps {
   row: ToolRow;
@@ -70,6 +82,8 @@ export interface ToolCardProps {
   children?: readonly ToolRow[];
   /** All nested children by parent callId, for recursively rendering grandchildren. */
   childrenByParent?: ReadonlyMap<string, readonly ToolRow[]>;
+  /** Bound questionnaires, so a nested ask_user_question renders its form in place. */
+  questionnaire?: ToolCardQuestionnaire;
 }
 
 interface ToolCardContentProps {
@@ -79,6 +93,7 @@ interface ToolCardContentProps {
   workspaceCwd: string | null;
   children?: readonly ToolRow[];
   childrenByParent?: ReadonlyMap<string, readonly ToolRow[]>;
+  questionnaire?: ToolCardQuestionnaire;
 }
 
 /** First changed line of a diff plus how many more changed lines follow it — the collapsed
@@ -119,59 +134,6 @@ function statusTrailing(row: ToolRow) {
   );
 }
 
-/** The labelled sections of a tool's expanded body (`toolBody`): shared by `ToolCard` and the
- * questionnaire's answered group, whose "Arguments & raw output" is this same body. */
-export function ToolBodySections({
-  sections,
-  onOpenImage,
-}: {
-  sections: readonly ToolBodySection[];
-  onOpenImage: (src: string) => void;
-}) {
-  return (
-    <>
-      {sections.map((section, i) => (
-        <section key={i} className={styles.toolSection}>
-          <div className={styles.toolSectionLabel}>
-            <span>{section.label}</span>
-            {section.kind === "arguments" && <CopyArgumentsButton arguments={section.arguments} />}
-          </div>
-          {section.kind === "diff" ? (
-            <DiffView patch={section.patch} />
-          ) : section.kind === "code" ? (
-            <pre className={styles.toolCode}>{section.text}</pre>
-          ) : section.kind === "arguments" ? (
-            <ToolArguments arguments={section.arguments} cuts={section.cuts} />
-          ) : (
-            <div className={styles.toolImages}>
-              {section.images.map((img, j) => {
-                const src = `data:${img.mimeType ?? "image/png"};base64,${img.data ?? ""}`;
-                return (
-                  <img
-                    key={j}
-                    className={styles.toolImage}
-                    src={src}
-                    alt=""
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => onOpenImage(src)}
-                    onKeyDown={(ev) => {
-                      if (ev.key === "Enter" || ev.key === " ") onOpenImage(src);
-                    }}
-                  />
-                );
-              })}
-              {section.omitted > 0 && (
-                <span className={styles.toolImagesOmitted}>+{section.omitted} not shown</span>
-              )}
-            </div>
-          )}
-        </section>
-      ))}
-    </>
-  );
-}
-
 /** The last lines of a running call's output. A component so the output is only cut while the
  * tail shows (`Collapse` mounts it), not on every render of a finished card. */
 function LiveTail({ output }: { output: string }) {
@@ -185,6 +147,7 @@ function ToolCardContent({
   workspaceCwd,
   children = [],
   childrenByParent,
+  questionnaire,
 }: ToolCardContentProps) {
   const fold = useRowFold(row.id);
   const expanded = fold.open;
@@ -339,13 +302,13 @@ function ToolCardContent({
                   <div className={styles.nestedList}>
                     {children.map((child) => (
                       <div key={child.id} className={styles.nestedCard}>
-                        <ToolCardContent
+                        <NestedToolRow
                           row={child}
                           assetBase={assetBase}
                           owningPaneId={owningPaneId}
                           workspaceCwd={workspaceCwd}
-                          children={childrenByParent?.get(child.callId)}
                           childrenByParent={childrenByParent}
+                          questionnaire={questionnaire}
                         />
                       </div>
                     ))}
@@ -373,6 +336,66 @@ function ToolCardContent({
   );
 }
 
+/** One nested call: a form, an answered group or a figure when its row is one, else a card. */
+function NestedToolRow({
+  row,
+  assetBase,
+  owningPaneId,
+  workspaceCwd,
+  childrenByParent,
+  questionnaire,
+}: {
+  row: ToolRow;
+  assetBase: string | null;
+  owningPaneId: string | null;
+  workspaceCwd: string | null;
+  childrenByParent?: ReadonlyMap<string, readonly ToolRow[]>;
+  questionnaire?: ToolCardQuestionnaire;
+}) {
+  const form = questionnaire?.views.get(row.callId);
+  if (form?.kind === "open" && questionnaire?.agentId != null) {
+    return (
+      <QuestionnaireCard
+        agentId={questionnaire.agentId}
+        row={row}
+        view={form}
+        connector={false}
+        autoFocus={
+          form.pending[0] !== undefined &&
+          form.pending[0].entry.requestId === questionnaire.autoFocusRequestId
+        }
+        sessionTitle={questionnaire.sessionTitle}
+      />
+    );
+  }
+  if (form?.kind === "answered" || form?.kind === "declined") {
+    return <AnsweredGroup row={row} view={form} connector={false} />;
+  }
+  const figure = parseFigure(row);
+  if (figure !== null) {
+    return (
+      <FigureCard
+        figure={figure}
+        assetBase={assetBase}
+        owningPaneId={owningPaneId}
+        workspaceCwd={workspaceCwd}
+        connector={false}
+      />
+    );
+  }
+  return (
+    <ToolCardContent
+      row={row}
+      assetBase={assetBase}
+      owningPaneId={owningPaneId}
+      workspaceCwd={workspaceCwd}
+      children={childrenByParent?.get(row.callId)}
+      childrenByParent={childrenByParent}
+      questionnaire={questionnaire}
+    />
+  );
+}
+
 export function ToolCard({
   row,
   assetBase = null,
@@ -381,6 +404,7 @@ export function ToolCard({
   connector,
   children,
   childrenByParent,
+  questionnaire,
 }: ToolCardProps) {
   return (
     <RowShell
@@ -395,6 +419,7 @@ export function ToolCard({
         workspaceCwd={workspaceCwd}
         children={children}
         childrenByParent={childrenByParent}
+        questionnaire={questionnaire}
       />
     </RowShell>
   );

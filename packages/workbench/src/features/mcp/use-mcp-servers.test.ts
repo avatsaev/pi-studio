@@ -7,6 +7,7 @@ import type {
   McpStatusSnapshot,
 } from "@av-pi-studio/protocol";
 import { rpcKeys } from "../../lib/connection/rpc-keys.js";
+import { mcpStatusChip } from "./mcp-servers-view.js";
 import {
   bindMcpServerQueries,
   handleMcpRefusal,
@@ -16,6 +17,7 @@ import {
   mcpListAfterMutation,
   mcpListAfterOptions,
   mcpRefusalDecision,
+  mcpStatusAfterWrite,
   mcpSavedToastText,
   mcpWriteDialogCloses,
 } from "./use-mcp-servers.js";
@@ -81,6 +83,82 @@ describe("bindMcpServerQueries", () => {
     unbind();
     expect(offChanged).toHaveBeenCalledOnce();
     expect(offStatus).toHaveBeenCalledOnce();
+  });
+});
+
+describe("status after a write (finding 10)", () => {
+  it("marks the cached status as running on a server-change push", () => {
+    let changed: (() => void) | undefined;
+    const client = {
+      onMcpServersChanged(handler: () => void) {
+        changed = handler;
+        return () => {};
+      },
+      onMcpServerStatusUpdate() {
+        return () => {};
+      },
+    } as unknown as Pick<PiStudioClient, "onMcpServersChanged" | "onMcpServerStatusUpdate">;
+    const ready: McpStatusSnapshot = {
+      state: "ready",
+      checkedAt: 123,
+      servers: [{ name: "local", state: "connected", tools: [] }],
+      configErrors: [],
+    };
+    let cached: McpStatusSnapshot | undefined = ready;
+    const statusKey = JSON.stringify(rpcKeys.mcpServersStatus());
+    const setQueryData = vi.fn((key: unknown, update: unknown) => {
+      if (JSON.stringify(key) !== statusKey) return;
+      cached =
+        typeof update === "function"
+          ? (update as (old: McpStatusSnapshot | undefined) => McpStatusSnapshot | undefined)(
+              cached,
+            )
+          : (update as McpStatusSnapshot | undefined);
+    });
+    const cache = {
+      invalidateQueries: vi.fn(),
+      setQueryData,
+    } as unknown as Pick<QueryClient, "invalidateQueries" | "setQueryData">;
+
+    const unbind = bindMcpServerQueries(client, cache);
+    changed!();
+
+    expect(cached).toMatchObject({
+      state: "running",
+      servers: ready.servers,
+    });
+    // A server missing from that snapshot is Checking, not Unavailable.
+    expect(
+      mcpStatusChip(
+        { ...list().servers![0]!, name: "fresh", command: "npx" },
+        cached as McpStatusSnapshot,
+      ),
+    ).toEqual({ kind: "checking", label: "Checking…", variant: "muted" });
+    unbind();
+  });
+});
+
+describe("mcpStatusAfterWrite", () => {
+  it("turns a finished snapshot into running and clears an unavailable reason", () => {
+    const ready: McpStatusSnapshot = {
+      state: "ready",
+      checkedAt: 1,
+      servers: [{ name: "local", state: "connected", tools: [] }],
+      configErrors: [],
+    };
+    expect(mcpStatusAfterWrite(ready)).toMatchObject({ state: "running" });
+    expect(mcpStatusAfterWrite({ ...ready, state: "none" })).toMatchObject({ state: "none" });
+    expect(mcpStatusAfterWrite({ ...ready, state: "running" })).toMatchObject({ state: "running" });
+    expect(mcpStatusAfterWrite(undefined)).toBeUndefined();
+    const unavailable: McpStatusSnapshot = {
+      state: "unavailable",
+      reason: "timeout",
+      servers: [],
+      configErrors: [],
+    };
+    const next = mcpStatusAfterWrite(unavailable);
+    expect(next?.state).toBe("running");
+    expect(next).not.toHaveProperty("reason");
   });
 });
 

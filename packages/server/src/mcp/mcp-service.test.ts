@@ -1040,3 +1040,32 @@ describe("McpServersService status", () => {
     expect(status.statusCalls).toEqual([{ refresh: true }]);
   });
 });
+
+describe("form type preservation on disk (A)", () => {
+  it.each(["stdio", "http", "streamable-http"])(
+    "saving without type preserves stored %s and kept secrets",
+    async (type) => {
+      const fixture = await makeFixture();
+      const stdio = type === "stdio";
+      const stored = stdio
+        ? { type, command: "node", env: { TOKEN: "stored-secret" } }
+        : { type, url: "https://example.com/mcp", headers: { Authorization: "stored-secret" } };
+      await writeConfig(fixture.configPath, { mcpServers: { s: stored } });
+      const rig = buildRig(fixture);
+      const result = await rig.service.save({
+        name: "s",
+        mode: "replace",
+        expectedHash: entryHash(stored),
+        entry: stdio
+          ? { command: "node", description: "edited" }
+          : { url: "https://example.com/mcp", description: "edited" },
+        keepSecrets: stdio ? { env: ["TOKEN"] } : { headers: ["Authorization"] },
+      });
+      expect(result.ok).toBe(true);
+      expect((await readConfig(fixture.configPath)).mcpServers).toEqual({
+        s: { ...stored, description: "edited" },
+      });
+      expect(JSON.stringify(result)).not.toContain("stored-secret");
+    },
+  );
+});

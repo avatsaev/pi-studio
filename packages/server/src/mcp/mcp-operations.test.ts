@@ -511,3 +511,47 @@ describe("setMcpOptions", () => {
     if (unset.ok) expect(unset.doc).toEqual(doc);
   });
 });
+
+describe("form saves preserve an omitted, compatible stored type (A)", () => {
+  it.each(["stdio", "http", "streamable-http"])(
+    "keeps stored type %s without changing secrets",
+    (type) => {
+      const transport =
+        type === "stdio"
+          ? { command: "node", env: { TOKEN: "stored-secret" } }
+          : { url: "https://example.com/mcp", headers: { Authorization: "stored-secret" } };
+      const stored = { ...transport, type };
+      const result = saveMcpServer(docWith({ s: stored }), {
+        name: "s",
+        mode: "replace",
+        expectedHash: entryHash(stored),
+        entry: { ...transport, description: "edited" },
+      });
+      expect(result.ok).toBe(true);
+      if (result.ok) expect(serversOf(result.doc).s).toEqual({ ...stored, description: "edited" });
+    },
+  );
+  it.each([
+    [{ command: "node" }, { command: "new" }],
+    [{ url: "https://example.com/mcp" }, { url: "https://other.com/mcp" }],
+    [{ type: "stdio", command: "node" }, { url: "https://example.com/mcp" }],
+    [{ type: "http", url: "https://example.com/mcp" }, { command: "node" }],
+    [{ type: "streamable-http", url: "https://example.com/mcp" }, { command: "node" }],
+    [
+      { type: "http", url: "https://example.com/mcp" },
+      { type: "streamable-http", url: "https://example.com/mcp" },
+    ],
+  ])(
+    "does not invent, retain incompatible, or override explicit types: %j => %j",
+    (stored, entry) => {
+      const result = saveMcpServer(docWith({ s: stored }), {
+        name: "s",
+        mode: "replace",
+        expectedHash: entryHash(stored),
+        entry,
+      });
+      expect(result.ok).toBe(true);
+      if (result.ok) expect(serversOf(result.doc).s).toEqual(entry);
+    },
+  );
+});

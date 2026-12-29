@@ -5,7 +5,7 @@ import type { AgentStreamEvent, ImageAttachment } from "@av-pi-studio/protocol";
 import type { AgentRecord } from "../persistence/entity-schemas.js";
 import type { Logger } from "../logging/logger.js";
 import type { Session } from "../ws/session.js";
-import type { HandlerRegistry, RpcHandlerContext } from "../ws/router.js";
+import { RpcError, type HandlerRegistry, type RpcHandlerContext } from "../ws/router.js";
 import { AgentManager } from "./agent-manager.js";
 import type { AgentStreamSubscriptions } from "./agent-stream-subscriptions.js";
 import { FIGURES_AGENT_ID_ENV } from "./figure-store.js";
@@ -46,7 +46,7 @@ export interface McpReloadControl {
    *  logged; never throws. */
   reloadIfChanged(session: AgentSession): Promise<void>;
   /** Resolves once an in-flight reload of `session` has settled; at once when none is.
-   *  Compaction, shake and fork await it before they touch a live session. */
+   *  Compaction, shake, fork and new/switch/clone await it before touching a live session. */
   awaitReload(session: AgentSession): Promise<void>;
 }
 
@@ -81,6 +81,9 @@ function acceptsHistory(manager: AgentManager, agentId: string): boolean {
 /** Longest `turn_failed.error` the service writes itself, in characters. */
 const TURN_ERROR_MAX_CHARS = 2048;
 
+/** New/switch/clone must fail before their client's 90 s timeout, never execute minutes later. */
+export const SESSION_OPERATION_RELOAD_WAIT_MS = 15_000;
+
 /** Per-prompt options: what the provider's `run` takes, plus what only the service reads. */
 type TurnOptions = RunOptions & { clientMessageId?: string; autoArchive?: boolean };
 
@@ -103,10 +106,10 @@ export interface SendPromptAnswer {
 /**
  * One prompt's hold on its agent, from acceptance until its turn has settled: the busy claim
  * (`AgentManager.claim`), the promise `AgentService.turnSettled` hands out, and the one thing that
- * can end the turn early — an interrupt while the provider session is still starting.
+ * can end the turn early — an interrupt while the provider session is starting or reloading.
  */
 class TurnClaim {
-  /** True until the prompt is handed to the provider; only then can an interrupt cancel the turn. */
+  /** True until the provider gets the prompt; an interrupt can cancel this whole waiting window. */
   private starting = true;
   private cancelRequested = false;
   private readonly cancelSignal = Promise.withResolvers<void>();
@@ -169,7 +172,7 @@ function failureText(error: unknown): string {
 /** The agent was archived or deleted: a turn still in flight has nothing left to settle. */
 function agentIsClosed(manager: AgentManager, agentId: string): boolean {
   const managed = manager.get(agentId);
-  return !managed || managed.record.lastStatus === "closed";
+  return !managed || !!managed.record.archivedAt || managed.record.lastStatus === "closed";
 }
 
 /**
@@ -431,6 +434,8 @@ export class AgentService {
   private readonly now: () => string;
   /** The claim of every prompt between its acceptance and its settle, by agent id. */
   private readonly turns = new Map<string, TurnClaim>();
+  /** Only the pre-provider wait of a session replacement; the caller holds the session claim. */
+  private readonly sessionOperationWaits = new Map<string, (message: string) => void>();
   /** Records every event of every attached session: the one path from a session to the timeline. */
   private readonly recorder: SessionRecorder;
   /** Who a run Pi starts on its own announces its status to; set by `registerHandlers`. */
@@ -450,6 +455,15 @@ export class AgentService {
     deps.manager.observeSessions({
       attached: (agentId, session) => this.attach(agentId, session),
       detached: (agentId, session) => this.detach(agentId, session),
+    });
+    deps.manager.subscribe((event) => {
+      if (event.type === "agent_archived" || event.type === "agent_deleted") {
+        this.cancelPendingStart(event.agentId);
+        this.cancelSessionOperationWait(
+          event.agentId,
+          "Session operation canceled: agent archived or deleted while waiting for MCP reload",
+        );
+      }
     });
     // Sessions attached before this service existed are recorded from now on.
     for (const { record, session } of deps.manager.listAll()) {
@@ -520,12 +534,74 @@ export class AgentService {
 
   /**
    * Cancel the turn of `agentId` if the provider has not got its prompt yet (its session is still
-   * being spawned or resumed): the turn settles once, as `turn_canceled` and `idle`, while the
+   * being spawned, resumed or reloaded): the turn settles once, as `turn_canceled` and `idle`, while the
    * start carries on and the next prompt finds that session. False when no turn is in that window
    * (none in flight, or Pi already has the prompt, which `AgentSession.interrupt` reaches).
    */
   cancelPendingStart(agentId: string): boolean {
     return this.turns.get(agentId)?.cancelStart() ?? false;
+  }
+
+  /** Stop cancels only the waiting replacement, never the shared reload itself. */
+  cancelSessionOperationWait(
+    agentId: string,
+    message = "Session operation canceled by Stop while waiting for MCP reload",
+  ): boolean {
+    const cancel = this.sessionOperationWaits.get(agentId);
+    if (!cancel) return false;
+    cancel(message);
+    return true;
+  }
+
+  /**
+   * Under the caller's session claim, bound/cancel a reload wait then invoke the replacement.
+   * Race only the wait, not a queued callback: expiration or Stop can never run the operation
+   * later when the old reload eventually resolves. Keep cancellation registered through the
+   * final check and synchronously handoff, with no await in between.
+   */
+  async afterSessionOperationReload<T>(
+    agentId: string,
+    session: AgentSession,
+    operation: () => Promise<T>,
+  ): Promise<T> {
+    let refusal: RpcError | undefined;
+    const interrupted = Promise.withResolvers<void>();
+    const refuse = (code: string, message: string): void => {
+      refusal ??= new RpcError(code, message);
+      interrupted.resolve();
+    };
+    const cancel = (message: string): void => refuse("canceled", message);
+    this.sessionOperationWaits.set(agentId, cancel);
+    const timer = setTimeout(
+      () =>
+        refuse(
+          "reload_timeout",
+          "Session operation timed out waiting for MCP reload (15 s); try again after the reload finishes",
+        ),
+      SESSION_OPERATION_RELOAD_WAIT_MS,
+    );
+    const cleanup = (): void => {
+      clearTimeout(timer);
+      if (this.sessionOperationWaits.get(agentId) === cancel)
+        this.sessionOperationWaits.delete(agentId);
+    };
+    try {
+      await Promise.race([this.deps.mcpReload?.awaitReload(session), interrupted.promise]);
+      if (refusal) throw refusal;
+      if (
+        agentIsClosed(this.deps.manager, agentId) ||
+        this.deps.manager.get(agentId)?.session !== session
+      ) {
+        throw new RpcError(
+          "session_changed",
+          "Session operation aborted: agent session closed or changed while waiting for MCP reload",
+        );
+      }
+      cleanup();
+      return await operation();
+    } finally {
+      cleanup();
+    }
   }
 
   private broadcastAll(sessions: Iterable<Session>, message: unknown): void {
@@ -790,8 +866,14 @@ export class AgentService {
       if (session) {
         // P3: if `mcp.json` changed since this session applied it, reload before the prompt — a
         // reload another caller started is awaited, so a prompt accepted mid-reload waits for it.
-        await this.deps.mcpReload?.reloadIfChanged(session);
-        await this.executeTurn(turn, session);
+        await Promise.race([this.deps.mcpReload?.reloadIfChanged(session), turn.claim.canceled]);
+        if (turn.claim.wasCanceled) {
+          await this.cancelTurn(turn);
+        } else if (!agentIsClosed(this.deps.manager, turn.agentId)) {
+          // No await between the cancellation check and handing the prompt to the provider.
+          turn.claim.handToProvider();
+          await this.executeTurn(turn, session);
+        }
       }
     } catch (error) {
       this.deps.logger?.error(
@@ -846,7 +928,6 @@ export class AgentService {
       return undefined;
     }
     if (session && !claim.wasCanceled) {
-      claim.handToProvider();
       return session;
     }
     started.catch((error: unknown) =>

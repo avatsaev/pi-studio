@@ -3,12 +3,15 @@ import { describe, expect, it } from "vitest";
 import {
   buildMcpImportRequest,
   hasMcpImportEntries,
+  mcpImportPreview,
   mcpImportReplacePrefill,
   mcpImportStatusLabel,
   parseMcpImport,
   parseMcpImportText,
   previewMcpImport,
   reparseMcpImport,
+  syncMcpImportOptIns,
+  toggleMcpImportReplace,
   type McpImportRow,
 } from "./mcp-import.js";
 
@@ -201,6 +204,136 @@ describe("buildMcpImportRequest", () => {
     expect(hasMcpImportEntries(result.rows)).toBe(false);
     const opted = result.rows.map((row) => ({ ...row, replace: true }));
     expect(hasMcpImportEntries(opted)).toBe(true);
+  });
+});
+
+describe("pasted server named __proto__ (finding 15)", () => {
+  it("is refused with a visible reason and never previewed as New", () => {
+    const text = '{"mcpServers":{"__proto__":{"command":"npx"}}}';
+    const parsed = parseMcpImport(text, []);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.rows).toHaveLength(1);
+    const row = parsed.rows[0]!;
+    expect(row.name).toBe("__proto__");
+    expect(row.status).toBe("invalid");
+    expect(row.invalidReason).toContain("__proto__");
+    expect(mcpImportStatusLabel(row)).toBe("Invalid");
+    expect(buildMcpImportRequest(parsed.rows)).toEqual({ servers: {}, replace: {} });
+    expect(hasMcpImportEntries(parsed.rows)).toBe(false);
+  });
+
+  it("a hand-built row for __proto__ is still sent rather than dropped", () => {
+    const request = buildMcpImportRequest([
+      { name: "__proto__", status: "new", entry: { command: "npx" }, replace: false },
+    ]);
+    expect(Object.keys(request.servers)).toEqual(["__proto__"]);
+    expect(JSON.stringify(request.servers)).toContain("__proto__");
+  });
+
+  it("also refuses it in a bare name map or when it replaces an existing server", () => {
+    for (const text of [
+      '{"__proto__":{"command":"npx"}}',
+      '{"mcpServers":{"__proto__":{"url":"https://example.com/mcp"}}}',
+    ]) {
+      const parsed = parseMcpImport(text, [{ name: "__proto__", entryHash: "h" }]);
+      expect(parsed.ok).toBe(true);
+      if (!parsed.ok) return;
+      expect(parsed.rows[0]).toMatchObject({
+        name: "__proto__",
+        status: "invalid",
+        replace: false,
+      });
+      expect(parsed.rows[0]?.invalidReason).toBeTruthy();
+    }
+  });
+});
+
+describe("dialog preview state (findings 11 and 12)", () => {
+  it("keeps Replace ticks of the rows that remain when the pasted text is edited", () => {
+    let optedIn = new Map<string, string>();
+    const first = mcpImportPreview(CLAUDE_DESKTOP, EXISTING, optedIn);
+    expect(first.parseError).toBeNull();
+    expect(first.rows[2]).toMatchObject({ name: "existing", status: "replaces", replace: false });
+
+    optedIn = toggleMcpImportReplace(optedIn, "existing", true, "hash-existing");
+    const ticked = mcpImportPreview(CLAUDE_DESKTOP, EXISTING, optedIn);
+    expect(ticked.rows.map((row) => row.replace)).toEqual([false, false, true]);
+
+    const editedText = JSON.stringify({
+      mcpServers: {
+        filesystem: { command: "npx" },
+        github: { command: "npx" },
+        existing: { command: "node", args: ["server.js"], env: { TOKEN: "${T}" } },
+      },
+    });
+    const edited = mcpImportPreview(editedText, EXISTING, optedIn);
+    expect(edited.rows.map((row) => [row.name, row.status, row.replace])).toEqual([
+      ["filesystem", "new", false],
+      ["github", "new", false],
+      ["existing", "replaces", true],
+    ]);
+
+    // Untoggling clears the tick.
+    optedIn = toggleMcpImportReplace(optedIn, "existing", false, "hash-existing");
+    const unticked = mcpImportPreview(editedText, EXISTING, optedIn);
+    expect(unticked.rows[2]?.replace).toBe(false);
+  });
+
+  it("follows changes to the server list while the dialog is open", () => {
+    const text = JSON.stringify({
+      mcpServers: {
+        filesystem: { command: "npx" },
+        existing: { command: "node" },
+      },
+    });
+    const before = mcpImportPreview(text, EXISTING, new Map());
+    expect(before.rows[0]).toMatchObject({ name: "filesystem", status: "new" });
+    expect(before.rows[1]).toMatchObject({ name: "existing", status: "replaces" });
+
+    let optedIn = toggleMcpImportReplace(new Map(), "existing", true, "hash-existing");
+    const afterServerAdded = mcpImportPreview(
+      text,
+      [...EXISTING, { name: "filesystem", entryHash: "hash-fs" }],
+      optedIn,
+    );
+    expect(afterServerAdded.rows[0]).toMatchObject({
+      name: "filesystem",
+      status: "replaces",
+      replace: false,
+    });
+    expect(afterServerAdded.rows[1]).toMatchObject({
+      name: "existing",
+      status: "replaces",
+      replace: true,
+    });
+
+    // Removing an existing server makes its row New, so its tick no longer sends a replace.
+    optedIn = toggleMcpImportReplace(optedIn, "filesystem", true, "hash-fs");
+    const afterServerRemoved = mcpImportPreview(text, [], optedIn);
+    expect(afterServerRemoved.rows.map((row) => [row.name, row.status, row.replace])).toEqual([
+      ["filesystem", "new", false],
+      ["existing", "new", false],
+    ]);
+  });
+
+  it("unticks a row when the existing server's hash changes (must-fix 1)", () => {
+    const text = JSON.stringify({ mcpServers: { existing: { command: "node" } } });
+    let optedIn = toggleMcpImportReplace(new Map(), "existing", true, "hash-existing");
+    expect(mcpImportPreview(text, EXISTING, optedIn).rows[0]).toMatchObject({
+      status: "replaces",
+      replace: true,
+    });
+
+    const changed = [{ name: "existing", entryHash: "hash-new" }];
+    const preview = mcpImportPreview(text, changed, optedIn);
+    expect(preview.rows[0]).toMatchObject({ status: "replaces", replace: false });
+    expect(buildMcpImportRequest(preview.rows)).toEqual({ servers: {}, replace: {} });
+
+    optedIn = syncMcpImportOptIns(text, changed, optedIn);
+    expect(optedIn.has("existing")).toBe(false);
+    // The old hash coming back later still needs a fresh tick.
+    expect(mcpImportPreview(text, EXISTING, optedIn).rows[0]?.replace).toBe(false);
   });
 });
 

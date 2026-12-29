@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -250,5 +250,113 @@ describe("fingerprint source", () => {
     await writeFile(configPath, "{}", "utf8");
     await expect(t.beforeSpawn()).resolves.toBe(await fingerprint(configPath));
     expect(await fingerprint(configPath)).toMatch(/^\d+:\d+(\.\d+)?:\d+$/);
+  });
+});
+
+describe("review reload isolation and freshness", () => {
+  it("two hung background reloads cannot delay a prompt's own reload (7)", async () => {
+    const gate = Promise.withResolvers<boolean>();
+    const hung = [
+      fakeSession({ id: "hung1", reload: () => gate.promise }),
+      fakeSession({ id: "hung2", reload: () => gate.promise }),
+    ];
+    const healthy = fakeSession();
+    const t = tracker({ idleSessions: () => hung });
+    for (const session of [...hung, healthy]) t.markApplied(session, await t.beforeSpawn());
+    await writeFile(configPath, "{}", "utf8");
+    const sweep = t.reloadIdleAgents();
+    await vi.waitFor(() =>
+      hung.forEach((session) => expect(reloadCalls(session)).toHaveBeenCalledOnce()),
+    );
+    const prompt = t.reloadIfChanged(healthy);
+    try {
+      await vi.waitFor(() => expect(reloadCalls(healthy)).toHaveBeenCalledOnce(), { timeout: 200 });
+    } finally {
+      gate.resolve(true);
+      await Promise.all([sweep, prompt]);
+    }
+  });
+
+  it("a joining prompt rechecks the file after a running reload (17)", async () => {
+    const gate = Promise.withResolvers<boolean>();
+    let generationRead = "";
+    const session = fakeSession({
+      reload: async () => {
+        generationRead = await readFile(configPath, "utf8");
+        await gate.promise;
+        return true;
+      },
+    });
+    const t = tracker();
+    t.markApplied(session, await t.beforeSpawn());
+    await writeFile(configPath, "{}", "utf8");
+    const first = t.reloadIfChanged(session);
+    await vi.waitFor(() => expect(generationRead).toBe("{}"));
+    const next = '{"mcpServers":{}}';
+    await writeFile(configPath, next, "utf8");
+    const prompt = t.reloadIfChanged(session);
+    gate.resolve(true);
+    await Promise.all([first, prompt]);
+    expect(generationRead).toBe(next);
+    expect(reloadCalls(session)).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("queued background candidates", () => {
+  it("does not reload a candidate claimed or detached while waiting for a sweep slot", async () => {
+    const gate = Promise.withResolvers<boolean>();
+    const blocked = [
+      fakeSession({ reload: () => gate.promise }),
+      fakeSession({ reload: () => gate.promise }),
+    ];
+    const candidate = fakeSession();
+    let idle = [...blocked, candidate];
+    const t = tracker({ idleSessions: () => idle });
+    for (const session of idle) t.markApplied(session, await t.beforeSpawn());
+    await writeFile(configPath, "{}", "utf8");
+    const sweep = t.reloadIdleAgents();
+    await vi.waitFor(() =>
+      blocked.forEach((session) => expect(reloadCalls(session)).toHaveBeenCalledOnce()),
+    );
+    idle = blocked; // bootstrap excludes agents with a claim, or no longer attached
+    gate.resolve(true);
+    await sweep;
+    expect(reloadCalls(candidate)).not.toHaveBeenCalled();
+    await t.reloadIfChanged(candidate); // its own prompt still applies the edit
+    expect(reloadCalls(candidate)).toHaveBeenCalledOnce();
+  });
+
+  it("reserves an immediate reload synchronously so session operations can await it", async () => {
+    const gate = Promise.withResolvers<boolean>();
+    const t = tracker();
+    const session = fakeSession({ reload: () => gate.promise });
+    t.markApplied(session, await t.beforeSpawn());
+    await writeFile(configPath, "{}", "utf8");
+    const reload = t.reloadIfChanged(session);
+    let settled = false;
+    const waiter = t.awaitReload(session).then(() => {
+      settled = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(settled).toBe(false);
+    gate.resolve(true);
+    await Promise.all([reload, waiter]);
+    expect(settled).toBe(true);
+  });
+
+  it("provider errors containing credentials never enter reload logs", async () => {
+    const warn = vi.fn();
+    const secret = "credential-which-must-never-be-logged";
+    const t = tracker({ warn });
+    const session = fakeSession({
+      reload: async () => {
+        throw new Error(secret);
+      },
+    });
+    t.markApplied(session, await t.beforeSpawn());
+    await writeFile(configPath, "{}", "utf8");
+    await t.reloadIfChanged(session);
+    expect(warn).toHaveBeenCalledOnce();
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(secret);
   });
 });

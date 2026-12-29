@@ -31,6 +31,25 @@ import { mcpRefusalText } from "./mcp-servers-view.js";
 type McpSubscriptions = Pick<PiStudioClient, "onMcpServersChanged" | "onMcpServerStatusUpdate">;
 type McpQueryCache = Pick<QueryClient, "invalidateQueries" | "setQueryData">;
 
+/**
+ * A write invalidates the daemon's status cache and starts a new run, whose result arrives later
+ * as a push. Until then the old `ready` snapshot must not be read as "this new server is
+ * Unavailable": rows read as Checking while a run is in flight (finding 10).
+ */
+export function mcpStatusAfterWrite(
+  status: McpStatusSnapshot | undefined,
+): McpStatusSnapshot | undefined {
+  if (status === undefined || status.state === "none" || status.state === "running") return status;
+  const { reason: _reason, ...rest } = status;
+  return { ...rest, state: "running" };
+}
+
+function markMcpStatusRunning(queryClient: McpQueryCache): void {
+  queryClient.setQueryData(rpcKeys.mcpServersStatus(), (current: McpStatusSnapshot | undefined) =>
+    mcpStatusAfterWrite(current),
+  );
+}
+
 /** Wire both MCP pushes to their query cache. Returned cleanup removes both subscriptions. */
 export function bindMcpServerQueries(
   client: McpSubscriptions,
@@ -38,6 +57,7 @@ export function bindMcpServerQueries(
 ): () => void {
   const offChanged = client.onMcpServersChanged(() => {
     void queryClient.invalidateQueries({ queryKey: rpcKeys.mcpServersList() });
+    markMcpStatusRunning(queryClient);
   });
   const offStatus = client.onMcpServerStatusUpdate((status) => {
     queryClient.setQueryData(rpcKeys.mcpServersStatus(), status);

@@ -209,7 +209,11 @@ export class SlashCommandOperationsService {
     const newSession = session.newSession?.bind(session);
     if (!newSession) throw unsupported(agentId, "new_session");
     return this.deps.manager.runExclusive(agentId, "session", async () => {
-      const payload = await newSession();
+      const payload = await this.deps.service.afterSessionOperationReload(
+        agentId,
+        session,
+        newSession,
+      );
       if (!payload.cancelled) {
         await this.deps.manager.persistSessionHandle(agentId);
         this.broadcastAgentUpdate(getSessions, agentId, { status: "idle" });
@@ -230,7 +234,9 @@ export class SlashCommandOperationsService {
     const switchSession = session.switchSession?.bind(session);
     if (!switchSession) throw unsupported(agentId, "switch_session");
     return this.deps.manager.runExclusive(agentId, "session", async () => {
-      const payload = await switchSession(sessionPath);
+      const payload = await this.deps.service.afterSessionOperationReload(agentId, session, () =>
+        switchSession(sessionPath),
+      );
       if (!payload.cancelled) {
         await this.deps.manager.persistSessionHandle(agentId);
         this.broadcastAgentUpdate(getSessions, agentId, { status: "idle" });
@@ -364,8 +370,9 @@ export class SlashCommandOperationsService {
     if (!managed) throw new Error(`unknown agent: ${agentId}`);
     return this.deps.manager.runExclusive(agentId, "session", async () => {
       const session = await ensureSession(this.deps, agentId);
-      if (!session.clone) throw unsupported(agentId, "clone");
-      const payload = await session.clone();
+      const clone = session.clone?.bind(session);
+      if (!clone) throw unsupported(agentId, "clone");
+      const payload = await this.deps.service.afterSessionOperationReload(agentId, session, clone);
       if (!payload.cancelled) {
         await this.deps.manager.persistSessionHandle(agentId);
         this.broadcastAgentUpdate(getSessions, agentId);

@@ -3,9 +3,10 @@
  * § Panel "Form", D7, D10, D22, P2). Transport and name are fixed on an edit (D22); stdio rows
  * are command/args/cwd/env, HTTP rows URL/headers; description and exposure sit above a
  * collapsed Advanced section (timeout, protocol, toolExposure patterns, `auth.provider` from
- * `useProviderAuthList`, HTTP only). A kept stored secret displays "set" and is sent in
- * `keepSecrets` unless retyped (D7); references are shown as written; entries with an `oauth`
- * block carry the "custom OAuth client — edit via Paste JSON" note and keep the block on disk.
+ * `useProviderAuthList`, HTTP only). A kept stored secret's input is empty and its placeholder
+ * says one is set; it is sent in `keepSecrets` unless retyped (D7); references are shown as
+ * written; entries with an `oauth` block carry the "custom OAuth client — edit via Paste JSON"
+ * note and keep the block on disk.
  *
  * Validation is client-side from the shared mirror (`validateMcpForm`); a daemon refusal shows
  * inline in the dialog, while `stale` toasts, re-lists and closes the dialog against the freshly
@@ -16,7 +17,7 @@
 import { useState, type ReactNode } from "react";
 import { ChevronRight, Plus, X } from "lucide-react";
 import { Button, Dialog, Icon, Select, TextInput } from "@av-pi-studio/ui-library";
-import type { McpServerView } from "@av-pi-studio/protocol";
+import type { McpServerView, ProviderAuthInfo } from "@av-pi-studio/protocol";
 import { useProviderAuthList } from "../../hooks/use-provider-auth-list.js";
 import {
   MCP_EXPOSURE_OPTIONS,
@@ -30,8 +31,10 @@ import {
   initialAddFields,
   initialEditFields,
   mcpAuthProviderOptions,
+  mcpFormHiddenErrors,
   mcpSecretRowDisplay,
   mcpSecretRowKept,
+  mcpSecretRowPlaceholder,
   removeMcpArg,
   removeMcpSecretRow,
   removeMcpToolExposureRow,
@@ -41,6 +44,7 @@ import {
   updateMcpSecretRow,
   updateMcpToolExposureRow,
   validateMcpForm,
+  type McpFormErrors,
   type McpNameRef,
   type McpSavePayload,
   type McpSecretRow,
@@ -89,16 +93,78 @@ export function McpServerFormDialog({
   const errors = validateMcpForm(fields, existing);
   const savable = !pending && Object.keys(errors).length === 0;
 
-  function set<K extends keyof McpServerFormState>(key: K, value: McpServerFormState[K]): void {
-    setFields((current) => ({ ...current, [key]: value }));
-  }
-
   async function save(): Promise<void> {
     const built = buildMcpSaveRequest(fields, existing);
     if (!built.ok) return;
     const outcome = await onSave(built.value);
     // `stale` has already been toasted and re-listed; closing reopens against the fresh hash.
     if (mcpWriteDialogCloses(outcome)) onOpenChange(false);
+  }
+
+  return (
+    <Dialog
+      open
+      onOpenChange={onOpenChange}
+      title={editing ? `Edit ${target.server.name}` : "Add MCP server"}
+      width={520}
+      footer={
+        <>
+          <Button size="sm" variant="ghost" disabled={pending} onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button size="sm" loading={pending} disabled={!savable} onClick={() => void save()}>
+            {editing ? "Save changes" : "Add server"}
+          </Button>
+        </>
+      }
+    >
+      <McpServerFormDialogBody
+        fields={fields}
+        errors={errors}
+        advancedOpen={advancedOpen}
+        onToggleAdvanced={() => setAdvancedOpen((open) => !open)}
+        providerAuthData={providerAuth.data}
+        updateFields={(update) => setFields(update)}
+        failure={failure}
+        onDismissFailure={onDismissFailure}
+      />
+    </Dialog>
+  );
+}
+
+export interface McpServerFormDialogBodyProps {
+  fields: McpServerFormState;
+  errors: McpFormErrors;
+  advancedOpen: boolean;
+  onToggleAdvanced: () => void;
+  providerAuthData: readonly ProviderAuthInfo[] | undefined;
+  updateFields: (update: (current: McpServerFormState) => McpServerFormState) => void;
+  failure: McpOperationFailure | null;
+  onDismissFailure: () => void;
+}
+
+/**
+ * The dialog's form content (no Dialog shell), exported so its validation summary and secret
+ * inputs are testable without a DOM.
+ */
+export function McpServerFormDialogBody({
+  fields,
+  errors,
+  advancedOpen,
+  onToggleAdvanced,
+  providerAuthData,
+  updateFields,
+  failure,
+  onDismissFailure,
+}: McpServerFormDialogBodyProps) {
+  const editing = fields.source !== undefined;
+  const hiddenErrors = mcpFormHiddenErrors(errors, {
+    advancedOpen,
+    transport: fields.transport,
+  });
+
+  function set<K extends keyof McpServerFormState>(key: K, value: McpServerFormState[K]): void {
+    updateFields((current) => ({ ...current, [key]: value }));
   }
 
   const transportFields: ReactNode =
@@ -117,7 +183,7 @@ export function McpServerFormDialog({
           addLabel="Add argument"
           emptyText="No arguments."
           error={errors.args}
-          onAdd={() => setFields((current) => ({ ...current, args: addMcpArg(current.args) }))}
+          onAdd={() => updateFields((current) => ({ ...current, args: addMcpArg(current.args) }))}
           rows={fields.args.map((arg, index) => (
             <Row key={index} onRemove={() => removeArg(index)}>
               <TextInput
@@ -142,20 +208,22 @@ export function McpServerFormDialog({
           emptyText="No environment variables."
           note={MCP_SECRETS_NOTE}
           error={errors.env}
-          onAdd={() => setFields((current) => ({ ...current, env: addMcpSecretRow(current.env) }))}
+          onAdd={() =>
+            updateFields((current) => ({ ...current, env: addMcpSecretRow(current.env) }))
+          }
           rows={fields.env.map((row, index) => (
             <Row key={index} onRemove={() => removeEnvRow(index)}>
               <SecretRowInputs
                 row={row}
                 showColumnLabels={index === 0}
                 onKey={(key) =>
-                  setFields((c) => ({
+                  updateFields((c) => ({
                     ...c,
                     env: updateMcpSecretRow(c.env, index, { key }),
                   }))
                 }
                 onValue={(value) =>
-                  setFields((c) => ({
+                  updateFields((c) => ({
                     ...c,
                     env: updateMcpSecretRow(c.env, index, { value }),
                   }))
@@ -182,7 +250,7 @@ export function McpServerFormDialog({
           note={MCP_SECRETS_NOTE}
           error={errors.headers}
           onAdd={() =>
-            setFields((current) => ({ ...current, headers: addMcpSecretRow(current.headers) }))
+            updateFields((current) => ({ ...current, headers: addMcpSecretRow(current.headers) }))
           }
           rows={fields.headers.map((row, index) => (
             <Row key={index} onRemove={() => removeHeaderRow(index)}>
@@ -190,13 +258,13 @@ export function McpServerFormDialog({
                 row={row}
                 showColumnLabels={index === 0}
                 onKey={(key) =>
-                  setFields((c) => ({
+                  updateFields((c) => ({
                     ...c,
                     headers: updateMcpSecretRow(c.headers, index, { key }),
                   }))
                 }
                 onValue={(value) =>
-                  setFields((c) => ({
+                  updateFields((c) => ({
                     ...c,
                     headers: updateMcpSecretRow(c.headers, index, { value }),
                   }))
@@ -209,22 +277,7 @@ export function McpServerFormDialog({
     );
 
   return (
-    <Dialog
-      open
-      onOpenChange={onOpenChange}
-      title={editing ? `Edit ${target.server.name}` : "Add MCP server"}
-      width={520}
-      footer={
-        <>
-          <Button size="sm" variant="ghost" disabled={pending} onClick={() => onOpenChange(false)}>
-            Cancel
-          </Button>
-          <Button size="sm" loading={pending} disabled={!savable} onClick={() => void save()}>
-            {editing ? "Save changes" : "Add server"}
-          </Button>
-        </>
-      }
-    >
+    <>
       <div className={styles.form}>
         <Field id="mcp-transport" label="Transport">
           <Select
@@ -236,7 +289,7 @@ export function McpServerFormDialog({
               { value: "http", label: "HTTP (url)" },
             ]}
             onChange={(e) =>
-              setFields((c) => setMcpFormTransport(c, e.target.value as McpFormTransport))
+              updateFields((c) => setMcpFormTransport(c, e.target.value as McpFormTransport))
             }
           />
         </Field>
@@ -246,7 +299,7 @@ export function McpServerFormDialog({
             value={fields.name}
             disabled={editing}
             placeholder="letters, digits, _ and -"
-            onChange={(e) => setFields((c) => setMcpFormName(c, e.target.value))}
+            onChange={(e) => updateFields((c) => setMcpFormName(c, e.target.value))}
           />
         </Field>
         {transportFields}
@@ -271,7 +324,7 @@ export function McpServerFormDialog({
           type="button"
           className={styles.advancedToggle}
           aria-expanded={advancedOpen}
-          onClick={() => setAdvancedOpen((open) => !open)}
+          onClick={() => onToggleAdvanced()}
         >
           <Icon
             icon={ChevronRight}
@@ -305,7 +358,7 @@ export function McpServerFormDialog({
               emptyText="No per-tool exposure."
               error={errors.toolExposure}
               onAdd={() =>
-                setFields((current) => ({
+                updateFields((current) => ({
                   ...current,
                   toolExposure: addMcpToolExposureRow(current.toolExposure),
                 }))
@@ -317,7 +370,7 @@ export function McpServerFormDialog({
                     placeholder="tool or * pattern"
                     aria-label={`Tool pattern ${index + 1}`}
                     onChange={(e) =>
-                      setFields((c) => ({
+                      updateFields((c) => ({
                         ...c,
                         toolExposure: updateMcpToolExposureRow(c.toolExposure, index, {
                           pattern: e.target.value,
@@ -330,7 +383,7 @@ export function McpServerFormDialog({
                     aria-label={`Exposure for pattern ${index + 1}`}
                     options={MCP_EXPOSURE_OPTIONS.filter((option) => option.value !== "")}
                     onChange={(e) =>
-                      setFields((c) => ({
+                      updateFields((c) => ({
                         ...c,
                         toolExposure: updateMcpToolExposureRow(c.toolExposure, index, {
                           exposure: e.target.value as McpToolExposureRow["exposure"],
@@ -346,7 +399,7 @@ export function McpServerFormDialog({
                 <Select
                   id="mcp-auth-provider"
                   value={fields.authProvider}
-                  options={mcpAuthProviderOptions(providerAuth.data, fields.authProvider)}
+                  options={mcpAuthProviderOptions(providerAuthData, fields.authProvider)}
                   onChange={(e) => set("authProvider", e.target.value)}
                 />
               </Field>
@@ -362,43 +415,63 @@ export function McpServerFormDialog({
             </span>
           </p>
         )}
-        {failure?.operation.kind === "save" && (
-          <button
-            type="button"
-            className={styles.inlineError}
-            role="alert"
-            title="Dismiss"
-            onClick={onDismissFailure}
-          >
-            {failure.text}
-          </button>
-        )}
       </div>
-    </Dialog>
+      {(hiddenErrors.length > 0 || failure?.operation.kind === "save") && (
+        <div className={styles.notices}>
+          <McpFormErrorSummary messages={hiddenErrors} />
+          {failure?.operation.kind === "save" && (
+            <button
+              type="button"
+              className={styles.inlineError}
+              role="alert"
+              title="Dismiss"
+              onClick={onDismissFailure}
+            >
+              {failure.text}
+            </button>
+          )}
+        </div>
+      )}
+    </>
   );
 
   function updateArg(index: number, value: string): void {
-    setFields((current) => ({ ...current, args: updateMcpArg(current.args, index, value) }));
+    updateFields((current) => ({ ...current, args: updateMcpArg(current.args, index, value) }));
   }
 
   function removeArg(index: number): void {
-    setFields((current) => ({ ...current, args: removeMcpArg(current.args, index) }));
+    updateFields((current) => ({ ...current, args: removeMcpArg(current.args, index) }));
   }
 
   function removeEnvRow(index: number): void {
-    setFields((current) => ({ ...current, env: removeMcpSecretRow(current.env, index) }));
+    updateFields((current) => ({ ...current, env: removeMcpSecretRow(current.env, index) }));
   }
 
   function removeHeaderRow(index: number): void {
-    setFields((current) => ({ ...current, headers: removeMcpSecretRow(current.headers, index) }));
+    updateFields((current) => ({
+      ...current,
+      headers: removeMcpSecretRow(current.headers, index),
+    }));
   }
 
   function removeToolExposureRow(index: number): void {
-    setFields((current) => ({
+    updateFields((current) => ({
       ...current,
       toolExposure: removeMcpToolExposureRow(current.toolExposure, index),
     }));
   }
+}
+
+/** Visible reasons whose field is collapsed, hidden or form-wide, so Save never disables silently. */
+export function McpFormErrorSummary({ messages }: { messages: readonly string[] }) {
+  if (messages.length === 0) return null;
+  return (
+    <div className={styles.errorSummary} role="alert">
+      {messages.map((message, index) => (
+        <p key={index}>{message}</p>
+      ))}
+    </div>
+  );
 }
 
 /** One labeled field with its validation error (the DaemonForm field pattern). */
@@ -488,7 +561,7 @@ function Row({ onRemove, children }: { onRemove: () => void; children: ReactNode
 }
 
 /** An env/header row: its stored secret shows "set" until retyped (D7), references as written. */
-function SecretRowInputs({
+export function SecretRowInputs({
   row,
   showColumnLabels,
   onKey,
@@ -510,7 +583,7 @@ function SecretRowInputs({
       />
       <TextInput
         value={mcpSecretRowDisplay(row)}
-        placeholder={kept ? "Leave empty to keep the stored secret" : "${NAME} or a literal value"}
+        placeholder={mcpSecretRowPlaceholder(row)}
         aria-label="Value"
         className={kept ? styles.keptValue : undefined}
         onChange={(e) => onValue(e.target.value)}

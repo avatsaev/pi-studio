@@ -62,6 +62,12 @@ export interface McpSecretRow {
   value: string;
   /** True when the stored value crossed the wire as `{kind:"set"}` and is hidden from the form. */
   stored: boolean;
+  /** True for a row that came from the stored entry (reference rows; hidden ones set `stored`). */
+  fromStored?: boolean;
+  /** The stored entry's key this row came from; compared with `key` to detect a rename. */
+  originalKey?: string;
+  /** True once the user changed this stored row's key or value. */
+  edited?: boolean;
 }
 
 /** A stored secret row is kept when it was `{kind:"set"}` and the user did not retype it. */
@@ -69,9 +75,19 @@ export function mcpSecretRowKept(row: McpSecretRow): boolean {
   return row.stored && row.value === "";
 }
 
-/** How a secret row should render: "set" while hidden and untouched, otherwise the written value. */
+/**
+ * What a secret row's input carries (D7): a stored secret is hidden, so its field is empty until
+ * the user types a replacement; a reference row carries its written value.
+ */
 export function mcpSecretRowDisplay(row: McpSecretRow): string {
-  return mcpSecretRowKept(row) ? "set" : row.value;
+  return row.value;
+}
+
+/** Placeholder of a secret row's input: only it announces a hidden stored secret. */
+export function mcpSecretRowPlaceholder(row: McpSecretRow): string {
+  return mcpSecretRowKept(row)
+    ? "Secret is set — leave empty to keep it, or type to replace"
+    : "${NAME} or a literal value";
 }
 
 export interface McpToolExposureRow {
@@ -99,7 +115,15 @@ export function updateMcpSecretRow(
   index: number,
   patch: Partial<Pick<McpSecretRow, "key" | "value">>,
 ): McpSecretRow[] {
-  return rows.map((row, i) => (i === index ? { ...row, ...patch } : row));
+  return rows.map((row, i) => {
+    if (i !== index) return row;
+    const next: McpSecretRow = { ...row, ...patch };
+    const isStoredRow = row.stored || row.fromStored === true;
+    if (isStoredRow && patch.value !== undefined && patch.value !== row.value) {
+      next.edited = true;
+    }
+    return next;
+  });
 }
 
 export function addMcpSecretRow(rows: readonly McpSecretRow[]): McpSecretRow[] {
@@ -194,8 +218,8 @@ export interface McpServerFormState {
 function secretRows(map: Record<string, SecretView> | undefined): McpSecretRow[] {
   return Object.entries(map ?? {}).map(([key, value]) =>
     value.kind === "reference"
-      ? { key, value: value.value, stored: false }
-      : { key, value: "", stored: true },
+      ? { key, value: value.value, stored: false, fromStored: true, originalKey: key }
+      : { key, value: "", stored: true, originalKey: key },
   );
 }
 
@@ -320,20 +344,152 @@ interface SecretBuildResult {
   error?: string;
 }
 
-function buildSecretRows(rows: readonly McpSecretRow[]): SecretBuildResult {
-  const values: Record<string, string> = {};
-  const kept: string[] = [];
+interface StoredSecretEntry {
+  key: string;
+  value: string;
+  kept: boolean;
+  originalKey: string;
+  renamed: boolean;
+  edited: boolean;
+}
+
+interface SecretBucket {
+  /** Rows from the stored entry, by exact current key (never merged with each other). */
+  stored: StoredSecretEntry[];
+  /** Rows the user added (not rows edited from the stored entry), including empty duplicates. */
+  added: { key: string; value: string }[];
+}
+
+/** True for a row that came from the stored entry (including one whose value was retyped). */
+function isStoredSecretRow(row: McpSecretRow): boolean {
+  return row.stored || row.fromStored === true;
+}
+
+function secretError(message: string): SecretBuildResult {
+  return { values: {}, kept: [], error: message };
+}
+
+function duplicateSecretError(
+  keys: readonly string[],
+  caseInsensitive: boolean,
+): SecretBuildResult {
+  const named = [...new Set(keys)].map((key) => `"${key}"`).join(", ");
+  return secretError(
+    caseInsensitive
+      ? `Duplicate HTTP header name: ${named} — enter one value per header.`
+      : `Duplicate name: ${named} — enter one value per variable.`,
+  );
+}
+
+/**
+ * Build one secret map. Environment variable names are case-sensitive; HTTP header names are
+ * case-insensitive. Rows from the stored entry always keep their own exact keys — untouched
+ * stored rows are never merged with each other, and an edited stored row replaces its own key
+ * only. Only a row the user added may displace stored rows of the same name, and only a
+ * non-empty added row does so. Empty duplicates never replace stored values or earlier typed
+ * values. Duplicate names (two stored rows colliding, two added rows with the same name, a
+ * header rename colliding case-insensitively, or an added row colliding with a typed value on a
+ * stored row), renaming an empty kept secret without typing a value, and the `__proto__` key are
+ * visible validation errors instead of silent drops or overwrites.
+ */
+function buildSecretRows(
+  rows: readonly McpSecretRow[],
+  options: { caseInsensitive?: boolean } = {},
+): SecretBuildResult {
+  const caseInsensitive = options.caseInsensitive === true;
+  const normalize = (key: string): string => (caseInsensitive ? key.toLowerCase() : key);
+  const buckets = new Map<string, SecretBucket>();
+  const storedExactKeys = new Set<string>();
+  let renameError: string | undefined;
+
   for (const row of rows) {
     const key = row.key.trim();
     if (key === "") {
       if (row.value === "" && !row.stored) continue; // an unused blank row
-      return { values, kept, error: "Enter a name for each value." };
+      return secretError("Enter a name for each value.");
     }
-    if (mcpSecretRowKept(row)) {
-      kept.push(key);
+    if (normalize(key) === "__proto__") {
+      return secretError('The name "__proto__" is not allowed.');
+    }
+    const normalized = normalize(key);
+    const bucket = buckets.get(normalized) ?? { stored: [], added: [] };
+    if (isStoredSecretRow(row)) {
+      if (storedExactKeys.has(key)) {
+        return duplicateSecretError([key], caseInsensitive);
+      }
+      storedExactKeys.add(key);
+      const originalKey = row.originalKey ?? key;
+      const renamed = key !== originalKey;
+      const kept = mcpSecretRowKept(row);
+      if (renamed && kept) {
+        renameError ??= `Type the value to rename stored secret "${originalKey}" to "${key}".`;
+      }
+      bucket.stored.push({
+        key,
+        value: row.value,
+        kept,
+        originalKey,
+        renamed,
+        edited: row.edited === true,
+      });
+    } else {
+      bucket.added.push({ key, value: row.value });
+    }
+    buckets.set(normalized, bucket);
+  }
+
+  if (renameError !== undefined) return secretError(renameError);
+
+  for (const bucket of buckets.values()) {
+    if (bucket.added.length > 1) {
+      return duplicateSecretError(
+        bucket.added.map((row) => row.key),
+        caseInsensitive,
+      );
+    }
+    if (bucket.stored.length > 1 && bucket.stored.some((entry) => entry.renamed)) {
+      // A rename must not create a same-name collision with another stored row (header names
+      // compare case-insensitively; distinct untouched stored keys differing only in case stay).
+      return duplicateSecretError(
+        bucket.stored.map((entry) => entry.key),
+        caseInsensitive,
+      );
+    }
+    const added = bucket.added[0];
+    if (
+      added !== undefined &&
+      added.value !== "" &&
+      bucket.stored.some((entry) => entry.edited && entry.value !== "")
+    ) {
+      // Both the stored row and the added row carry a value the user entered: keep both visible
+      // by refusing the duplicate rather than silently dropping the stored row's typed value.
+      return duplicateSecretError(
+        [...bucket.stored.map((entry) => entry.key), added.key],
+        caseInsensitive,
+      );
+    }
+  }
+
+  const values: Record<string, string> = {};
+  const kept: string[] = [];
+  for (const bucket of buckets.values()) {
+    const added = bucket.added[0];
+    if (added !== undefined && added.value !== "") {
+      // A row the user added replaces stored rows of the same name (case-insensitively for headers).
+      values[added.key] = added.value;
       continue;
     }
-    values[key] = row.value;
+    if (bucket.stored.length > 0) {
+      for (const entry of bucket.stored) {
+        if (entry.kept) kept.push(entry.key);
+        else values[entry.key] = entry.value;
+      }
+      continue;
+    }
+    if (added !== undefined) {
+      // A sole new blank row is still an explicitly empty value.
+      values[added.key] = "";
+    }
   }
   return { values, kept };
 }
@@ -430,9 +586,17 @@ function evaluateForm(fields: McpServerFormState, existing: readonly McpNameRef[
     }
   }
 
-  const env = buildSecretRows(fields.env);
+  // Only the active transport is part of the entry; a row left over from the other transport
+  // must not disable Save with an error the form does not show.
+  const env =
+    transport === "stdio"
+      ? buildSecretRows(fields.env)
+      : { values: {}, kept: [], error: undefined };
   if (env.error !== undefined) errors.env = env.error;
-  const headers = buildSecretRows(fields.headers);
+  const headers =
+    transport === "http"
+      ? buildSecretRows(fields.headers, { caseInsensitive: true })
+      : { values: {}, kept: [], error: undefined };
   if (headers.error !== undefined) errors.headers = headers.error;
 
   const entry: Record<string, unknown> = {};
@@ -510,6 +674,48 @@ export function validateMcpForm(
   existing: readonly McpNameRef[] = [],
 ): McpFormErrors {
   return evaluateForm(fields, existing).errors;
+}
+
+const ADVANCED_FORM_FIELDS: ReadonlySet<McpFormField> = new Set([
+  "timeout",
+  "protocol",
+  "toolExposure",
+  "authProvider",
+]);
+
+const TRANSPORT_FORM_FIELDS: Partial<Record<McpFormField, McpFormTransport>> = {
+  command: "stdio",
+  args: "stdio",
+  cwd: "stdio",
+  env: "stdio",
+  url: "http",
+  headers: "http",
+  authProvider: "http",
+};
+
+/**
+ * Validation messages that have no inline spot on screen: an error of the collapsed Advanced
+ * section, of a field the current transport hides, or of the form as a whole. The dialog renders
+ * these in a visible summary so Save is never disabled without a reason (finding 13).
+ */
+export function mcpFormHiddenErrors(
+  errors: McpFormErrors,
+  options: { advancedOpen: boolean; transport: McpFormTransport },
+): string[] {
+  const hidden: string[] = [];
+  for (const [rawField, message] of Object.entries(errors)) {
+    if (message === undefined || message === "") continue;
+    const field = rawField as McpFormField;
+    const needed = TRANSPORT_FORM_FIELDS[field];
+    if (needed !== undefined && needed !== options.transport) {
+      hidden.push(message);
+    } else if (field === "form") {
+      hidden.push(message);
+    } else if (!options.advancedOpen && ADVANCED_FORM_FIELDS.has(field)) {
+      hidden.push(message);
+    }
+  }
+  return hidden;
 }
 
 /**

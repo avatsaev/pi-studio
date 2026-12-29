@@ -1,5 +1,6 @@
-import { execFile } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { execFile, spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -19,6 +20,7 @@ import {
   type PsRunner,
   type StdioEntryLike,
 } from "./child-processes.js";
+import { npxProcessTitle } from "./npx-process-title.js";
 import { createProcessTransport } from "./rpc-transport.js";
 
 import type { PiRpcTransport } from "./rpc-transport.js";
@@ -357,11 +359,12 @@ describe("linuxDirectChildren", () => {
     const script = join(dir, "child.mjs");
     writeFileSync(script, "setInterval(() => {}, 1000);\n");
     const parent =
-      "require('child_process')" +
+      "const child = require('child_process')" +
       `.spawn(${JSON.stringify(process.execPath)}, [${JSON.stringify(script)}], {stdio:'ignore'});` +
-      "process.stdin.on('data', () => process.exit(0));" +
+      "process.stdin.on('data', () => { child.once('exit', () => process.exit(0)); child.kill(); });" +
       "setInterval(() => {}, 1000);";
-    const parentProcess = execFile(process.execPath, ["-e", parent]);
+    const parentProcess = execFile(process.execPath, ["-e", parent], { detached: true });
+    let childPid: number | undefined;
     try {
       await vi.waitFor(async () => {
         const children = await linuxDirectChildren(parentProcess.pid as number, {
@@ -369,9 +372,28 @@ describe("linuxDirectChildren", () => {
           readCmdline: readProcCmdline,
         });
         expect(children).toEqual([{ pid: expect.any(Number), argv: [process.execPath, script] }]);
+        childPid = children[0]?.pid;
       });
-    } finally {
+      const exited = once(parentProcess, "exit");
       parentProcess.stdin?.end("stop");
+      await exited;
+      // Finding 20: stopping the parent must also stop and reap its child.
+      expect(await readProcCmdline(childPid as number).catch(() => [])).toEqual([]);
+    } finally {
+      // Also clean up on a failed assertion: the regression itself must never leak a child.
+      if (childPid !== undefined) {
+        try {
+          process.kill(childPid, "SIGKILL");
+        } catch {
+          /* already gone */
+        }
+      }
+      try {
+        process.kill(-(parentProcess.pid as number), "SIGKILL");
+      } catch {
+        /* already gone */
+      }
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });
@@ -504,4 +526,335 @@ describe("hasBlockingChildProcesses on a session", () => {
 
     expect(await session.hasBlockingChildProcesses?.()).toBe(false);
   });
+});
+
+describe.skipIf(process.platform !== "linux")("observed Linux MCP argv regressions", () => {
+  it.each([
+    ["npx", ["-y"]],
+    ["npx", ["--yes"]],
+    ["npx", []],
+  ] as const)("matches %s %j after npm rewrites its title (finding 4)", async (command, flags) => {
+    const dir = mkdtempSync(join(tmpdir(), "reaper-npx-"));
+    const script = join(dir, "server.mjs");
+    writeFileSync(script, "setInterval(() => {}, 1000);\n");
+    // node is already on PATH: npx uses it locally, never downloads a package.
+    const args = [...flags, "node", script, "--flag", "two words"];
+    const child = spawn(command, args, {
+      detached: true,
+      stdio: "ignore",
+      env: { ...process.env, npm_config_offline: "true" },
+    });
+    try {
+      let argv: string[] = [];
+      await vi.waitFor(async () => {
+        argv = await readProcCmdline(child.pid as number);
+        expect(argv[0]).toBe(`npm exec node ${script} --flag two words`);
+      });
+      expect(matchesMcpEntry(argv, { name: "s", command, args }, dir)).toBe(true);
+      expect(
+        matchesMcpEntry(
+          argv,
+          {
+            name: "s",
+            command,
+            args: [...flags, "node", script + "-other", "--flag", "two words"],
+          },
+          dir,
+        ),
+      ).toBe(false);
+      const check = createBlockingChildProcessCheck({
+        run: async () => ({ status: 0, stdout: String(child.pid) }),
+        enabledStdioEntries: async () => [{ name: "s", command, args }],
+      });
+      expect(await check(process.pid)).toBe(false);
+    } finally {
+      const exited = once(child, "exit");
+      try {
+        process.kill(-(child.pid as number), "SIGKILL");
+      } catch {
+        /* already gone */
+      }
+      await exited;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each([false, true])(
+    "matches a real shebang script, empty argument=%s (findings 18, 19)",
+    async (emptyArg) => {
+      const dir = mkdtempSync(join(tmpdir(), "reaper-shebang-"));
+      const script = join(dir, "server");
+      writeFileSync(script, "#!/usr/bin/env node\nsetInterval(() => {}, 1000);\n", { mode: 0o700 });
+      const args = emptyArg ? ["", "--flag", ""] : [];
+      const child = spawn(script, args, { stdio: "ignore" });
+      try {
+        await vi.waitFor(async () => {
+          // Reading the actual proc bytes catches both interior and final empty arguments.
+          const argv = await readProcCmdline(child.pid as number);
+          expect(argv.slice(1)).toEqual([script, ...args]);
+          expect(matchesMcpEntry(argv, { name: "s", command: script, args }, dir)).toBe(true);
+          expect(
+            matchesMcpEntry(argv, { name: "other", command: script + "-other", args }, dir),
+          ).toBe(false);
+          expect(
+            matchesMcpEntry(argv, { name: "s", command: script, args: [...args, "extra"] }, dir),
+          ).toBe(false);
+        });
+      } finally {
+        const exited = once(child, "exit");
+        child.kill("SIGKILL");
+        await exited;
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+});
+
+describe.skipIf(process.platform !== "linux")(
+  "real npm option parsing, redaction and ps titles",
+  () => {
+    const cases: Array<[string[], string[]]> = [
+      [["-y", "--quiet"], []],
+      [["-q", "-y"], []],
+      [["--silent"], []],
+      [["-y", "--prefer-offline"], []],
+      [["--prefer-offline", "-y"], []],
+      [["--registry=http://127.0.0.1:1", "-y"], []],
+      [["--registry", "http://127.0.0.1:1", "-y"], []],
+      [["-y", "-p", "review-local"], []],
+      [["--package", "review-local"], []],
+      [["--package=review-local", "-y"], []],
+      [["-p=review-local", "--no-install"], []],
+      [["--quiet", "--yes=true", "--cache", "/tmp/reaper-unused-cache"], []],
+      [["--loglevel=silent", "--no-progress", "--prefer-online=false"], []],
+      [["--yes=false", "--offline", "--"], []],
+      [[], ["postgresql://user:pw@localhost/db"]],
+      [[], ["https://user:pass@host/mcp"]],
+      [[], ["https://user:p%40ss@host/mcp"]],
+      [[], ["--url=https://u:pw@localhost/db", "postgresql://u:p%3F@localhost/db"]],
+      [[], ["plain", "   ", "", "after-space"]],
+      [[], ["12345678-1234-1234-1234-123456789abc"]],
+      [[], ["--header", "Authorization: Bearer 12345678-1234-1234-1234-123456789abc"]],
+      [[], ["npm_123456789012345678901234567890123456"]],
+      [
+        ["--quiet", "--prefer-offline", "-y"],
+        ["two words", "--quiet", "", "final"],
+      ],
+    ];
+    it.each(cases)(
+      "matches options %j and positionals %j on proc and real ps output",
+      async (flags, serverArgs) => {
+        const dir = mkdtempSync(join(tmpdir(), "reaper-npm-options-"));
+        mkdirSync(join(dir, "node_modules", ".bin"), { recursive: true });
+        mkdirSync(join(dir, "node_modules", "review-local"));
+        writeFileSync(
+          join(dir, "node_modules", "review-local", "package.json"),
+          JSON.stringify({
+            name: "review-local",
+            version: "1.0.0",
+            bin: { "review-bin": "bin.js" },
+          }),
+        );
+        const script = join(dir, "node_modules", ".bin", "review-bin");
+        writeFileSync(
+          script,
+          `#!${process.execPath}\nrequire('fs').writeFileSync(${JSON.stringify(join(dir, "ready"))}, 'ready'); setInterval(() => {}, 1000);\n`,
+          { mode: 0o700 },
+        );
+        const args = [...flags, "review-bin", ...serverArgs];
+        const child = spawn("npx", args, {
+          cwd: dir,
+          detached: true,
+          stdio: "ignore",
+          env: { ...process.env, npm_config_offline: "true" },
+        });
+        try {
+          await vi.waitFor(() => expect(existsSync(join(dir, "ready"))).toBe(true), {
+            timeout: 5000,
+          });
+          const argv = await readProcCmdline(child.pid!);
+          // Capture actual ps output; pass it through the daemon's macOS parser, not invented argv.
+          const ps = await new Promise<string>((resolve, reject) =>
+            execFile("ps", ["-p", String(child.pid), "-o", "pid=,ppid=,args="], (err, stdout) =>
+              err ? reject(err) : resolve(stdout),
+            ),
+          );
+          const entry = { name: "local", command: "npx", args };
+          expect(matchesMcpEntry(argv, entry, dir, "linux")).toBe(true);
+          const check = createBlockingChildProcessCheck({
+            platform: "darwin",
+            ps: async () => ps,
+            enabledStdioEntries: async () => [entry],
+          });
+          expect(await check(process.pid)).toBe(false);
+          const parsed = await macDirectChildren(process.pid, async () => ps);
+          expect(parsed).toHaveLength(1);
+          expect(
+            matchesMcpEntry(parsed[0]!.argv, { ...entry, args: [...args, "other"] }, dir, "darwin"),
+          ).toBe(false);
+          // Only npm's own normalization is allowed: another command or positional must not match.
+          expect(
+            matchesMcpEntry(
+              argv,
+              { ...entry, args: [...flags, "different-bin", ...serverArgs] },
+              dir,
+            ),
+          ).toBe(false);
+          expect(matchesMcpEntry(argv, { ...entry, args: [...args, "extra"] }, dir)).toBe(false);
+        } finally {
+          const exited =
+            child.exitCode === null && child.signalCode === null
+              ? once(child, "exit")
+              : Promise.resolve();
+          try {
+            process.kill(-child.pid!, "SIGKILL");
+          } catch {
+            /* already gone */
+          }
+          await exited;
+          rmSync(dir, { recursive: true, force: true });
+        }
+      },
+    );
+
+    it.each(["--eval", "--eval="])(
+      "does not mistake a real node %s helper for the no-argument script it mentions",
+      async (evalFlag) => {
+        const dir = mkdtempSync(join(tmpdir(), "reaper-eval-helper-"));
+        const script = join(dir, "server");
+        writeFileSync(script, "#!/usr/bin/env node\nsetInterval(() => {}, 1000);\n", {
+          mode: 0o700,
+        });
+        const child = spawn(
+          process.execPath,
+          evalFlag.endsWith("=")
+            ? [evalFlag + "setInterval(() => {}, 1000)", script]
+            : [evalFlag, "setInterval(() => {}, 1000)", script],
+          { stdio: "ignore" },
+        );
+        try {
+          await vi.waitFor(async () =>
+            expect((await readProcCmdline(child.pid!)).at(-1)).toBe(script),
+          );
+          expect(
+            matchesMcpEntry(
+              await readProcCmdline(child.pid!),
+              { name: "s", command: script, args: [] },
+              dir,
+            ),
+          ).toBe(false);
+        } finally {
+          const exited = once(child, "exit");
+          child.kill("SIGKILL");
+          await exited;
+          rmSync(dir, { recursive: true, force: true });
+        }
+      },
+    );
+
+    it.each([`#!/usr/bin/env -S node --no-warnings`, `#!${process.execPath} --no-warnings`])(
+      "matches a no-argument shebang with interpreter flags: %s",
+      async (shebang) => {
+        const dir = mkdtempSync(join(tmpdir(), "reaper-shebang-flags-"));
+        const script = join(dir, "server");
+        writeFileSync(script, shebang + "\nsetInterval(() => {}, 1000);\n", { mode: 0o700 });
+        const child = spawn(script, [], { stdio: "ignore" });
+        try {
+          await vi.waitFor(async () => {
+            const argv = await readProcCmdline(child.pid!);
+            expect(argv.slice(1)).toEqual(["--no-warnings", script]);
+            expect(matchesMcpEntry(argv, { name: "s", command: script, args: [] }, dir)).toBe(true);
+            expect(
+              matchesMcpEntry(argv, { name: "s", command: script + "other", args: [] }, dir),
+            ).toBe(false);
+          });
+        } finally {
+          const exited = once(child, "exit");
+          child.kill("SIGKILL");
+          await exited;
+          rmSync(dir, { recursive: true, force: true });
+        }
+      },
+    );
+  },
+);
+
+describe("npm title fail-closed cases", () => {
+  it.each(["--unknown-option", "--__proto__", "--constructor", "--toString"])(
+    "does not guess the arity of %s",
+    (option) => {
+      expect(npxProcessTitle([option, "server"])).toBeUndefined();
+      expect(
+        matchesMcpEntry(
+          ["npm exec server"],
+          { name: "s", command: "npx", args: [option, "server"] },
+          "/tmp",
+        ),
+      ).toBe(false);
+    },
+  );
+  it("does not normalize a plaintext observed title into a redacted match", () => {
+    const entry = { name: "s", command: "npx", args: ["-y", "server", "https://u:pw@host/mcp"] };
+    expect(matchesMcpEntry(["npm exec server https://u:pw@host/mcp"], entry, "/tmp")).toBe(false);
+    expect(matchesMcpEntry(["npm exec other https://u:***@host/mcp"], entry, "/tmp")).toBe(false);
+  });
+  it("preserves values and options after the positional boundary", () => {
+    expect(npxProcessTitle(["-y", "server", "--quiet", "--package=other"])).toBe(
+      "npm exec server --quiet --package=other",
+    );
+    expect(npxProcessTitle(["--", "--quiet", "server"])).toBe("npm exec --quiet server");
+  });
+});
+
+describe.skipIf(process.platform !== "linux")("shell interpreter flags (C)", () => {
+  it.each(["-c", "-ec"])("does not exempt a real bash %s inline-code helper", async (flag) => {
+    const dir = mkdtempSync(join(tmpdir(), "reaper-shell-inline-"));
+    const script = join(dir, "server");
+    const child = spawn("bash", [flag, "while IFS= read -r line; do :; done", script], {
+      stdio: ["pipe", "ignore", "ignore"],
+    });
+    try {
+      await vi.waitFor(async () => expect((await readProcCmdline(child.pid!)).at(-1)).toBe(script));
+      expect(
+        matchesMcpEntry(
+          await readProcCmdline(child.pid!),
+          { name: "s", command: script, args: [] },
+          dir,
+        ),
+      ).toBe(false);
+    } finally {
+      const exited = once(child, "exit");
+      child.kill("SIGKILL");
+      await exited;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["#!/bin/sh -e", "#!/bin/sh -eu", "#!/bin/sh -p", "#!/usr/bin/env -S bash -e"])(
+    "matches real no-argument %s script",
+    async (shebang) => {
+      const dir = mkdtempSync(join(tmpdir(), "reaper-shell-flags-"));
+      const script = join(dir, "server");
+      writeFileSync(script, shebang + "\nwhile IFS= read -r line; do :; done\n", { mode: 0o700 });
+      const child = spawn(script, [], { stdio: ["pipe", "ignore", "ignore"] });
+      try {
+        await vi.waitFor(async () => {
+          const argv = await readProcCmdline(child.pid!);
+          expect(argv.at(-1)).toBe(script);
+          expect(argv[1]).toBe(
+            shebang.endsWith("-eu") ? "-eu" : shebang.endsWith("-p") ? "-p" : "-e",
+          );
+          expect(matchesMcpEntry(argv, { name: "s", command: script, args: [] }, dir)).toBe(true);
+          expect(
+            matchesMcpEntry(argv, { name: "s", command: script + "-other", args: [] }, dir),
+          ).toBe(false);
+        });
+      } finally {
+        const exited = once(child, "exit");
+        child.kill("SIGKILL");
+        await exited;
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 });

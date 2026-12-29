@@ -9,19 +9,23 @@
  *
  * A daemon refusal shows inline; `stale` toasts, re-lists and closes the dialog (the shared
  * refusal rule). Parsing and request building live in `mcp-import.ts` (node-tested); this
- * component only holds the pasted text and the user's per-row opt-ins.
+ * component only holds the pasted text and the user's per-row opt-ins. The preview is derived on
+ * every render from the current text and server list, and opt-ins are pruned only after a
+ * successful parse.
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button, Checkbox, Dialog, StatusBadge, TextArea } from "@av-pi-studio/ui-library";
 import {
   buildMcpImportRequest,
   hasMcpImportEntries,
+  mcpImportPreview,
   mcpImportStatusLabel,
-  reparseMcpImport,
+  syncMcpImportOptIns,
+  toggleMcpImportReplace,
   type McpExistingRef,
+  type McpImportOptIns,
   type McpImportRequestPayload,
-  type McpImportRow,
 } from "./mcp-import.js";
 import {
   mcpWriteDialogCloses,
@@ -29,19 +33,6 @@ import {
   type McpWriteOutcome,
 } from "./use-mcp-servers.js";
 import styles from "./McpImportDialog.module.css";
-
-/** An empty textarea is not an error yet; anything unparsable is reported as it is typed. */
-function parseErrorOf(text: string, existing: readonly McpExistingRef[]): string | null {
-  if (text.trim() === "") return null;
-  const parsed = reparseMcpImport(text, existing, []);
-  return parsed.ok ? null : parsed.error;
-}
-
-function parseRows(text: string, existing: readonly McpExistingRef[]): McpImportRow[] {
-  if (text.trim() === "") return [];
-  const parsed = reparseMcpImport(text, existing, []);
-  return parsed.ok ? parsed.rows : [];
-}
 
 export interface McpImportDialogProps {
   /**
@@ -58,67 +49,31 @@ export interface McpImportDialogProps {
   onOpenChange: (open: boolean) => void;
 }
 
-export function McpImportDialog({
-  initialText,
+export interface McpImportDialogContentProps {
+  text: string;
+  existing: readonly McpExistingRef[];
+  optedIn: McpImportOptIns;
+  onTextChange: (next: string) => void;
+  onToggleReplace: (name: string, replace: boolean, entryHash?: string) => void;
+  pending: boolean;
+  failure: McpOperationFailure | null;
+  onDismissFailure: () => void;
+}
+
+/** The dialog's visible content; exported so its preview is testable without a DOM. */
+export function McpImportDialogContent({
+  text,
   existing,
+  optedIn,
+  onTextChange,
+  onToggleReplace,
   pending,
   failure,
-  onImport,
   onDismissFailure,
-  onOpenChange,
-}: McpImportDialogProps) {
-  const [text, setText] = useState(initialText);
-  const [rows, setRows] = useState<McpImportRow[]>(() => parseRows(initialText, existing));
-  const [parseError, setParseError] = useState<string | null>(() =>
-    parseErrorOf(initialText, existing),
-  );
-
-  function changeText(next: string): void {
-    setText(next);
-    const error = parseErrorOf(next, existing);
-    setParseError(error);
-    setRows(error === null ? (parseRows(next, existing) as McpImportRow[]) : []);
-  }
-
-  function toggleReplace(name: string, replace: boolean): void {
-    setRows((current) =>
-      current.map((row) =>
-        row.name === name && row.status === "replaces" ? { ...row, replace } : row,
-      ),
-    );
-  }
-
-  async function importRows(): Promise<void> {
-    const payload = buildMcpImportRequest(rows);
-    const outcome = await onImport(payload);
-    // `stale` has already been toasted and re-listed; closing reopens against the fresh hashes.
-    if (mcpWriteDialogCloses(outcome)) onOpenChange(false);
-  }
-
-  const importable = !pending && parseError === null && hasMcpImportEntries(rows);
-
+}: McpImportDialogContentProps) {
+  const { rows, parseError } = mcpImportPreview(text, existing, optedIn);
   return (
-    <Dialog
-      open
-      onOpenChange={onOpenChange}
-      title="Paste JSON"
-      width={560}
-      footer={
-        <>
-          <Button size="sm" variant="ghost" disabled={pending} onClick={() => onOpenChange(false)}>
-            Cancel
-          </Button>
-          <Button
-            size="sm"
-            loading={pending}
-            disabled={!importable}
-            onClick={() => void importRows()}
-          >
-            Import
-          </Button>
-        </>
-      }
-    >
+    <>
       <div className={styles.dialog}>
         <TextArea
           className={styles.textarea}
@@ -126,7 +81,7 @@ export function McpImportDialog({
           placeholder={'{ "mcpServers": { … } }'}
           aria-label="Pasted MCP servers JSON"
           spellCheck={false}
-          onChange={(e) => changeText(e.target.value)}
+          onChange={(e) => onTextChange(e.target.value)}
         />
         {parseError !== null && (
           <p className={styles.parseError} role="alert">
@@ -161,7 +116,9 @@ export function McpImportDialog({
                     label="Replace existing"
                     checked={row.replace}
                     disabled={pending}
-                    onChange={(e) => toggleReplace(row.name, e.target.checked)}
+                    onChange={(e) =>
+                      onToggleReplace(row.name, e.target.checked, row.existingEntryHash)
+                    }
                     aria-label={`Replace ${row.existingName ?? row.name}`}
                   />
                 ) : (
@@ -178,7 +135,9 @@ export function McpImportDialog({
             Paste a config with an “mcpServers” block, or a name → entry map.
           </p>
         )}
-        {failure?.operation.kind === "import" && (
+      </div>
+      {failure?.operation.kind === "import" && (
+        <div className={styles.notices}>
           <button
             type="button"
             className={styles.inlineError}
@@ -188,8 +147,76 @@ export function McpImportDialog({
           >
             {failure.text}
           </button>
-        )}
-      </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+export function McpImportDialog({
+  initialText,
+  existing,
+  pending,
+  failure,
+  onImport,
+  onDismissFailure,
+  onOpenChange,
+}: McpImportDialogProps) {
+  const [text, setText] = useState(initialText);
+  const [optedIn, setOptedIn] = useState<McpImportOptIns>(() => new Map());
+  // Derived on every render from the current text and server list, so a server added while the
+  // dialog is open is reclassified and an edit keeps the ticks of the rows that remain.
+  const { rows, parseError } = mcpImportPreview(text, existing, optedIn);
+
+  // After a successful parse, forget ticks for rows that are no longer `replaces` entries. While
+  // the text is temporarily invalid nothing is pruned, so editing keeps the remaining ticks.
+  useEffect(() => {
+    setOptedIn((current) => syncMcpImportOptIns(text, existing, current));
+  }, [text, existing]);
+
+  async function importRows(): Promise<void> {
+    const payload = buildMcpImportRequest(rows);
+    const outcome = await onImport(payload);
+    // `stale` has already been toasted and re-listed; closing reopens against the fresh hashes.
+    if (mcpWriteDialogCloses(outcome)) onOpenChange(false);
+  }
+
+  const importable = !pending && parseError === null && hasMcpImportEntries(rows);
+
+  return (
+    <Dialog
+      open
+      onOpenChange={onOpenChange}
+      title="Paste JSON"
+      width={560}
+      footer={
+        <>
+          <Button size="sm" variant="ghost" disabled={pending} onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button
+            size="sm"
+            loading={pending}
+            disabled={!importable}
+            onClick={() => void importRows()}
+          >
+            Import
+          </Button>
+        </>
+      }
+    >
+      <McpImportDialogContent
+        text={text}
+        existing={existing}
+        optedIn={optedIn}
+        onTextChange={setText}
+        onToggleReplace={(name, replace, entryHash) =>
+          setOptedIn((current) => toggleMcpImportReplace(current, name, replace, entryHash))
+        }
+        pending={pending}
+        failure={failure}
+        onDismissFailure={onDismissFailure}
+      />
     </Dialog>
   );
 }

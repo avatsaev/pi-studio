@@ -84,6 +84,18 @@ export function parseMcpImportText(text: string): McpParsedImportText {
   return { ok: true, format: "map", servers: parsed };
 }
 
+/** Names that cannot be carried safely as own keys through the import request. */
+const RESERVED_IMPORT_NAMES: ReadonlySet<string> = new Set(["__proto__"]);
+
+function importNameIssue(name: string): string | undefined {
+  const issue = mcpServerNameIssue(name);
+  if (issue !== undefined) return issue;
+  if (RESERVED_IMPORT_NAMES.has(name)) {
+    return `"${name}" is reserved and cannot be imported`;
+  }
+  return undefined;
+}
+
 function findExisting(
   existing: readonly McpExistingRef[],
   name: string,
@@ -108,13 +120,13 @@ export function previewMcpImport(
 
   const groups = new Map<string, string[]>();
   for (const [name] of entries) {
-    if (mcpServerNameIssue(name) !== undefined) continue;
+    if (importNameIssue(name) !== undefined) continue;
     const key = mcpCollisionKey(name);
     groups.set(key, [...(groups.get(key) ?? []), name]);
   }
 
   return entries.map(([name, raw]): McpImportRow => {
-    const nameIssue = mcpServerNameIssue(name);
+    const nameIssue = importNameIssue(name);
     if (nameIssue !== undefined) {
       return {
         name,
@@ -172,6 +184,17 @@ export interface McpImportRequestPayload {
   replace: Record<string, string>;
 }
 
+// Sets an own property even for names like `__proto__`, which plain assignment turns into a
+// prototype mutation and JSON silently drops.
+function setOwnProperty<T>(record: Record<string, T>, key: string, value: T): void {
+  Object.defineProperty(record, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+}
+
 /**
  * The single `import` request from the preview rows and the user's per-row choices: every new
  * row, plus every `replaces` row opted in (carrying its existing hash); invalid and un-opted
@@ -185,11 +208,11 @@ export function buildMcpImportRequest(rows: readonly McpImportRow[]): McpImportR
     if (row.status === "replaces") {
       if (!row.replace) continue;
       if (row.existingName === undefined || row.existingEntryHash === undefined) continue;
-      servers[row.name] = row.entry;
-      replace[row.existingName] = row.existingEntryHash;
+      setOwnProperty(servers, row.name, row.entry);
+      setOwnProperty(replace, row.existingName, row.existingEntryHash);
       continue;
     }
-    servers[row.name] = row.entry;
+    setOwnProperty(servers, row.name, row.entry);
   }
   return { servers, replace };
 }
@@ -232,6 +255,106 @@ export function reparseMcpImport(
       optedIn.has(`${row.status}:${row.name}`) ? { ...row, replace: true } : row,
     ),
   };
+}
+
+export interface McpImportPreview {
+  rows: McpImportRow[];
+  parseError: string | null;
+}
+
+/**
+ * Replace opt-ins bound to the `entryHash` the user saw when ticking. A row whose server
+ * changed meanwhile no longer matches its stored hash, so it is never sent without a fresh tick.
+ */
+export type McpImportOptIns = ReadonlyMap<string, string>;
+
+/** The preview the dialog shows: the parse of `text` against the current `existing` list, with
+ *  the user's Replace opt-ins applied only while the existing server's hash is still the one the
+ *  tick was given for. */
+export function mcpImportPreview(
+  text: string,
+  existing: readonly McpExistingRef[],
+  optedIn: McpImportOptIns = new Map(),
+): McpImportPreview {
+  if (text.trim() === "") return { rows: [], parseError: null };
+  const parsed = parseMcpImport(text, existing);
+  if (!parsed.ok) return { rows: [], parseError: parsed.error };
+  return {
+    rows: parsed.rows.map((row) =>
+      row.status === "replaces" &&
+      row.existingEntryHash !== undefined &&
+      optedIn.get(row.name) === row.existingEntryHash
+        ? { ...row, replace: true }
+        : row,
+    ),
+    parseError: null,
+  };
+}
+
+/** Add or remove one pasted server's Replace opt-in, bound to the existing entryHash it saw. */
+export function toggleMcpImportReplace(
+  optedIn: McpImportOptIns,
+  name: string,
+  replace: boolean,
+  entryHash?: string,
+): McpImportOptIns {
+  const next = new Map(optedIn);
+  if (replace) {
+    if (entryHash === undefined) next.delete(name);
+    else next.set(name, entryHash);
+  } else {
+    next.delete(name);
+  }
+  return next;
+}
+
+/**
+ * After a successful parse, keep the opt-ins of rows whose pasted name is still present — even
+ * while the row is temporarily invalid as the user retypes a field — and forget names absent from
+ * the parsed text or whose existing server's hash changed. A removed row's tick does not come
+ * back when a later paste brings that name back. Returns the same map when nothing changed.
+ */
+export function pruneMcpImportOptIns(
+  optedIn: McpImportOptIns,
+  rows: readonly McpImportRow[],
+): McpImportOptIns {
+  const presentNames = new Set<string>();
+  const currentReplaceHash = new Map<string, string>();
+  for (const row of rows) {
+    presentNames.add(row.name);
+    if (row.status === "replaces" && row.existingEntryHash !== undefined) {
+      currentReplaceHash.set(row.name, row.existingEntryHash);
+    }
+  }
+  let changed = false;
+  const next = new Map<string, string>();
+  for (const [name, entryHash] of optedIn) {
+    if (!presentNames.has(name)) {
+      changed = true;
+      continue;
+    }
+    const currentHash = currentReplaceHash.get(name);
+    if (currentHash !== undefined && currentHash !== entryHash) {
+      changed = true;
+      continue;
+    }
+    next.set(name, entryHash);
+  }
+  return changed ? next : optedIn;
+}
+
+/**
+ * Prune the opt-ins against a fresh parse of `text`: temporary invalid JSON keeps every tick,
+ * while a successful parse forgets rows that are gone or whose existing server changed hash.
+ */
+export function syncMcpImportOptIns(
+  text: string,
+  existing: readonly McpExistingRef[],
+  optedIn: McpImportOptIns,
+): McpImportOptIns {
+  const preview = mcpImportPreview(text, existing, optedIn);
+  if (preview.parseError !== null) return optedIn;
+  return pruneMcpImportOptIns(optedIn, preview.rows);
 }
 
 /** Human label for a preview row's status. */

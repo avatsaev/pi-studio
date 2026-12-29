@@ -1,7 +1,7 @@
 import type { Logger } from "../logging/logger.js";
 import type { AgentSession } from "../agent/provider-contract.js";
 import { createLimiter } from "../util/concurrency.js";
-import { fingerprint, fingerprintSync } from "./mcp-config.js";
+import { fingerprintSync } from "./mcp-config.js";
 
 /**
  * Per-session MCP reload tracking (sprint-203/t002; swe/features/mcp-servers.md
@@ -10,17 +10,17 @@ import { fingerprint, fingerprintSync } from "./mcp-config.js";
  * `ModelCatalogue` does for the model files): idle ones right away (`reloadIdleAgents`, the MCP
  * service's `afterWrite`), busy ones before their next prompt (`AgentService` awaits
  * `reloadIfChanged` between `startSession` and `executeTurn`); compaction, shake and fork on a
- * live session await an in-flight reload first (`awaitReload`).
+ * live session await an in-flight reload first (`awaitReload`), as do new/switch/clone operations.
  *
  * The tracker takes sessions through the provider contract only (`AgentSession.reloadResources` —
  * Pi sends its hidden `/pi-studio-reload` command): it never imports `agent/` beyond the contract
  * type, and the daemon bootstrap injects it into the agent services as the
- * `McpReloadControl` interface `agent/agent-service.ts` declares. Reloads run at most 2 at a time
- * (spec § Limits), across callers: the idle sweep fans out over every idle session, the prompt
- * path reloads its own session, one shared limiter caps them all.
+ * `McpReloadControl` interface `agent/agent-service.ts` declares. Background sweeps run at most 2
+ * reloads at a time (spec § Limits). Foreground prompts reload only their own claimed session,
+ * independently: another agent's unresponsive Pi must never delay them.
  */
 
-/** Reloads running at once, across every caller (spec § Limits: "at most 2 at a time"). */
+/** Background reloads running at once (foreground work is isolated per claimed agent). */
 export const MCP_RELOAD_CONCURRENCY = 2;
 
 /** What a live session last applied, and its in-flight reload. */
@@ -84,14 +84,18 @@ export class McpReloadTracker {
    */
   async reloadIfChanged(session: AgentSession): Promise<void> {
     const state = this.stateOf(session);
-    if (state.reloading) return state.reloading;
-    const fp = await fingerprint(this.deps.configPath);
-    // A caller that arrived while the fingerprint was being read waits for the reload it started.
-    if (state.reloading) return state.reloading;
+    if (state.reloading) {
+      await state.reloading;
+      // A joining prompt must also apply edits that landed during the previous reload.
+      return this.reloadIfChanged(session);
+    }
+    // Reserve the reload before yielding: a session operation that claims the agent immediately
+    // after this call must see it in awaitReload, even before the provider request starts.
+    const fp = fingerprintSync(this.deps.configPath);
     if (state.fingerprint === fp) return;
     if (state.fingerprint === undefined) {
-      // The daemon never saw this session start (an imported session, or one attached outside the
-      // marked spawn paths): its runtime read the file at its own start, so what is on disk now is
+      // The daemon never saw this session start (one attached outside the marked spawn/import
+      // paths): its runtime read the file at its own start, so what is on disk now is
       // what it applied.
       state.fingerprint = fp;
       return;
@@ -103,9 +107,9 @@ export class McpReloadTracker {
       return;
     }
     const current = state;
-    current.reloading = (async () => {
+    current.reloading = Promise.resolve().then(async () => {
       try {
-        const ok = await this.limiter(() => reload());
+        const ok = await reload();
         if (ok !== true) {
           this.log(
             session,
@@ -113,20 +117,24 @@ export class McpReloadTracker {
             "mcp reload not applied",
           );
         }
-      } catch (error) {
-        this.log(session, errorText(error), "mcp reload failed");
+      } catch {
+        // Provider errors may quote config values or a server's stderr. Never log them.
+        this.log(session, "the runtime reload request failed", "mcp reload failed");
       } finally {
         // A failure counts as applied; logged once per attempt above.
         current.fingerprint = fp;
         current.reloading = undefined;
       }
-    })();
-    return current.reloading;
+    });
+    await current.reloading;
+    return this.reloadIfChanged(session);
   }
 
   /** Resolves once an in-flight reload of `session` has settled; at once when none is. */
-  awaitReload(session: AgentSession): Promise<void> {
-    return this.sessions.get(session)?.reloading ?? Promise.resolve();
+  async awaitReload(session: AgentSession): Promise<void> {
+    while (this.sessions.get(session)?.reloading) {
+      await this.sessions.get(session)?.reloading;
+    }
   }
 
   /**
@@ -137,9 +145,17 @@ export class McpReloadTracker {
    */
   async reloadIdleAgents(): Promise<void> {
     const sessions = [...(this.deps.idleSessions?.() ?? [])];
-    // The shared limiter, not the fan-out, caps the reloads: at most 2 at a time (spec § Limits),
-    // even when several prompts reload their own sessions while the sweep runs.
-    await Promise.all(sessions.map((session) => this.reloadIfChanged(session)));
+    // Only proactive background work shares the two slots. A foreground prompt owns its
+    // agent's claim and reloads independently; other agents' unresponsive RPCs cannot delay it.
+    await Promise.all(
+      sessions.map((session) =>
+        this.limiter(async () => {
+          // A queued candidate may have acquired a turn/session claim, detached or been archived.
+          if (![...(this.deps.idleSessions?.() ?? [])].includes(session)) return;
+          await this.reloadIfChanged(session);
+        }),
+      ),
+    );
   }
 
   private stateOf(session: AgentSession): SessionMcpState {
@@ -155,8 +171,4 @@ export class McpReloadTracker {
   private log(session: AgentSession, err: string, message: string): void {
     this.deps.logger?.warn({ sessionId: session.id, provider: session.provider, err }, message);
   }
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

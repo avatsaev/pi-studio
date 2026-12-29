@@ -3,6 +3,7 @@ import type { McpServerView, McpStatusSnapshot } from "@av-pi-studio/protocol";
 
 import {
   mcpCommandBasename,
+  mcpPanelRows,
   mcpRefusalText,
   mcpSecretDisplay,
   mcpServerRowView,
@@ -151,12 +152,57 @@ describe("status chips", () => {
     }
   });
 
-  it("is unavailable when a ready run has no row for the server", () => {
+  it("is unavailable when a finished run has no row for the server", () => {
     expect(mcpStatusChip(server(), snapshot({ servers: [] }))).toEqual({
       kind: "unavailable",
       label: "Unavailable",
       variant: "warning",
     });
+    expect(mcpStatusChip(server({ valid: false }), snapshot({ servers: [] }), false)).toEqual({
+      kind: "unavailable",
+      label: "Unavailable",
+      variant: "warning",
+    });
+  });
+
+  it("is Checking for a missing row only while the status query is fetching", () => {
+    expect(mcpStatusChip(server(), snapshot({ servers: [] }), true)).toEqual({
+      kind: "checking",
+      label: "Checking…",
+      variant: "muted",
+    });
+    const rows = mcpServersView([server({ name: "fresh" })], snapshot({ servers: [] }), true);
+    expect(rows[0]?.chip.kind).toBe("checking");
+  });
+
+  it("shows Checking while fetching even when the cached snapshot is unavailable", () => {
+    const stale = snapshot({ state: "unavailable", reason: "timeout" });
+    expect(mcpStatusChip(server(), stale, false)).toEqual({
+      kind: "unavailable",
+      label: "Unavailable (timed out)",
+      variant: "error",
+      reason: "timeout",
+    });
+    expect(mcpStatusChip(server(), stale, true)).toEqual({
+      kind: "checking",
+      label: "Checking…",
+      variant: "muted",
+    });
+  });
+
+  it("panel rows pass the status query's isFetching through to the chips", () => {
+    const ready = snapshot({ servers: [] });
+    expect(
+      mcpPanelRows([server({ name: "fresh" })], { data: ready, isFetching: true })[0]?.chip,
+    ).toEqual({ kind: "checking", label: "Checking…", variant: "muted" });
+    expect(
+      mcpPanelRows([server({ name: "fresh" })], { data: ready, isFetching: false })[0]?.chip,
+    ).toEqual({ kind: "unavailable", label: "Unavailable", variant: "warning" });
+    const staleTimeout = snapshot({ state: "unavailable", reason: "timeout" });
+    expect(
+      mcpPanelRows([server({ name: "fresh" })], { data: staleTimeout, isFetching: true })[0]?.chip
+        .kind,
+    ).toBe("checking");
   });
 });
 
@@ -270,6 +316,48 @@ describe("row views", () => {
     expect(row.formEditable).toBe(false);
     expect(row.valid).toBe(false);
     expect(row.invalidReason).toBe('type "sse" needs a "url"');
+    expect(row.loginHint).toBeNull();
+  });
+
+  it("keeps the last known tools, error, resources and sign-in hint during a status run (review C)", () => {
+    const status = snapshot({
+      state: "running",
+      servers: [
+        {
+          name: "remote",
+          state: "needs-auth",
+          tools: [{ name: "search", exposure: "deferred" }],
+          resources: true,
+          error: "401 unauthorized",
+        },
+      ],
+    });
+    const row = mcpServerRowView(
+      server({ name: "remote", transport: "http", url: "https://mcp.example.com/mcp" }),
+      status,
+    );
+    expect(row.chip).toEqual({ kind: "checking", label: "Checking…", variant: "muted" });
+    expect(row.tools).toEqual([{ name: "search", exposure: "deferred" }]);
+    expect(row.error).toBe("401 unauthorized");
+    expect(row.resources).toBe(true);
+    expect(row.loginHint).toBe("/mcp login remote");
+  });
+
+  it("does not show a sign-in hint on a disabled server even during a run", () => {
+    const status = snapshot({
+      state: "running",
+      servers: [{ name: "remote", state: "needs-auth", tools: [] }],
+    });
+    const row = mcpServerRowView(
+      server({
+        name: "remote",
+        transport: "http",
+        url: "https://mcp.example.com/mcp",
+        enabled: false,
+      }),
+      status,
+    );
+    expect(row.chip.kind).toBe("disabled");
     expect(row.loginHint).toBeNull();
   });
 

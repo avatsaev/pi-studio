@@ -134,7 +134,7 @@ export interface SaveMcpServerInput {
   keepSecrets?: McpKeepSecrets;
 }
 
-/** Copy of `existing`'s unknown keys and `oauth` onto `input` (D10/P2). */
+/** Copy unknown keys and `oauth` (D10/P2); compatible stored `type` is restored after secrets merge. */
 function preserveUneditedKeys(
   input: Record<string, unknown>,
   existing: Record<string, unknown>,
@@ -175,7 +175,8 @@ function keepStoredSecrets(
 
 /**
  * `save`: `add` refuses a colliding name with `exists`; `replace` checks the stored entry's hash
- * (`stale`) and keeps the stored entry's `oauth`, mirror-unknown keys and `keepSecrets` values.
+ * (`stale`) and keeps the stored entry's `oauth`, mirror-unknown keys, an omitted compatible
+ * `type`, and `keepSecrets` values.
  * Names are immutable (D22) — a collision-different `replace` overwrites the stored key.
  */
 export function saveMcpServer(
@@ -233,6 +234,13 @@ export function saveMcpServer(
   const nextEntry = preserveUneditedKeys(parsed.data, existingRecord);
   const kept = keepStoredSecrets(nextEntry, existingRecord, input.keepSecrets);
   if (kept !== undefined) return kept;
+  // The form does not edit `type`. Preserve it only when it still describes the complete
+  // merged entry; a transport switch must not carry an incompatible discriminator forward.
+  if (!Object.hasOwn(nextEntry, "type") && existingRecord.type !== undefined) {
+    const withStoredType = { ...nextEntry, type: existingRecord.type };
+    if (mcpServerEntrySchema.safeParse(withStoredType).success)
+      nextEntry.type = existingRecord.type;
+  }
 
   const finalEntry = mcpServerEntrySchema.safeParse(nextEntry);
   if (!finalEntry.success) {

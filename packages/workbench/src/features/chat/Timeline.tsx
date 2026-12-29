@@ -271,6 +271,7 @@ function renderRow(
           connector={!isLast}
           children={childrenByParent.get(row.callId)}
           childrenByParent={childrenByParent}
+          questionnaire={questionnaire}
         />
       );
     }
