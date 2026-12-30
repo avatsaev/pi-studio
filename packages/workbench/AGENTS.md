@@ -4060,3 +4060,9 @@ var(--pi-spacing-128); max-width: 200px`, and only `.tabLabel` ellipsises. `.tab
   expanded-row state is local and not persisted. Strings are English literals: the workbench has no
   i18n library, so the spec's `todos.*` i18next keys were dropped. Tokens only (`var(--pi-*)`).
 
+
+## Releases
+
+A merge to `main` releases (`.github/workflows/release.yml`, `desktop-release.yml`). A skip-CI marker anywhere in the
+pushed commit's message stops both, and a squash merge copies every commit message of the pull request into its own:
+remove the marker from the message before merging.
