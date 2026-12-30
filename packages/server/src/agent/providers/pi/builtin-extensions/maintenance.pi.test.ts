@@ -567,6 +567,31 @@ describe("maintenance extension in a real Pi", () => {
     expect(session.of("entry_appended")).toHaveLength(0);
   }, 60_000);
 
+  it("keeps shaking after the hidden reload command rebuilt the extension runner", async () => {
+    const session = start({ settings: { thresholdTokens: 30_000 }, reserve: 8_000 });
+    const ask = async (command: Record<string, unknown>): Promise<Record<string, unknown>> => {
+      const id = `q${session.events.length}`;
+      session.send({ ...command, id });
+      const isAnswer = (e: PiEvent) => e.type === "response" && e["id"] === id;
+      await session.until(() => session.events.some(isAnswer), String(command.type));
+      return session.events.find(isAnswer) as Record<string, unknown>;
+    };
+    // The reload itself: acked only once `ctx.reload()` finished, nothing recorded, nothing emitted.
+    const ack = await ask({ type: "prompt", message: "/pi-studio-reload" });
+    expect(ack).toMatchObject({ success: true, data: { disposition: "handled" } });
+    expect(session.of("entry_appended")).toHaveLength(0);
+
+    // The re-created extension still shakes at the trigger.
+    await runBig(session, 6);
+    const marker = session.entries("custom", "pi-studio-shake");
+    expect(marker).toHaveLength(1);
+    const data = marker[0]?.["data"] as Record<string, number | boolean | string>;
+    expect(data["auto"]).toBe(true);
+    expect(data["tokensBefore"] as number).toBeGreaterThanOrEqual(30_000);
+    expect(session.entries("context_edit").length).toBe(data["regions"]);
+    expect(session.compactions().starts).toBe(0);
+  }, 120_000);
+
   it("applies a settings change at the next turn of the running process", async () => {
     const session = start({
       settings: { enabled: false, thresholdTokens: 30_000 },

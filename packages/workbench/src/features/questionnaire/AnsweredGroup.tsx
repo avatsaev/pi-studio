@@ -17,7 +17,7 @@ import { toolBadge, toolBody } from "../../timeline/tool-mapping.js";
 import type { ToolRow } from "../../timeline/row-model.js";
 import { useRowFold } from "../chat/use-row-folds.js";
 import { RowShell } from "../chat/rows/RowShell.js";
-import { ToolBodySections } from "../chat/rows/ToolCard.js";
+import { ToolBodySections } from "../chat/rows/ToolBodySections.js";
 import askStyles from "../agent-ui/AskCard.module.css";
 import rowStyles from "../chat/rows/rows.module.css";
 import { chosenPreview } from "./answer-view.js";

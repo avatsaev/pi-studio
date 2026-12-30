@@ -214,7 +214,7 @@ All optional.
 | `PI_STUDIO_DEV_ALLOWED_ORIGINS` | _(empty)_ | Developer switch: comma-separated browser `Origin`s (exact scheme+host+port) the direct WebSocket port accepts; overrides `config.json` `daemon.devAllowedOrigins`. Any other `Origin` gets `403 Origin not allowed`; requests without an `Origin` (CLI, desktop) are unaffected. Logs a `warn` at start when non-empty |
 | `PI_STUDIO_SERVER_ID` | _(persisted/generated)_ | Stable server identity |
 | `PI_STUDIO_UPDATE_AUTOCHECK` | `true` | Daemon self-update checks (`daemon.update.autoCheck`): `false`/`0` means no check at start and no 6 h timer; "Check now" still works. Env wins over `config.json` |
-| `PI_STUDIO_AGENT_IDLE_TIMEOUT_MINUTES` | `20` | Minutes without activity after which an agent's Pi process is closed (`agents.idleTimeoutMinutes`); its next prompt resumes it. `0` never closes; a value that is not a number ≥ 0 is ignored. An agent whose Pi process has child processes, or still holds a queued message, is never closed. Env wins over `config.json` |
+| `PI_STUDIO_AGENT_IDLE_TIMEOUT_MINUTES` | `20` | Minutes without activity after which an agent's Pi process is closed (`agents.idleTimeoutMinutes`); its next prompt resumes it. `0` never closes; a value that is not a number ≥ 0 is ignored. An agent whose Pi process has a child process other than its own enabled stdio MCP servers, or still holds a queued message, is never closed. Env wins over `config.json` |
 | `PI_STUDIO_INSTALL_KIND` | _(detected)_ | `npm-global`, `docker`, `source`, `binary` or `unknown`; wins over detection and decides whether the daemon can update itself. The Docker image sets `docker`. The compiled single binary is detected as `binary` without it |
 | `PI_STUDIO_DAEMON_UPDATE_URL` | `https://github.com/avatsaev/pi-studio/releases/download/daemon-updates/latest.json` | Where a single-binary daemon reads the newest release; for tests and private release channels |
 | `PI_STUDIO_DEV_UPDATE` | _(unset)_ | Dev daemon only: `available`, `cannot`, `fail` or `rollback` scripts the update flow with no npm |
@@ -417,8 +417,7 @@ An agent that did nothing for the idle period (20 minutes by default, `agents.id
 not change, and its next prompt resumes it from the saved session file, the state every agent is in after a daemon
 restart (what lives only in the Pi process is lost: the model name and session figures show again once it runs; the
 thinking level does not). The sweep runs once a minute, so a process closes between the period and one minute after it. Running,
-compacting, starting and dialog-waiting agents, agents holding a message Pi Studio queued (after a Stop the queue survives in Pi; a closed process would lose it), and agents whose Pi process has child processes (`pgrep -P`; an MCP
-server, an extension's helper), are never closed, and nothing is closed where `pgrep` is missing. An agent's in-memory timeline that nobody watches (no stream
+compacting, starting and dialog-waiting agents, agents holding a message Pi Studio queued (after a Stop the queue survives in Pi; a closed process would lose it), and agents whose Pi process has a child process other than its own enabled stdio MCP servers (checked from `pgrep -P` + `/proc` on Linux, `ps` on macOS; an extension's helper blocks, an MCP server does not), are never closed, and nothing is closed where that check cannot run. An agent's in-memory timeline that nobody watches (no stream
 subscriber, no live session) is dropped after 10 idle minutes and rebuilt from the session file on the next read;
 `list_agents_response` carries `hasHistory` so a client knows whether an agent has a conversation without fetching it.
 

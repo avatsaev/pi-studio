@@ -76,21 +76,36 @@ export function resolvePiAuthPaths(config: PersistedConfig): PiAuthPaths {
 }
 
 /**
+ * The directory a daemon-spawned Pi process uses as its `PI_CODING_AGENT_DIR`: the daemon's own
+ * {@link resolvePiAgentDir} setting, else the daemon's inherited `PI_CODING_AGENT_DIR` (the
+ * spawned child inherits it too, so anything the daemon resolves for the user must use the same
+ * directory), else Pi's default `~/.pi/agent`. Mirrors the precedence `piModelInputFiles` uses
+ * for the sessionless Pi answer; the MCP service (`mcp.json` path) and the MCP status run (`cwd`)
+ * share it so the panel and a spawned `pi mcp` never split across two directories.
+ */
+export function effectivePiAgentDir(
+  config: PersistedConfig,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const agentDir = resolvePiAgentDir(config);
+  if (agentDir) return agentDir;
+  const inherited = env.PI_CODING_AGENT_DIR;
+  if (inherited) return resolve(expandHome(inherited));
+  return join(homedir(), ".pi", "agent");
+}
+
+/**
  * The files a sessionless Pi answer (`get_available_models`, `get_state`) for `cwd` is read from:
  * the agent dir's `auth.json`, `models.json` and `settings.json` (packages and their extensions
  * included) and the project's `.pi/settings.json`. The agent dir is the one a spawned Pi uses:
- * {@link resolvePiAgentDir}, else the daemon's own `PI_CODING_AGENT_DIR` (inherited by the child),
- * else Pi's default `~/.pi/agent`. `ModelCatalogue` keeps an answer while these are unchanged.
+ * {@link effectivePiAgentDir}. `ModelCatalogue` keeps an answer while these are unchanged.
  */
 export function piModelInputFiles(
   config: PersistedConfig,
   cwd: string | undefined,
   env: NodeJS.ProcessEnv = process.env,
 ): string[] {
-  const inherited = env.PI_CODING_AGENT_DIR;
-  const agentDir =
-    resolvePiAgentDir(config) ??
-    (inherited ? resolve(expandHome(inherited)) : join(homedir(), ".pi", "agent"));
+  const agentDir = effectivePiAgentDir(config, env);
   const projectDir = resolve(expandHome(cwd ?? "."));
   return [
     join(agentDir, "auth.json"),

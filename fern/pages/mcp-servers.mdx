@@ -1,0 +1,119 @@
+---
+title: MCP Servers
+subtitle: Add, check and remove the MCP servers Pi uses, from the desktop app.
+---
+
+Pi runs your [Model Context Protocol](https://modelcontextprotocol.io) servers inside every agent.
+**Settings → MCP Servers** in Pi Studio Desktop manages Pi's own global configuration for them —
+`mcp.json` in Pi's agent folder on the daemon's machine — on a local daemon and on a remote or SSH
+daemon alike. The panel shows the exact config and log paths; a daemon too old to offer the feature
+hides the category.
+
+This is global configuration shared with a hand-run `pi`: a project's `.pi/mcp.json` is not listed
+or changed here, and a `pi` run by hand in the same Pi home reads the same file. Anyone who can
+connect to the daemon can change these servers, and Pi starts them with the daemon user's
+permissions — the same trust as terminals.
+
+## Add a server
+
+**Add…** opens a form for a **stdio** server (command, arguments, working folder, `env`) or a
+**streamable HTTP** server (URL, `headers`). Both also take a description and a tool exposure
+(`codemode`, `deferred`, `direct`, `hidden`); **Advanced** holds the per-request timeout in seconds
+(default 60; tool calls use it too and progress notifications reset it), protocol version (`auto` or
+`2026-07-28`), per-tool exposure patterns, and `auth.provider` for HTTP servers.
+
+On an existing server the name and transport are fixed — to rename one, remove it and add it again.
+A custom OAuth client block (`oauth`) is preserved on save; it is not edited in the form, only by
+replacing the entry through Paste JSON.
+
+Put credentials in `env` or `headers`, not in arguments, the URL or the working folder: those three
+are shown and stored as written.
+
+## Paste JSON
+
+**Paste JSON…** accepts a whole Claude/Cursor-style configuration with an `mcpServers` object, or a
+bare map of names to entries. A preview classifies each server as **New**, **Replaces existing**, or
+**Invalid** with the reason. New servers are imported; a server that already exists is skipped unless
+you tick **Replace existing** for that row. Import writes all included servers in one step.
+
+A Replace tick is tied to the version of the existing server you saw when you ticked it: if another
+client changes that server while the dialog is open, the tick clears and its new version is not
+written until you tick it again. Invalid entries are never sent. A server named `__proto__` is
+refused with a visible reason.
+
+## Connection status
+
+Each row shows a status chip:
+
+- **Checking…** — the first status run has not finished, or a new one is starting after a change.
+- **Connected · N tools** — Pi connected and reports N tools.
+- **Needs sign-in** — the server requires OAuth (see below).
+- **Failed** — Pi could not connect; expand the row for its error.
+- **Disabled** — the row's switch is off; Pi does not start it.
+- **Unavailable** — either the whole status run did not work (timed out, Pi could not be started, or
+  its output could not be read; every row shows this), or Pi's successful report left that row out.
+  An invalid hand-written entry (such as the legacy `sse` type) shows its `Invalid entry: …` reason
+  under its name without expanding; other omitted rows — for example one of two names differing
+  only in `-`/`_` — show no reason in the panel (expanding only says that no tools were reported).
+
+Expanding a row shows its tools and their effective exposure, whether it offers resources, the last
+error, and the `/mcp login <name>` command when it needs sign-in. **Test** in the row menu forces a
+fresh run, ignoring the cache. Status runs are single-flight (two Test presses share one run), a
+finished result is reused for 60 seconds, and a run is killed after 90 seconds. Opening
+Settings → MCP Servers starts a status check when no fresh result is cached; that check connects
+every enabled server, so it can start local stdio servers (for example an `npx` download). The list
+request itself only reads `mcp.json`.
+
+## Signing in and out
+
+This version does not sign you in from the panel. A server that needs OAuth shows **Needs sign-in**
+and the hint `/mcp login <name>`: open a chat with that agent and run the command there. Pi shows the
+sign-in URL and asks you to paste the redirect URL back. Then **Test** runs a fresh status check
+(bypassing the 60-second cache) and shows Connected.
+
+**Sign out** in the row menu runs `pi mcp logout` and deletes the stored credentials. It is offered
+only for HTTP servers that can use OAuth — no `Authorization` header and no `auth.provider`. **Remove…**
+asks first and offers **Also sign out** (ticked by default for those servers); if signing out fails,
+the server is kept so you can untick it and remove it without signing out.
+
+## Secrets in `env` and `headers`
+
+Stored literal values never come back to the app. A value that is a reference — exactly `${NAME}`, one
+word then `${NAME}` (such as `Bearer ${TOKEN}`), or a command starting with `!` — is shown as written
+in the edit form. Any other stored value is not filled in: its field is empty and its placeholder
+says a secret is set.
+
+Leave that field empty to keep the stored secret; type a new value to replace it. Header names are
+matched case-insensitively when you add a row: a new `authorization` row replaces a stored
+`Authorization`; editing a stored row keeps its exact key (and renaming a kept secret without
+typing a value is shown as an error).
+
+## What happens on disk and in running agents
+
+The daemon writes `mcp.json` itself, keeping other servers, `$schema` and fields it does not know
+when it saves a server (a Paste JSON replacement replaces that entry whole), with owner-only
+permissions. It never rewrites a damaged file: if `mcp.json` cannot be parsed the
+panel shows the error and path and disables every change. A hand-written entry that fails validation
+is listed with its reason and can only be removed or replaced through Paste JSON.
+
+The **Auto-enable codemode** switch sets the file-level `autoEnableCodemode` option (absent means Pi's
+default, on). If Pi's global settings switch off its built-in MCP extension (`-builtin:mcp`), the panel
+shows a banner; managing servers still works, but they will not run until the extension is enabled.
+
+Changes reach running agents without a restart. An idle agent with a live Pi process reloads right
+away; a busy agent reloads before its next prompt. A hand edit of `mcp.json` also reaches each agent
+at its next prompt. If a reload fails, the agent keeps its old MCP servers until `mcp.json` changes
+again or its process starts again (for example after its next prompt resumes an idle-closed agent).
+An idle agent whose only Pi children are its enabled stdio MCP servers can now be closed as usual;
+the next prompt starts a new process and reconnects them.
+
+In the chat, MCP tool calls are titled `<server> › <tool>` with an **MCP** badge. Calls that a
+`codemode` script makes are nested under the `codemode` card and shown as they run. Reopening an
+agent from history rebuilds those nested calls with their names, arguments, status and error — Pi
+does not save their output, so the output is not shown after reopening.
+
+## Limits
+
+The add/edit form refuses an entry larger than 64 KiB. A Paste JSON import may contain at most 64
+servers and 256 KiB in total. Only one status run runs at a time; it is bounded to 90 seconds and
+1 MiB of output, and its result is cached for 60 seconds.

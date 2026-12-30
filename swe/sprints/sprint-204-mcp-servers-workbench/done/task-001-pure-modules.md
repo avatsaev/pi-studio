@@ -1,7 +1,7 @@
 # Task 001 — Pure view, form and import modules
 
 - **Sprint:** sprints/sprint-204-mcp-servers-workbench
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/workbench (`features/mcp/`)
 - **Priority:** P1

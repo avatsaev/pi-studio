@@ -1,7 +1,7 @@
 # Task 004 — `parentCallId` on live and hydrated tool calls
 
 - **Sprint:** sprints/sprint-203-mcp-servers-agents
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/server (Pi event mapper, hydration)
 - **Priority:** P2

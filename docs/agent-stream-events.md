@@ -46,7 +46,7 @@ set the server can emit today:
 | `custom_message`    | `customType`, `text?`, `images?`, `details?`, `detailsCut?` | A message an extension added to the conversation (`pi.sendMessage`, `display: true`); markdown `text` with ANSI removed. `details` is the message's `details` as JSON, trimmed to 64 KiB like a tool result's (`detailsCut` lists the cuts), not ANSI-stripped, and absent when the message has none. `display: false` messages are never sent |
 | `assistant_message` | `messageId?`, `text?`, `final?`                   | Streaming assistant text delta (several provider deltas when batched); `final: true` closes the block, may carry the batch's last text |
 | `reasoning`          | `text?`, `final?`                                | Streaming thinking delta (batched like text); `final: true` closes the block, may carry the batch's last text |
-| `tool_call`          | `callId?`, `tool: ToolCallDetail`, `status?`, `partial?` | Tool invocation start/progress/completion; `partial: true` = ephemeral in-flight output snapshot |
+| `tool_call`          | `callId?`, `parentCallId?`, `tool: ToolCallDetail`, `status?`, `partial?` | Tool invocation start/progress/completion; `parentCallId` = the calling `callId` of a nested call (absent for model-issued calls, no feature flag); `partial: true` = ephemeral in-flight output snapshot |
 | `turn_started`       | `turnId?`                                        | Turn began                                                                |
 | `turn_completed`     | `turnId?`                                        | Turn ended normally                                                      |
 | `turn_failed`        | `turnId?`, `error?`                              | Turn ended in error                                                      |
@@ -133,6 +133,34 @@ history row) carries them, never a start or partial event. `fetch` and `task` we
 `output` is only populated on the *end* event of a tool call (`tool_execution_end`) — the *start*
 event has no result yet.
 
+## Nested tool calls (`parentCallId`)
+
+A tool call that another tool makes (Pi's `ctx.executeTool()`, e.g. a `codemode` script calling an
+MCP tool) is a normal `tool_call` event with the optional `parentCallId` set to the calling call's
+`callId`. Model-issued calls omit it; there is no feature flag, so a client that ignores the field
+renders the nested call flat.
+
+- **Live** (`providers/pi/event-mapper.ts`): Pi's `tool_execution_start|update|end` events carry
+  `parentToolCallId` only on nested calls (Pi assigns ids `<calling id>/<n>`); the mapper copies it
+  to `parentCallId`, including on ephemeral `partial` updates so the parent card grows live.
+- **Hydration** (`providers/pi/session-hydration.ts`): Pi's session file records a calling tool's
+  nested calls in the tool result message's `nestedCalls: {calls, complete}` and keeps no results.
+  After the parent `toolResult` row, one `tool_call` row is rebuilt per recorded call: `callId =
+  call.id`, `parentCallId = message.toolCallId`, `tool = mapToolCall({name, arguments})`, `status`
+  `completed` for `"ok"` and `error` for every other status (`error`, `unfinished`, …), with the
+  recorded error text (or `did not finish`) as `output`; there is no other output. An omitted
+  `arguments` on a generic `tool` row becomes an empty-root
+  `argumentsCut: [{path: "", omittedBytes: argumentsBytes}]`; a record with `complete: false`
+  yields the calls it kept. Every rebuilt nested row takes the parent entry's timestamp.
+- **Workbench**: `timeline/tool-grouping.ts` (`groupToolRows`) moves each tool row whose
+  `parentCallId` names an existing tool row (and whose parent chain is acyclic) into that card's
+  children; a missing parent or a cycle keeps the row flat. `ToolCard` renders the children inside
+  the expanded card body as a collapsible list headed by the call count, recursively; nested
+  `ask_user_question` and `show_figure` rows render their normal form/figure in place. MCP tool
+  titles are `<server> › <tool>` (`mcp__<server>__<tool>` in `toolLabel`) and MCP tools (plus the
+  resource tools `list_mcp_resources`, `list_mcp_resource_templates`, `read_mcp_resource`) show the
+  `MCP` badge.
+
 ## Producer: the Pi provider mapper
 
 `packages/server/src/agent/providers/pi/event-mapper.ts` (`createPiEventMapper`/`mapPiEvent`) is
@@ -157,6 +185,7 @@ queued steering/follow-up message all loop into another run before the turn is a
 | `tool_execution_start`                           | `tool_call` (`status: "running"`)                                                           |
 | `tool_execution_end`                             | `tool_call` (`status: event.isError ? "error" : "completed"`)                              |
 | `tool_execution_update`                          | `tool_call` (`status: "running"`, `partial: true`) — `outputOf` reads `result.content ?? partialResult.content` |
+| `tool_execution_start\|update\|end` (with `parentToolCallId`) | the same `tool_call` with `parentCallId = event.parentToolCallId` (nested calls only; see "Nested tool calls") |
 | `compaction_start`                               | `compaction` (`phase: "started"`, fresh `compactionId`)                                     |
 | `compaction_end`                                 | `compaction` (`phase: "canceled"` when `aborted`, `"completed"` with a `result`, else `"failed"`), same `compactionId` as the start |
 | `queue_update`                                   | `queue_update` (ephemeral)                                                                  |

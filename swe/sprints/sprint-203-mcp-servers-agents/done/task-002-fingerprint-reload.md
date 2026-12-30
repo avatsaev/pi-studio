@@ -1,7 +1,7 @@
 # Task 002 — Changes reach live agents by fingerprint
 
 - **Sprint:** sprints/sprint-203-mcp-servers-agents
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/server (agent service, mcp)
 - **Priority:** P1

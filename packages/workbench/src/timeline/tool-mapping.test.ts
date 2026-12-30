@@ -3,6 +3,7 @@ import {
   toolArgumentPreview,
   toolBody,
   toolInlineDetail,
+  toolLabel,
   toolStripText,
   toolBadge,
   toolDiffStats,
@@ -91,6 +92,20 @@ describe("toolInlineDetail / toolStripText", () => {
   });
 });
 
+describe("toolLabel", () => {
+  it("turns mcp__<server>__<tool> into <server> › <tool>, splitting at the first __ after the prefix", () => {
+    expect(toolLabel({ kind: "tool", name: "mcp__a__b__c" })).toBe("a › b__c");
+    expect(toolLabel({ kind: "tool", name: "mcp__docs__search" })).toBe("docs › search");
+  });
+
+  it("leaves non-MCP tool names and built-in kinds alone", () => {
+    expect(toolLabel({ kind: "tool", name: "probe" })).toBe("probe");
+    expect(toolLabel({ kind: "tool", name: "mcp__onlyserver" })).toBe("mcp__onlyserver");
+    expect(toolLabel({ kind: "tool", name: "list_mcp_resources" })).toBe("list_mcp_resources");
+    expect(toolLabel({ kind: "shell" })).toBe("shell");
+  });
+});
+
 describe("toolBadge", () => {
   it("maps every ToolCallDetail kind to its documented label + tint token", () => {
     expect(toolBadge({ kind: "shell" })).toEqual({ label: "SHELL", token: "statusInfo" });
@@ -102,6 +117,17 @@ describe("toolBadge", () => {
       label: "TOOL",
       token: "foregroundMuted",
     });
+  });
+
+  it("gives mcp__* and the MCP resource tools the MCP badge", () => {
+    expect(toolBadge({ kind: "tool", name: "mcp__docs__search" })).toEqual({
+      label: "MCP",
+      token: "foregroundMuted",
+    });
+    expect(toolBadge({ kind: "tool", name: "list_mcp_resources" }).label).toBe("MCP");
+    expect(toolBadge({ kind: "tool", name: "list_mcp_resource_templates" }).label).toBe("MCP");
+    expect(toolBadge({ kind: "tool", name: "read_mcp_resource" }).label).toBe("MCP");
+    expect(toolBadge({ kind: "tool", name: "probe" }).label).toBe("TOOL");
   });
 
   it("falls back to the tool treatment for an unrecognized kind without throwing", () => {

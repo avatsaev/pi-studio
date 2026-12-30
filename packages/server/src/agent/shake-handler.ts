@@ -5,7 +5,12 @@ import { agentShakeRequestSchema } from "@av-pi-studio/protocol";
 import type { Logger } from "../logging/logger.js";
 import { RpcError, type HandlerRegistry } from "../ws/router.js";
 import { BUSY_REASON, type AgentManager, type ManagedAgent } from "./agent-manager.js";
-import { appendStreamEvent, timelineFor, type AgentService } from "./agent-service.js";
+import {
+  appendStreamEvent,
+  timelineFor,
+  type AgentService,
+  type McpReloadControl,
+} from "./agent-service.js";
 import type { AgentStreamSubscriptions } from "./agent-stream-subscriptions.js";
 import {
   ShakeError,
@@ -47,6 +52,9 @@ export interface ShakeHandlerDeps {
   hasPendingUi: (agentId: string) => boolean;
   /** Called once the agent's process is closed: drops the extension UI it left retained. */
   releaseUi?: (agentId: string) => void;
+  /** Live-session MCP reloads (`McpReloadControl`, sprint-203/t002): the shake awaits an in-flight
+   *  reload before it closes the process. */
+  mcpReload?: McpReloadControl;
   logger?: Logger;
   now?: () => string;
 }
@@ -93,6 +101,10 @@ export async function handleShake(deps: ShakeHandlerDeps, agentId: string): Prom
 
   // The claim is taken in the same step as the checks above: nothing can start in between.
   return manager.runExclusive(agentId, "shake", async () => {
+    // An in-flight MCP reload is a prompt on the live process: it must have settled before the
+    // process is closed (sprint-203/t002).
+    const live = manager.get(agentId)?.session;
+    if (live) await deps.mcpReload?.awaitReload(live);
     // Seeded before the file changes, so the history it reads cannot already hold this shake's
     // marker (which would show the divider twice).
     const timeline = await timelineFor(deps, agentId);

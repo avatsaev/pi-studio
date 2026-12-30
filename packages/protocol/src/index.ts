@@ -33,3 +33,6 @@ export * from "./pi-package-source.js";
 
 // `details.figure` of a completed `show_figure` tool call, shared by the daemon's built-in extension and the workbench.
 export * from "./figure-details.js";
+
+// Zod mirror of Pi's `mcp.json` server entries, shared by the daemon and the workbench.
+export * from "./mcp-servers.js";

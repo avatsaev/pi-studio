@@ -1,7 +1,7 @@
 # Task 002 — Settings → MCP Servers: category, list, status, switches, remove
 
 - **Sprint:** sprints/sprint-204-mcp-servers-workbench
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/workbench (`features/mcp/`, `features/settings/`)
 - **Priority:** P1

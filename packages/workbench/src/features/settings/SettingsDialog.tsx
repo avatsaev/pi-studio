@@ -30,6 +30,12 @@ export interface SettingsDialogProps {
   onOpenChange: (open: boolean) => void;
 }
 
+/** Any feature dialog portaled over Settings (including MCP Remove) counts as a stacked layer.
+ *  The explicit store flags below still cover the login/update flows before their DOM mounts. */
+function hasStackedDialog(): boolean {
+  return document.querySelectorAll('[role="dialog"][data-state="open"]').length > 1;
+}
+
 export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
   const serverInfo = useConnectionStore((s) => s.serverInfo);
   const pendingLogin = useProviderAuthUiStore((s) => s.pendingLogin);
@@ -90,7 +96,7 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
     event: Parameters<NonNullable<DialogProps["onInteractOutside"]>>[0],
   ) {
     // 1. A stacked dialog is still up: nothing happening inside it belongs to this dialog.
-    if (pendingLogin || updateDialogOpen) {
+    if (pendingLogin || updateDialogOpen || hasStackedDialog()) {
       event.preventDefault();
       return;
     }
@@ -103,7 +109,7 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
 
   /** Esc is dispatched synchronously to the topmost layer, so the open-dialog test is enough. */
   function suppressStackedEscape(event: KeyboardEvent) {
-    if (pendingLogin || updateDialogOpen) event.preventDefault();
+    if (pendingLogin || updateDialogOpen || hasStackedDialog()) event.preventDefault();
   }
 
   return (

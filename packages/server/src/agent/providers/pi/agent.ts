@@ -39,8 +39,8 @@ import {
   type Unsubscribe,
 } from "../../provider-contract.js";
 import type { TimelineRow } from "../../timeline-store.js";
-import { createChildProcessCheck } from "./child-processes.js";
-import type { PgrepRunner } from "./child-processes.js";
+import { createBlockingChildProcessCheck } from "./child-processes.js";
+import type { PgrepRunner, StdioEntryLike } from "./child-processes.js";
 import { createPiEventMapper } from "./event-mapper.js";
 import {
   createProcessTransport,
@@ -76,6 +76,11 @@ const missingBuiltinExtensions = new Set<string>();
  *  (`builtin-extensions/maintenance.ts` `REFRESH_MODELS_COMMAND`; a test keeps the two equal). */
 export const REFRESH_MODELS_COMMAND = "pi-studio-refresh-models";
 
+/** The built-in maintenance extension's hidden command that makes the live process re-read its resources
+ *  — MCP config included (swe/features/mcp-servers.md § Applying changes to agents; the extension's
+ *  `builtin-extensions/maintenance.ts` `RELOAD_COMMAND`; a test keeps the two equal). */
+export const RELOAD_COMMAND = "pi-studio-reload";
+
 type PiCommandList = { commands?: Array<{ name?: unknown }> } | undefined;
 
 export const PI_CAPABILITIES: AgentCapabilityFlags = {
@@ -98,8 +103,16 @@ export interface PiClientDeps {
   binaryResolver?: (bin: string, env?: Record<string, string | undefined>) => boolean;
   /** Operational logger, forwarded to every spawned `pi` process transport. */
   logger?: Pick<Console, "info" | "warn" | "error">;
-  /** Injected for tests; defaults to `pgrep -P <pid>` (`hasChildProcesses`). */
+  /** Injected for tests; defaults to `pgrep -P <pid>` for the child pids (`hasBlockingChildProcesses`). */
   pgrep?: PgrepRunner;
+  /**
+   * Reads the enabled stdio MCP entries of the daemon's `mcp.json` — the direct children the idle
+   * reaper may ignore (features/mcp-servers.md § Reaper, D16/D26). Injected by the daemon
+   * (`bootstrap.ts`, from `mcp/mcp-config.ts`); defaults to none, which keeps the plain rule that
+   * any child keeps the process. `agent/` never imports `mcp/`: the entries are consumed
+   * structurally (`StdioEntryLike`).
+   */
+  enabledStdioEntries?: () => Promise<readonly StdioEntryLike[]>;
   /**
    * Reads Pi's session files off the event loop; the daemon passes its one reader. Defaults to a
    * reader that answers on the calling thread, which is what tests and tools running from
@@ -273,6 +286,8 @@ class PiAgentSession implements AgentSession {
   private readonly exitListeners = new Set<(reason: string) => void>();
   /** Whether the process lists {@link REFRESH_MODELS_COMMAND}; asked once (`reloadModels`). */
   private hasRefreshCommand: Promise<boolean> | undefined;
+  /** Whether the process lists {@link RELOAD_COMMAND}; asked once (`reloadResources`). */
+  private hasReloadCommand: Promise<boolean> | undefined;
   private readonly childProcessCheck: (pid: number | undefined) => Promise<boolean>;
   private readonly sessionFiles: SessionFileReader;
 
@@ -598,7 +613,7 @@ class PiAgentSession implements AgentSession {
     };
   }
 
-  hasChildProcesses(): Promise<boolean> {
+  hasBlockingChildProcesses(): Promise<boolean> {
     return this.childProcessCheck(this.transport.pid);
   }
 
@@ -734,6 +749,40 @@ class PiAgentSession implements AgentSession {
     return ack?.disposition === "handled";
   }
 
+  /**
+   * Re-read Pi's resources in this process — MCP config included (swe/features/mcp-servers.md
+   * § Applying changes to agents) — through {@link RELOAD_COMMAND}. The command is sent only when
+   * the process lists it: an unknown `/command` would reach the model as a prompt. Pi acks a handled
+   * extension command after its handler (and thus `ctx.reload()`) has run, even during a turn, and
+   * records nothing in the session — so the ack is the "done" signal, and nothing waits for the
+   * `session_start`/`session_shutdown` events the reload fires: those go through the extension
+   * runner, which RPC does not forward (dist/core/agent-session.js emits them there, not through the
+   * session's public `_emit`; the T2 probe of mcp-servers-live-results.md). One caveat the ack cannot
+   * express: a reload refused while a run is active STILL acks handled (Pi catches the handler's
+   * "Wait for the current response to finish" error and reports the command handled), so a caller
+   * must never reload a claimed agent — § Applying changes to agents only reloads unclaimed ones.
+   */
+  async reloadResources(): Promise<boolean> {
+    this.hasReloadCommand ??= this.transport
+      .request("get_commands")
+      .then(
+        (data) =>
+          (data as PiCommandList)?.commands?.some((cmd) => cmd.name === RELOAD_COMMAND) === true,
+      );
+    let available: boolean;
+    try {
+      available = await this.hasReloadCommand;
+    } catch (err) {
+      this.hasReloadCommand = undefined;
+      throw err;
+    }
+    if (!available) return false;
+    const ack = (await this.transport.request("prompt", {
+      message: `/${RELOAD_COMMAND}`,
+    })) as { disposition?: string } | undefined;
+    return ack?.disposition === "handled";
+  }
+
   async setProviderModel(provider: string, modelId: string): Promise<unknown> {
     const data = await this.transport.request("set_model", { provider, modelId });
     const resolved = modelIdFrom(data);
@@ -804,8 +853,10 @@ class PiAgentSession implements AgentSession {
       }>;
     };
     if (!Array.isArray(data?.commands)) return [];
-    // The daemon's own command is not the user's to run.
-    const visible = data.commands.filter((cmd) => cmd.name !== REFRESH_MODELS_COMMAND);
+    // The daemon's own commands are not the user's to run.
+    const visible = data.commands.filter(
+      (cmd) => cmd.name !== REFRESH_MODELS_COMMAND && cmd.name !== RELOAD_COMMAND,
+    );
     return visible.map((cmd) => ({
       id: cmd.name,
       name: cmd.name,
@@ -846,7 +897,11 @@ export class PiAgentClient implements AgentClient {
     this.command = deps.command ?? piCommand(PI_RPC_ARGS) ?? ["pi", ...PI_RPC_ARGS];
     this.factory = deps.transportFactory ?? createProcessTransport;
     this.resolver = deps.binaryResolver ?? resolveBinaryOnPath;
-    this.childProcessCheck = createChildProcessCheck({ run: deps.pgrep, logger: deps.logger });
+    this.childProcessCheck = createBlockingChildProcessCheck({
+      run: deps.pgrep,
+      logger: deps.logger,
+      enabledStdioEntries: deps.enabledStdioEntries,
+    });
     this.sessionFiles =
       deps.sessionFiles ?? new SessionFileReader({ spawn: startInlineSessionFileWorker });
   }

@@ -230,6 +230,8 @@ export class MockAgentSession implements AgentSession {
   private closed = false;
   private readonly exitListeners = new Set<(reason: string) => void>();
   private thinkingLevel = "off";
+  /** How often `reloadResources` ran; public for daemon-level tests (sprint-203/task-002). */
+  reloadResourcesCalls = 0;
 
   // Extension UI (features/extension-ui-rpc.md, sprint-066): no `pi` process exists to script this
   // family, so the mock provider exposes a scripted emitter (`emitUiRequest`) plus a recorder for
@@ -941,6 +943,16 @@ export class MockAgentSession implements AgentSession {
     return Promise.resolve(last && "text" in last ? (last.text as string) : null);
   }
 
+  /**
+   * A mock session always reloads: nothing to re-read, so the answer is `true` — the shape a
+   * caller that treats `false` as "cannot" expects. The count is public so daemon-level tests
+   * (sprint-203/task-002's `reloadIfChanged`) can assert how often they asked.
+   */
+  reloadResources(): Promise<boolean> {
+    this.reloadResourcesCalls++;
+    return Promise.resolve(true);
+  }
+
   /** Command discovery (sprint-040): a deterministic, dependency-free multi-source list — one
    * each of extension/prompt/skill — covering `agent_list_commands_request` without needing a
    * real `pi` binary. */
@@ -997,7 +1009,7 @@ export class MockAgentSession implements AgentSession {
   }
 
   /** A mock session has no runtime to hold child processes. */
-  hasChildProcesses(): Promise<boolean> {
+  hasBlockingChildProcesses(): Promise<boolean> {
     return Promise.resolve(false);
   }
 

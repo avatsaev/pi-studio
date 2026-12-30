@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { ProviderUiRequest, ProviderUiResponse } from "../../provider-contract.js";
 
-import { PI_CAPABILITIES, PiAgentClient, REFRESH_MODELS_COMMAND } from "./agent.js";
+import { PI_CAPABILITIES, PiAgentClient, REFRESH_MODELS_COMMAND, RELOAD_COMMAND } from "./agent.js";
 import { createPiEventMapper, mapPiEvent, mapToolCall } from "./event-mapper.js";
 import type { PiRpcTransport, PiTransportSpawnArgs } from "./rpc-transport.js";
 
@@ -1615,6 +1615,69 @@ describe("slash-command operations (sprint-037)", () => {
       const { session, transport } = await sessionWith(false);
       expect(await session.reloadModels?.()).toBe(false);
       expect(transport.prompts).toEqual([]);
+    });
+  });
+
+  describe("reloadResources", () => {
+    /** Lists the reload command (or not) and answers a `prompt` with Pi's handled ack. */
+    class ReloadTransport extends FakeTransport {
+      readonly prompts: unknown[] = [];
+      constructor(
+        args: PiTransportSpawnArgs,
+        private readonly listed: boolean,
+      ) {
+        super(args);
+      }
+      override request(command: string, params?: Record<string, unknown>): Promise<unknown> {
+        if (command === "get_commands") {
+          this.requests.push(command);
+          const names = this.listed
+            ? [RELOAD_COMMAND, REFRESH_MODELS_COMMAND, "session-name"]
+            : ["session-name"];
+          return Promise.resolve({
+            commands: names.map((name) => ({ name, source: "extension" })),
+          });
+        }
+        if (command === "prompt") {
+          this.requests.push(command);
+          this.prompts.push(params?.message);
+          return Promise.resolve({ disposition: "handled" });
+        }
+        return super.request(command, params);
+      }
+    }
+
+    async function sessionWith(listed: boolean) {
+      const spawns: ReloadTransport[] = [];
+      const client = new PiAgentClient({
+        command: ["pi", "--mode", "rpc"],
+        transportFactory: (args) => {
+          const t = new ReloadTransport(args, listed);
+          spawns.push(t);
+          return t;
+        },
+        binaryResolver: () => true,
+      });
+      const session = await client.createSession({ provider: "pi", cwd: "/work" });
+      return { session, transport: spawns[0]! };
+    }
+
+    it("sends the hidden command once the process lists it and reads the handled ack as done", async () => {
+      const { session, transport } = await sessionWith(true);
+      expect(await session.reloadResources?.()).toBe(true);
+      expect(await session.reloadResources?.()).toBe(true);
+      expect(transport.prompts).toEqual([`/${RELOAD_COMMAND}`, `/${RELOAD_COMMAND}`]);
+      // The command list is asked once, like `reloadModels`.
+      expect(transport.requests.filter((c) => c === "get_commands")).toHaveLength(1);
+      // Both hidden daemon commands stay out of the user's command list.
+      expect((await session.listCommands?.())?.map((c) => c.name)).toEqual(["session-name"]);
+    });
+
+    it("never sends the command to a process without it (it would reach the model as a prompt)", async () => {
+      const { session, transport } = await sessionWith(false);
+      expect(await session.reloadResources?.()).toBe(false);
+      expect(transport.prompts).toEqual([]);
+      expect(transport.requests).not.toContain("prompt");
     });
   });
 });

@@ -32,6 +32,11 @@ const AGENT_CLOSE_MARGIN_MS = 2_000;
 /** Per-session limit for `closeAll()` at daemon shutdown: the SIGKILL grace plus a margin. */
 export const AGENT_CLOSE_TIMEOUT_MS = PI_KILL_GRACE_MS + AGENT_CLOSE_MARGIN_MS;
 
+/** How long `closeAll()` waits for a spawn still in flight to attach (bounded, so a provider that
+ *  never starts cannot hold the shutdown). Shorter than the close timeout, so the agents step
+ *  stays inside the daemon's shutdown deadline even with a spawn pending. */
+export const AGENT_SPAWN_CLOSE_GRACE_MS = AGENT_CLOSE_MARGIN_MS;
+
 /** A managed agent: its persisted record, optional live session, and derived parent id. */
 export interface ManagedAgent {
   record: AgentRecord;
@@ -657,6 +662,18 @@ export class AgentManager {
    * so a second call is a no-op.
    */
   async closeAll(timeoutMs: number = AGENT_CLOSE_TIMEOUT_MS): Promise<void> {
+    // A spawn still in flight attaches its session AFTER the snapshot below — and its provider
+    // process would survive the shutdown. The spawn path reads `mcp.json`'s fingerprint before it
+    // starts the runtime (sprint-203/t002), so a spawn may take real I/O ticks: wait for the
+    // pending ones (bounded by the grace, so a provider that never starts cannot hold the
+    // shutdown) before snapshotting what is live.
+    const pending = [...this.spawns.values()];
+    if (pending.length > 0) {
+      const grace = Promise.withResolvers<void>();
+      const timer = setTimeout(() => grace.resolve(), AGENT_SPAWN_CLOSE_GRACE_MS);
+      await Promise.race([Promise.allSettled(pending), grace.promise]);
+      clearTimeout(timer);
+    }
     const live = this.listAll().filter((m) => m.session !== null);
     await Promise.all(
       live.map(async (managed) => {

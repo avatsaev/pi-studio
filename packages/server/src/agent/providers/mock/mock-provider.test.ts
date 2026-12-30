@@ -130,6 +130,21 @@ describe("mock provider", () => {
     expect(session.exportHtml).toBeUndefined();
   });
 
+  it("reloadResources resolves true and counts its calls (sprint-203/task-001)", async () => {
+    const client = new MockAgentClient();
+    const session = (await client.createSession({
+      provider: "mock",
+      cwd: "/tmp",
+    })) as MockAgentSession;
+    // Subscribed first: events emitted before the first subscriber are held for it, not dropped.
+    const { events } = collect(session);
+    expect(await session.reloadResources?.()).toBe(true);
+    expect(await session.reloadResources?.()).toBe(true);
+    expect(session.reloadResourcesCalls).toBe(2);
+    // A mock reload is invisible: no rows, no turn, nothing emitted.
+    expect(events).toEqual([]);
+  });
+
   it("implements the thinking-level surface with a static clamped list (sprint-070)", async () => {
     const client = new MockAgentClient();
     const session = await client.createSession({ provider: "mock", cwd: "/tmp" });

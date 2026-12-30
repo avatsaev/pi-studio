@@ -1,7 +1,7 @@
 # Task 003 — Reaper ignores the agent's own stdio MCP servers
 
 - **Sprint:** sprints/sprint-203-mcp-servers-agents
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/server (agent, reaper)
 - **Priority:** P1

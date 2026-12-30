@@ -1,7 +1,7 @@
 # Task 005 — Client facade for MCP servers
 
 - **Sprint:** sprints/sprint-201-mcp-servers-wire-proofs
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/client
 - **Priority:** P1

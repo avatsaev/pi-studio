@@ -4760,14 +4760,19 @@ t001 beside t004; t002; t003 (same files as t001/t002).
 t001 beside t004; t002; t003. Independent of sprint 203: t001 and t004 need only 201, t002 needs the daemon of 202 for its browser check.
 
 ### sprint-205-mcp-servers-close
-> **What it ships.** Docs, fragment, green gates, the remaining live proofs and the acceptance run. Planned 2026-12-19.
+> **Implementation built; verification partial (2026-12-30).** Task-001 docs/fragment are implemented.
+> Task-002 records T1 seen, partial Linux T3 and acceptance 2/4/5/6/8/9/10/11 seen against a throwaway production
+> daemon. Other acceptance items, full T3 and native desktop/Cargo remain open; no Docker, Mac, uvx or Cargo available; local scripted model used with real Pi. Inherited npm gate pass excludes bootstrap.test.ts; no product-code changes,
+> so no duplicate npm gate run. Evidence: `packages/server/docs/mcp-servers-live-results.md`, sprint-205.
+> Sprint-204/task-004 real-Pi codemode browser check is now seen (live and after daemon restart);
+> its task note records the evidence. This sprint is not an all-green live close.
 
 | Task | Title | Type | Depends on | Covers |
 |------|-------|------|------------|--------|
 | task-001 | Docs, fern page and changelog fragment | docs | s202/t003, s203/t002–t004, s204/t003, s204/t004 | docs rule |
 | task-002 | Gates, live proofs T1/T3, acceptance run, spec close | test + docs | task-001 | T1, T3, acceptance 1–12 |
 
-t001; t002.
+t001: docs implemented; t002: evidence recorded, outstanding verification remains open.
 
 ## Coverage check
 
@@ -4978,7 +4983,7 @@ and is planned by sprints 107–111; see its row at the end of the table.
 | features/context-shake.md (D1–D11, owner decisions 2026-12-14; proofs P1, P2) | s190/t001-005 (text helpers; regions and scoring; planner and drafts; spill store; packaging), s191/t001-007 (wire and SDK; `shakeSession`; mock; daemon handler; hydration; workbench; live check and close), s192/t001-007 (proofs T7/T10/T11; settings wire; settings store; `maintenance.ts`; live dividers and hidden cancels; Context category; live check and close). **Planned 2026-12-14.** Not turned into tasks, by decision: reasoning-block removal (D4, T1), overflow recovery by shake, omp's other Context controls (per-model thresholds, idle compaction, mid-turn summarization, read superseding), per-workspace settings, more manual presets. Open choice from the mockups, taken as planned unless the owner changes it: "Compact now" stays the primary button; no "what was removed" list in the divider |
 | features/steering-queue-controls.md (S1–S16, owner request 2026-12-11; Send all now added the same day) | s184/t001-007 (wire and SDK; providers; daemon queue copy; retract and force, with the oldest-message target; workbench row actions, the Send all now bar and composer merge; documents; live check and close). **Done 2026-12-11**, live-checked with real Pi in two browser windows (`packages/server/docs/steering-controls-live-results.md`); desktop window, Chromium, macOS and Windows not run. Not turned into tasks, by decision: editing in place in the timeline, sending a not-yet-queued message now, "Edit all", joining the queued messages into one prompt, CLI commands, reordering the queue, follow-up controls in the workbench, per-device access rules |
 | features/skill-categories.md (K1–K16, PM request 2026-12-14 reviewed with the owner 2026-12-15) + desktop-onboarding.md § Addition 2026-12-15 (R1–R12) + amendments to skills-manager.md, pi-resource-management.md, extension-packs-settings.md, grills/desktop-onboarding.md (D35–D38) | s193/t001-006 (proofs; wire and SDK; catalog reader; writer and RPC; reconcile; planner), s194/t001-005 (pi-molagent: catalog v2; profile removed; readiness from Pi; pipeline texts; docs and 4.0.0), s195/t001-004 (presentation; hook; panel; live check), s196/t001-004 (flow and summary; workspace screen; step UI and removals; live check), s197/t001-002 (docs and fragments; gates and close). **Planned 2026-12-15.** Not turned into tasks, by the PM's request: a survey or sharing, free text, user-made categories, showing fields in Settings, partial downloads, moving folders, Coding changes. Known gap by design: a `pi update` outside Pi Studio leaves a new folder of an off category loaded until the next reconcile |
-| features/mcp-servers.md (D1–D26 from grill `grills/mcp-servers.md`, owner 2026-12-19; P1–P8 scope proposals) + planned-change notes in daemon-performance.md § A4 and architecture/websocket-protocol.md | s201/t001-005 (Pi 1.10.0 upgrade; proofs; mirror; wire; SDK), s202/t001-003 (config store; status runner; service and RPC), s203/t001-004 (reload command; fingerprint reload; reaper matcher; nested calls), s204/t001-004 (pure modules; panel; dialogs; chat cards), s205/t001-002 (docs; gates, live proofs and close). **Planned 2026-12-19.** Not turned into tasks, by decision (spec § Later): panel OAuth sign-in (iteration 2, T7), project `.pi/mcp.json` and a trust UI, detecting an extension that replaces built-in MCP, other paste formats, CLI commands (D18), telemetry (D5), a file watch (D24) |
+| features/mcp-servers.md (D1–D26 from grill `grills/mcp-servers.md`, owner 2026-12-19; P1–P8 scope proposals) + planned-change notes in daemon-performance.md § A4 and architecture/websocket-protocol.md | s201/t001-005 (Pi 1.10.0 upgrade; proofs; mirror; wire; SDK), s202/t001-003 (config store; status runner; service and RPC), s203/t001-004 (reload command; fingerprint reload; reaper matcher; nested calls), s204/t001-004 (pure modules; panel; dialogs; chat cards), s205/t001-002 (docs; gates, live proofs and close). **Built 2026-12-30; sprint-205 live close partial** (T1 and browser acceptance 2/4/5/6/8/9/10/11 seen; full T3, remaining acceptance and desktop gate open; results under server/docs). Not turned into tasks, by decision (spec § Later): panel OAuth sign-in (iteration 2, T7), project `.pi/mcp.json` and a trust UI, detecting an extension that replaces built-in MCP, other paste formats, CLI commands (D18), telemetry (D5), a file watch (D24) |
 | features/sunset-relay-web-client.md (R1–R11) | 206–210 |
 
 ## Open questions — TODO(verify)
@@ -5323,8 +5328,10 @@ Carried from the scope; resolve against the live source while implementing the o
 > claim on its source (busy pre-check only), because concurrent forks of one source must both succeed. Decided in
 > 188/t4: a fork resumes with the model/thinking recorded in the branch at the fork point, not the source's current ones.
 - [ ] MCP servers (`features/mcp-servers.md`, 2026-12-19): D1–D26 are the owner's (grill); P1–P8 are scope proposals taken as
-      accepted with the plan unless the owner overrules them. Open: T2 (`ctx.reload()` safety, s201/t002, against Pi 1.10.0
-      from s201/t001) gates D15 and s203/t001–t002; T4–T6 (s201/t002); T1 and T3 (s205/t002); T7 is iteration 2.
+      accepted with the plan unless the owner overrules them. Built, verification partial 2026-12-30:
+      T1 seen; T4/T5 and T6 wire evidence recorded; T2 extension safety and full T3 remain open. Browser
+      acceptance 2/4/5/6/8/9/10/11 seen, others not seen in full; native desktop/Cargo not run. T7 is iteration 2.
+      Evidence: `packages/server/docs/mcp-servers-live-results.md` (sprint-205).
 - [ ] Sunset of the relay and the web client (`features/sunset-relay-web-client.md`, 2026-12-23): R1 and R2 are the
       owner's; R3–R11 are proposals taken as accepted with the plan. **Run 206–210 before 201–205**: the MCP plan counts
       the relay as a way to a daemon (its D1), which s210/t002 corrects. One pull request (R11). Owner to confirm R7

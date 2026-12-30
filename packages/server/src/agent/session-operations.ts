@@ -6,7 +6,7 @@ import type { HandlerRegistry } from "../ws/router.js";
 import type { AgentManager } from "./agent-manager.js";
 import type { AgentStreamSubscriptions } from "./agent-stream-subscriptions.js";
 import type { AgentClient } from "./provider-contract.js";
-import type { AgentService } from "./agent-service.js";
+import type { AgentService, McpReloadControl } from "./agent-service.js";
 import { appendStreamEvent, spawnOrResumeSession } from "./agent-service.js";
 import { FIGURES_AGENT_ID_ENV } from "./figure-store.js";
 import type { QueueKind } from "./steering-queue.js";
@@ -28,6 +28,9 @@ export interface SessionOpsDeps {
   broadcast: (sessions: Iterable<Session>, message: unknown) => void;
   /** Who receives each agent's `agent_stream` frames. */
   streams: AgentStreamSubscriptions;
+  /** Live-session MCP reloads (`McpReloadControl`, sprint-203/t002): marks the fingerprint a
+   *  forced resume spawns/resumes against. */
+  mcpReload?: McpReloadControl;
   now?: () => string;
 }
 
@@ -64,7 +67,8 @@ export class SessionOperationsService {
   }
 
   /**
-   * `interrupt_agent`. A turn whose provider session is still starting is canceled
+   * `interrupt_agent`. A new/switch/clone waiting for MCP reload is canceled before reaching Pi.
+   * A turn whose provider session is still starting is canceled
    * (`AgentService.cancelPendingStart`): it settles once, as `turn_canceled` then `idle`, and the
    * start carries on. A turn the provider already has is interrupted there; its `turn_canceled`
    * and its `idle` come from the turn itself. Only an agent with no turn in flight and a status
@@ -78,7 +82,10 @@ export class SessionOperationsService {
     const managed = this.deps.manager.get(agentId);
     if (!managed) return { type: "interrupt_response", agentId, ok: false };
 
-    if (this.deps.service.cancelPendingStart(agentId)) {
+    if (
+      this.deps.service.cancelSessionOperationWait(agentId) ||
+      this.deps.service.cancelPendingStart(agentId)
+    ) {
       return { type: "interrupt_response", agentId, ok: true };
     }
     const turnInFlight = this.deps.service.hasTurn(agentId);
@@ -279,11 +286,16 @@ export class SessionOperationsService {
 
     // The id is minted first: the imported session's process needs it (`show_figure`'s folder).
     const agentId = randomUUID();
+    const mcpFingerprint = await this.deps.mcpReload?.beforeSpawn();
     const result = await client.importSession({
       providerHandleId,
       cwd,
       env: { [FIGURES_AGENT_ID_ENV]: agentId },
     });
+
+    if (mcpFingerprint !== undefined) {
+      this.deps.mcpReload?.markApplied(result.session, mcpFingerprint);
+    }
 
     // Create the agent record and seed the timeline BEFORE publishing.
     const record: AgentRecord = {

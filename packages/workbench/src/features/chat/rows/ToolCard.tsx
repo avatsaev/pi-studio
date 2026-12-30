@@ -36,7 +36,7 @@ import {
 import { ArrowUpRight, ChevronRight } from "lucide-react";
 import { clsx } from "clsx";
 import { Dialog, Icon, Spinner } from "@av-pi-studio/ui-library";
-import { DiffView, parseDiff } from "../../files/DiffView.js";
+import { parseDiff } from "../../files/DiffView.js";
 import { openFileTab } from "../../files/open-file-tab.js";
 import { resolveFileOpenTarget } from "../../../timeline/file-open-target.js";
 import {
@@ -45,18 +45,31 @@ import {
   toolBadge,
   toolBody,
   toolFilePath,
+  toolLabel,
   toolPrimaryField,
   toolDiffStats,
   toolStripText,
-  type ToolBodySection,
 } from "../../../timeline/tool-mapping.js";
 import type { ToolRow } from "../../../timeline/row-model.js";
 import { liveTail } from "../../../timeline/live-tail.js";
 import { useRowFold } from "../use-row-folds.js";
 import { Collapse } from "./Collapse.js";
 import { RowShell } from "./RowShell.js";
-import { CopyArgumentsButton, ToolArguments } from "./ToolArguments.js";
+import { ToolBodySections } from "./ToolBodySections.js";
+import type { QuestionnaireView } from "../../questionnaire/binding.js";
+import { QuestionnaireCard } from "../../questionnaire/QuestionnaireCard.js";
+import { AnsweredGroup } from "../../questionnaire/AnsweredGroup.js";
+import { FigureCard } from "../../figures/FigureCard.js";
+import { parseFigure } from "../../figures/figure-details.js";
 import styles from "./rows.module.css";
+
+/** Questionnaire views the timeline bound for this agent (nested calls need the same forms). */
+export interface ToolCardQuestionnaire {
+  agentId: string | null;
+  views: ReadonlyMap<string, QuestionnaireView>;
+  autoFocusRequestId: string | null;
+  sessionTitle: string;
+}
 
 export interface ToolCardProps {
   row: ToolRow;
@@ -65,6 +78,22 @@ export interface ToolCardProps {
   workspaceCwd?: string | null;
   /** Draw the rail connector below this row. `false` on the timeline's last row. */
   connector: boolean;
+  /** Nested calls whose parent is this row, in timeline order. */
+  children?: readonly ToolRow[];
+  /** All nested children by parent callId, for recursively rendering grandchildren. */
+  childrenByParent?: ReadonlyMap<string, readonly ToolRow[]>;
+  /** Bound questionnaires, so a nested ask_user_question renders its form in place. */
+  questionnaire?: ToolCardQuestionnaire;
+}
+
+interface ToolCardContentProps {
+  row: ToolRow;
+  assetBase: string | null;
+  owningPaneId: string | null;
+  workspaceCwd: string | null;
+  children?: readonly ToolRow[];
+  childrenByParent?: ReadonlyMap<string, readonly ToolRow[]>;
+  questionnaire?: ToolCardQuestionnaire;
 }
 
 /** First changed line of a diff plus how many more changed lines follow it — the collapsed
@@ -105,79 +134,30 @@ function statusTrailing(row: ToolRow) {
   );
 }
 
-/** The labelled sections of a tool's expanded body (`toolBody`): shared by `ToolCard` and the
- * questionnaire's answered group, whose "Arguments & raw output" is this same body. */
-export function ToolBodySections({
-  sections,
-  onOpenImage,
-}: {
-  sections: readonly ToolBodySection[];
-  onOpenImage: (src: string) => void;
-}) {
-  return (
-    <>
-      {sections.map((section, i) => (
-        <section key={i} className={styles.toolSection}>
-          <div className={styles.toolSectionLabel}>
-            <span>{section.label}</span>
-            {section.kind === "arguments" && <CopyArgumentsButton arguments={section.arguments} />}
-          </div>
-          {section.kind === "diff" ? (
-            <DiffView patch={section.patch} />
-          ) : section.kind === "code" ? (
-            <pre className={styles.toolCode}>{section.text}</pre>
-          ) : section.kind === "arguments" ? (
-            <ToolArguments arguments={section.arguments} cuts={section.cuts} />
-          ) : (
-            <div className={styles.toolImages}>
-              {section.images.map((img, j) => {
-                const src = `data:${img.mimeType ?? "image/png"};base64,${img.data ?? ""}`;
-                return (
-                  <img
-                    key={j}
-                    className={styles.toolImage}
-                    src={src}
-                    alt=""
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => onOpenImage(src)}
-                    onKeyDown={(ev) => {
-                      if (ev.key === "Enter" || ev.key === " ") onOpenImage(src);
-                    }}
-                  />
-                );
-              })}
-              {section.omitted > 0 && (
-                <span className={styles.toolImagesOmitted}>+{section.omitted} not shown</span>
-              )}
-            </div>
-          )}
-        </section>
-      ))}
-    </>
-  );
-}
-
 /** The last lines of a running call's output. A component so the output is only cut while the
  * tail shows (`Collapse` mounts it), not on every render of a finished card. */
 function LiveTail({ output }: { output: string }) {
   return <pre className={clsx(styles.toolCode, styles.toolLiveTail)}>{liveTail(output)}</pre>;
 }
 
-export function ToolCard({
+function ToolCardContent({
   row,
-  assetBase = null,
-  owningPaneId = null,
-  workspaceCwd = null,
-  connector,
-}: ToolCardProps) {
+  assetBase,
+  owningPaneId,
+  workspaceCwd,
+  children = [],
+  childrenByParent,
+  questionnaire,
+}: ToolCardContentProps) {
   const fold = useRowFold(row.id);
   const expanded = fold.open;
   const bodyRef = useRef<HTMLDivElement>(null);
   const pinnedToEnd = useRef(true);
   const badge = toolBadge(row.tool);
   const body = toolBody(row.tool);
-  const hasBody = body.length > 0;
+  const hasBody = body.length > 0 || children.length > 0;
+  const title = row.tool.kind === "tool" ? toolLabel(row.tool) : toolPrimaryField(row.tool);
+  const [childrenOpen, setChildrenOpen] = useState(true);
   const strip = toolStripText(row.tool);
   const argumentPreview = toolArgumentPreview(row.tool);
   const [openedImage, setOpenedImage] = useState<string | null>(null);
@@ -219,11 +199,7 @@ export function ToolCard({
   }
 
   return (
-    <RowShell
-      disc={<Icon icon={toolIcon(row.tool)} size="xs" color="var(--pi-color-foregroundMuted)" />}
-      discClassName={styles.toolDisc}
-      connector={connector}
-    >
+    <>
       <div className={styles.toolCardBody}>
         <div
           role="button"
@@ -254,8 +230,8 @@ export function ToolCard({
           >
             {badge.label}
           </span>
-          <span className={styles.toolPath} title={toolPrimaryField(row.tool)}>
-            {toolPrimaryField(row.tool)}
+          <span className={styles.toolPath} title={title}>
+            {title}
             {argumentPreview && <span className={styles.toolArgPreview}>{argumentPreview}</span>}
           </span>
           <span className={styles.toolTrailing}>
@@ -306,6 +282,40 @@ export function ToolCard({
         </Collapse>
         <Collapse open={expanded && hasBody}>
           <div ref={bodyRef} className={styles.toolBody} onScroll={handleBodyScroll}>
+            {children.length > 0 && (
+              <section className={styles.nestedCalls}>
+                <button
+                  type="button"
+                  className={styles.nestedToggle}
+                  aria-expanded={childrenOpen}
+                  onClick={() => setChildrenOpen((open) => !open)}
+                >
+                  <ChevronRight
+                    size={12}
+                    className={clsx(styles.toolChevron, childrenOpen && styles.toolChevronOpen)}
+                  />
+                  <span>
+                    {children.length} {children.length === 1 ? "call" : "calls"}
+                  </span>
+                </button>
+                <Collapse open={childrenOpen}>
+                  <div className={styles.nestedList}>
+                    {children.map((child) => (
+                      <div key={child.id} className={styles.nestedCard}>
+                        <NestedToolRow
+                          row={child}
+                          assetBase={assetBase}
+                          owningPaneId={owningPaneId}
+                          workspaceCwd={workspaceCwd}
+                          childrenByParent={childrenByParent}
+                          questionnaire={questionnaire}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </Collapse>
+              </section>
+            )}
             <ToolBodySections sections={body} onOpenImage={setOpenedImage} />
           </div>
         </Collapse>
@@ -322,6 +332,95 @@ export function ToolCard({
       >
         {openedImage && <img className={styles.imageDialogPreview} src={openedImage} alt="" />}
       </Dialog>
+    </>
+  );
+}
+
+/** One nested call: a form, an answered group or a figure when its row is one, else a card. */
+function NestedToolRow({
+  row,
+  assetBase,
+  owningPaneId,
+  workspaceCwd,
+  childrenByParent,
+  questionnaire,
+}: {
+  row: ToolRow;
+  assetBase: string | null;
+  owningPaneId: string | null;
+  workspaceCwd: string | null;
+  childrenByParent?: ReadonlyMap<string, readonly ToolRow[]>;
+  questionnaire?: ToolCardQuestionnaire;
+}) {
+  const form = questionnaire?.views.get(row.callId);
+  if (form?.kind === "open" && questionnaire?.agentId != null) {
+    return (
+      <QuestionnaireCard
+        agentId={questionnaire.agentId}
+        row={row}
+        view={form}
+        connector={false}
+        autoFocus={
+          form.pending[0] !== undefined &&
+          form.pending[0].entry.requestId === questionnaire.autoFocusRequestId
+        }
+        sessionTitle={questionnaire.sessionTitle}
+      />
+    );
+  }
+  if (form?.kind === "answered" || form?.kind === "declined") {
+    return <AnsweredGroup row={row} view={form} connector={false} />;
+  }
+  const figure = parseFigure(row);
+  if (figure !== null) {
+    return (
+      <FigureCard
+        figure={figure}
+        assetBase={assetBase}
+        owningPaneId={owningPaneId}
+        workspaceCwd={workspaceCwd}
+        connector={false}
+      />
+    );
+  }
+  return (
+    <ToolCardContent
+      row={row}
+      assetBase={assetBase}
+      owningPaneId={owningPaneId}
+      workspaceCwd={workspaceCwd}
+      children={childrenByParent?.get(row.callId)}
+      childrenByParent={childrenByParent}
+      questionnaire={questionnaire}
+    />
+  );
+}
+
+export function ToolCard({
+  row,
+  assetBase = null,
+  owningPaneId = null,
+  workspaceCwd = null,
+  connector,
+  children,
+  childrenByParent,
+  questionnaire,
+}: ToolCardProps) {
+  return (
+    <RowShell
+      disc={<Icon icon={toolIcon(row.tool)} size="xs" color="var(--pi-color-foregroundMuted)" />}
+      discClassName={styles.toolDisc}
+      connector={connector}
+    >
+      <ToolCardContent
+        row={row}
+        assetBase={assetBase}
+        owningPaneId={owningPaneId}
+        workspaceCwd={workspaceCwd}
+        children={children}
+        childrenByParent={childrenByParent}
+        questionnaire={questionnaire}
+      />
     </RowShell>
   );
 }

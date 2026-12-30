@@ -46,4 +46,8 @@ export const rpcKeys = {
   /** `listPiPackages()` result — invalidated by `onSkillsChanged` and `onExtensionPacksChanged`,
    *  replaced by an install/remove/on-off answer. */
   piPackages: () => ["piPackages", "list"] as const,
+  /** Global `mcp.json` rows; invalidated by `mcp_servers_changed` and replaced by mutations. */
+  mcpServersList: () => ["mcpServers", "list"] as const,
+  /** The daemon's last `pi mcp list --json` snapshot; replaced by its status push. */
+  mcpServersStatus: () => ["mcpServers", "status"] as const,
 };

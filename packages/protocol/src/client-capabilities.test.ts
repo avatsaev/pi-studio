@@ -44,6 +44,7 @@ describe("capability flag sets", () => {
         "viewerSettings",
         "skills",
         "skillCategories",
+        "mcpServers",
       ].toSorted(),
     );
   });

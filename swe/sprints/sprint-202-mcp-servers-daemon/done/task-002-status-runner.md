@@ -1,7 +1,7 @@
 # Task 002 — Single-flight status run of `pi mcp list --json`
 
 - **Sprint:** sprints/sprint-202-mcp-servers-daemon
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/server (`mcp/`)
 - **Priority:** P1

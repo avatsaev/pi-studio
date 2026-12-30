@@ -136,8 +136,10 @@ src/
                                    `ExtensionsService`; every Pi process is given its path (`resolveClient` → `pythonPath`).
     dev-bootstrap.ts              DEV handler wiring — in-memory agents + mock provider only, no
                                    auth; a handler subset for local testing that includes file
-                                   transfer (`FileTransferService` + upload binary handler) and
-                                   terminals (`registerTerminalHandlers` + binary handler), wired as
+                                   transfer (`FileTransferService` + upload binary handler),
+                                   terminals (`registerTerminalHandlers` + binary handler) and the
+                                   MCP servers family (real `mcp.json` under Pi's home, a
+                                   `createLimiter(1)` lock, mock sessions reload too), wired as
                                    in bootstrap.ts; also the scripted self-update family
                                    (`PI_STUDIO_DEV_UPDATE`, see "Daemon update service");
                                    option `mockExtDelayMs` sets the mock's `#ext idle` spacing;
@@ -329,7 +331,12 @@ src/
                                    `invalid_entry`). Optional
                                    `shakeSession(source, {agentId, home})` (sprint 191: manual
                                    context shake of a stored session, no process) and
-                                   `ShakeError` (codes `not_shakeable`, `cap_exceeded`).
+                                   `ShakeError` (codes `not_shakeable`, `cap_exceeded`). Optional
+                                   `hasBlockingChildProcesses?()` (idle reaper; true when the
+                                   runtime has a child other than its own enabled stdio MCP
+                                   servers or cannot tell; replaces the old `hasChildProcesses`)
+                                   and `reloadResources?()` (live MCP reload; true when the
+                                   runtime acked the hidden reload command handled).
     pi-home.ts                    resolvePiAgentDir(config) — the shared pi-home derivation, used
                                    by both the spawn path (provider-registry.ts, which re-exports
                                    it) and extensions/extensions-state.ts's effectivePiHomeKey /
@@ -340,11 +347,13 @@ src/
                                    `~`-expands and resolves both non-default branches to an
                                    absolute path (against the daemon's own cwd) so every consumer
                                    derives the same directory for a `~`-prefixed or relative
-                                   daemon.piHome/env override. piModelInputFiles(config, cwd) lists
-                                   the files a sessionless Pi answer is read from (agent dir's
-                                   auth/models/settings.json + `<cwd>/.pi/settings.json`; agent dir
-                                   falls back to the daemon's PI_CODING_AGENT_DIR, then ~/.pi/agent)
-                                   for ModelCatalogue. Deliberately dependency-light (only
+                                   daemon.piHome/env override. effectivePiAgentDir(config, env)
+                                   applies Pi's default fallback (resolvePiAgentDir, else the
+                                   daemon's inherited PI_CODING_AGENT_DIR, else ~/.pi/agent) — used
+                                   by piModelInputFiles and the MCP service/status runner.
+                                   piModelInputFiles(config, cwd) lists the files a sessionless Pi
+                                   answer is read from (agent dir's auth/models/settings.json +
+                                   `<cwd>/.pi/settings.json`) for ModelCatalogue. Deliberately dependency-light (only
                                    node:os/node:path + files/resolve-path.ts) — extracted out of
                                    provider-registry.ts specifically so a pure-planning consumer
                                    never pulls in the real PiAgentClient/MockAgentClient runtime.
@@ -484,7 +493,8 @@ src/
                                    (65536); injected clock/timers for tests.
         builtin-extensions/       The daemon's own Pi extensions, loaded into every session with `-e`
                                    (see "Timeline figures"): `figures.ts` (`show_figure`), `maintenance.ts`
-                                   (automatic shake / summary / threshold governance, see "Automatic maintenance"),
+                                   (automatic shake / summary / threshold governance, see "Automatic maintenance";
+                                   also registers the hidden `pi-studio-reload` and `pi-studio-refresh-models` commands),
                                    `paths.ts` (`builtinExtensionPaths`: both files, beside the module on Node, in the
                                    version folder in the binary), tests beside them (`maintenance.pi.test.ts` runs
                                    the real Pi against a local scripted provider). `shake/text.ts`: pure context-shake text helpers
@@ -508,8 +518,17 @@ src/
                                    `pid` of the spawned process. A spawn `ENOENT` names the
                                    working folder when it is missing (`the folder '<cwd>' does
                                    not exist …`), else reports the command as not on PATH.
-        child-processes.ts        createChildProcessCheck — `pgrep -P <pid>` behind
-                                   `AgentSession.hasChildProcesses` (injectable runner).
+        child-processes.ts        createBlockingChildProcessCheck — direct children from pgrep+/proc
+                                   (Linux), ps (macOS), behind `hasBlockingChildProcesses`. Enabled
+                                   stdio MCP servers do not block reaping: preserves empty argv
+                                   elements, recognizes npm's rewritten `npm exec ...` title and
+                                   no-argument shebang scripts with interpreter flags; unknown
+                                   children keep the process. Interpreter flags are checked per
+                                   interpreter: shells allow -e/-eu/-p, but never inline -c/-ec.
+                                   `npx-process-title.ts` mirrors npm 11's
+                                   option boundary (boolean/value/shorthand/=), positional redaction
+                                   and ps title form. Recheck on npm changes; no runtime npm import
+                                   or process spawn, and never log titles/arguments.
         session-hydration.ts      hydrateTimelineFromSessionFile — rebuild a timeline by reading
                                    Pi's own on-disk JSONL session file (no live process needed);
                                    `readTodosFromSessionFile` (throws on an unreadable file). The
@@ -564,7 +583,7 @@ src/
                                    `mockExtDelayMs`, default 1000 ms);
                                    `MockAgentSession.emitUiRequest`/`uiResponses` (sprint-066) let
                                    tests script the generic UI channel with no `pi` process;
-                                   `hasChildProcesses()` answers `false`.
+                                   `hasBlockingChildProcesses()` answers `false`.
                                    `emitTodos`/`readTodos` + `#todo …` recipes (sprint-079).
         todo-script.ts            Pure `#todo` recipe parser + builders (dev daemon).
         todo-script.test.ts
@@ -1265,6 +1284,16 @@ src/
                                     a package request matches on its redacted form and spawns
                                     with the REAL settings entry.
 
+  mcp/                            Pi's global `<agentDir>/mcp.json` management (swe/features/mcp-servers.md; sprints 201–204).
+    mcp-config.ts                 `readMcpConfig` (missing → empty doc; damaged/non-object/non-object `mcpServers` → `config_unreadable` with a source-free message), `serializeMcpConfig` (detected indent), `writeMcpConfigAtomic` (resolve symlink target, temp file in the same directory mode 0600, fsync, rename; creates the directory; cleans the temp on failure), `mutateMcpConfig` (fresh read under the injected `piPackagesLock`, pure op, atomic write), `fingerprint`/`fingerprintSync` (`ino:mtimeMs:size` or `"missing"`), `enabledStdioEntries` (enabled valid stdio entries cached by fingerprint) and `redactJsonSyntaxError` (only Pi rule messages pass; engine parse text is reduced to `invalid JSON` with a position).
+    mcp-operations.ts             Pure save/patch/remove/import/set-options over a parsed doc, `canonicalJson`/`entryHash` (sha256 of sorted-key JSON), `findByCollisionKey` (exact then `-`/`_` collision key), `serversOf`. Caps: 64 KiB on a saved entry (`saveMcpServer` only), 64 import entries and 256 KiB per import (import checks no per-entry cap). Save keeps `oauth`, mirror-unknown keys, `keepSecrets` values and a compatible stored `type` omitted from input (never synthesizes a type; a transport switch drops an incompatible one); replace needs `expectedHash`; import is all-or-nothing and wholesale; collisions/sizes/names are refusals, never throws.
+    mcp-view.ts                   `secretView` (`${NAME}`, single word + `${NAME}`, or `!command` → `{kind:"reference"}`; everything else `{kind:"set"}`), `serverView`/`view` (every row, invalid ones included with `valid:false` + `invalidReason`; `oauth` values never sent, `hasOAuthClient` only), `builtinDisabled` (`settings.json` parses and its `extensions` array contains `-builtin:mcp`).
+    mcp-status.ts                 `McpStatusRunner` — single-flight `piCommand(["mcp","list","--json"])` run in `<agentDir>` with the agents' env (`PI_CODING_AGENT_DIR` last), 60 s cache (`MCP_STATUS_CACHE_TTL_MS`), 90 s overall cap (`MCP_STATUS_TIMEOUT_MS`), 1 MiB stdout (`MCP_STATUS_STDOUT_MAX_BYTES`), `invalidate()` kills/kicks a stale generation so a write is never answered with the old file; `parsePiMcpListOutput` (passthrough shape, exit code ignored, tools get `toolExposure[name] ?? exposure ?? "codemode"`, errors cut to 2 048 characters) and the credential-safe error rule: when that server's entry has `env`/`headers`/`oauth`/`auth`, the entry cannot be determined, or `mcp-auth.json` exists but is unreadable/unparsable, the row error is the fixed `connection failed, see the log` (the auth-file rule applies to every row); `configErrors` pass through `redactJsonSyntaxError`. Never rejects: spawn/parse failures are `unavailable` snapshots. `onSnapshot` fires only when a flight finishes, never at start.
+    mcp-service.ts                `McpServersService` — `agentDir`/`configPath`/`logPath` from `effectivePiAgentDir(config)`; list reads only; save/patch/remove/import/setOptions mutate under the lock; `remove` with `signOut` runs `pi mcp logout -- <name>` (30 s cap, exit 0 = success, `-h`/`--help` refused, Pi output never forwarded) first only for an OAuth-capable entry matching the hash, and a logout failure keeps the entry; `signOut` is the standalone P8 request (OAuth-capable HTTP without an `Authorization` header or `auth.provider`; loads like Pi, first valid entry of a `-`/`_` collision); every successful write runs `broadcast mcp_servers_changed {reason:"mutation"}` → invalidate + start a status run (not awaited) → `afterWrite` (bootstrap: `reloadIdleAgents`, not awaited) → answer `{ok:true, servers}`; `close()` stops the logout children.
+    mcp-rpc.ts                    `registerMcpServersHandlers` — the eight `mcp_servers_*_request` handlers (both bootstraps), validating with the protocol schemas and answering domain results (`{ok:false, error:"invalid"}` on a malformed request, never `rpc_error`); import rejects a raw own `__proto__` name before Zod can drop it and reports every bad entry; request bodies are never logged.
+    mcp-reload-tracker.ts         `McpReloadTracker` (`McpReloadControl` in `agent/agent-service.ts`, so `agent/` never imports `mcp/`): `beforeSpawn`/`markApplied` record the pre-start fingerprint; `reloadIfChanged` is single-flight per session, skips when the fingerprint matches, treats an attempt as applied whatever its outcome (one warn per failure, never provider text; a failed reload retries only on the next fingerprint change or spawn), and rechecks when another edit landed during the reload; `awaitReload` waits for an in-flight reload; `reloadIdleAgents` reloads live unclaimed non-spawning sessions at most 2 at a time, revalidating queued candidates.
+    mcp-*.test.ts                 Unit/integration coverage: config/writer, operations, views, status parser/runner, service, RPC, reload tracker.
+
   logging/
     logger.ts                     Pino logger factory (stdout pretty + rotating NDJSON file; optional `tap`); `flushLogger(logger)` waits for the file to take every line logged so far.
     log-tap.ts                    `LogTap`: pino destination -> sanitised, 8 KiB-capped 1000-line ring + live listeners.
@@ -1597,6 +1626,29 @@ reconnect after a 1013 close and after the daemon's own cut-off).
   `spawnOrResumeSession` passes `record.config.systemPrompt` as `overrides.systemPrompt`, and
   `resumeSession` re-applies it as `--append-system-prompt` (`session-ops.test.ts` pins this).
 
+**MCP reload coordination** (`mcp/mcp-reload-tracker.ts`, `agent/mcp-reload.test.ts`,
+`providers/pi/mcp-review.pi.test.ts`; spec `swe/features/mcp-servers.md`): Pi's live session exposes
+`reloadResources()`, which asks `get_commands` once for the hidden `pi-studio-reload` registered by
+`maintenance.ts`, sends it as a correlated `prompt` only when listed (an unknown `/command` would
+reach the model) and returns `ack.disposition === "handled"` — the ack arrives after `ctx.reload()`
+finished (RPC sends no lifecycle events, and a reload refused while running still acks handled;
+that is why the background sweep skips claimed sessions, while each foreground prompt reloads only
+its own claimed session before `executeTurn`). Spawn, resume and import mark the pre-spawn
+fingerprint. Prompts await their own single-flight reload, then recheck the file;
+a change during a reload is applied before the prompt. Only background sweeps share the two-slot
+limiter (queued candidates are revalidated): another agent's unresponsive Pi cannot delay a prompt.
+Stop cancels the entire pre-provider window, including reload; archive/delete release its turn
+claim without invoking `run`. A spontaneous Pi exit is not a user cancellation: its waiting prompt
+ends as `turn_failed`/`error`, preserving the process exit reason. New/switch/clone, like
+compaction/shake/fork, wait for a reload under their existing claim before replacing the runtime.
+New/switch/clone use `AgentService.afterSessionOperationReload`: 15 s deadline (`reload_timeout`),
+Stop (`canceled`), no delayed callback after either refusal, claim freed in `runExclusive`, and
+session identity checked before provider handoff. Timers/Stop registration are cleared on all exits;
+the shared reload continues. Reload errors log only fixed diagnostics, never provider strings.
+Form saves retain a stored `type` omitted from input only if the fully merged entry remains valid
+with it; absent types stay absent and transport switches drop incompatible stored types. The credential-free bundled-Pi regression suite gates real `session_shutdown`
+handlers and checks local provider requests and actual MCP server process counts.
+
 **`ProviderRegistry`** — resolves a provider id string to an `AgentClient`.
 Two built-in providers: `pi` and `mock`.
 
@@ -1868,17 +1920,27 @@ creation" above.
   session, has been idle for the period, holds no claim, has no spawn in flight, is not
   `running`/`initializing`, has no pending `agent_ui` dialog (`AgentUiService.listPending`), holds no
   message Pi Studio queued (`manager.queues.holds(id)`: a Stop leaves the queue in Pi) and
-  `session.hasChildProcesses()` answers `false` (absent member: never closed; the answer is awaited,
-  then eligibility is checked again against the same session). `closeIdleSession(id)` saves the
+  `session.hasBlockingChildProcesses()` answers `false` (absent member: never closed; the answer is
+  awaited, then eligibility is checked again against the same session). `closeIdleSession(id)` saves the
   handle on the record (`updatedAt` untouched, so the list order does not move), sets
   `managed.session = null` and closes the session in the background (a failure is `warn`ed); a
   prompt that arrives during the close resumes a new process through `ensureSession` instead of
   being refused with `busy`, and the closed session's exit is ignored by `detachDeadSession`.
   Nothing is broadcast and the status does not change; the agent's retained extension UI is swept.
-  One `info` line per closed process (`agentId`, `idleMinutes`). Pi's `hasChildProcesses` runs
-  `pgrep -P <pid>` (`providers/pi/child-processes.ts`): exit 0 `true`, exit 1 `false`; no pid, no
-  `pgrep`, Windows or any other status answers `true` with one `warn` per daemon process (live: a daemon whose `PATH`
-  has no `pgrep` closed nothing and warned once). An idle Pi has no child with the `core` or `science` packs (probed on
+  One `info` line per closed process (`agentId`, `idleMinutes`). Pi's `hasBlockingChildProcesses`
+  (`providers/pi/child-processes.ts`) reads its direct children with argv — Linux `pgrep -P <pid>` +
+  `/proc/<child>/cmdline` (NUL-split, empty arguments kept, npm title padding stripped), macOS
+  `ps -A -o pid=,ppid=,args=` filtered by ppid — and answers `false` only when every child matches an
+  enabled valid stdio MCP entry from the injected `enabledStdioEntries` getter (`bootstrap.ts` reads
+  `<agentDir>/mcp.json` cached by fingerprint). `matchesMcpEntry` matches the expanded `~` args as
+  the argv tail with an element before it whose basename starts with the command, an npx process's
+  rewritten `npm exec …` title via the npm 11 mirror (`npx-process-title.ts`, full title, configured
+  positionals redacted), or a known interpreter with optional flags running the command/shebang
+  script (shell `-c`/combined `-ec` and node/python eval/print/command/module flags excluded); a
+  `uvx`-style command exec'd away to a Python script is also recognized. No enabled entries: every
+  child blocks. No pid, Windows, no `pgrep`/`ps`, a bad exit status, an unreadable argv or entries
+  getter answers `true` with one `warn` per daemon process (live: a daemon whose `PATH` has no
+  `pgrep` closed nothing and warned once). An idle Pi has no child with the `core` or `science` packs (probed on
   Linux, sprint 165). A background job from Pi's bash tool (`cmd &`) is reparented away from Pi when the tool's shell
   exits: it does not count as a child and survives the close (live run `docs/idle-processes-live-results.md`). A closed
   agent is an agent after a restart: no session, so `agent_session_stats_request` and `agent_thinking_levels_request`
@@ -3108,6 +3170,72 @@ recommended extensions (features/preinstalled-extensions.md). Invariants:
   string `"unreadable"` rather than defaults; every caller's fail-safe is to do nothing and log
   once, never reset the file.
 
+### MCP servers (`mcp/`; sprints 201–204, `swe/features/mcp-servers.md`)
+
+Pi 1.11 runs its built-in `builtin:mcp` extension in every session and reads the **global**
+`<agentDir>/mcp.json` at process start (`effectivePiAgentDir(config)` — the same dir the spawned
+`pi` sees; `mcp.log` beside it). Project `.pi/mcp.json` is left to Pi. The daemon owns writes
+under `piPackagesLock`; `pi` is spawned only for `mcp list --json` and `mcp logout`. Both
+bootstraps build `McpStatusRunner` + `McpServersService`, register `registerMcpServersHandlers`
+and inject the tracker into the agent services; production's `afterWrite` is
+`mcpReloadTracker.reloadIdleAgents()` (dev: same, with `createLimiter(1)`).
+
+- **Config read/write.** `readMcpConfig` treats a missing file as `{mcpServers:{}}`, strips a BOM
+  and refuses a non-object root or non-object `mcpServers` as `config_unreadable` with a message
+  that never quotes the file (secrets); `mutateMcpConfig` re-reads under the lock, runs one pure
+  operation, and atomically writes a temp file in the same directory (mode 0600, fsync, rename;
+  symlinks followed so the link survives). It keeps other entries, unknown fields and `$schema`;
+  a damaged file short-circuits before the op, so its bytes stay unchanged. Saves preserve
+  `oauth`, mirror-unknown keys, kept `env`/`headers` secrets (`keepSecrets`) and a compatible
+  stored `type` omitted from input; imports are all-or-nothing and wholesale. Refusals are the
+  known codes in `MCP_SERVERS_ERROR_CODES`; `invalid` on malformed requests.
+- **Wire.** Eight `mcp_servers_*_request` handlers, domain answers (`{ok, error?, message?, …}`),
+  never `rpc_error`. `list` reads the file only (no spawn) and reports `configPath`, `logPath`,
+  `builtinDisabled` (`settings.json` `extensions` contains `-builtin:mcp`), and
+  `autoEnableCodemode` when set. `save` adds/replaces (replace needs `expectedHash`),
+  `patch` toggles `enabled` / sets or clears `exposure`, `remove` optionally signs out first,
+  `import` takes `servers` + `replace` (name → hash), `set_options` sets/removes
+  `autoEnableCodemode`, `sign_out` is P8 (OAuth-capable HTTP without `Authorization` header or
+  `auth.provider`; loads like Pi, first valid entry of a `-`/`_` collision), `status` returns the
+  snapshot. Every successful write broadcasts `mcp_servers_changed {reason:"mutation"}` before
+  the answer, invalidates + starts a status run (not awaited), then calls `afterWrite`.
+- **Secret display (D7).** `secretView` sends only `${NAME}`, one word + `${NAME}`, or `!command`
+  as `{kind:"reference", value}`; every other value is `{kind:"set"}`; `oauth` values are never
+  sent (only `hasOAuthClient`). Log lines name the operation/outcome/count, never values, args or
+  URLs; `pi mcp logout` output is never forwarded (a damaged `mcp-auth.json` prints stored tokens).
+- **Status runs.** `McpStatusRunner` is single-flight (`status()` while a flight runs shares it;
+  `invalidate()` kills the child and repeats inside the same 90 s deadline); a finished snapshot is
+  cached 60 s unless `refresh:true`. The child runs `pi mcp list --json` with `cwd = <agentDir>`,
+  the agents' env (`PI_CODING_AGENT_DIR` last) and the spawn seam's tree kill, 1 MiB stdout. Pi's
+  exit code is ignored; stdout is parsed with a passthrough shape (`unparsable` otherwise). Tool
+  exposure resolves `toolExposure[name] ?? row.exposure ?? "codemode"`; errors are cut to 2 048
+  characters, except the credential-safe rule: any `env`/`headers`/`oauth`/`auth` in the server's entry, an
+  undeterminable entry, or an existing unreadable/unparsable `mcp-auth.json` sends the fixed
+  `connection failed, see the log` for that row (the auth-file case applies to every row);
+  `configErrors` pass `redactJsonSyntaxError`. `mcp_servers_status_update` is sent only when a run
+  finishes (any outcome).
+- **Applying to agents.** `McpReloadTracker` fingerprints `mcp.json` (`ino:mtimeMs:size` /
+  `"missing"`) — see **MCP reload coordination** above. Spawn/resume/import mark the pre-spawn
+  fingerprint; every prompt awaits its own single-flight reload before `executeTurn`, raced against
+  Stop (a process exit stays `turn_failed`/`error`); compaction, shake, fork await an in-flight
+  reload; new/switch/clone wait up to 15 s (`reload_timeout`) and Stop (`canceled`) without running
+  the operation later. The reload is `PiAgentSession.reloadResources()` (hidden
+  `/pi-studio-reload` → `ctx.reload()`, ack = done). A foreground prompt reloads its own claimed
+  session before `executeTurn`; only the background sweep is limited to unclaimed, non-spawning
+  sessions (at most 2 at a time, revalidating queued candidates). A failed or unsupported reload
+  counts as applied and logs fixed text once; the agent keeps its old MCP set until the next
+  `mcp.json` fingerprint change or spawn.
+- **Timeline.** `event-mapper.ts` copies Pi's `parentToolCallId` from `tool_execution_start|update|end`
+  into `tool_call.parentCallId` (also on ephemeral partials); `session-hydration.ts` rebuilds
+  `nestedCalls.calls[]` after the parent `toolResult` row with `parentCallId`, name/arguments,
+  `completed` for `"ok"` else `error` (error text or `did not finish` as `output`; no results),
+  `argumentsCut: [{path:"", omittedBytes: argumentsBytes}]` when arguments were omitted, and the
+  parent entry's timestamp. No feature flag; old clients render flat.
+- **Idle reaper.** `hasBlockingChildProcesses` (see "Idle Pi processes" above) ignores direct
+  children matching enabled valid stdio entries, cached by `mcp.json` fingerprint; any other child,
+  unreadable argv or unanswerable check keeps the process. Titles and arguments never enter logs
+  or UI. Tests: `mcp/mcp-*.test.ts`, `agent/mcp-reload.test.ts`, `agent/providers/pi/mcp-review.pi.test.ts`.
+
 ### Pi resource management (`resources/`)
 
 The daemon's one mutator over Pi's `settings.json` `packages` array (architecture/
@@ -3504,18 +3632,22 @@ kill switch every future viewer plugin reads. Invariants:
   (`manager.closeAll()`, 7 s per session, in parallel) → `session files` (`SessionFileReader.close()`:
   ends the session-file worker thread; production order only)
   → `terminals` (`killAll()`: SIGKILL after 2 s for a shell that ignores SIGTERM) → `installs`
-  (`extensionsService.close()`, which also stops the managed Python's uv, + `resourceService.close()`) → `login flows`
+  (`extensionsService.close()`, which also stops the managed Python's uv, + `resourceService.close()` + the MCP
+  closes, `mcpServersService.close()` and `mcpStatusRunner.close()`) → `login flows`
   (`providerAuthService.close()`) → `transfers` (`fileTransfer.close()`) → `file watch` →
   `status service` → `log service` → `sockets` (`wsHandle.close()`, 1 s grace) → `http` (`closeHttpServer`: closes the
   listener and drops idle and active connections instead of waiting for them) → `pid file`
   (`always`; removed only when it still names this process).
 - **Dev order** (`dev-bootstrap.ts`): the same without `idle sweep` (the timeline sweep's timer stops in
-  `stop accepting`), `session files`, `installs`, `login flows`, `file watch` and `pid file`.
+  `stop accepting`), `session files`, `installs`, `login flows`, `file watch` and `pid file`; in
+  place of `installs` it has an `mcp` step after `terminals` (`mcpServersService.close()`,
+  `mcpStatusRunner.close()`).
 - **Nothing the daemon started outlives it.** A terminal's descendants are signalled before its shell
   (`killTree(pid, signal, then)`, `terminal/pty-backend.ts`), so a foreground process that ignores
   SIGHUP (`nohup`) is stopped too (`pty-backend.test.ts`, real processes). The three steps after
   `terminals` end what the daemon
-  spawned or timed: install children (`pi install`, `skills`) are killed as process trees, SIGTERM
+  spawned or timed: install children (`pi install`, `skills`) and the MCP children (`pi mcp list`,
+  `pi mcp logout`) are killed as process trees, SIGTERM
   then SIGKILL after 2 s (`InstallProcesses.stop()`); queued installs reject; the managed Python's uv group is
   stopped (`ManagedPython.stop()`: SIGTERM, SIGKILL after 5 s; the next start reads `interrupted`); login-flow timers are
   cleared; uploads in flight lose their `.pistudio-upload-*.part` file. The update helper is spawned

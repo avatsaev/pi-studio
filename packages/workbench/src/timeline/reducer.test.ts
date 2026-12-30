@@ -156,6 +156,54 @@ describe("timeline reducer — live tool output (partials)", () => {
   });
 });
 
+describe("timeline reducer — nested tool calls", () => {
+  it("stores parentCallId from the stream event and preserves it across updates", () => {
+    let s = EMPTY_TIMELINE;
+    s = applyStreamEvent(s, toolCall("c1", { kind: "tool", name: "codemode" }, "running"));
+    s = applyStreamEvent(s, {
+      kind: "tool_call",
+      callId: "c1/1",
+      parentCallId: "c1",
+      tool: { kind: "tool", name: "mcp__srv__echo" },
+      status: "running",
+    });
+    s = applyStreamEvent(s, {
+      kind: "tool_call",
+      callId: "c1/1",
+      parentCallId: "c1",
+      tool: { kind: "tool", name: "mcp__srv__echo", output: "hi" },
+      status: "running",
+      partial: true,
+    });
+    const child = toolRows(s).find((r) => r.callId === "c1/1");
+    expect(child?.parentCallId).toBe("c1");
+    expect(child?.tool).toMatchObject({ output: "hi" });
+    expect(toolRows(s)).toHaveLength(2);
+  });
+
+  it("updates a child in place on a partial update that omits parentCallId", () => {
+    let s = EMPTY_TIMELINE;
+    s = applyStreamEvent(s, {
+      kind: "tool_call",
+      callId: "c1/1",
+      parentCallId: "c1",
+      tool: { kind: "tool", name: "mcp__srv__echo" },
+      status: "running",
+    });
+    s = applyStreamEvent(s, {
+      kind: "tool_call",
+      callId: "c1/1",
+      tool: { kind: "tool", name: "mcp__srv__echo", output: "more" },
+      status: "running",
+      partial: true,
+    });
+    const children = toolRows(s);
+    expect(children).toHaveLength(1);
+    expect(children[0]?.parentCallId).toBe("c1");
+    expect(children[0]?.tool).toMatchObject({ output: "more" });
+  });
+});
+
 describe("timeline reducer — tool statusText passthrough", () => {
   it("carries an unrecognized wire status as statusText while normalizing status to running", () => {
     let s = EMPTY_TIMELINE;

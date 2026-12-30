@@ -64,6 +64,8 @@ export interface InstallSpawn {
     timeoutMs: number;
     /** Working directory for the child; omitted = the daemon's own cwd. */
     cwd?: string;
+    /** Aborted by the owner to stop this child now; a fake may ignore it. */
+    signal?: AbortSignal;
   }): Promise<InstallSpawnResult>;
 }
 

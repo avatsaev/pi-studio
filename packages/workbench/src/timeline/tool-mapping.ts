@@ -21,8 +21,31 @@ export function toolIcon(tool: ToolCallDetail): LucideIcon {
   return ICON_BY_KIND[tool.kind] ?? ICON_BY_KIND.tool;
 }
 
-/** Human label for a tool card header, e.g. "shell", "edit". */
+const MCP_TOOL_PREFIX = "mcp__";
+/** Pi's MCP resource tools (`dist/core/mcp-servers.js` `MCP_RESOURCE_TOOLS`). */
+const MCP_RESOURCE_TOOLS = new Set([
+  "list_mcp_resources",
+  "list_mcp_resource_templates",
+  "read_mcp_resource",
+]);
+
+function isMcpToolName(name: string): boolean {
+  return name.startsWith(MCP_TOOL_PREFIX) || MCP_RESOURCE_TOOLS.has(name);
+}
+
+/** `mcp__<server>__<tool>` → `<server> › <tool>` (split at the first `__` after the prefix). */
+function mcpToolLabel(name: string): string {
+  if (!name.startsWith(MCP_TOOL_PREFIX)) return name;
+  const rest = name.slice(MCP_TOOL_PREFIX.length);
+  const sep = rest.indexOf("__");
+  if (sep <= 0 || sep + 2 >= rest.length) return name;
+  return `${rest.slice(0, sep)} › ${rest.slice(sep + 2)}`;
+}
+
+/** Human label for a tool card header, e.g. "shell", "edit", or `<server> › <tool>` for an MCP
+ * tool (`mcp__<server>__<tool>`). */
 export function toolLabel(tool: ToolCallDetail): string {
+  if (tool.kind === "tool") return mcpToolLabel(tool.name);
   return tool.kind;
 }
 
@@ -155,8 +178,12 @@ const BADGE_BY_KIND: Record<ToolCallDetail["kind"], ToolBadge> = {
   tool: { label: "TOOL", token: "foregroundMuted" },
 };
 
-/** Badge for a tool card header. Unrecognized/future kinds fall back to `tool`'s treatment. */
+const MCP_BADGE: ToolBadge = { label: "MCP", token: "foregroundMuted" };
+
+/** Badge for a tool card header. MCP tools (`mcp__*` and the resource tools) get `MCP`;
+ * unrecognized/future kinds fall back to `tool`'s treatment. */
 export function toolBadge(tool: ToolCallDetail): ToolBadge {
+  if (tool.kind === "tool" && isMcpToolName(tool.name)) return MCP_BADGE;
   return BADGE_BY_KIND[tool.kind] ?? BADGE_BY_KIND.tool;
 }
 

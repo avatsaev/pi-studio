@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 
 import treeKill from "tree-kill";
 
@@ -30,6 +30,16 @@ function wholeTokens(tail: string): string {
 
 /** A child's stdout is drained (an unread pipe would block it) but only this tail is kept. */
 const STDOUT_TAIL_MAX = 16_384;
+
+export interface InstallProcessesOptions {
+  logger?: Logger;
+  /** Overridable for tests; defaults to 2 s. */
+  graceMs?: number;
+  /** Bytes of stdout tail kept per child (default 16 KiB). The MCP status runner raises this to
+   *  1 MiB so a 1 000-tool `pi mcp list --json` still parses. */
+  stdoutTailMaxBytes?: number;
+}
+
 /** Only this tail of a child's stderr is kept while it is collected: a runaway install cannot grow
  *  the daemon's memory. Larger than what a failure message stores, so redaction has context. */
 const STDERR_TAIL_MAX = 65_536;
@@ -38,40 +48,100 @@ const STOP_GRACE_MS = 2_000;
 
 /** One running child: its process tree can be signalled, and `exited` settles when it is gone. */
 interface LiveInstall {
+  pid: number | undefined;
   kill(signal: NodeJS.Signals): void;
   exited: Promise<void>;
 }
 
-export interface InstallProcessesOptions {
-  logger?: Logger;
-  /** Overridable for tests; defaults to 2 s. */
-  graceMs?: number;
+/** Whether `pid` still exists (a zombie can still answer `kill(pid, 0)`, which is harmless here). */
+function isPidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+function killPid(pid: number, signal: NodeJS.Signals): void {
+  try {
+    process.kill(pid, signal);
+  } catch {
+    // Already gone.
+  }
+}
+
+/** Every process below `rootPid` right now, recursively (Unix only; [] when it cannot be read). */
+async function listDescendantPids(rootPid: number | undefined): Promise<number[]> {
+  if (rootPid === undefined || process.platform === "win32") return [];
+  const table = await new Promise<string>((resolve) => {
+    execFile("ps", ["-A", "-o", "pid=,ppid="], { windowsHide: true }, (error, stdout) => {
+      resolve(error === null ? stdout : "");
+    });
+  });
+  const childrenOf = new Map<number, number[]>();
+  for (const line of table.split("\n")) {
+    const [pid, ppid] = line.trim().split(/\s+/).map(Number);
+    if (
+      pid === undefined ||
+      ppid === undefined ||
+      !Number.isInteger(pid) ||
+      !Number.isInteger(ppid)
+    )
+      continue;
+    childrenOf.set(ppid, [...(childrenOf.get(ppid) ?? []), pid]);
+  }
+  const found: number[] = [];
+  const queue = [rootPid];
+  for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+    for (const child of childrenOf.get(next) ?? []) {
+      found.push(child);
+      queue.push(child);
+    }
+  }
+  return found;
+}
+
+/** Waits up to `ms` for every pid to go away; returns those still alive when the time ran out. */
+async function waitForPidsGone(pids: readonly number[], ms: number): Promise<number[]> {
+  if (pids.length === 0) return [];
+  const deadline = Date.now() + ms;
+  let alive = pids.filter(isPidAlive);
+  while (alive.length > 0 && Date.now() < deadline) {
+    await new Promise<void>((resolve) => setTimeout(resolve, 20));
+    alive = alive.filter(isPidAlive);
+  }
+  return alive;
 }
 
 export class InstallProcesses {
   private readonly live = new Set<LiveInstall>();
   private readonly logger: Logger | undefined;
   private readonly graceMs: number;
+  private readonly stdoutTailMaxBytes: number;
   private stopped = false;
 
   constructor(options: InstallProcessesOptions = {}) {
     this.logger = options.logger;
     this.graceMs = options.graceMs ?? STOP_GRACE_MS;
+    this.stdoutTailMaxBytes = options.stdoutTailMaxBytes ?? STDOUT_TAIL_MAX;
   }
 
   /** Spawns `command`, keeps the tail of stderr (raw: the executor redacts what it stores), and
    *  kills the whole process tree on timeout rather than just the direct child, so a `pi install`
    *  that itself forked a build/postinstall step doesn't linger. Rejects once `stop()` ran. */
-  readonly spawn: InstallSpawn = async ({ command, env, timeoutMs, cwd }) => {
+  readonly spawn: InstallSpawn = async ({ command, env, timeoutMs, cwd, signal }) => {
     if (this.stopped) throw shuttingDownError();
+    if (signal?.aborted) throw new Error("the process was cancelled");
     const [bin, ...args] = command;
     const child = spawn(bin as string, args, { env, cwd, stdio: ["ignore", "pipe", "pipe"] });
     const result = Promise.withResolvers<InstallSpawnResult>();
     const exit = Promise.withResolvers<void>();
     const install: LiveInstall = {
-      kill: (signal) => {
-        if (child.pid !== undefined) treeKill(child.pid, signal, () => undefined);
-        else child.kill(signal);
+      pid: child.pid,
+      kill: (killSignal) => {
+        if (child.pid !== undefined) treeKill(child.pid, killSignal, () => undefined);
+        else child.kill(killSignal);
       },
       exited: exit.promise,
     };
@@ -87,9 +157,14 @@ export class InstallProcesses {
       timedOut = true;
       install.kill("SIGKILL");
     }, timeoutMs);
+    const onAbort = (): void => {
+      if (!settled) install.kill("SIGKILL");
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
     const end = (): void => {
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
       this.live.delete(install);
       exit.resolve();
     };
@@ -103,7 +178,7 @@ export class InstallProcesses {
       }
     });
     child.stdout?.on("data", (chunk: Buffer) => {
-      stdout = (stdout + chunk.toString("utf8")).slice(-STDOUT_TAIL_MAX);
+      stdout = (stdout + chunk.toString("utf8")).slice(-this.stdoutTailMaxBytes);
     });
 
     child.on("error", (err) => {
@@ -138,10 +213,19 @@ export class InstallProcesses {
   }
 
   private async terminate(install: LiveInstall): Promise<void> {
+    // Record the descendants before SIGTERM: when `pi` exits on SIGTERM its MCP server children
+    // are reparented, and a later tree-kill from `install.pid` can no longer find them.
+    const descendants = await listDescendantPids(install.pid);
+    const startedAt = Date.now();
     install.kill("SIGTERM");
-    if (await settlesWithin(install.exited, this.graceMs)) return;
+    const childExited = await settlesWithin(install.exited, this.graceMs);
+    const remaining = Math.max(0, this.graceMs - (Date.now() - startedAt));
+    const surviving = await waitForPidsGone(descendants, remaining);
+    if (childExited && surviving.length === 0) return;
     this.logger?.warn("an install process ignored SIGTERM: killed");
-    install.kill("SIGKILL");
+    if (!childExited) install.kill("SIGKILL");
+    for (const pid of surviving) killPid(pid, "SIGKILL");
     await settlesWithin(install.exited, this.graceMs);
+    await waitForPidsGone(surviving, this.graceMs);
   }
 }

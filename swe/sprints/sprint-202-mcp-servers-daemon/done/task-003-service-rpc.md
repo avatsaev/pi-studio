@@ -1,7 +1,7 @@
 # Task 003 — `McpServersService`, RPC handlers, pushes, sign-out
 
 - **Sprint:** sprints/sprint-202-mcp-servers-daemon
-- **Status:** backlog
+- **Status:** done
 - **Type:** feature
 - **Area:** packages/server (`mcp/`, `daemon/bootstrap.ts`)
 - **Priority:** P1

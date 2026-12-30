@@ -50,6 +50,13 @@ import { TerminalManager } from "../terminal/terminal-manager.js";
 import { makeTerminalBinaryHandler, registerTerminalHandlers } from "../terminal/terminal-rpc.js";
 import { registerViewerSettingsHandlers } from "../viewers/viewer-settings-rpc.js";
 import { registerContextSettingsHandlers } from "../context/context-settings-rpc.js";
+import { persistedConfigSchema } from "../config/daemon-config.js";
+import { effectivePiAgentDir } from "../agent/pi-home.js";
+import { createLimiter } from "../util/concurrency.js";
+import { McpServersService } from "../mcp/mcp-service.js";
+import { McpReloadTracker } from "../mcp/mcp-reload-tracker.js";
+import { registerMcpServersHandlers } from "../mcp/mcp-rpc.js";
+import { McpStatusRunner } from "../mcp/mcp-status.js";
 import { SERVER_VERSION } from "../version.js";
 import { broadcast, wrapSessionEnvelope } from "./bootstrap.js";
 import { registerDaemonUpdateHandlers } from "../update/update-rpc.js";
@@ -190,6 +197,26 @@ export function startDevDaemon(opts: DevBootstrapOptions): DevBootstrapHandle {
   // sessions stay attached, so in practice only an agent whose session was closed is concerned.
   const timelineSweep = startTimelineSweep({ manager, streams: streamSubscriptions, logger });
 
+  // ── Live-session MCP reloads (sprint-203/t002, swe/features/mcp-servers.md § Applying changes
+  // to agents, D15/P3), as production wires them; dev's mock sessions reload too. Created before
+  // the agent services, which take it as `McpReloadControl`. The config below is the MCP service's
+  // own, hoisted so the tracker's `configPath` is built the same way as its `configPath`.
+  const mcpConfig = persistedConfigSchema.parse({});
+  const mcpReloadTracker = new McpReloadTracker({
+    configPath: join(effectivePiAgentDir(mcpConfig), "mcp.json"),
+    idleSessions: () =>
+      manager
+        .listAll()
+        .flatMap((managed) =>
+          managed.session !== null &&
+          !manager.isClaimed(managed.record.id) &&
+          !manager.isSpawning(managed.record.id)
+            ? [managed.session]
+            : [],
+        ),
+    logger: logger.child({ component: "mcp" }),
+  });
+
   // ── Provider resolution: mock only in dev ───────────────────────────────────
   const mockClient = createMockClient({
     turnDelayMs: opts.mockTurnDelayMs,
@@ -221,6 +248,7 @@ export function startDevDaemon(opts: DevBootstrapOptions): DevBootstrapHandle {
     broadcast,
     streams: streamSubscriptions,
     logger,
+    mcpReload: mcpReloadTracker,
     generateAgentTitle: async ({ prompt }) => deterministicFallback("agent_title", { prompt }),
   });
   agentService.registerHandlers(registry, getActiveSessions);
@@ -231,6 +259,7 @@ export function startDevDaemon(opts: DevBootstrapOptions): DevBootstrapHandle {
     service: agentService,
     broadcast,
     streams: streamSubscriptions,
+    mcpReload: mcpReloadTracker,
   });
   sessionOps.registerHandlers(registry, getActiveSessions);
   registerSteeringControlHandlers(
@@ -251,6 +280,7 @@ export function startDevDaemon(opts: DevBootstrapOptions): DevBootstrapHandle {
     service: agentService,
     broadcast,
     logger,
+    mcpReload: mcpReloadTracker,
   });
   slashCommandOps.registerHandlers(registry, getActiveSessions);
   registerShakeHandlers(registry, {
@@ -262,6 +292,7 @@ export function startDevDaemon(opts: DevBootstrapOptions): DevBootstrapHandle {
     hasPendingUi: (agentId) => agentUiService.listPending(agentId).length > 0,
     releaseUi: (agentId) => agentUiService.sweep(agentId, "aborted"),
     logger,
+    mcpReload: mcpReloadTracker,
   });
 
   registerTimelineHandler(registry, { manager, resolveClient, logger });
@@ -276,6 +307,22 @@ export function startDevDaemon(opts: DevBootstrapOptions): DevBootstrapHandle {
   registerAgentTodosHandlers(registry, { service: agentTodosService });
   registerDaemonStatusHandlers(registry, { service: daemonStatusService });
   registerDaemonLogsHandlers(registry, { service: daemonLogsService });
+
+  // ── MCP servers (swe/features/mcp-servers.md): registered in dev against the real file under
+  // Pi's home, so the panel can be checked against `npm run dev:daemon`. One lock serializes
+  // writes, as in production. After every write the tracker above reloads each idle live agent
+  // whose applied fingerprint differs (sprint-203/t002, P3).
+  const mcpLogger = logger.child({ component: "mcp" });
+  const mcpStatusRunner = new McpStatusRunner({ config: mcpConfig, logger: mcpLogger });
+  const mcpServersService = new McpServersService({
+    config: mcpConfig,
+    lock: createLimiter(1),
+    statusRunner: mcpStatusRunner,
+    broadcast: (message) => broadcast(getActiveSessions(), message),
+    logger: mcpLogger,
+    afterWrite: () => mcpReloadTracker.reloadIdleAgents(),
+  });
+  registerMcpServersHandlers(registry, { service: mcpServersService, logger: mcpLogger });
 
   // ── Daemon self-update (features/self-update.md) from a script (`PI_STUDIO_DEV_UPDATE`): no npm,
   // no helper, nothing on disk. The restart is simulated in this process: every socket is dropped,
@@ -538,6 +585,13 @@ export function startDevDaemon(opts: DevBootstrapOptions): DevBootstrapHandle {
           },
           { name: "agents", run: () => manager.closeAll() },
           { name: "terminals", run: () => terminalManager.killAll() },
+          {
+            // Like production's `installs` step for the MCP children: `pi mcp list` and logout end.
+            name: "mcp",
+            run: async () => {
+              await Promise.all([mcpServersService.close(), mcpStatusRunner.close()]);
+            },
+          },
           { name: "transfers", run: () => fileTransfer.close() },
           { name: "status service", run: () => daemonStatusService.dispose() },
           { name: "log service", run: () => daemonLogsService.dispose() },
