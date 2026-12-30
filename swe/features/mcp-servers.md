@@ -6,7 +6,9 @@
 > `provider-auth-ui.md` (provider list for `auth.provider`), `extension-ui-rpc.md` (`/mcp login` in chat),
 > `model-list-refresh.md` (hidden maintenance command pattern), `extension-tool-calls.md` (generic tool rows),
 > `websocket-protocol` architecture
-> Status: **scoped and planned 2026-12-19** (sprints 201–205, `swe/sprints/PLAN.md`), not built. Source of decisions: grill brief
+> Status: **built 2026-12-30; live close partial** (sprints 201–204 implementation, sprint 205 docs and verification).
+> T1 and acceptance 2, 4, 5, 6, 8, 9, 10, 11 seen; T3 and the other acceptance items remain open; desktop gate not run
+> (no Cargo). Evidence: `packages/server/docs/mcp-servers-live-results.md`, sprint-205 section. Source of decisions: grill brief
 > [`swe/grills/mcp-servers.md`](../grills/mcp-servers.md) (D1–D26, `Status: grilled`).
 
 ## Purpose
@@ -14,8 +16,8 @@
 Pi (1.11.0, the bundled version) already runs MCP inside every agent: its built-in `builtin:mcp` extension reads
 `<agentDir>/mcp.json`, connects stdio and streamable-HTTP servers, and exposes their tools to the model
 (by default through `codemode`). Pi Studio does not switch it off (no `--no-mcp`/`-ne` in `buildPiArgs`).
-What is missing is management: today only someone with a shell on the daemon host can add a server, and
-the only status view is `/mcp` typed in chat.
+Before sprints 201–204, management required a shell on the daemon host and the only status view was
+`/mcp` typed in chat. The implementation below now provides management; live verification remains partial.
 
 This feature adds **Settings → MCP Servers** to the desktop app (and any client that renders the workbench
 Settings), on local and remote daemons alike. It lists, adds, edits, enables/disables, tests, signs out of
@@ -106,7 +108,7 @@ All requests carry `requestId`; all responses are domain answers `{ok: boolean, 
 | `mcp_servers_remove_request` | `name`, `expectedHash`, `signOut: boolean` | `servers` | `not_found`, `stale`, `sign_out_failed`, `spawn_failed`, `config_unreadable`, `write_failed` |
 | `mcp_servers_import_request` | `servers: Record<name, entry>`, `replace: Record<name, expectedHash>` | `servers` | `invalid`, `exists` (a name present on disk but not in `replace`), `stale`, `too_large`, `config_unreadable`, `write_failed` |
 | `mcp_servers_set_options_request` | `autoEnableCodemode: boolean \| null` (`null` removes the key) | `autoEnableCodemode?` | `config_unreadable`, `write_failed` |
-| `mcp_servers_sign_out_request` | `name` | — | `not_found`, `not_oauth`, `sign_out_failed`, `spawn_failed` |
+| `mcp_servers_sign_out_request` | `name` | — | `not_found`, `not_oauth`, `sign_out_failed`, `spawn_failed`, `config_unreadable` |
 | `mcp_servers_status_request` | `refresh?: boolean` | `status: McpStatusSnapshot` | — (an unavailable status is `ok:true` with `status.state:"unavailable"`) |
 
 Pushes (union members, broadcast to every session, no subscribe RPC, no `requestId`):
@@ -258,7 +260,7 @@ status(refresh):
     return await startStatusRun()
 
 startStatusRun():                            # single flight
-    snapshot.state = "running"
+    # No daemon running snapshot: workbench synthesizes Checking after a config-change push.
     cmd = piCommand(["mcp", "list", "--json"]);  null → unavailable(spawn_failed)
     spawn cmd, cwd = agentDir (P4),
           env = processEnvSnapshot() + piHomeEnv(config) + agents.providers.pi.env,
@@ -275,6 +277,10 @@ The run takes no daemon lock: `pi mcp list` only reads config files, except that
 HTTP URL it creates `<agentDir>/mcp-auth.json` (`{}`, 0600) when missing (measured 2026-12-22, Pi 1.11.0).
 That run locks `mcp-auth.json` and may refresh OAuth tokens through Pi's own lock files: read from Pi's
 source, not measured.
+
+Implementation note (sprint 205): unavailable snapshots are cached too; invalidation kills and repeats
+an in-flight generation within the same 90 s deadline. `running` remains an allowed wire value, but
+the daemon does not emit it. See the live-results section for the spec/code reconciliation.
 
 ### Applying changes to agents (D15, P3)
 
@@ -375,7 +381,7 @@ mismatching plaintext credential cannot become a match. Titles and arguments nev
 - **Hydration** (`session-hydration.ts`): after the `tool_call` row of a `toolResult` message, one row per
   `nestedCalls.calls[i]`: `callId = id`, `parentCallId = message.toolCallId`,
   `tool = mapToolCall({name, arguments})` (omitted arguments → `argumentsCut [{path:"", omittedBytes: argumentsBytes}]`),
-  `status`: `ok` → `completed`, `error` and `unfinished` → `error` with the error text (or "did not finish")
+  `status`: `ok` → `completed`, every other value → `error` with the error text (or "did not finish")
   as `output`; timestamp of the parent entry.
 - **Workbench**: `ToolRow.parentCallId`. The composer renders a row whose parent row exists inside the
   parent card's body, as a collapsible list headed by the call count; a row whose parent is unknown renders
@@ -508,9 +514,9 @@ MCP; non-`mcpServers` paste formats; CLI; telemetry; a file watch (D24).
 
 ## TODO(verify)
 
-- [ ] T1. The single binary carries `builtin:mcp` and the lazy `pi mcp` CLI: `pi-studio __pi mcp list --json` on a built binary.
+- [x] T1. (2026-12-30, Linux x64, Pi 1.11.0; live-results sprint-205 section, `205-T1.json`.) The single binary carries `builtin:mcp` and the lazy `pi mcp` CLI: `pi-studio __pi mcp list --json` on a built binary.
 - [ ] T2. `/pi-studio-reload` in RPC mode: Pi acks `handled`; figures, todos (`rpiv-todo`) and `maintenance.ts` work after `session_start {reason:"reload"}`; MCP servers reconnect; how Pi treats other RPC commands during the reload. If reload is unsafe, D15 falls back to "applies to agents started after the change". (2026-12-25: answered for the ack, the MCP reconnect and commands sent during a reload; RPC sends no `session_start`, so the ack means done. Still to check: figures, todos and maintenance after a reload.)
-- [ ] T3. D26 matcher, live, on Linux and macOS: servers launched by `npx`, `uvx`, `node`, `docker run -i` and a shebang script are matched; a bash-tool child and an extension helper are not.
+- [ ] T3. (2026-12-30: review rerun: Linux node/npx and identifiable shebang-only idle close; bash sleep and idle extension-helper controls seen; uvx, Docker and Mac not run; see live-results sprint-205 section.) D26 matcher, live, on Linux and macOS: servers launched by `npx`, `uvx`, `node`, `docker run -i` and a shebang script are matched; a bash-tool child and an extension helper are not.
 - [x] T4. (2026-12-22, Pi 1.11.0, `packages/server/docs/mcp-servers-live-results.md`) `state` values seen: `connected`, `disabled`, `needs-auth`, `failed`; exit 0 only when no entry is invalid and every enabled server is connected (else 1); a hung HTTP server is `failed` after its `timeout` (default 60 s, error `MCP request timed out after 60000ms`) — a hung stdio server was not tried (read from Pi's source); 1 000 tools → 26 319 bytes of `--json` stdout.
 - [x] T5. (2026-12-22, Pi 1.11.0, `packages/server/docs/mcp-servers-live-results.md`) Without stored credentials: exit 0, stdout `No stored credentials for MCP server "<name>".`; unknown name: exit 1, stderr `No MCP server named "<name>". Configured: <names>.`; logout creates `mcp-auth.json` `{}` (0600) when absent.
 - [ ] T6. Live `tool_execution_*` events of codemode calls in RPC mode carry `parentToolCallId`.
@@ -518,15 +524,19 @@ MCP; non-`mcpServers` paste formats; CLI; telemetry; a file watch (D24).
 
 ## Acceptance criteria
 
+2026-12-30 browser run against an isolated production daemon: 2, 4, 5, 6, 8, 9, 10 and 11 are fully seen after the review rerun.
+All other items remain open (partial evidence is not a pass); native desktop and Cargo were unavailable.
+Per-item evidence and reasons: `packages/server/docs/mcp-servers-live-results.md`, sprint-205 section.
+
 - [ ] Given a desktop app on a remote daemon, when the user adds a stdio server through the form, then `<agentDir>/mcp.json` on that host holds it (0600, other entries, unknown fields and `$schema` unchanged) and `pi mcp list` run by hand there shows it.
-- [ ] Given an idle agent with a live Pi process, when a server is added, then its next prompt can call the server's tools without a restart; a running agent gets it on the prompt after its turn; a hand edit of `mcp.json` reaches each agent at its next prompt.
+- [x] Given an idle agent with a live Pi process, when a server is added, then its next prompt can call the server's tools without a restart; a running agent gets it on the prompt after its turn; a hand edit of `mcp.json` reaches each agent at its next prompt.
 - [ ] Given entries with `env`/`headers` values, when any client lists servers, then only reference values (`${NAME}`, `Word ${NAME}`, `!command`) are on the wire; saving the form without retyping a secret keeps it.
-- [ ] Given an entry edited on disk after the panel listed it, when the user saves it, then the answer is `stale`, the file keeps the external edit, and the panel shows the current entry; a save from another client reaches every open panel through `mcp_servers_changed`.
-- [ ] Given a damaged `mcp.json`, then the list answers `config_unreadable` with the path, every write is refused, and the file's bytes are unchanged.
-- [ ] Given two Test presses at once, then exactly one `pi mcp list` process runs; a server that never answers shows `failed` while the others show their real state; a run over 90 s is killed and shows status unavailable (timeout).
+- [x] Given an entry edited on disk after the panel listed it, when the user saves it, then the answer is `stale`, the file keeps the external edit, and the panel shows the current entry; a save from another client reaches every open panel through `mcp_servers_changed`.
+- [x] Given a damaged `mcp.json`, then the list answers `config_unreadable` with the path, every write is refused, and the file's bytes are unchanged.
+- [x] Given two Test presses at once, then exactly one `pi mcp list` process runs; a server that never answers shows `failed` while the others show their real state; a run over 90 s is killed and shows status unavailable (timeout).
 - [ ] Given an OAuth server without tokens, then its row shows Needs sign-in with `/mcp login <name>`; after that command in chat, a refreshed status shows connected; Remove with Also sign out deletes its credentials.
-- [ ] Given a pasted Claude Desktop config with three servers, one of which exists, then the preview shows two new and one "replaces existing"; Import with that row opted in writes all three in one write; if that server changed while the dialog was open, its tick clears and its new hash is not sent without a fresh opt-in.
-- [ ] Given an idle agent whose only Pi children are its enabled stdio MCP servers (launched by `npx`), when the idle timeout passes, then the reaper closes it; with any other child it is kept.
-- [ ] Given a codemode script that calls two MCP tools, then the chat shows both nested under the `codemode` card with titles `<server> › <tool>` and an MCP badge, live, and after reopening the agent (without output).
-- [ ] Given `-builtin:mcp` in Pi's global settings, then the panel shows the banner.
+- [x] Given a pasted Claude Desktop config with three servers, one of which exists, then the preview shows two new and one "replaces existing"; Import with that row opted in writes all three in one write; if that server changed while the dialog was open, its tick clears and its new hash is not sent without a fresh opt-in.
+- [x] Given an idle agent whose only Pi children are its enabled stdio MCP servers (launched by `npx`), when the idle timeout passes, then the reaper closes it; with any other child it is kept.
+- [x] Given a codemode script that calls two MCP tools, then the chat shows both nested under the `codemode` card with titles `<server> › <tool>` and an MCP badge, live, and after reopening the agent (without output).
+- [x] Given `-builtin:mcp` in Pi's global settings, then the panel shows the banner.
 - [ ] Given a daemon without `mcpServers`, then the MCP Servers category is hidden.

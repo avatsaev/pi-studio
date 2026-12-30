@@ -465,7 +465,14 @@ src/
                            tool-mapping.ts (+ test — kind → icon/badge/labelled body sections `COMMAND`/`PATH`/
                            `DIFF`/`QUERY`/`ARGUMENTS`/`OUTPUT`/`IMAGES`, header preview, strip text with image
                            count; kinds are shell/read/edit/write/search/`tool`, an unknown kind falls back to
-                           `tool`'s treatment), tool-arguments.ts (+ test — pure layout model of an extension
+                           `tool`'s treatment; `toolLabel` maps `mcp__<server>__<tool>` to `<server> › <tool>`
+                           (split at the first `__` after the prefix) and `toolBadge` returns the `MCP` badge
+                           for `mcp__*` names and `list_mcp_resources` /
+                           `list_mcp_resource_templates` / `read_mcp_resource`),
+                           tool-grouping.ts (+ test — pure `groupToolRows`: moves each tool row whose
+                           `parentCallId` names an existing tool row and whose parent chain is acyclic into
+                           that parent's `childrenByParent` list (original order); a missing parent or a
+                           cycle leaves the row flat), tool-arguments.ts (+ test — pure layout model of an extension
                            tool's arguments: value rules, depth limit two, `argumentsCut` JSON-Pointer notes,
                            `argumentPreview`, `argumentsJson`), markdown
                            (react-markdown wrapper; `Markdown` for finalized text and
@@ -916,7 +923,7 @@ src/
                             own eager imports (`Dialog`, `LoginDialog`, `provider-auth-store`) into
                             the main bundle ahead of the gear ever being clicked; the panel
                             components stay `lazy()`-loaded regardless of which module imports the
-                            registry array. Five categories today: Model Providers
+                            registry array. Ten categories today: Model Providers
                             (`available: (caps) => caps.providerAuth`, capability-gated; first, so the
                             chat's "Connect a model provider" nudge lands on it), Appearance
                             (`available: () => true`, client-only — AppearancePanel (+ module.css):
@@ -929,9 +936,13 @@ src/
                             (`available: (caps) => caps.skills`, capability-gated — sprint-075/
                             task-006; `skills/` below), Extensions (`available: (caps) =>
                             caps.extensionPacks` = `server_info.features.extensionPacks`, right after
-                            Skills — sprint-160/task-003; `extensions/` below), Context (`available: (caps) =>
+                            Skills — sprint-160/task-003; `extensions/` below), MCP Servers
+                            (`id: "mcp-servers"`, label "MCP Servers", lucide `Plug`,
+                            `available: (caps) => caps.mcpServers` =
+                            `server_info.features.mcpServers`, immediately after Extensions —
+                            sprint-204/task-002, `mcp/` below), Context (`available: (caps) =>
                             caps.contextSettings` = `server_info.features.contextSettings`, right after
-                            Extensions — sprint-192/task-006: ContextSettingsPanel.tsx (+ module.css, lazy)
+                            MCP Servers — sprint-192/task-006: ContextSettingsPanel.tsx (+ module.css, lazy)
                             draws context-settings-view.ts's `contextSettingsView(settings, pending)`
                             (+ test) — omp's four Compaction controls: Auto-Compact switch and the Method
                             Order / Threshold (Default + 10–95 %) / Token Limit (Default + 25K–500K)
@@ -1079,6 +1090,50 @@ src/
                             rows alike, the answer's `packages` replace the cache, success is a
                             toast, a failure keeps `stderr`). No component tests (project policy);
                             the category registration is covered in `settings-categories.test.ts`.
+    mcp/                    Settings → MCP Servers (sprint 204, `swe/features/mcp-servers.md` § Panel,
+                            P7/P8). `McpServersPanel.tsx` (+ module.css): header Add… and Paste JSON…;
+                            the `autoEnableCodemode` switch (absent = Pi's on default), configPath/
+                            logPath, the `builtinDisabled` banner and the `config_unreadable`
+                            read-only state (message + path, every write control disabled); rows
+                            with name, transport summary (command basename + args / URL host),
+                            status chip (`Checking…`, `Connected · N tools`, `Needs sign-in`,
+                            `Failed`, `Disabled`, `Disconnected`, `Unavailable (<reason>)` when the
+                            whole run failed, bare `Unavailable` for a row a finished snapshot left
+                            out, or an unknown open state verbatim), Enabled switch (`patch` with
+                            `expectedHash`), and a menu (Edit…, Test = status `refresh:true`, Sign
+                            out per P8, Remove…; invalid rows get Replace via Paste JSON… and
+                            Remove only); expanding shows tools with exposure, resources, the
+                            last error and the `/mcp login <name>` hint for `needs-auth`.
+                            RemoveDialog (`Dialog`) with Also sign out ticked by default when P8
+                            offers it. `McpServerFormDialog.tsx` (+ module.css): add/edit with
+                            name and transport fixed on edit (D22); stdio command/args/cwd/env,
+                            HTTP URL/headers; description, exposure, collapsed Advanced
+                            (timeout, protocol, `toolExposure` rows, `auth.provider` from
+                            `useProviderAuthList`, HTTP only); kept stored secrets render an empty
+                            field whose placeholder says one is set, untouched they ride
+                            `keepSecrets`; an entry with `oauth` shows the edit-via-Paste-JSON
+                            note; every validation reason is visible (inline or in the summary
+                            next to the form for hidden/collapsed fields), and the body scrolls
+                            inside the Dialog with header/footer fixed. `McpImportDialog.tsx`
+                            (+ module.css): live parse of a whole `mcpServers` config or a bare
+                            map, per-row New / Replaces existing (opt-in checkbox bound to the
+                            `entryHash` the user saw) / Invalid + reason, one `import` request;
+                            ticks survive edits while the row remains `replaces`, are pruned for
+                            removed names / a changed hash, and while the text is temporarily
+                            invalid nothing is pruned; `__proto__` is refused with a visible
+                            reason. `use-mcp-servers.ts` (+ test): list/status queries keyed in
+                            `rpc-keys.ts`, both push subscriptions (`mcp_servers_changed`
+                            invalidates the list and marks the old status `running`;
+                            `mcp_servers_status_update` replaces the snapshot), reconnect
+                            re-list/re-status, one operation at a time, stale → warning toast +
+                            re-list, every other refusal inline at the control from
+                            `mcpRefusalText`, success toasts. Pure modules (node-tested):
+                            `mcp-servers-view.ts` (rows, chips, transport summary, sign-out
+                            eligibility P8, `/mcp login` hint, refusal text), `mcp-server-form.ts`
+                            (form ⇄ entry, validation of the active transport, `keepSecrets`,
+                            hidden-error summary, duplicate/rename/collision errors),
+                            `mcp-import.ts` (parse, preview, opt-in hash binding, `import` payload,
+                            invalid-row prefill).
     skills/                 SkillsPanel (+ module.css — sprint-075/task-006 list+toggle, sprint-076/
                             task-007 remove+update-all, sprint-077/task-007 toolbar Install
                             skill…: search box, a toolbar Update all (Agent Skills only) with
@@ -1739,6 +1794,18 @@ src/
 
 ## Application invariants
 
+- **MCP tool cards and nested calls (sprint 204, `swe/features/mcp-servers.md` § Timeline,
+  D17/P6).** `Timeline.tsx` calls `groupToolRows(rows)`; a tool row whose `parentCallId` names an
+  existing tool row (and whose parent chain is acyclic) is moved into that parent's children, in
+  original order, and a row with a missing parent or a cycle stays a flat top-level row.
+  `ToolCard` renders its children inside the expanded card body as a collapsible section headed
+  `N call(s)` (`childrenOpen` defaults true) and recurses through `childrenByParent` for
+  grandchildren; a nested `ask_user_question` renders its `QuestionnaireCard`/`AnsweredGroup` and a
+  nested `show_figure` its `FigureCard` in place, like top-level rows; any other nested row is a
+  `ToolCard`. Card fold state comes from `Timeline`'s `useRowFolds` (`foldInputs` walks nested
+  children too). MCP tool titles are `<server> › <tool>` (`toolLabel`), the badge is `MCP`
+  (`toolBadge`), and the resource tools (`list_mcp_resources`,
+  `list_mcp_resource_templates`, `read_mcp_resource`) carry the badge with their own name.
 - **Figures (sprint 180).** `Timeline.renderRow` renders a tool row for which `parseFigure` returns a
   figure as `FigureCard`, any other tool row as `ToolCard`. A figure row has no folded state and joins no
   group: `foldInputs` takes tool rows through `features/figures/figure-folding.ts#toolFoldInput`, which

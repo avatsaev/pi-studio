@@ -17,6 +17,9 @@ navigation:
   - page: Quickstart
     path: pages/quickstart.mdx
     slug: quickstart
+  - page: MCP Servers
+    path: pages/mcp-servers.mdx
+    slug: mcp-servers
   - page: Usage data
     path: pages/usage-data.mdx
     slug: usage-data

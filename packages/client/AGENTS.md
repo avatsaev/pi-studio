@@ -33,6 +33,10 @@ Provides:
    `onAgentTodosUpdate`/`hasAgentTodosCapability`, plus a pure per-agent last-value-wins reducer
    with reconnect-safe `seq` reset. No controller layer here — the consumer (sprint-080's
    workbench store) wires it.
+8. **MCP servers facade surface** (sprint-201, `mcp_servers_*`) — `PiStudioClient.hasMcpServersCapability`,
+   `listMcpServers`, `saveMcpServer`, `patchMcpServer`, `removeMcpServer`, `importMcpServers`,
+   `setMcpServerOptions`, `signOutMcpServer`, `getMcpServerStatus`, `onMcpServersChanged`,
+   `onMcpServerStatusUpdate` (see § MCP servers facade surface).
 
 ---
 
@@ -44,7 +48,7 @@ src/
   transport.ts                Transport interface + AnyWebSocket/WsFactory + createWebSocketTransport().
   daemon-client.ts            DaemonClient — WS driver, handshake, RPC, liveness.
   daemon-client.test.ts
-  pistudio-client.ts          PiStudioClient — high-level SDK facade + agent/workspace/provider handles + Extension UI + Agent Todos SDK surface.
+  pistudio-client.ts          PiStudioClient — high-level SDK facade + agent/workspace/provider handles + Extension UI + Agent Todos + MCP servers surface.
   pistudio-client.test.ts
   agent-ui-state.ts           Pure Extension UI reducer/selectors + resolved-dialog retention (sprint-067) — no DOM, no I/O, no timers.
   agent-ui-state.test.ts
@@ -229,6 +233,12 @@ const client = new PiStudioClient(daemonClient);
 | `listExtensionPacks()` / `setExtensionPacks(slugs)` / `syncExtensionPacks()` | `Promise<…Response>` | `extension_packs_list_request` (every catalog pack, `syncInProgress`) / `extension_packs_set_request` (`sync` is the same request with no `packs` key); the last two answer after the sync (`EXTENSION_PACKS_SYNC_TIMEOUT_MS`); a pack dropped from the selection is uninstalled and reported under `removed` |
 | `updateExtensions()`          | `Promise<ExtensionsUpdateResponse>` | `extensions_update_request` — the daemon runs `pi update --extensions` (every unpinned Pi package on its host) after any sync or other Pi package change in progress; answers once it has ended with `{ok, error?}` plus the list fields (`EXTENSIONS_UPDATE_TIMEOUT_MS`) |
 | `onExtensionPacksChanged(handler)` | unsubscribe fn                | Subscribe to `extension_packs_changed` broadcasts (`reason`: `selection` when a selection was persisted, `sync` when a sync ended, `update` when an update of the Pi packages ended; from this client or another) — re-list to pick it up |
+| `hasMcpServersCapability()`    | `boolean`                        | Whether the daemon advertised `mcpServers` — gates the `mcp_servers_*` family and both `mcp_servers_*` broadcasts (`tool_call.parentCallId` has no flag) |
+| `listMcpServers()`             | `Promise<McpServersListResponse>` | `mcp_servers_list_request` — lists `mcp.json` rows without spawning; a `config_unreadable` answer resolves `{ok:false, error, configPath, logPath, message}`, never thrown |
+| `saveMcpServer(req)` / `patchMcpServer(req)` / `removeMcpServer(req)` / `importMcpServers(req)` / `setMcpServerOptions(req)` | `Promise<McpServers…Response>` | the five mutation requests (add/replace, enable/exposure, remove with optional sign-out, one-write import, `autoEnableCodemode`); domain refusals resolve `{ok:false, error, message?}`, never thrown; each waits `PI_PACKAGE_CHANGE_TIMEOUT_MS` on the daemon's Pi-config lock |
+| `signOutMcpServer(name)`       | `Promise<McpServersSignOutResponse>` | `mcp_servers_sign_out_request` — domain refusals (`not_found`, `not_oauth`, `sign_out_failed`, `spawn_failed`, `config_unreadable`) resolve, never thrown; `MCP_SIGN_OUT_TIMEOUT_MS` (45 s; the daemon caps `pi mcp logout` at 30 s) |
+| `getMcpServerStatus(opts?)`    | `Promise<McpServersStatusResponse>` | `mcp_servers_status_request` — `{refresh:true}` forces a fresh `pi mcp list` run (Test); `MCP_STATUS_TIMEOUT_MS` (100 s; the daemon caps its run at 90 s and answers `ok:true` with `status.state:"unavailable"`) |
+| `onMcpServersChanged(handler)` / `onMcpServerStatusUpdate(handler)` | unsubscribe fn | Subscribe to `mcp_servers_changed` (`reason`) and `mcp_servers_status_update` (`status`) broadcasts — each fires only for its own type |
 | `connection`                  | `DaemonClient`                   | Escape hatch to the underlying driver                                                                           |
 
 ### `PiStudioAgentActions` (from `agent(id)`)
@@ -278,7 +288,9 @@ a whole connection. A request that can legitimately take longer names a constant
 | `EXTENSION_PACKS_SYNC_TIMEOUT_MS` | 15 min | `setExtensionPacks()`, `syncExtensionPacks()` (the response follows the sync; `opts.timeoutMs` overrides) |
 | `EXTENSIONS_UPDATE_TIMEOUT_MS` | 15 min | `updateExtensions()` (600 s daemon bound, after any sync it queues behind; `opts.timeoutMs` overrides) |
 | `REMOVE_SKILL_TIMEOUT_MS` / `UPDATE_ALL_SKILLS_TIMEOUT_MS` / `PREVIEW_SKILL_SOURCE_TIMEOUT_MS` / `INSTALL_SKILLS_TIMEOUT_MS` | 660 s / 660 s / 150 s / 660 s | the skills requests above |
-| `PI_PACKAGE_CHANGE_TIMEOUT_MS` | 15 min | `installPiPackage()`, `removePiPackage()`, `setPiPackageEnabled()` (600 s daemon bound per spawn, after any sync, update or other package change it queues behind) |
+| `PI_PACKAGE_CHANGE_TIMEOUT_MS` | 15 min | `installPiPackage()`, `removePiPackage()`, `setPiPackageEnabled()` (600 s daemon bound per spawn, after any sync, update or other package change it queues behind), and every MCP write (`saveMcpServer()`, `patchMcpServer()`, `removeMcpServer()`, `importMcpServers()`, `setMcpServerOptions()`), which waits on the same Pi-config lock |
+| `MCP_SIGN_OUT_TIMEOUT_MS` | 45 s | `signOutMcpServer()` (daemon bound: 30 s per `pi mcp logout` child) |
+| `MCP_STATUS_TIMEOUT_MS` | 100 s | `getMcpServerStatus()` (daemon bound: 90 s per `pi mcp list` run, answered as a domain `unavailable` snapshot) |
 | `WORKTREE_TIMEOUT_MS` | 10 min | `create_pistudio_worktree_request`, `pistudio_worktree_archive_request` (`git worktree add` plus the project's `setup`/`teardown` commands, no daemon-side bound). No facade method sends them; the CLI passes the constant to `request()` |
 
 Everything else keeps the default: `createAgent`/`send` answer at acceptance, `daemon_update_apply_request`
@@ -451,6 +463,18 @@ regression test in `pistudio-client.test.ts`:
 ### `importAgentSession(daemon, args)` (named export)
 
 Sends `import_agent_session` RPC — not agent-scoped. Uses `SESSION_START_TIMEOUT_MS` (see § Per-request timeouts).
+
+### MCP servers facade surface (`mcp_servers_*`, sprint-201)
+
+Consumes the daemon's MCP family (`swe/features/mcp-servers.md` § Client): the methods in the table
+above plus the exported request types (`SaveMcpServerRequest`, `PatchMcpServerRequest`,
+`RemoveMcpServerRequest`, `ImportMcpServersRequest`, `SetMcpServerOptionsRequest`,
+`GetMcpServerStatusOptions`). Every answer is a domain answer (`{ok, error?, message?, …}`) and a
+domain refusal resolves, never throws; only an RPC-level failure (`RpcError`/`RpcTimeoutError`)
+rejects. `hasMcpServersCapability()` checks `server_info.features.mcpServers`; the two subscription
+helpers filter on their own push type and return an unsubscribe fn. `listMcpServers()` spawns nothing;
+the status request shares the daemon's single-flight cache unless `refresh: true`. The
+`tool_call.parentCallId` field has no client capability; callers pass events through unchanged.
 
 ### Extension UI facade surface (`agent_ui_*`, sprint-067)
 

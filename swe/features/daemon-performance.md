@@ -117,9 +117,10 @@ interface AgentSession {
 D16/D26 — this replaces the old `hasChildProcesses` `pgrep`-only rule) lists the direct children with
 their argv — Linux: `pgrep -P <pid>` for the pids and `/proc/<child>/cmdline` (NUL-split) for the argv;
 macOS: `ps -A -o pid=,ppid=,args=` filtered by ppid, argv split on spaces — and answers `true` when any
-child matches none of the enabled stdio MCP entries (the argv-tail matcher `matchesMcpEntry`; the
-entries reach the provider through an injected getter reading `<agentDir>/mcp.json`, cached by
-fingerprint). Anything the check cannot tell (no pid, Windows, no `pgrep`/`ps`, an exit status other
+child matches none of the enabled stdio MCP entries (the argv-tail matcher `matchesMcpEntry`, with
+the pure npm 11 `npx-process-title.ts` mirror for an npx process's rewritten `npm exec …` title
+and interpreter/shebang handling; the entries reach the provider through an injected getter
+reading `<agentDir>/mcp.json`, cached by fingerprint). Anything the check cannot tell (no pid, Windows, no `pgrep`/`ps`, an exit status other
 than 0 or 1, an unreadable argv, an unreadable entries getter) is `true` and is logged once per daemon.
 The mock provider answers `false`.
 
@@ -200,7 +201,7 @@ accepted.
 every 60 s (timer unref'd; stopped by the shutdown runner):
     for each agent with a live session:
         skip unless eligible(agent)
-        if await session.hasChildProcesses(): continue        # absent member: never eligible
+        if await session.hasBlockingChildProcesses(): continue # absent member: never eligible
         skip unless eligible(agent)                           # activity may have come meanwhile
         record.persistence = session.describePersistence(); save
         agent.session = null                                  # detached before the close
@@ -355,7 +356,7 @@ mount, through `known`.
 | A prompt arrives while an idle process is being closed | The agent has no session any more: the prompt resumes a new process. The old one exits in the background |
 | The idle sweep and a prompt race during the child check | Eligibility is checked again after the check; the agent is not closed |
 | A dialog is pending, or the agent is compacting | Not eligible |
-| `pgrep` is missing | Never closed; one warn line per daemon |
+| `pgrep`/`ps` is missing or the children/argv cannot be read | Never closed; one warn line per daemon |
 | An extension keeps state in the Pi process only, with no child process | Lost when the process is closed, as at a daemon restart |
 | Subscribe for an agent with no history and no process (a draft) | An empty page, `seqEnd: null`, a real `timelineId` |
 | Subscribe twice for one agent | One subscription; the second answer is a fresh page (or `unchanged`) |

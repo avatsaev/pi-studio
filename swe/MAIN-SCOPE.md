@@ -320,7 +320,7 @@ provider overrides (`agents.providers`). Per-project `pi-studio.json` holds work
 | [features/composer-prompt-history.md](features/composer-prompt-history.md) | feature (UI) | Built 2026-12-08. ↑/↓ recall from loaded user rows, drafts persisted in `host.storage`, failed send/steer puts the text back |
 | [features/timeline-copy-actions.md](features/timeline-copy-actions.md)   | feature (UI) | Built 2026-12-08. Copy on code blocks, tables (Markdown/CSV), assistant and user rows |
 | [features/model-favourites.md](features/model-favourites.md)             | feature (UI) | Built 2026-12-08. Star models in the menu (listed first), Settings → Models to reorder/remove, Alt+] / Alt+[ cycle; per device |
-| [features/mcp-servers.md](features/mcp-servers.md)                       | feature      | Scoped and planned 2026-12-19 (sprints 201–205), not built (grill `grills/mcp-servers.md`). Settings → MCP Servers manages Pi's built-in MCP config (`<agentDir>/mcp.json`, global only) on local and remote daemons: `mcp_servers_*` family, write-only secrets, single-flight `pi mcp list` status, hidden `pi-studio-reload`, reaper ignores MCP children, `server › tool` cards with nested codemode calls (`parentCallId`); panel OAuth sign-in deferred |
+| [features/mcp-servers.md](features/mcp-servers.md)                       | feature      | Built 2026-12-30 (sprints 201–204; sprint 205 docs/verification partial: T1 and acceptance 2/4/5/6/8/9/10/11 seen; T3, other acceptance and desktop gate open; grill `grills/mcp-servers.md`). Settings → MCP Servers manages Pi's built-in MCP config (`<agentDir>/mcp.json`, global only) on local and remote daemons: `mcp_servers_*` family, write-only secrets, single-flight `pi mcp list` status, hidden `pi-studio-reload`, reaper ignores MCP children, `server › tool` cards with nested codemode calls (`parentCallId`); panel OAuth sign-in deferred |
 | [features/sunset-relay-web-client.md](features/sunset-relay-web-client.md) | feature | Sprints 206–210: removes the relay transport, pairing links, `packages/relay` and `packages/web-client`. |
 
 ### Architecture
@@ -484,10 +484,13 @@ provider overrides (`agents.providers`). Per-project `pi-studio.json` holds work
       [features/composer-prompt-history.md](features/composer-prompt-history.md),
       [features/timeline-copy-actions.md](features/timeline-copy-actions.md) and
       [features/model-favourites.md](features/model-favourites.md) § TODO(verify).
-- [ ] MCP servers (scoped 2026-12-19): `builtin:mcp` and `pi mcp` inside the single binary, `/pi-studio-reload`
-      (`ctx.reload()`) safety for the daemon's extensions, the reaper's argv-tail matcher on Linux and macOS, the
-      real `pi mcp list --json` output, `pi mcp logout` without credentials, `parentToolCallId` on live codemode
-      calls — see [features/mcp-servers.md § TODO(verify)](features/mcp-servers.md).
+- [ ] MCP servers (built 2026-12-30; live close partial): T1 binary verified on Linux; T4/T5 and T6 wire
+      observations are recorded in `packages/server/docs/mcp-servers-live-results.md`. T2 extension safety
+      remains partial; T3 uvx/Docker/macOS matrix remains open (Linux node/npx/identifiable shebang
+      idle close and bash/idle-helper keep-alive observed); T7 is iteration 2.
+      Browser acceptance 2/4/5/6/8/9/10/11 seen, the other
+      items not seen in full; native desktop/Cargo not run (toolchain unavailable). See
+      [features/mcp-servers.md § TODO(verify)](features/mcp-servers.md) and the sprint-205 results table.
 - [x] Timeline figures and the managed Python (built 2026-12-10; answers in the two live-results files under
       `packages/server/docs/`, open remainders in each spec's § TODO(verify)): `-e` with a file beside the compiled binary,
       Pi's `resizeImage` inside it, the static uv build with glibc wheels, uv's limits (wheels only, parallelism,

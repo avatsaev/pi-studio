@@ -197,6 +197,16 @@ to that machine, so read a third-party package's source before you install it.
   <img src="packages/cli/assets/screenshots/settings-extensions.webp" alt="Pi Studio — Settings → Extensions with the Baseline pack's packages and the install field" width="850">
 </p>
 
+### MCP servers
+
+Settings → MCP Servers manages Pi's own global MCP servers (`mcp.json` on the daemon's machine) on
+local and remote daemons: add stdio or HTTP servers, paste a Claude/Cursor-style configuration to
+import several at once, check connection status and tools, and remove a server with optional
+sign-out. Literal `env` and `headers` secrets are never sent back to the app — leave a field empty
+to keep the stored value. A server that needs OAuth sign-in shows the `/mcp login <name>` command to
+run in chat, and running agents pick up changes without a restart. See
+[MCP servers](https://pi-studio.docs.buildwithfern.com/mcp-servers).
+
 ## The CLI
 
 `pi-studio` is the daemon's command line, for servers, scripts and staying in the terminal: it starts and

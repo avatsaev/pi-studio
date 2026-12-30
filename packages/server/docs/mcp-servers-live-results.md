@@ -836,3 +836,219 @@ the OS or the command itself replaces the head — `npx`/shebang scripts show up
 
 - The codemode turn above ran against a **scripted** model, so nothing here says anything about how a real
   model paces its calls — only about the wire records Pi emits for the calls it does make.
+
+## Sprint 205 close attempt — 2026-12-30 (Linux x64)
+
+**Built, partially live-verified; not an unconditional acceptance close.** This section supersedes the
+opening paragraph's “T1, T3 … out of scope” for this run only. No product code changed. Evidence artifacts
+are in the delivered `out/205-*` files; scripts are also retained in `out/` (their `/tmp` paths describe
+this run, not installed product requirements). Node v24.23.0, bundled Pi 1.11.0.
+
+### Isolation and gates
+
+- `npm ci`: exit 0 (`205-npm-ci.log`). Started the required dev daemon/UI, waited for :6767/:5173;
+  dev HOME `/tmp/mcp205-dev`, state `/tmp/mcp205-dev/state`. Its answers are **not** acceptance evidence.
+- Stopped only that dev daemon (PID 1647), then ran `node packages/server/dist/daemon/main.js` with
+  `HOME=/tmp/mcp205-home`, `PI_STUDIO_HOME=/tmp/mcp205-state`, autosync/managed Python/update checks off,
+  `PI_OFFLINE=1`, idle timeout `0.02` minutes and allowed origin `http://localhost:5173`.
+  `205-production-daemon.log` records provider **pi**, PID 1955, isolated home, listening and recovery.
+  Browser used exactly `http://localhost:5173`, forwarding to this production daemon. No user's daemon
+  was restarted. No model key, Docker, Mac or external model/OAuth service was available. The review rerun below
+  uses a local scripted model endpoint; lack of a key does not block deterministic Pi tool checks.
+- npm build/typecheck/lint/test gates: **inherited pass**, user-provided `gate` job on merged code;
+  487 files / 7716 tests, **bootstrap.test.ts excluded** (`205-inherited-gate-result.md`). Not rerun:
+  this task changes documentation only, per the requested gate policy. This is not a claim that the
+  unexcluded `npm test` ran here. `build:server` (dev startup) and `build:cli` ran to prepare live artifacts.
+- Scoped `npx oxfmt --check` on all five changed Markdown files: **not checked**: formatter reports
+  “Expected at least one target file. All matched files may have been excluded by ignore rules.”
+  Retrying with `--ignore-path /dev/null` gave the same result (`205-format-check.log`); no format pass claimed.
+  `git diff --check`: pass (`205-diff-check.log`). No TypeScript, CSS or runtime changes.
+- `cargo xtask ci`: **not run**, attempted command exited 127, `cargo: not found`
+  (`205-desktop-gate.log`). `cargo fmt --all`: **not run**, same missing toolchain. Native desktop:
+  **not run**, no desktop runtime. Thus the all-gates task checkbox remains open.
+- `npm run build:binary -- --target linux-x64 --out-dir /tmp/mcp205-binary`: exit 0
+  (`205-binary-build.log`); `npm run test:binary -- /tmp/mcp205-binary/pi-studio-0.3.22-linux-x64`:
+  exit 0 (`205-binary-smoke.log`). Its mock turn proves only the smoke contract, not MCP/Pi tool calls.
+
+### T1 and T3
+
+- **T1 — seen.** With this built executable and isolated HOME/state,
+  `pi-studio __pi mcp list --json` exited 0 and listed global `baseline`, connected, tool `echo`
+  (`205-T1.json`, empty `205-T1.stderr`). Local newline JSON-RPC fixture `mcp205-server.mjs`
+  answered initialize/tools/list; **real bundled Pi**, not a mock daemon, made that connection.
+- **T3 — not seen in full (partial Linux proof).** `205-T3.log` records real Pi agent
+  `585b077b-d6d8-4c87-b21f-a9fb32b13af3`, direct node children and an npx startup child; after 75 s
+  stats refused “has no live session”. Daemon log records its idle close. Follow-up
+  `205-T3-confirm.log` captures Pi PID 6541 with four node children and PID 6574's actual NUL argv
+  `npm exec @modelcontextprotocol/server-filesystem /tmp/mcp205-home`; after 75 s the newly created
+  agent also has no live session. With multiple short-lived Pi processes, that follow-up PID capture
+  is not uniquely tied to its newly created agent: it is corroboration, not a complete per-agent
+  lifecycle proof. `205-npx-install.log` records real npm install exit 0; real Pi list subsequently
+  reports `via-npx` connected with 18 tools. **Correction:** the original shell script execs node,
+  so its connected status did not prove the shebang matcher. That original shebang claim is withdrawn.
+  The review rerun below separately proves an identifiable shebang-only child and runs both negative
+  controls using real Pi. **Not run:** uvx (not installed; Python registry unavailable), Docker
+  (not installed), macOS (no Mac). T3 stays open for those matrix cells. An early harness attempt
+  omitted `config.provider` and created a mock agent: that attempt is explicitly excluded from proof.
+
+### Acceptance criteria (whole-criterion verdicts)
+
+“Not seen” can include useful partial observations; no test fixture is substituted for Pi behaviour.
+
+| # | Verdict | Evidence / remaining condition |
+|---|---|---|
+| 1 | **not seen** | Browser form added `browser-added`; `205-form-save-mcp.json` retains baseline unknown field, root unknown field and `$schema`, mode 0600; `205-form-saved.png`. Built Pi's later hand-run list shows it connected (`205-after-browser-pi-list.json`; exit 1 is baseline's deliberately unresolved env reference). Native desktop on a remote host not run. |
+| 2 | **seen** | Review rerun: real Pi, scripted local model, same live session accepts idle-add, busy-turn add and hand edit; next prompts execute the respective MCP tools successfully. Browser saves and file reads in `205R-ac2-10.log`, `205R-added-mcp.json`, `205R-during-mcp.json`, `205R-hand-edit-mcp.json`; daemon PID 11653 reused through all three turns. See rerun details below. |
+| 3 | **not seen** | Real daemon list redacts literal env SECRET to `{kind:"set"}`, retains `${PROOF_REF}` reference (`205-acceptance.log`); successful browser edit keeps secret and changes description (`205-secret-and-import.log`, `205-secret-confirmed-mcp.json`). HTTP headers and all reference forms not exercised in this run. The first “secret-save” in `205-acceptance.log` was actually stale, NOT a successful preservation proof; the later confirmed save is the evidence. |
+| 4 | **seen** | External disk description retained after form Save, stale toast and current description visible (`205-stale.png`, `205-stale-save-mcp.json`, daemon save outcome stale). Import from another browser reached second open panel (`205-acceptance.log`); SDK patch also reached open import preview (`205-secret-and-import.log`). |
+| 5 | **seen** | Damaged bytes `{broken-proof`: browser shows path/error and disables writes (`205-damaged.png`); valid save/patch/remove/import/set-options/sign-out requests all return config_unreadable, bytes checked after each (`205-damaged-rpcs.log`). Earlier malformed save returned invalid, not proof of this criterion. |
+| 6 | **seen** | Review rerun: concurrent browser Test clicks share one real Pi and one hang-server launch (`205R-singleflight.log`); good connected, hang failed. Real 90 s timeout and both recorded PIDs gone after grace (`205R-timeout-confirm.log`); unavailable banner `205R-status-timeout.png`. |
+| 7 | **not seen** | No reachable OAuth service/tokens; chat login, connected transition and credential-deleting removal not run. |
+| 8 | **seen** | Three-server paste preview: two New, baseline Replaces existing, explicit opt-in (`205-import-preview.png`); one import RPC writes all three together (`205-import-save-mcp.json`, production log). While a later dialog was open, real SDK patch changed baseline; opt-in cleared (`205-import-tick-cleared.png`, `205-secret-and-import.log`, checked false). No new hash was submitted: Import stayed disabled until fresh opt-in. |
+| 9 | **seen** | Review rerun: only npx MCP entry, real model-issued bash sleep 160 child keeps live Pi across timeout, then interrupt removes sleep and next sweep reaps (`205R-reaper.log`). Separate already-idle extension helper sleep remains attached across timeout (`205R-helper.log`), proving the unknown-child check independently of a running-turn claim. Full platform/launcher T3 remains open. |
+| 10 | **seen** | Review rerun: real Pi codemode calls distinct demo echo and second tools, live browser shows nested cards, titles and MCP badges (`205R-distinct-live.png`, narrow variant, stream log). After production-daemon restart and reopening, same titles/cards but no child output (`205R-reopened.png`, narrow variant, `205R-hydrated-timeline.json`). Task-004 browser criterion now seen. |
+| 11 | **seen** | Wrote isolated settings extensions `[-builtin:mcp]`, reopened category: warning banner (`205-narrow-banner.png`, 900×700); restored settings afterwards. |
+| 12 | **not seen** | Production daemon advertises mcpServers; no real legacy daemon without that capability available. Did not forge its handshake or count a mock as acceptance. |
+
+Every browser Save/import attempt was followed immediately by reading saved `mcp.json` and checking
+its contents, including stale saves. File snapshots and logs are attached; the secret is an invented
+sentinel, not a credential. All captured browser pageerror arrays were empty. The initial combined
+harness exited 1 only at teardown (`disconnect` is not an SDK method); later scripts use `close`.
+
+### Visual judgement and close limits
+
+Opened every saved screenshot: the MCP panel, form, import, stale notice, disabled banner and damaged
+file error show no overlapping controls or unreadable content. At 900×700 long lists scroll inside
+Settings (last row below the fold is expected); dialogs and footer remain within the viewport.
+Light and dark panel checks at 1280×800 and 900×700 are retained (`205-light-wide.png`,
+`205-light-narrow.png`, `205-form-saved.png`, `205-narrow-banner.png`). Long command is ellipsized,
+not painted over the status badge. No product CSS/code fix was needed, so no new regression test or
+full npm rerun was warranted. Task-002 is verification-limited, not all green; unchecked items stay open.
+
+### Spec/code differences (code is authoritative)
+
+- sign-out can also answer `config_unreadable`; spec error table omitted it.
+- Status runner never stores/emits a `running` snapshot; workbench synthesizes Checking after change,
+  daemon broadcasts only at completion. It caches unavailable too, invalidates/repeats in-flight runs
+  inside the same 90 s deadline. Spec pseudocode's running assignment was not executable behaviour.
+- Hydrated nested calls map **every** status other than `ok` to error, not only error/unfinished.
+- Reaper goes beyond the original tail pseudocode: npm 11 rewritten titles, interpreter-specific
+  flags and exec'd-away uvx Python shape are recognized. These code paths are not all live-proven here.
+
+The throwaway production daemon was stopped with SIGTERM after checks; its log records daemon shutdown.
+
+## Sprint 205 review rerun — 2026-12-30
+
+This section corrects the first close attempt, not an additional claim that unavailable platforms ran.
+No product code changed. Every producer here is the actual production daemon and bundled Pi 1.11.0;
+only the **model** is scripted, using a local OpenAI-completions SSE server. The previous “no model
+key” reasons for leaving AC2/AC10 and sleep checks untried were wrong and are withdrawn.
+
+### Setup and reproducibility
+
+- New HOME `/tmp/mcp205R-home`, state `/tmp/mcp205R-state`, same port 6767 and browser host
+  `http://localhost:5173`. Production daemon log `205R-daemon.log` shows provider pi, recovery and
+  process spawn/close records. Autosync/updates/managed Python off, idle timeout 0.02 min, sweep 60 s.
+- `review-provider.mjs` listens on 127.0.0.1:18905; `205R-models.json` registers `review/review`,
+  local dummy key only. `205R-model-requests.jsonl` captures actual Pi requests; the endpoint emits
+  tool-call deltas and then text after the actual tool result. It does not fabricate tool results,
+  agent events, timelines, status answers or MCP connections. Fixture scripts and models/settings
+  are retained in `out/`; none are product code or installed extensions outside the throwaway HOME.
+- `mcp205R-server.mjs` answers echo and second MCP tools. `review-ac2-10.mjs` was run before adding
+  second; final distinct-tool turns use `review-finalturn.mjs` and `review-distinct-browser.mjs`.
+  `rpc.mjs` is the SDK connection helper. All browser saves were immediately followed by a read
+  and judgement of saved mcp.json. Browser pageerror handlers reported none.
+
+### AC2 — seen
+
+Agent `9c4b3d39-05d3-48b8-b778-2a13006ea7a0`, session file suffix
+`01a2c8d6-7730-743b-af0f-c52d1b011c0e`, was already live (stats captured). Browser adds `added`;
+next prompt `CALL_added` executes `mcp__added__echo` successfully. A subsequent `HOLD_TURN`
+keeps the real Pi waiting on the local model response while the browser adds `during`; release the
+endpoint, wait for idle, then `CALL_during` executes `mcp__during__echo`. A direct disk edit adds
+`hand`; `CALL_hand` executes `mcp__hand__echo`. All tool events are completed, turns end idle,
+no daemon restart or Pi respawn between these operations (PID 11653 in daemon log). Evidence:
+`205R-ac2-10.log` contains file reads, same session stats, events and settled outcomes;
+`205R-added-mcp.json`, `205R-during-mcp.json`, `205R-hand-edit-mcp.json` retain each change.
+
+### T3 — partial; AC9 — seen
+
+`review-reaper.mjs` first configures **only** `/tmp/mcp205R-shebang`, no args. This is a Node
+shebang whose process stays the interpreter and script, not a shell that execs another command.
+`205R-reaper.log`: agent `01b8dc80-a1db-4203-a8df-bb93234c8334`, Pi PID 12230, direct child
+12254 argv `["/usr/local/bin/node","/tmp/mcp205R-shebang"]`; actual built matcher returns true
+against that only entry. After 70 s stats refuse “has no live session”, and daemon records idle close.
+This replaces, not validates, the first attempt's exec-node shebang inference. An initial rerun used
+an absent `/usr/bin/node` interpreter, failed to launch, and is not counted; corrected script uses
+`/usr/local/bin/node` as shown in retained fixture.
+
+Then config contains **only** npx filesystem. Real Pi agent `732d7c1e-8556-46a9-b4dc-89187e99a5a3`
+(Pi PID 12413) executes the model-issued bash `sleep 160`; child PID 12440 plus npx PID 12428
+are captured before and after 65 additional seconds. Stats still answer, toolResults is 0 (bash still
+running). This tests the running-turn control; it alone would not isolate child matching. After
+interrupt, sleep is gone; 70 s later stats refuse and daemon records its npx-only idle close.
+
+For a **genuinely idle** negative control independent of the turn claim, `mcp205R-helper.mjs`
+registers `/idle-helper`, starts `pi.exec("sleep",["150"])` without awaiting it and returns handled.
+Agent `ac0e9320-18bc-46b4-bb71-2e408138b589` settles idle, Pi PID 14476 has direct npx PID 14500
+and unmatched sleep PID 14508. After 70 s the same PIDs remain and live stats answer (`205R-helper.log`;
+user/assistant/tool counts all zero). Thus an unknown extension child blocks reaping while only
+MCP children do not. No injected provider/reaper answer or fake clock is used.
+
+T3 is still **not seen in full**: uvx unavailable (no installed uvx/Python registry access), Docker
+absent, no Mac. Linux node/npx/identifiable shebang, bash sleep and idle extension-helper controls
+are now observed; AC9 does not require the remaining launcher/platform matrix.
+
+### AC6 — seen
+
+`review-status.mjs` configures good + real hanging stdio server; short timeout 3 s gives good
+connected and hang failed (`MCP request timed out after 3000ms`), screen `205R-status-short.png`.
+Its initial process sampler looked for an unmodified Pi argv and found none because Pi rewrites
+its process title to `pi`: **empty samples are not concurrency proof**. Corrected sampler follows
+`/proc` parentage from the production daemon in `review-singleflight.mjs`. Two browser panels open
+Test menus, then click concurrently. During flight exactly one direct child Pi PID 14357 and its
+hang PID 14366; one new fixture launch, not two, and after completion descendants empty. Good is
+connected, hang failed at 5 s (`205R-singleflight.log`). This proves shared real status work, not
+just equal answers.
+
+With connect timeout 150 s (longer than daemon deadline), `review-timeout.mjs` records real Pi
+PID 15693 and hang child 15711. At 90006 ms the RPC returns unavailable/timeout (durationMs 90004).
+After 3.5 s grace **both PIDs are gone**, descendants empty (`205R-timeout-confirm.log`). The first
+run sampled immediately at the response boundary and briefly saw the child; this was asynchronous
+cleanup, not evidence of a surviving tree. Screenshot `205R-status-timeout.png` shows Unavailable
+(timed out). Its command line still says short because hand edits have no config watcher; it is
+not a claim the panel re-listed that edit. The actual long config and process argv are in the log.
+
+### AC10 / sprint-204 task-004 browser check — seen
+
+Final local model script invokes codemode, which calls **two distinct real MCP tools**:
+`mcp__demo__echo` and `mcp__demo__second`. `205R-distinct-browser.log` contains live parentCallId
+rows and completed real outputs while the browser is open. Open codemode body: 2 calls, indented
+MCP badges and `demo › echo` / `demo › second` titles. Screenshots at 1280×800 and 900×700:
+`205R-distinct-live.png`, `205R-distinct-live-narrow.png` (side panels collapsed for narrow chat).
+
+Stop/restart **only the throwaway production daemon**, then select TWO_TOOLS and reopen codemode.
+`205R-reopened.png` / `205R-reopened-narrow.png` show both children still nested with badges/titles,
+without child output summaries. The parent's own output correctly remains. The restored timeline
+`205R-hydrated-timeline.json` has arguments/status/parentCallId but no output on those child rows:
+real Pi session-file hydration, not retained live frontend state. `205R-reopen.log` records text.
+
+Opened all new screenshots with the image reader. Nested labels/status do not overlap; arguments
+ellipsize rather than overpaint; 900-wide chat is usable with side panels collapsed. Earlier narrow
+image with both panels open shows a much narrower scrollable chat; no layout fix was made. Dark
+checks suffice for these no-color-change verification runs; previous light/dark panel proofs stand.
+
+### Remaining close limits
+
+Current whole-criterion verdicts are in the single 1–12 table above: **2, 4, 5, 6, 8, 9, 10, 11 seen**;
+1, 3, 7, 12 not seen in full for the stated reasons. T1 seen; T3 partial. Cargo/native desktop,
+Docker, Mac and uvx not run. npm gate provenance/exclusion is unchanged: documentation-only changes,
+no runtime/CSS edits, no new regression test required, no duplicate npm full gates.
+
+Review-run formatting check: supplied an outside-repo config with empty ignorePatterns to override
+`.oxfmtrc.json`'s explicit Markdown/swe exclusions. The formatter now visits all six changed Markdown
+files but reports formatting differences (`205R-format.log`), so **not passed**. No broad reformat of
+these large existing spec/index files was applied. `git diff --check` passes (`205R-diff-check.log`).
+
+The review throwaway daemon and local scripted model endpoint were stopped after checks;
+`205R-daemon.log` records SIGTERM shutdown. The user daemon was never restarted.

@@ -25,11 +25,13 @@ All are optional.
 An agent that did nothing for the idle period loses its Pi process (about 125–165 MiB each when idle); the next
 prompt starts a new one from the saved session, the state every agent is in after a daemon restart. The daemon checks
 once a minute, so a process closes between the period and one minute after it. A running, compacting or starting agent,
-an agent waiting on a dialog and an agent whose Pi process has child processes (an MCP server, an extension's helper)
-is never closed; a background job that is no longer a child of Pi (`cmd &` in the bash tool) does not keep it open and
-is not stopped by the close. What lives only in the Pi process is lost, as at a restart: a closed agent's status bar
-shows no context or token figures and its thinking level is not shown. The check for child processes uses `pgrep`;
-where it is missing (a minimal Linux image, Windows) nothing is closed and the daemon logs one warning.
+an agent waiting on a dialog, an agent holding a queued message and an agent whose Pi process has another child
+process (an extension's helper, a running shell command) is never closed; the agent's own enabled stdio MCP servers
+do not keep it open, and a background job that is no longer a child of Pi (`cmd &` in the bash tool) does not keep it
+open and is not stopped by the close. What lives only in the Pi process is lost, as at a restart: a closed agent's
+status bar shows no context or token figures and its thinking level is not shown. The check for child processes uses
+`pgrep` and `/proc` on Linux and `ps` on macOS; where it cannot run (a minimal Linux image without `pgrep`, Windows)
+nothing is closed and the daemon logs one warning.
 
 Example — run on a different port with a password and an isolated home:
 

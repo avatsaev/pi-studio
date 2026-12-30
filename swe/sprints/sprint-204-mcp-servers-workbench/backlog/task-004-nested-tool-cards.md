@@ -1,7 +1,7 @@
 # Task 004 — MCP tool titles, badge and nested calls in the chat
 
 - **Sprint:** sprints/sprint-204-mcp-servers-workbench
-- **Status:** backlog
+- **Status:** built — browser verification seen in sprint-205/task-002 review rerun (2026-12-30)
 - **Type:** feature
 - **Area:** packages/workbench (timeline, chat rows)
 - **Priority:** P2
@@ -29,7 +29,16 @@ MCP tool cards read `<server> › <tool>` with an MCP badge, and calls a `codemo
 ## Acceptance criteria
 - [ ] Unit tests: grouping (known parent, unknown parent, child before parent arrives, hydrated children without
       output), label split for `mcp__a__b__c` → `a › b__c`, badge cases.
-- [ ] Browser check (orchestrator, s205/t002): a live codemode turn shows nested cards, and so does the reopened agent.
+- [x] Browser check (orchestrator, s205/t002): a live codemode turn shows nested cards, and so does the reopened agent.
 
 ## Test / verification plan
 - `npx vitest run packages/workbench/src/timeline`, workbench typecheck.
+
+## Browser verification — 2026-12-30
+
+Real production daemon and bundled Pi, local scripted OpenAI-completions model (not mock daemon):
+two distinct MCP tools `demo › echo` and `demo › second` nested with MCP badges live, then after
+throwaway daemon restart and reopening, without child outputs. Evidence: server live-results
+§ Sprint 205 review rerun, `out/205R-distinct-live*.png`, `out/205R-reopened*.png`, live stream log
+and hydrated timeline. Unit criterion above is left unticked here: inherited full npm gate passed
+but its supplied summary does not enumerate every grouping/label case. No product code change.
