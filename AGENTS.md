@@ -84,6 +84,7 @@ resolves the same bundled binary the daemon spawns). Ordinary semver applies (Pi
   reads the dependency's `package.json` `bin.pi`; a test asserts it equals the declared `bin`.
 - **Places that mirror Pi internals or curated extensions** (none importable); re-check on a Pi or extension bump:
   - `providers/pi/thinking-levels.ts` (pi-ai `getSupportedThinkingLevels` + 7-level ladder)
+  - `scripts/build-binary.mjs` `PI_WORKERS` (the `./src/...` names Pi starts its workers by in a Bun binary; a test reads them from Pi's `dist/`)
   - `extensions/pi-source.ts` `splitGitRef` (Pi's `splitRef`)
   - `runtime/pi-overrides.ts` (single binary patches `SettingsManager.getNpmCommand` and filters `DefaultPackageManager.resolve()`; proof: `packages/server/scripts/pi-overrides-proof/run.sh`)
   - `resources/toggle-patterns.ts` (skill enable/disable patterns of Pi's `config-selector.js` `ResourceList`)

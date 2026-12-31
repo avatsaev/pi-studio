@@ -60,7 +60,8 @@ npm run build:binary -- --target linux-x64      # scripts/build-binary.mjs
         --root <repository>                                  # embedded entries are named by their path under it
         extra entry points: the daemon's session-file worker (packages/server/dist/agent/providers/pi/
                             session-file-worker.js, found at `./<that path>` through
-                            --define PI_STUDIO_SESSION_WORKER) and Pi's two worker files
+                            --define PI_STUDIO_SESSION_WORKER) and Pi's two worker files, each through a
+                            one-line entry the build writes at `<repository>/src/<path Pi asks for>` and removes
         autoloadBunfig: false, autoloadDotenv: false        # as Pi's own build does
     assemble dist-binary/pi-studio-<version>-<target>/:
         pi-studio
@@ -75,7 +76,9 @@ Size from the spike: 119 MiB unpacked, 54 MiB as a tar.gz without the web UI.
 The daemon's own worker thread (sprint 167, `features/daemon-performance.md` § C1) is one more extra
 entry. Proved on 2026-12-07 with Bun 1.4.5 (linux-x64): a worker started from the compiled executable
 imports the Pi SDK (`SessionManager`) and reads a session file; `npm run test:binary` fetches the timeline of
-a hand-written `pi` agent record through it. Two facts the build depends on: an embedded entry is named by
+a hand-written `pi` agent record through it. Pi starts its own workers (codemode, image resize) with
+`./src/...` strings from its source tree, so an entry compiled from Pi's `dist/` is never found (codemode
+failed in every release up to 0.3.37). `npm run test:binary` runs one codemode script. Two facts the build depends on: an embedded entry is named by
 its path under the build's `--root` (without the flag, under the entries' common ancestor), and only that
 string works as the `Worker` argument (`new URL("./x.js", import.meta.url)` resolves beside the executable's
 own name and finds nothing once the entries sit in different folders). So the build pins `--root` and passes the

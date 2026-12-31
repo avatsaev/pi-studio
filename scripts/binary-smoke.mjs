@@ -16,6 +16,7 @@ import { execFile } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -106,7 +107,7 @@ export function firstLine(text) {
 /** Runs `file args…`; resolves `{ code, stdout, stderr }` and never rejects (spawn errors → code -1). */
 function run(file, args, env) {
   return new Promise((resolvePromise) => {
-    execFile(
+    const child = execFile(
       file,
       args,
       { env, timeout: COMMAND_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 },
@@ -119,7 +120,79 @@ function run(file, args, env) {
         }
       },
     );
+    // `pi -p` reads a piped stdin to its end before it starts.
+    child.stdin?.end();
   });
+}
+
+/** One server-sent event of an OpenAI-completions stream. */
+function completionChunk(choice) {
+  return `data: ${JSON.stringify({ id: "smoke", object: "chat.completion.chunk", created: 0, model: "smoke", choices: [{ index: 0, ...choice }] })}\n\n`;
+}
+
+/**
+ * One `codemode` script in the binary's Pi, asked for by a scripted OpenAI-completions model on the loopback
+ * interface: the script runs in a worker embedded in the executable, which only a built binary can prove.
+ */
+async function codemodeScript(binary, env) {
+  let toolResult;
+  const server = createHttpServer((request, response) => {
+    let body = "";
+    request.setEncoding("utf8");
+    request.on("data", (chunk) => (body += chunk));
+    request.on("end", () => {
+      toolResult = JSON.parse(body).messages.find((message) => message.role === "tool");
+      const delta = toolResult
+        ? { content: "done" }
+        : {
+            tool_calls: [
+              {
+                index: 0,
+                id: "call_smoke",
+                type: "function",
+                function: {
+                  name: "codemode",
+                  arguments: JSON.stringify({ code: "return 6 * 7" }),
+                },
+              },
+            ],
+          };
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end(
+        `${completionChunk({ delta, finish_reason: null })}${completionChunk({ delta: {}, finish_reason: toolResult ? "stop" : "tool_calls" })}data: [DONE]\n\n`,
+      );
+    });
+  });
+  await new Promise((resolvePromise) => server.listen(0, "127.0.0.1", resolvePromise));
+  try {
+    const models = {
+      providers: {
+        smoke: {
+          baseUrl: `http://127.0.0.1:${server.address().port}/v1`,
+          api: "openai-completions",
+          apiKey: "smoke",
+          models: [{ id: "smoke" }],
+        },
+      },
+    };
+    await writeFile(join(env.PI_CODING_AGENT_DIR, "models.json"), JSON.stringify(models));
+    const result = await run(
+      binary,
+      ["__pi", "-p", "--no-session", "--model", "smoke/smoke", "--tools", "codemode", "go"],
+      env,
+    );
+    const output = JSON.stringify(toolResult?.content ?? "");
+    if (!output.includes("Script completed") || !output.includes("42")) {
+      throw new Error(
+        toolResult
+          ? `the script answered ${output.replaceAll("\\n", " ")}`
+          : `no tool result (pi exited ${result.code}): ${firstLine(result.stderr || result.stdout)}`,
+      );
+    }
+    return "return 6 * 7 answered 42";
+  } finally {
+    server.close();
+  }
 }
 
 /** The session file text the hand-written `pi` agent's history is rebuilt from. */
@@ -433,6 +506,8 @@ export async function smoke({ folder, expectVersion }) {
       if (!/^\d+\.\d+\.\d+/.test(printed)) throw new Error(`printed "${printed}"`);
       return printed;
     });
+
+    await step("codemode script in its embedded worker", () => codemodeScript(binary, env));
 
     await step("--json daemon stop", async () => {
       const stopped = JSON.parse(await cli(["--json", "daemon", "stop"]));
