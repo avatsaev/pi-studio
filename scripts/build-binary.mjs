@@ -32,7 +32,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -45,8 +45,37 @@ export const TARGETS = {
   "darwin-x64": "bun-darwin-x64",
 };
 
-/** Pi's worker files: `new Worker(...)` targets the bundler cannot see, so they are extra entries. */
-const PI_WORKERS = ["dist/utils/image-resize-worker.js", "dist/extensions/codemode/worker.js"];
+/**
+ * Pi's worker files: `new Worker(...)` targets the bundler cannot see, so they are extra entries. Bun names an
+ * embedded entry by its path under `--root`, and in the binary Pi asks for `./<name>`, a path of its own source
+ * tree (`dist/config.js`, `dist/utils/image-resize.js`). So the build compiles a one-line entry at
+ * `<repository>/<name>` that imports the worker (`from`, relative to Pi's package): see `withPiWorkers`.
+ */
+export const PI_WORKERS = [
+  { name: "src/utils/image-resize-worker.ts", from: "dist/utils/image-resize-worker.js" },
+  { name: "src/extensions/codemode/worker.ts", from: "dist/extensions/codemode/worker.js" },
+];
+
+/**
+ * Runs `fn` with the worker entries written under `root`'s `src/`, then removes that folder, also when `fn`
+ * throws. The repository has no `src/` of its own; an existing one is refused rather than deleted.
+ */
+export function withPiWorkers(root, piDir, fn) {
+  const folder = join(root, "src");
+  if (existsSync(folder)) throw new Error(`${folder} exists: the build writes and removes it`);
+  try {
+    const entries = PI_WORKERS.map(({ name, from }) => {
+      const entry = join(root, name);
+      const specifier = relative(dirname(entry), join(piDir, from)).replaceAll("\\", "/");
+      mkdirSync(dirname(entry), { recursive: true });
+      writeFileSync(entry, `import ${JSON.stringify(specifier)};\n`);
+      return entry;
+    });
+    return fn(entries);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
 
 /**
  * The daemon's session-file worker (`packages/server/src/agent/providers/pi/session-file-worker.ts`),
@@ -246,7 +275,7 @@ function build({ target, version: override, outDir: outBase }) {
   mkdirSync(outDir, { recursive: true });
 
   console.log(`== compile ${target} (${TARGETS[target]})`);
-  const compile = () =>
+  const compile = (piWorkers) =>
     execFileSync(
       join(ROOT, "node_modules/.bin/bun"),
       [
@@ -269,18 +298,20 @@ function build({ target, version: override, outDir: outBase }) {
         "node-pty",
         entry,
         join(ROOT, SESSION_FILE_WORKER),
-        ...PI_WORKERS.map((worker) => join(piDir, worker)),
+        ...piWorkers,
         "--outfile",
         join(outDir, "pi-studio"),
       ],
       { cwd: ROOT, stdio: "inherit" },
     );
-  if (override === undefined) {
-    compile();
-  } else {
-    console.log(`== version ${version} (the sources say ${cli.version})`);
-    withVersion(ROOT, version, compile);
-  }
+  withPiWorkers(ROOT, piDir, (piWorkers) => {
+    if (override === undefined) {
+      compile(piWorkers);
+    } else {
+      console.log(`== version ${version} (the sources say ${cli.version})`);
+      withVersion(ROOT, version, () => compile(piWorkers));
+    }
+  });
 
   console.log("== assemble");
   for (const { from, to } of piAssets(piDir, photonWasm)) {

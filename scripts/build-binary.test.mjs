@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import {
   BUILTIN_EXTENSIONS,
   BUN_SCRIPT,
+  PI_WORKERS,
   SERVER_DATA_FILES,
   SESSION_FILE_WORKER,
   TARGETS,
@@ -18,8 +19,48 @@ import {
   parseArgs,
   piAssets,
   versionModule,
+  withPiWorkers,
   withVersion,
 } from "./build-binary.mjs";
+
+const PI_DIR = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "node_modules/@earendil-works/pi-coding-agent",
+);
+
+test("each Pi worker is embedded under the name Pi asks for in the binary", () => {
+  const sources = ["dist/config.js", "dist/utils/image-resize.js"]
+    .map((file) => readFileSync(join(PI_DIR, file), "utf8"))
+    .join("\n");
+  for (const { name, from } of PI_WORKERS) {
+    assert.ok(sources.includes(`"./${name}"`), `Pi no longer asks for ./${name}`);
+    assert.ok(existsSync(join(PI_DIR, from)), `${from} is gone from Pi`);
+  }
+});
+
+test("withPiWorkers writes importing entries and removes them, also on a throw", () => {
+  const root = mkdtempSync(join(tmpdir(), "pi-workers-"));
+  try {
+    assert.throws(
+      () =>
+        withPiWorkers(root, join(root, "pi"), (entries) => {
+          assert.equal(
+            readFileSync(entries[1], "utf8"),
+            'import "../../../pi/dist/extensions/codemode/worker.js";\n',
+          );
+          throw new Error("compile failed");
+        }),
+      /compile failed/,
+    );
+    assert.equal(existsSync(join(root, "src")), false);
+    mkdirSync(join(root, "src"));
+    assert.throws(() => withPiWorkers(root, join(root, "pi"), () => {}), /exists/);
+    assert.equal(existsSync(join(root, "src")), true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test("the four release targets map to Bun targets", () => {
   assert.deepEqual(TARGETS, {
