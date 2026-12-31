@@ -1,25 +1,25 @@
 {
-  "version": "0.0.131",
+  "version": "0.3.38",
   "assets": {
     "linux-x64": {
-      "url": "https://github.com/avatsaev/pi-studio/releases/download/daemon-v0.0.131/pi-studio-0.0.131-linux-x64.tar.gz",
-      "sha256": "b8823aaad47ace6365776afa7c1af25cce9e14050872f2cc2bf77f7cc4399a8f",
-      "size": 67980464
+      "url": "https://github.com/avatsaev/pi-studio/releases/download/daemon-v0.3.38/pi-studio-0.3.38-linux-x64.tar.gz",
+      "sha256": "386558ec5dc9bca4b9c3b9ad895abae49e5f6d22c476e69cad52b8c23c28e5a1",
+      "size": 61501911
     },
     "linux-arm64": {
-      "url": "https://github.com/avatsaev/pi-studio/releases/download/daemon-v0.0.131/pi-studio-0.0.131-linux-arm64.tar.gz",
-      "sha256": "6d1a75e9319ba66b813f0313fd60724dd1449d51f11c1d49edbf6c47af9888ea",
-      "size": 67803343
+      "url": "https://github.com/avatsaev/pi-studio/releases/download/daemon-v0.3.38/pi-studio-0.3.38-linux-arm64.tar.gz",
+      "sha256": "09fe8ca18ede555fd783a62bd79e1ca7590738f0c44b64a9f02e92f0c029d448",
+      "size": 61313102
     },
     "darwin-arm64": {
-      "url": "https://github.com/avatsaev/pi-studio/releases/download/daemon-v0.0.131/pi-studio-0.0.131-darwin-arm64.tar.gz",
-      "sha256": "43a550ac577ca37c4f49ec48ac8431a9ae6c357c6e1eae83ea9b60ab887816af",
-      "size": 57060938
+      "url": "https://github.com/avatsaev/pi-studio/releases/download/daemon-v0.3.38/pi-studio-0.3.38-darwin-arm64.tar.gz",
+      "sha256": "9805c0211041afd7d814412f667ede16574d7b59608de09c0e4aa6ab737bb14e",
+      "size": 50727513
     },
     "darwin-x64": {
-      "url": "https://github.com/avatsaev/pi-studio/releases/download/daemon-v0.0.131/pi-studio-0.0.131-darwin-x64.tar.gz",
-      "sha256": "f800d8967b5993d9bd192078987c1ae09e0132bbe6f663718f6514880b48bd0f",
-      "size": 60200759
+      "url": "https://github.com/avatsaev/pi-studio/releases/download/daemon-v0.3.38/pi-studio-0.3.38-darwin-x64.tar.gz",
+      "sha256": "caa7add1890aa9e5852bc68fb0524f626fae1943e42a2eb22a74fd12d9e9d251",
+      "size": 53866263
     }
   }
 }
